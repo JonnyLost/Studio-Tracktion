@@ -977,9 +977,13 @@ bool Editor::verifyBrowser (const File& userPreset)
 {
     setBrowser (true);
     family.setSelectedId (8, sendNotificationSync);
-    if (getNumRows() != 201) return false;
+    if (getNumRows() != 277) return false;
     family.setSelectedId (1, sendNotificationSync);
-    if (getNumRows() != 34 || category.getNumItems() < 2) return false;
+    if (getNumRows() != 42 || category.getNumItems() < 2) return false;
+    bool foundDialogue = false;
+    for (int i = 1; i < category.getNumItems(); ++i)
+        if (category.getItemText (i) == "Dialogue Underscore") foundDialogue = true;
+    if (! foundDialogue) return false;
     const auto different = std::find_if (matches.begin(), matches.end(), [this] (const auto* sound) { return sound->id != plugin.factoryID(); });
     if (different == matches.end()) return false;
     const auto* target = *different;
