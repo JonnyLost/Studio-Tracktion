@@ -28,6 +28,14 @@ Use **Modulation** to select an existing route, change its depth, or add a sourc
 
 Live and clip MIDI retain their incoming status channel. Receive defaults to Omni and can be set to one channel per instrument. Offsets divide the render block so MIDI changes take effect at their supplied frame. CC1 uses the native engine's destination. Pressure can raise that channel's CC1 value. Physical voices use native per-channel CC11. The other engines apply CC11 at the layer output using the receiving channel, or the average of held channels in Omni. The project persists imported MIDI Learn mappings. Preview uses the configured receive channel and stays outside the recorded MIDI stream.
 
+## Cinematic underscore expansion
+
+The factory bank now includes 76 additional original presets (277 total), with four searchable categories: Dialogue Underscore (28), Quiet Tension (22), Evolving Atmospheres (21), and Organic Resonances (5). These are intentionally restrained, often using slow attacks, low output trims, sparse upper harmonics, and shallow asynchronous modulation. Four-voice limits per layer and two- or three-layer Hybrid recipes keep resource use bounded. All new granular sounds use native procedural sources; no external sample library is required.
+
+Physical Modeling adds 24 recipes across all eight existing excitation families. These are acoustic-inspired prototypes, not validated replicas of individual instruments. Bow pressure, breath and bore tone are slowly modulated on sustained models; plucked, struck and modal recipes instead emphasize softer excitation and decay. For long transitions, use the Hybrid and other envelope-based engines, which can provide gradual onset and release independently of the physical excitation.
+
+Audition in the context of actual dialogue, preferably at a low monitor level: hold a low-register single note or open interval for 10–20 seconds, then compare its motion, spectral space, tail, and intelligibility against speech. Use CC11 or Synth Trim to ride levels. A patch's category is a design intent, not a guarantee of dialogue intelligibility or acoustic realism; mix EQ and automation remain necessary. The new presets have not yet received subjective listening approval.
+
 ## Build and test
 
 Use Xcode and CMake on Intel macOS 14+. In a Tracktion checkout on the Milestone 6 branch, prepare the pinned dependency and build.
@@ -59,7 +67,17 @@ From the repository root, pass a path to a local Garritan-studio clone with hist
 
 ```bash
 tools/synth-recovery/export-catalog.sh /path/to/Garritan-studio > /tmp/studio-synth-factory.json
-cmp SynthDSP/data/StudioSynthFactory.json /tmp/studio-synth-factory.json
+python3 - <<'PY'
+import json
+with open('SynthDSP/data/StudioSynthFactory.json') as f:
+    studio = json.load(f)
+with open('/tmp/studio-synth-factory.json') as f:
+    original = json.load(f)
+assert studio['parameters'] == original['parameters']
+assert studio['source'] == original['source']
+assert studio['sounds'][:len(original['sounds'])] == original['sounds']
+print('Original factory sounds and parameter metadata preserved')
+PY
 ```
 
 The six original standalone harnesses can run without JUCE. Use a C++20 compiler with sanitizer support.
