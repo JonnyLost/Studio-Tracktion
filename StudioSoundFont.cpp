@@ -9,6 +9,9 @@ namespace studio::soundfont
 {
 using namespace juce;
 namespace te=tracktion;
+#if STUDIO_SPATIAL_TESTS
+File& testLibraryLocation(){static File file;return file;}
+#endif
 namespace {
 const Identifier stateKey("studioSoundFontState");
 double setting(const ValueTree& doc,const char* key,double fallback,double low,double high,bool integral=false)
@@ -33,20 +36,61 @@ bool effectSetting(const ValueTree& doc,const char* key)
     return setting(doc,key,0,0,1,true)!=0;
 }
 
-File libraryFile() { return File::getSpecialLocation(File::userApplicationDataDirectory).getChildFile("Studio/SoundFontRecent.xml"); }
-void rememberBank(const ValueTree& doc,const std::vector<Preset>& presets)
+File libraryFile()
+{
+   #if STUDIO_SPATIAL_TESTS
+    if(testLibraryLocation()!=File())return testLibraryLocation();
+   #endif
+    return File::getSpecialLocation(File::userApplicationDataDirectory).getChildFile("Studio/SoundFontRecent.xml");
+}
+void trimRecent(ValueTree library,const StringArray& favourites)
+{
+    // Keep complete catalogs for 16 recent banks, plus small bookmarks for
+    // favorites in older banks. Favorite visibility must not depend on recency.
+    for(int i=library.getNumChildren();--i>=16;)
+    {
+        auto bank=library.getChild(i);const auto prefix="sf:"+bank.getProperty("fingerprint").toString()+":";
+        for(int p=bank.getNumChildren();--p>=0;)
+        {
+            const auto preset=bank.getChild(p);
+            if(!favourites.contains(prefix+preset.getProperty("bank").toString()+":"+preset.getProperty("program").toString()))bank.removeChild(p,nullptr);
+        }
+        if(bank.getNumChildren()==0)library.removeChild(i,nullptr);
+    }
+}
+void rememberBank(const ValueTree& doc,const std::vector<Preset>& presets,const PropertiesFile& preferences)
 {
     auto library=recentLibrary();
     const auto identity=doc.getProperty("fingerprint").toString();
     for(int i=library.getNumChildren();--i>=0;)if(library.getChild(i).getProperty("fingerprint").toString()==identity)library.removeChild(i,nullptr);
     auto bank=doc.createCopy();
     for(const auto& p:presets){ValueTree preset("Preset");preset.setProperty("name",String(p.name),nullptr);preset.setProperty("bank",p.bank,nullptr);preset.setProperty("program",p.program,nullptr);bank.addChild(preset,-1,nullptr);}
-    library.addChild(bank,0,nullptr);while(library.getNumChildren()>16)library.removeChild(16,nullptr);
+    library.addChild(bank,0,nullptr);
+    StringArray favourites;const auto saved=JSON::parse(preferences.getValue("studio.browserFavourites","[]"));
+    if(const auto* keys=saved.getArray())for(const auto& key:*keys)if(key.isString())favourites.addIfNotAlreadyThere(key.toString());
+    trimRecent(library,favourites);
     const auto file=libraryFile();file.getParentDirectory().createDirectory();TemporaryFile temp(file);
     if(temp.getFile().replaceWithText(library.createXml()->toString()))temp.overwriteTargetFileWithTemporary();
     libraryChanges().sendChangeMessage();
 }
 }
+#if STUDIO_SPATIAL_TESTS
+bool testRecentRetention()
+{
+    ValueTree library("SoundFontRecent");StringArray favourites;favourites.add("sf:first:0:1");
+    for(int i=0;i<18;++i)
+    {
+        ValueTree bank("SoundFont");bank.setProperty("fingerprint",i==0?String("first"):String(i),nullptr);bank.setProperty("path","bank-"+String(i)+".sf2",nullptr);
+        for(int program:{0,1}){ValueTree p("Preset");p.setProperty("bank",0,nullptr);p.setProperty("program",program,nullptr);p.setProperty("name","Shared name",nullptr);bank.addChild(p,-1,nullptr);}
+        library.addChild(bank,0,nullptr);trimRecent(library,favourites);
+    }
+    auto xml=XmlDocument::parse(library.createXml()->toString());if(!xml)return false;
+    library=ValueTree::fromXml(*xml);if(library.getNumChildren()!=17)return false;
+    const auto bookmark=library.getChild(16);
+    if(bookmark.getProperty("fingerprint").toString()!="first" || bookmark.getProperty("path").toString()!="bank-0.sf2" || bookmark.getNumChildren()!=1 || int(bookmark.getChild(0).getProperty("program"))!=1)return false;
+    trimRecent(library,{});return library.getNumChildren()==16;
+}
+#endif
 ChangeBroadcaster& libraryChanges(){static ChangeBroadcaster c;return c;}
 ValueTree recentLibrary()
 {
@@ -180,7 +224,7 @@ void Plugin::timerCallback()
         if(p->engine)
         {
             document=p->doc;catalog=p->engine->presets();publish(std::move(p->engine));
-            rememberBank(document,catalog);
+            rememberBank(document,catalog,engine.getPropertyStorage().getPropertiesFile());
             if(p->commit)
             {
                 const ScopedValueSetter<bool> guard(writing,true);

@@ -117,14 +117,22 @@ private:
     int getNumRows() override{return int(rows.size());}
     void paintListBoxItem(int row,Graphics& g,int w,int h,bool selected) override
     {
-        if(!isPositiveAndBelow(row,int(rows.size())))return;const auto& p=plugin.presets()[size_t(rows[size_t(row)])];
+        if(!isPositiveAndBelow(row,int(rows.size())) || !isPositiveAndBelow(rows[size_t(row)],int(plugin.presets().size())))return;const auto& p=plugin.presets()[size_t(rows[size_t(row)])];
         if(selected)g.fillAll(colours::selected);g.setColour(colours::text);g.setFont(uiFont(12));
         const auto d=plugin.settings();bool active=plugin.soundingBank()==p.bank && plugin.soundingProgram()==p.program;
         g.drawFittedText((active?"* ":"  ")+String(p.name)+"   |   "+String(p.bank)+":"+String(p.program)+(p.bank==128?"   Percussion":""),4,0,w-8,h,Justification::centredLeft,1);
     }
     void listBoxItemDoubleClicked(int row,const MouseEvent&) override{loadRow(row);}
     void returnKeyPressed(int row) override{loadRow(row);}
-    void loadRow(int row){if(isPositiveAndBelow(row,int(rows.size()))){const auto p=plugin.presets()[size_t(rows[size_t(row)])];plugin.select(p.bank,p.program);}}
+    void loadRow(int row)
+    {
+        // A publication can change the catalog before this editor's next tick.
+        // Reject stale rows until the timer refreshes them. Do not rebuild the
+        // ListBox from inside one of its row component's mouse callbacks.
+        if(revision!=plugin.revision())return;
+        if(isPositiveAndBelow(row,int(rows.size())) && isPositiveAndBelow(rows[size_t(row)],int(plugin.presets().size())))
+        {const auto p=plugin.presets()[size_t(rows[size_t(row)])];plugin.select(p.bank,p.program);}
+    }
     void step(int delta)
     {
         auto d=plugin.settings();const auto& p=plugin.presets();for(size_t i=0;i<p.size();++i)if(p[i].bank==plugin.soundingBank() && p[i].program==plugin.soundingProgram()){int n=jlimit(0,int(p.size())-1,int(i)+delta);plugin.select(p[size_t(n)].bank,p[size_t(n)].program);break;}

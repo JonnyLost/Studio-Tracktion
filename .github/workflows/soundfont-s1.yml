@@ -1,12 +1,10 @@
 name: SoundFont S1 acceptance
 on:
   workflow_dispatch:
-  push:
-    branches: [feature/studio-soundfont-player-s1]
   pull_request:
     branches: [feature/studio-soundfont-s0]
 concurrency:
-  group: soundfont-s1-${{ github.head_ref || github.ref_name }}
+  group: soundfont-s1-pr-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -38,9 +36,17 @@ jobs:
       - name: Pinned host engine
         run: |
           git init "$RUNNER_TEMP/tracktion"
-          git -C "$RUNNER_TEMP/tracktion" fetch --depth 1 https://github.com/Tracktion/tracktion_engine.git c6293127cdc0a8488aea2ae0907f4709ee89c228
+          for attempt in 1 2 3; do
+            if git -C "$RUNNER_TEMP/tracktion" fetch --depth 1 https://github.com/Tracktion/tracktion_engine.git c6293127cdc0a8488aea2ae0907f4709ee89c228; then break; fi
+            test "$attempt" -lt 3 || exit 1
+            sleep 2
+          done
           git -C "$RUNNER_TEMP/tracktion" checkout --detach FETCH_HEAD
-          git -C "$RUNNER_TEMP/tracktion" -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1
+          for attempt in 1 2 3; do
+            if git -C "$RUNNER_TEMP/tracktion" -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1; then break; fi
+            test "$attempt" -lt 3 || exit 1
+            sleep 2
+          done
       - name: Build Studio and tests
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTRACKTION_ROOT="$RUNNER_TEMP/tracktion" -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/soundfont/install"

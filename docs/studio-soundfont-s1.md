@@ -56,7 +56,8 @@ representative largest-text captures were inspected. Full-application layout and
 physical MacBook usability remain acceptance gates.
 
 Recent banks persist as a small catalog at the platform application-data
-`Studio/SoundFontRecent.xml` (16 banks, no folder scanning). Presets enter the
+`Studio/SoundFontRecent.xml` (16 complete recent-bank catalogs plus retained
+favorite-preset bookmarks from older banks; no folder scanning). Presets enter the
 existing Instrument Browser, search and favorites machinery. Identity keys use
 file fingerprint, bank and program, not names. Fingerprints use FNV-1a over the
 whole bank, twice around loading; they identify accidental changes, not hostile
@@ -193,11 +194,17 @@ editor view and recall of all three Advanced generator controls. Pending Advance
 edits retain their displayed values until preparation finishes. Device-change
 tests pump both callbacks and the message loop until the prepared rate matches;
 macOS may defer graph initialization to the first callback. Sampler test-only
-modal checks wait for actual dismissal instead of assuming a 20 ms delay. Engines use unique lifetime tokens so allocator address reuse cannot
+modal checks wait for actual dismissal instead of assuming a 20 ms delay.
+Additional checks retain favorites after 18-bank recency eviction and XML
+round-trip, and exercise an editor row after its catalog has been cleared.
+Stale row actions are rejected until refresh; painting validates current catalog
+bounds. The final targeted native editor test passed in 3.10 seconds. Native
+SoundFont tests use a temporary library catalog instead of user recent/favorite
+metadata. Engines use unique lifetime tokens so allocator address reuse cannot
 skip controller reapplication. See [native log](soundfont-s1/linux-native/integration.log)
 and [Studio-rendered audio](soundfont-s1/linux-native/SoundFont%20Native%20Bounce.wav).
 
-The full built Linux suite passed **53/53 tests** in 40.62 seconds, including
+The full built Linux suite passed **53/53 tests** in 40.74 seconds, including
 Sampler, Synth integration, importers, MIDI, bounce, transport, spatial routing,
 acoustic checks, film workspaces, instrument docking/workspace and unified Stage.
 See [full log](soundfont-s1/linux-full-ctest.log) and [JUnit](soundfont-s1/linux-full-ctest.xml).

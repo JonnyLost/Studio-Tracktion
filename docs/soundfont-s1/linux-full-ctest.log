@@ -1,10 +1,10 @@
 Test project /workspace/studio-build
       Start  1: StudioSoundFont
- 1/53 Test  #1: StudioSoundFont ....................   Passed    0.23 sec
+ 1/53 Test  #1: StudioSoundFont ....................   Passed    0.24 sec
       Start  2: StudioOstinatoCore
  2/53 Test  #2: StudioOstinatoCore .................   Passed    0.04 sec
       Start  3: StudioInstrumentProfiles
- 3/53 Test  #3: StudioInstrumentProfiles ...........   Passed    0.01 sec
+ 3/53 Test  #3: StudioInstrumentProfiles ...........   Passed    0.00 sec
       Start  4: StudioUniversalInstrumentCatalog
  4/53 Test  #4: StudioUniversalInstrumentCatalog ...   Passed    0.02 sec
       Start  5: StudioEnvironmentSelection
@@ -20,17 +20,17 @@ Test project /workspace/studio-build
       Start 10: StudioFilmStemDelivery
 10/53 Test #10: StudioFilmStemDelivery .............   Passed    0.00 sec
       Start 11: StudioSynthAnalogOriginal
-11/53 Test #11: StudioSynthAnalogOriginal ..........   Passed    0.01 sec
+11/53 Test #11: StudioSynthAnalogOriginal ..........   Passed    0.02 sec
       Start 12: StudioSynthFMOriginal
-12/53 Test #12: StudioSynthFMOriginal ..............   Passed    0.01 sec
+12/53 Test #12: StudioSynthFMOriginal ..............   Passed    0.05 sec
       Start 13: StudioSynthWavetableOriginal
-13/53 Test #13: StudioSynthWavetableOriginal .......   Passed    0.02 sec
+13/53 Test #13: StudioSynthWavetableOriginal .......   Passed    0.03 sec
       Start 14: StudioSynthAdditiveOriginal
-14/53 Test #14: StudioSynthAdditiveOriginal ........   Passed    0.04 sec
+14/53 Test #14: StudioSynthAdditiveOriginal ........   Passed    0.05 sec
       Start 15: StudioSynthGranularOriginal
 15/53 Test #15: StudioSynthGranularOriginal ........   Passed    0.03 sec
       Start 16: StudioSynthPhysicalOriginal
-16/53 Test #16: StudioSynthPhysicalOriginal ........   Passed    0.01 sec
+16/53 Test #16: StudioSynthPhysicalOriginal ........   Passed    0.02 sec
       Start 17: StudioGeneralMidiBank
 17/53 Test #17: StudioGeneralMidiBank ..............   Passed    0.00 sec
       Start 18: StudioKeyboardPerformanceState
@@ -42,19 +42,19 @@ Test project /workspace/studio-build
       Start 21: StudioMilestoneMidi
 21/53 Test #21: StudioMilestoneMidi ................   Passed    0.00 sec
       Start 22: StudioSpatialModel
-22/53 Test #22: StudioSpatialModel .................   Passed    0.58 sec
+22/53 Test #22: StudioSpatialModel .................   Passed    0.61 sec
       Start 23: StudioSpatialSource
-23/53 Test #23: StudioSpatialSource ................   Passed    1.39 sec
+23/53 Test #23: StudioSpatialSource ................   Passed    1.49 sec
       Start 24: StudioSpatialBinaural
-24/53 Test #24: StudioSpatialBinaural ..............   Passed    2.75 sec
+24/53 Test #24: StudioSpatialBinaural ..............   Passed    2.89 sec
       Start 25: StudioSpatialEarly
-25/53 Test #25: StudioSpatialEarly .................   Passed    0.02 sec
+25/53 Test #25: StudioSpatialEarly .................   Passed    0.03 sec
       Start 26: StudioPhysicalStage
-26/53 Test #26: StudioPhysicalStage ................   Passed    0.45 sec
+26/53 Test #26: StudioPhysicalStage ................   Passed    0.34 sec
       Start 27: StudioSeatingAtlas
-27/53 Test #27: StudioSeatingAtlas .................   Passed    0.15 sec
+27/53 Test #27: StudioSeatingAtlas .................   Passed    0.17 sec
       Start 28: StudioAcousticQuality
-28/53 Test #28: StudioAcousticQuality ..............   Passed    1.23 sec
+28/53 Test #28: StudioAcousticQuality ..............   Passed    1.27 sec
       Start 29: StudioAriaCatalog
 29/53 Test #29: StudioAriaCatalog ..................   Passed    0.01 sec
       Start 30: StudioSamplerMapping
@@ -64,9 +64,9 @@ Test project /workspace/studio-build
       Start 32: StudioSamplerEngine
 32/53 Test #32: StudioSamplerEngine ................   Passed    0.00 sec
       Start 33: StudioSamplerStreaming
-33/53 Test #33: StudioSamplerStreaming .............   Passed    0.18 sec
+33/53 Test #33: StudioSamplerStreaming .............   Passed    0.19 sec
       Start 34: StudioSamplerPerformance
-34/53 Test #34: StudioSamplerPerformance ...........   Passed    0.06 sec
+34/53 Test #34: StudioSamplerPerformance ...........   Passed    0.05 sec
       Start 35: StudioSfzParser
 35/53 Test #35: StudioSfzParser ....................   Passed    0.00 sec
       Start 36: StudioSfzPlayback
@@ -76,36 +76,36 @@ Test project /workspace/studio-build
       Start 38: StudioExsParser
 38/53 Test #38: StudioExsParser ....................   Passed    0.00 sec
       Start 39: StudioSoundFontIntegration
-39/53 Test #39: StudioSoundFontIntegration .........   Passed    3.24 sec
+39/53 Test #39: StudioSoundFontIntegration .........   Passed    3.06 sec
       Start 40: StudioComposerMidi
-40/53 Test #40: StudioComposerMidi .................   Passed    0.10 sec
+40/53 Test #40: StudioComposerMidi .................   Passed    0.09 sec
       Start 41: StudioComposerBounce
-41/53 Test #41: StudioComposerBounce ...............   Passed    4.70 sec
+41/53 Test #41: StudioComposerBounce ...............   Passed    4.82 sec
       Start 42: StudioComposerTransport
-42/53 Test #42: StudioComposerTransport ............   Passed    2.58 sec
+42/53 Test #42: StudioComposerTransport ............   Passed    2.54 sec
       Start 43: StudioSynthIntegration
-43/53 Test #43: StudioSynthIntegration .............   Passed    1.64 sec
+43/53 Test #43: StudioSynthIntegration .............   Passed    1.70 sec
       Start 44: StudioGarritanLibrary
-44/53 Test #44: StudioGarritanLibrary ..............   Passed    0.04 sec
+44/53 Test #44: StudioGarritanLibrary ..............   Passed    0.05 sec
       Start 45: StudioUniversalImport
-45/53 Test #45: StudioUniversalImport ..............   Passed    0.24 sec
+45/53 Test #45: StudioUniversalImport ..............   Passed    0.29 sec
       Start 46: StudioSamplerIntegration
-46/53 Test #46: StudioSamplerIntegration ...........   Passed    1.40 sec
+46/53 Test #46: StudioSamplerIntegration ...........   Passed    1.44 sec
       Start 47: StudioSpatialRouting
-47/53 Test #47: StudioSpatialRouting ...............   Passed    9.63 sec
+47/53 Test #47: StudioSpatialRouting ...............   Passed    9.50 sec
       Start 48: StudioAdaptiveWorkspace
-48/53 Test #48: StudioAdaptiveWorkspace ............   Passed    1.06 sec
+48/53 Test #48: StudioAdaptiveWorkspace ............   Passed    1.09 sec
       Start 49: StudioInstrumentWorkspace
-49/53 Test #49: StudioInstrumentWorkspace ..........   Passed    1.25 sec
+49/53 Test #49: StudioInstrumentWorkspace ..........   Passed    1.21 sec
       Start 50: StudioInterfaceReview
-50/53 Test #50: StudioInterfaceReview ..............   Passed    3.71 sec
+50/53 Test #50: StudioInterfaceReview ..............   Passed    3.68 sec
       Start 51: StudioFilmScoringWorkspace
-51/53 Test #51: StudioFilmScoringWorkspace .........   Passed    0.81 sec
+51/53 Test #51: StudioFilmScoringWorkspace .........   Passed    0.82 sec
       Start 52: StudioSeatingProject
 52/53 Test #52: StudioSeatingProject ...............   Passed    0.74 sec
       Start 53: StudioUnifiedStage
-53/53 Test #53: StudioUnifiedStage .................   Passed    2.14 sec
+53/53 Test #53: StudioUnifiedStage .................   Passed    2.04 sec
 
 100% tests passed out of 53
 
-Total Test time (real) =  40.62 sec
+Total Test time (real) =  40.74 sec

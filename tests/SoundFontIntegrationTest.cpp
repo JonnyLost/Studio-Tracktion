@@ -12,6 +12,8 @@
 #include <sys/resource.h>
 namespace studio::soundfont
 {
+juce::File& testLibraryLocation();
+bool testRecentRetention();
 namespace
 {
 using namespace juce;namespace te=tracktion;using namespace tracktion::literals;
@@ -71,6 +73,7 @@ Result benchmark(const File& directory,const File& destination)
 }
 Result run(const File& directory)
 {
+    if(!testRecentRetention())return Result::fail("Favorite preset expired with recent bank eviction");
     te::Engine host(std::make_unique<Props>(directory),{},std::make_unique<Behaviour>());registerPlugin(host);
     spatial::registerPlugins(host);
     auto& devices=host.getDeviceManager();devices.setCpuLimitBeforeMuting(1000);
@@ -164,6 +167,15 @@ Result run(const File& directory)
     auto duplicate=edit->getPluginCache().createNewPlugin(saved);auto* copy=dynamic_cast<Plugin*>(duplicate.get());
     if(!copy)return Result::fail("Duplicate plugin state");if(auto result=copy->waitForLoad();result.failed())return result;
     if(copy->settings().getProperty("fingerprint")!=p->settings().getProperty("fingerprint"))return Result::fail("Duplicate identity");
+    {
+        const auto originalState=copy->state.getProperty("studioSoundFontState");auto staleEditor=copy->createEditor();
+        copy->state.setProperty("studioSoundFontState",ValueTree("SoundFont").createXml()->toString(),nullptr);
+        staleEditor->createComponentSnapshot(staleEditor->getLocalBounds());
+        for(auto* child:staleEditor->getChildren())if(auto* browser=dynamic_cast<ListBox*>(child))browser->getModel()->returnKeyPressed(7);
+        if(copy->soundingBank()!=-1 || copy->settings().getProperty("path").toString().isNotEmpty())return Result::fail("Stale editor row selected a different instrument");
+        staleEditor.reset();copy->state.setProperty("studioSoundFontState",originalState,nullptr);
+        if(auto result=copy->waitForLoad();result.failed())return result;
+    }
     {
         auto duplicatedTrack=tracks::duplicate(*track);
         auto* duplicatedAudio=dynamic_cast<te::AudioTrack*>(duplicatedTrack.get());
@@ -286,7 +298,7 @@ int runIntegrationTest()
 {
     auto path=juce::SystemStats::getEnvironmentVariable("STUDIO_SOUNDFONT_SCREENSHOTS",{});
     auto directory=path.isEmpty()?juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("studio-soundfont","",false):juce::File(path);
-    directory.createDirectory();auto result=run(directory);
+    directory.createDirectory();const juce::ScopedValueSetter<juce::File> isolateLibrary(testLibraryLocation(),directory.getChildFile("SoundFontRecent.xml"));auto result=run(directory);
     const auto benchmarkPath=juce::SystemStats::getEnvironmentVariable("STUDIO_SOUNDFONT_BENCHMARK",{});
     if(result.wasOk() && benchmarkPath.isNotEmpty())result=benchmark(directory,juce::File(benchmarkPath));
     std::printf("SoundFont integration: %s\n",result.wasOk()?"PASS":result.getErrorMessage().toRawUTF8());return result.wasOk()?0:1;
