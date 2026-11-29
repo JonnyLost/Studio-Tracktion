@@ -107,13 +107,18 @@ public:
             else startNew();
         };
         for (auto* item : std::initializer_list<Component*>{&guidedMode,&stepInstrument,&stepArticulations,&stepControls,&stepFinish,
-             &pageTitle,&pageHint,&candidateList,&bindTypeTitle,&bindChannelTitle,&bindNumberTitle,&bindValueTitle})
+             &pageTitle,&pageHint,&candidateList,&bindTypeTitle,&bindChannelTitle,&bindNumberTitle,&bindValueTitle,
+             &nameTitle,&libraryTitle,&patchTitle,&variantTitle,&channelTitle,&slotTitle,&backPage,&nextPage})
             body.addAndMakeVisible(*item);
         guidedMode.onClick=[this]{if(commitElementDraft()){advancedMode=!advancedMode;cancelLive();resized();viewport.setViewPosition(0,0);}};
         stepInstrument.onClick=[this]{setPage(0);};
         stepArticulations.onClick=[this]{setPage(1);};
         stepControls.onClick=[this]{setPage(2);};
         stepFinish.onClick=[this]{setPage(3);};
+        backPage.onClick=[this]{setPage(page-1);};nextPage.onClick=[this]{setPage(page+1);};
+        nameTitle.setText("Profile name",dontSendNotification);libraryTitle.setText("Library",dontSendNotification);
+        patchTitle.setText("Patch",dontSendNotification);variantTitle.setText("Variant (optional)",dontSendNotification);
+        channelTitle.setText("MIDI channel 1-16",dontSendNotification);slotTitle.setText("ARIA slot 1-16",dontSendNotification);
         pageTitle.setFont(uiFont(17,Font::bold));pageHint.setFont(uiFont(12));
         pageHint.setColour(Label::textColourId,colours::secondary);
         candidateList.setRowHeight(appearance.control(28));
@@ -167,7 +172,17 @@ public:
         if(found==profiles.end())return false;
         collection.setSelectedId(int(found-profiles.begin())+1,dontSendNotification);loadSelected();
         setSize(660,420);resized();
-        return !dirty&&profile==original&&viewport.getViewedComponent()==&body&&preview.getHeight()>0;
+        if(dirty||profile!=original||viewport.getViewedComponent()!=&body||preview.getHeight()<=0)return false;
+        setPage(1);
+        if(!candidateList.isVisible()||bindingKind.isVisible()||candidateList.getHeight()<=0)return false;
+        setPage(2);
+        if(kind.getSelectedId()!=2||!candidateList.isVisible())return false;
+        setPage(3);
+        if(!bindingKind.isVisible()||!bindNumberTitle.isVisible()||!save.isVisible())return false;
+        guidedMode.onClick();
+        if(!advancedMode||!kind.isVisible()||!reviewDiscovered.isVisible())return false;
+        guidedMode.onClick();
+        return !advancedMode&&!dirty&&profile==original&&preview.isVisible();
     }
    #endif
     void appearanceChanged()
@@ -187,7 +202,7 @@ public:
         if(advancedMode){layoutAdvanced();return;}
         const int w=jmax(340,getWidth()-appearance.scrollbar()-4), line=jmax(30,appearance.control(30));
         const int previewHeight=appearance.px(190), listHeight=appearance.px(174);
-        const int rows=page==0?14:page==3?10:9;
+        const int rows=page==0?18:page==1?13:page==2?11:12;
         body.setSize(w,jmax(getHeight(),rows*line+previewHeight+(page==1||page==2?listHeight:0)+40));
         auto r=body.getLocalBounds().reduced(12);
         const auto row=[&](std::initializer_list<Component*> items)
@@ -214,8 +229,11 @@ public:
         {
             row({&collection,&load,&newProfile});
             row({&installedSearch,&installedChoice,&scanInstalled});
-            row({&linkInstalled,&name});
+            row({&nameTitle,&linkInstalled});
+            section(name,line);
+            row({&libraryTitle,&patchTitle});
             row({&library,&patch});
+            row({&variantTitle,&channelTitle,&slotTitle});
             row({&variant,&channel,&slot});
             row({&instrumentSearch,&instrument});
             row({&artworkSearch,&artwork});
@@ -239,13 +257,15 @@ public:
             row({&label,&style,&transport,&full,&apply});
         }
         section(preview,jmax(previewHeight,r.getHeight()-line*2));
-        row({&status});row({&save});
+        row({&status});
+        backPage.setEnabled(page>0);nextPage.setEnabled(page<3);
+        if(page==3)row({&backPage,&save});else row({&backPage,&nextPage,&save});
     }
 private:
     void layoutAdvanced()
     {
         for(auto* c:body.getChildren())c->setVisible(true);
-        for(auto* c:std::initializer_list<juce::Component*>{&stepInstrument,&stepArticulations,&stepControls,&stepFinish,&pageTitle,&pageHint,&candidateList})
+        for(auto* c:std::initializer_list<juce::Component*>{&stepInstrument,&stepArticulations,&stepControls,&stepFinish,&pageTitle,&pageHint,&candidateList,&nameTitle,&libraryTitle,&patchTitle,&variantTitle,&channelTitle,&slotTitle,&backPage,&nextPage})
             c->setVisible(false);
         const int w=juce::jmax(640,getWidth()-22), line=juce::jmax(28,appearance.control(30));
         const int h=juce::jmax(getHeight(), 24*line+205);
@@ -342,6 +362,8 @@ private:
     TextButton guidedMode{"Advanced"},stepInstrument{"1. Instrument"},stepArticulations{"2. Articulations"},
         stepControls{"3. Controls"},stepFinish{"4. Finish"};
     Label pageTitle,pageHint,bindTypeTitle,bindChannelTitle,bindNumberTitle,bindValueTitle;
+    Label nameTitle,libraryTitle,patchTitle,variantTitle,channelTitle,slotTitle;
+    TextButton backPage{"Back"},nextPage{"Next"};
     struct CandidateRows final : juce::ListBoxModel
     {
         explicit CandidateRows(DesignerPanel& p):owner(p){}
