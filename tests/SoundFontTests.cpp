@@ -5,6 +5,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <fstream>
 #include <chrono>
 #include <algorithm>
 using namespace studio::soundfont;
@@ -32,6 +33,9 @@ int main(int argc,char** argv)
         e.midi(0xb0,2,127);e.render(l.data(),r.data(),8192);e.render(l.data(),r.data(),8192);assert(energy()<full*.001);
         e.midi(0xb0,121,0);assert(e.select(0,5));e.midi(0x90,60,100);e.render(l.data(),r.data(),8192);
         e.midi(0x90,62,100);for(int tail=0;tail<8;++tail)e.render(l.data(),r.data(),8192);assert(e.voices()==1);
+        assert(e.select(0,3));e.midi(0x90,60,100);for(int attack=0;attack<4;++attack)e.render(l.data(),r.data(),8192);
+        e.midi(0x80,60,0);e.render(l.data(),r.data(),8192);assert(energy()>1e-5);
+        for(int release=0;release<16;++release)e.render(l.data(),r.data(),8192);assert(e.voices()==0);
         auto crossings=[&]{int c=0;for(size_t i=1;i<l.size();++i)if(l[i-1]<=0 && l[i]>0)++c;return c;};
         assert(e.select(0,0));e.midi(0xb0,121,0);e.midi(0xe0,0,64);e.midi(0x90,60,100);e.render(l.data(),r.data(),8192);e.render(l.data(),r.data(),8192);int center=crossings();
         e.midi(0xe0,127,127);e.render(l.data(),r.data(),8192);e.render(l.data(),r.data(),8192);assert(crossings()>center*1.08);
@@ -40,6 +44,16 @@ int main(int argc,char** argv)
         e.panic();e.midi(0xe0,127,127);e.midi(0xa0,60,64);e.midi(0xd0,80,0);
         for(int i=0;i<20;++i){assert(e.select(0,i%2));e.midi(0x90,60,100);e.render(l.data(),r.data(),128);}
     }
+    const auto temporary=std::filesystem::temp_directory_path()/std::filesystem::path("studio-sf-cache-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".sf2");
+    std::filesystem::copy_file(directory+"/original.sf2",temporary);
+    {
+        Engine resident(temporary.string(),{});const auto timestamp=std::filesystem::last_write_time(temporary);
+        std::ifstream source(temporary,std::ios::binary);std::string bytes{std::istreambuf_iterator<char>(source),std::istreambuf_iterator<char>()};const auto sampleChunk=bytes.find("smpl");assert(sampleChunk!=std::string::npos);source.close();
+        std::fstream file(temporary,std::ios::binary|std::ios::in|std::ios::out);file.seekp(std::streamoff(sampleChunk+108));file.put('X');file.close();std::filesystem::last_write_time(temporary,timestamp);
+        bool staleRejected=false;try{Engine changed(temporary.string(),{});}catch(...){staleRejected=true;}assert(staleRejected);
+    }
+    {Engine replacement(temporary.string(),{});assert(replacement.select(0,0));}
+    std::filesystem::remove(temporary);
     bool rejected=false;try{Engine bad(directory+"/invalid.sf2",{});}catch(...){rejected=true;}assert(rejected);
     for(double rate:{44100.,48000.,96000.})for(int block:{64,128,256,512,1024})
     {

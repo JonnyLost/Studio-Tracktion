@@ -31,5 +31,6 @@ private:
     fluid_synth_t* synth = nullptr;
     int font = -1, bankMSB = 0, bankLSB = 0, activeBank=-1, activeProgram=-1;
     std::vector<Preset> catalog;
+    std::string cachePath;
 };
 }

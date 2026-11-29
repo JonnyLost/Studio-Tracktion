@@ -108,6 +108,7 @@ void Plugin::work()
             o.gain=float(r.doc.getProperty("gain",.2));o.bendRange=int(r.doc.getProperty("bendRange",2));
             o.reverb=bool(r.doc.getProperty("reverb",false));o.chorus=bool(r.doc.getProperty("chorus",false));
             p.engine=std::make_unique<Engine>(f.getFullPathName().toStdString(),o);
+            p.availablePresets=p.engine->presets();
             const auto first=p.engine->presets().front();
             int bank=int(r.doc.getProperty("bank",first.bank)),program=int(r.doc.getProperty("program",first.program));
             if(!p.engine->select(bank,program)) throw std::runtime_error("Requested preset is unavailable. Select an existing bank/program explicitly.");
@@ -127,6 +128,7 @@ void Plugin::work()
 void Plugin::publish(std::unique_ptr<Engine> e)
 {
     if(e){activeBank.store(e->selectedBank());activeProgram.store(e->selectedProgram());}
+    else {activeBank.store(-1);activeProgram.store(-1);voices.store(0);meter.store(0); }
     published.store(e.get()); if(current)retired.push_back(std::move(current));current=std::move(e);
 }
 void Plugin::timerCallback()
@@ -148,7 +150,7 @@ void Plugin::timerCallback()
                 state.setProperty(stateKey,document.createXml()->toString(),getUndoManager());
             }
         }
-        else if(!p->commit) {publish(nullptr);catalog.clear();}
+        else if(!p->commit) {publish(nullptr);catalog=std::move(p->availablePresets);}
         desired=document.createCopy();
         ++changes;
     }

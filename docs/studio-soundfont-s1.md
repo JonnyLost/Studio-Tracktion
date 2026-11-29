@@ -88,8 +88,14 @@ This is not a completed hard real-time certification. FluidSynth's note-allocati
 failure path can log, and library internal allocation/locking under every MIDI
 message has not been instrumented. Malformed banks are handed to the pinned
 parser, not sandboxed. File size is capped at 1 GiB; decoded SF3 memory expansion
-is not currently bounded. Whole resident banks are independent per instance;
-no unsupported shared-sample optimization or disk streaming is claimed. Frequent
+is not currently bounded. Each synth owns its preset/voice state. The pinned default loader internally
+shares resident PCM through FluidSynth’s process-wide, reference-counted sample
+cache (filename, modification time and sample-layout key). S1 uses this supported
+default mechanism without sharing font/synth pointers. A non-RT identity lease
+rejects changed contents at a live path when its second-resolution modification
+time is unchanged, to prevent stale cached PCM from being accepted as a different
+bank. Normal edits with a new timestamp receive a separate native cache entry.
+No disk streaming is claimed. Frequent
 preset changes currently rebuild/reload a whole engine. This increases switching
 latency and peak memory. Worker cancellation only skips superseded queued work;
 a bank already loading finishes before the latest request begins. Shutdown joins
@@ -130,6 +136,12 @@ measured RAM. Per-instance decoded-memory estimation is still outstanding.
   156 nominal deadline overruns, worst block 56.6563 ms, process high-water RSS
   59,156 KiB. RSS is cumulative process high-water, not per-case instrument RAM.
   No inference about Intel MacBook deadlines is justified.
+- A standalone CLI fast-render comparison of the original three-note chord
+  found a 64-frame leading delay in the MIDI-file reference. After alignment,
+  the first 20,000 frames differed by RMS `1.75549e-5` (PCM16 reference versus
+  wrapper float output), consistent with PCM16 quantization and no additional
+  gain attenuation. See [comparison](soundfont-s1/reference-comparison.json),
+  `tools/soundfont/reference.cpp` and the original reference MIDI fixture.
 - [Original demonstration](soundfont-s1/original-standalone-demo.wav): four seconds,
   mono, linked stereo, velocity-layer and percussion presets. Standalone engine
   render, not evidence of Studio export or subjective audition.
@@ -199,8 +211,8 @@ git init ../tracktion-engine-s1
 git -C ../tracktion-engine-s1 fetch --depth 1 https://github.com/Tracktion/tracktion_engine.git c6293127cdc0a8488aea2ae0907f4709ee89c228
 git -C ../tracktion-engine-s1 checkout --detach FETCH_HEAD
 git -C ../tracktion-engine-s1 -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1
-tools/soundfont/build-dependency.sh "$PWD/../soundfont-dependency" -DCMAKE_OSX_ARCHITECTURES=x86_64
-cmake -S . -B build-s1 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DTRACKTION_ROOT="$PWD/../tracktion-engine-s1" -DCMAKE_PREFIX_PATH="$PWD/../soundfont-dependency/install"
+tools/soundfont/build-dependency.sh "$PWD/../soundfont-dependency" -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+cmake -S . -B build-s1 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DTRACKTION_ROOT="$PWD/../tracktion-engine-s1" -DCMAKE_PREFIX_PATH="$PWD/../soundfont-dependency/install"
 cmake --build build-s1 --parallel 3
 ctest --test-dir build-s1 --output-on-failure
 cmake -DSTUDIO_APP="$PWD/build-s1/Studio_artefacts/Release/Studio.app" -DSOUNDFONT_LIBRARY_DIRS="$PWD/../soundfont-dependency/install/lib" -P cmake/BundleSoundFont.cmake
@@ -217,6 +229,7 @@ Portable engine-only verification, with the pinned shared dependency installed:
 cmake -S . -B build-engine -DSTUDIO_SOUNDFONT_ENGINE_ONLY=ON -DCMAKE_PREFIX_PATH=/absolute/path/to/soundfont-dependency/install
 cmake --build build-engine --parallel 3
 ctest --test-dir build-engine --output-on-failure
+build-engine/StudioSoundFontBench tests/fixtures/soundfont/original.sf2 > soundfont-bench.csv
 ```
 
 ## Manual checklist

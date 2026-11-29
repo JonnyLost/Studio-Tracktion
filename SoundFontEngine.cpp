@@ -4,8 +4,44 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <filesystem>
+#include <fstream>
+#include <array>
+#include <mutex>
+#include <unordered_map>
+#include <sys/stat.h>
 namespace studio::soundfont
 {
+namespace
+{
+struct CacheIdentity { uint64_t fingerprint; unsigned users; };
+std::mutex cacheMutex;
+std::unordered_map<std::string,CacheIdentity> cacheIdentities;
+std::string acquireCache(const std::string& path)
+{
+    struct stat metadata{};if(stat(path.c_str(),&metadata)!=0)throw std::runtime_error("Cannot inspect SoundFont identity");
+    const auto canonical=std::filesystem::canonical(path).string()+"#"+std::to_string(metadata.st_mtime);
+    if(std::filesystem::file_size(path)>1024ull*1024*1024)throw std::runtime_error("SoundFont exceeds 1 GiB file limit");
+    std::ifstream input(path,std::ios::binary);if(!input)throw std::runtime_error("Cannot read SoundFont");
+    uint64_t hash=14695981039346656037ull;std::array<char,65536> buffer;
+    while(input){input.read(buffer.data(),buffer.size());for(std::streamsize i=0;i<input.gcount();++i){hash^=static_cast<unsigned char>(buffer[size_t(i)]);hash*=1099511628211ull;}}
+    if(!input.eof())throw std::runtime_error("Failed reading SoundFont identity");
+    const std::lock_guard lock(cacheMutex);
+    if(auto found=cacheIdentities.find(canonical);found!=cacheIdentities.end())
+    {
+        if(found->second.fingerprint!=hash)throw std::runtime_error("SoundFont changed while resident sample data is in use. Unload all instances of this file before opening its replacement.");
+        ++found->second.users;
+    }
+    else cacheIdentities.emplace(canonical,CacheIdentity{hash,1});
+    return canonical;
+}
+void releaseCache(const std::string& path)
+{
+    if(path.empty())return;
+    const std::lock_guard lock(cacheMutex);auto found=cacheIdentities.find(path);
+    if(found!=cacheIdentities.end() && --found->second.users==0)cacheIdentities.erase(found);
+}
+}
 Engine::Engine (const std::string& path, Options o) : options (o)
 {
     if (!std::isfinite(o.rate) || o.rate < 8000 || o.rate > 192000 || o.polyphony < 1 || o.polyphony > 1024
@@ -17,6 +53,7 @@ Engine::Engine (const std::string& path, Options o) : options (o)
     if (!settings) throw std::runtime_error("FluidSynth settings allocation failed");
     try
     {
+        cachePath=acquireCache(path);
         fluid_settings_setnum(settings,"synth.sample-rate",o.rate);
         fluid_settings_setnum(settings,"synth.gain",o.gain);
         fluid_settings_setint(settings,"synth.polyphony",o.polyphony);
@@ -39,15 +76,17 @@ Engine::Engine (const std::string& path, Options o) : options (o)
         }
         if (catalog.empty()) throw std::runtime_error("SoundFont contains no presets");
         std::sort(catalog.begin(),catalog.end(),[](const auto& a,const auto& b) { return a.bank != b.bank ? a.bank < b.bank : a.program < b.program; });
+        for(size_t i=1;i<catalog.size();++i)if(catalog[i-1].bank==catalog[i].bank && catalog[i-1].program==catalog[i].program)
+            throw std::runtime_error("Ambiguous duplicate SoundFont bank/program");
         fluid_synth_set_interp_method(synth,-1,o.interpolation);
         fluid_synth_pitch_wheel_sens(synth,0,o.bendRange);
         fluid_synth_set_gen(synth,0,GEN_VOLENVATTACK,o.attackOffset);
         fluid_synth_set_gen(synth,0,GEN_VOLENVRELEASE,o.releaseOffset);
         fluid_synth_set_gen(synth,0,GEN_FILTERFC,o.filterOffset);
     }
-    catch (...) { if (synth) delete_fluid_synth(synth); delete_fluid_settings(settings); throw; }
+    catch (...) { if (synth) delete_fluid_synth(synth); delete_fluid_settings(settings);releaseCache(cachePath); throw; }
 }
-Engine::~Engine() { delete_fluid_synth(synth); delete_fluid_settings(settings); }
+Engine::~Engine() { delete_fluid_synth(synth); delete_fluid_settings(settings);releaseCache(cachePath); }
 bool Engine::select (int bank,int program) noexcept
 {
     const auto found=std::lower_bound(catalog.begin(),catalog.end(),std::pair{bank,program},[](const auto& p,const auto& key){return std::pair{p.bank,p.program}<key;});

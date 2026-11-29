@@ -49,7 +49,7 @@ public:
     InstrumentDiagnosticSnapshot resourceSnapshot() const override;
     std::array<tracktion::AutomatableParameter::Ptr,6> controls;
 private:
-    struct Prepared { std::unique_ptr<Engine> engine; juce::ValueTree doc; juce::String error; uint64_t serial=0; bool commit=false; };
+    struct Prepared { std::unique_ptr<Engine> engine; std::vector<Preset> availablePresets; juce::ValueTree doc; juce::String error; uint64_t serial=0; bool commit=false; };
     struct Request { juce::ValueTree doc; double rate; uint64_t serial; bool commit; };
     void request(juce::ValueTree,bool);
     void work();

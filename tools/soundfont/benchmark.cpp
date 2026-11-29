@@ -20,6 +20,10 @@ int main(int argc,char** argv)
   for(int warm=0;warm<32;++warm)for(auto& e:engines)e->render(l.data(),r.data(),block);
   for(int i=0;i<256;++i){auto start=std::chrono::steady_clock::now();for(auto& e:engines)e->render(l.data(),r.data(),block);double us=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count();times.push_back(us);if(us>1e6*block/rate)++misses;}
   for(auto& e:engines)voices+=e->voices();std::sort(times.begin(),times.end());rusage usage{};getrusage(RUSAGE_SELF,&usage);
-  std::cout<<rate<<','<<block<<','<<count<<','<<voices<<','<<times[243]<<','<<times[253]<<','<<times.back()<<','<<misses<<','<<usage.ru_maxrss<<'\n';
+  long maxrssKiB=usage.ru_maxrss;
+#ifdef __APPLE__
+  maxrssKiB/=1024;
+#endif
+  std::cout<<rate<<','<<block<<','<<count<<','<<voices<<','<<times[243]<<','<<times[253]<<','<<times.back()<<','<<misses<<','<<maxrssKiB<<'\n';
  }
 }

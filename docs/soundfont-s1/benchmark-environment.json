@@ -1,0 +1,13 @@
+{
+  "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+  "machine": "x86_64",
+  "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+  "cpu_quota": "200000 100000",
+  "dependency": "FluidSynth 2.4.4 Release shared, float samples, libsndfile 1.2.2, effects off, one synthesis CPU core",
+  "notes_per_instance": 8,
+  "timed_blocks_per_case": 256,
+  "warmup_blocks": 32,
+  "cases": 75,
+  "deadline_misses": 156,
+  "measurement": "serial engine render calls, not application callback; competing builds on shared worker; cumulative process RSS high-water, not per-instance memory"
+}

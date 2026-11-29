@@ -39,6 +39,8 @@ public:
             addAndMakeVisible(sliders[i]);sliders[i].setRange(0,127,1);sliders[i].setSliderStyle(Slider::LinearHorizontal);sliders[i].setTextBoxStyle(Slider::TextBoxRight,false,48,24);
             sliders[i].setName(names[i]);sliders[i].setTooltip(names[i]);
             labels[i].setText(names[i],dontSendNotification);addAndMakeVisible(labels[i]);
+            sliders[i].onDragStart=[this,i]{plugin.controls[i]->parameterChangeGestureBegin();};
+            sliders[i].onDragEnd=[this,i]{plugin.controls[i]->parameterChangeGestureEnd();};
             sliders[i].onValueChange=[this,i]{plugin.controls[i]->setParameter(float(sliders[i].getValue()),juce::sendNotification);};
         }
         outputMeter.setTextToDisplay("Output");keys.addListener(this);keyboard.setAvailableRange(36,96);keyboard.setKeyWidth(18);setSize(800,460);appearanceChanged();startTimerHz(20);refresh();timerCallback();
@@ -107,7 +109,7 @@ private:
     void loadRow(int row){if(isPositiveAndBelow(row,int(rows.size()))){const auto p=plugin.presets()[size_t(rows[size_t(row)])];plugin.select(p.bank,p.program);}}
     void step(int delta)
     {
-        auto d=plugin.settings();const auto& p=plugin.presets();for(size_t i=0;i<p.size();++i)if(p[i].bank==int(d.getProperty("bank")) && p[i].program==int(d.getProperty("program"))){int n=jlimit(0,int(p.size())-1,int(i)+delta);plugin.select(p[size_t(n)].bank,p[size_t(n)].program);break;}
+        auto d=plugin.settings();const auto& p=plugin.presets();for(size_t i=0;i<p.size();++i)if(p[i].bank==plugin.soundingBank() && p[i].program==plugin.soundingProgram()){int n=jlimit(0,int(p.size())-1,int(i)+delta);plugin.select(p[size_t(n)].bank,p[size_t(n)].program);break;}
     }
     void handleNoteOn(MidiKeyboardState*,int,int n,float v) override{plugin.preview(n,jlimit(1,127,roundToInt(v*127)));}
     void handleNoteOff(MidiKeyboardState*,int,int n,float) override{plugin.preview(n,0);}

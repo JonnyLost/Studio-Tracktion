@@ -19,6 +19,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
       STUDIO_SOUNDFONT_SCREENSHOTS: ${{ github.workspace }}/soundfont-screenshots
     steps:
       - uses: actions/checkout@v4
@@ -29,7 +30,9 @@ jobs:
           sudo apt-get install -y ninja-build ladspa-sdk libglib2.0-dev libsndfile1-dev libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxi-dev libxcomposite-dev libxrender-dev libgl1-mesa-dev xvfb xauth
       - name: macOS build prerequisites
         if: runner.os == 'macOS'
-        run: brew install cmake ninja pkg-config glib libsndfile
+        run: |
+          test "$(uname -m)" = x86_64
+          brew install cmake ninja pkg-config glib libsndfile
       - name: Pinned playback dependency
         run: tools/soundfont/build-dependency.sh "$RUNNER_TEMP/soundfont"
       - name: Pinned host engine
