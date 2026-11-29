@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - integration/studio-0.2-complete-stage-instruments
+      - feature/studio-stage-designer-usability
       - integration/studio-0.2-m44-consolidated
       - feature/studio-ostinato-matrix-o3
       - feature/studio-ostinato-routing-o4
@@ -68,6 +69,7 @@ on:
   pull_request:
     branches:
       - integration/studio-0.2-complete-stage-instruments
+      - feature/studio-stage-designer-usability
       - feature/studio-complete-algorithmic-stage
       - feature/studio-stage-interface-s2
       - feature/studio-ostinato-polyrhythm-o2
@@ -163,7 +165,7 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 55
     env:
-      STUDIO_CONFIG: ${{ (github.ref == 'refs/heads/integration/studio-0.2-m44-consolidated' || github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments') && 'Release' || 'Debug' }}
+      STUDIO_CONFIG: ${{ (github.ref == 'refs/heads/integration/studio-0.2-m44-consolidated' || (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability')) && 'Release' || 'Debug' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -332,10 +334,11 @@ jobs:
           if-no-files-found: error
       - name: Package complete Stage and Instrument Designer Intel Release
         id: complete-studio-package
-        if: github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments'
+        if: (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability')
         shell: bash
         run: |
           archive=Studio-0.2-Complete-Intel
+          if [[ "$GITHUB_REF" == 'refs/heads/feature/studio-stage-designer-usability' ]]; then archive=Studio-0.2-Stage-Designer-Intel; fi
           test -s assets/Studio.png
           test -s build/StudioIcon/Studio.png
           export STUDIO_ICON_FILE="$PWD/build/StudioIcon/Studio.png"
@@ -351,10 +354,10 @@ jobs:
             ${{ runner.temp }}/${{ steps.complete-studio-package.outputs.archive }}.sha256
           if-no-files-found: error
       - name: Package Intel Studio application
-        if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments'
+        if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability'
         run: ditto -c -k --sequesterRsrc --keepParent build/Studio_artefacts/$STUDIO_CONFIG/Studio.app "$RUNNER_TEMP/Studio-M13-Intel.zip"
       - uses: actions/upload-artifact@v4
-        if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments'
+        if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability'
         with:
           name: Studio-M13-Intel-app
           path: ${{ runner.temp }}/Studio-M13-Intel.zip
