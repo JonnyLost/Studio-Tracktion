@@ -117,6 +117,13 @@ int runObsidianIntegrationTest(){
     if(peer->editPatch(peer->getPatch().clone(),false).failed())return fail("Continuous crossfade edit");
     for(int i=0;i<20;++i){auto a=process(*plugin),b=process(*peer);for(int c=0;c<2;++c)for(int j=0;j<64;++j)if(std::abs(a.getSample(c,j)-b.getSample(c,j))>1e-7f)return fail("Continuous edit interrupted active crossfade");}
     if(!plugin->resourceSnapshot().activeVoices||*plugin->resourceSnapshot().activeVoices==0)return fail("Held notes were not replayed after factory switching");
+    // Many held keys must chase only the native voice-stealing budget rather than overflow MIDI queues.
+    plugin->reset();process(*plugin);te::MidiMessageArray many;
+    for(int key=90;key>=30;--key)many.addMidiMessage(MidiMessage::noteOn(1,key,uint8(80)),0.0,{});
+    AudioBuffer<float> chord(2,64);chord.clear();te::PluginRenderContext manyContext(&chord,0,64,&many,0,te::TimeRange(0_tp,1_tp),false,false,false,false);
+    plugin->applyToBuffer(manyContext);if(plugin->selectFactory(1).failed())return fail("Held budget replacement");
+    for(int i=0;i<20;++i)process(*plugin);
+    if(plugin->resourceSnapshot().activeVoices.value_or(0)==0||plugin->resourceSnapshot().activeVoices.value_or(99)>8)return fail("Held-note chase queue/budget");
 
     const auto output=SystemStats::getEnvironmentVariable("STUDIO_OBSIDIAN_SCREENSHOTS",{});
     const auto originalAppearance=appearance;const int originalTheme=activeTheme;

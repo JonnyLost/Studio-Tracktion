@@ -91,7 +91,9 @@ private:
     std::array<int,16> bends{}, pressures{};
     void clearPerformance() noexcept;
     void rememberMidi(int,int,int) noexcept;
-    void replayPerformance(Runtime&) noexcept;
+    std::array<std::array<std::uint64_t,128>,16> ages{};
+    std::uint64_t noteSequence=0;
+    void replayPerformance(Runtime&,const Plan&) noexcept;
     std::atomic<unsigned> reportedVoices{0}, peakVoices{0}, reportedSources{0};
 };
 

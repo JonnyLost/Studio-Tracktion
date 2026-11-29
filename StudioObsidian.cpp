@@ -138,7 +138,7 @@ Result Plugin::commit (var nextDoc, bool rebuild, const File& base)
 {
     const std::lock_guard lock (publicationMutex);
     const auto json = JSON::toString (nextDoc, true);
-    if (json.getNumBytesAsUTF8() > maximumDocumentBytes) return Result::fail ("Synth state is too large.");
+    if (json.getNumBytesAsUTF8() > maximumDocumentBytes) return Result::fail ("Obsidian state is too large.");
     std::unique_ptr<Bank> next;
     String warning;
     if (const auto result = build (nextDoc, rebuild, base, next, warning); result.failed()) return result;
@@ -245,7 +245,7 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
         clearPerformance();
         for (auto& bits : noteBits) bits.store (0, std::memory_order_relaxed);
     }
-    if(audioSerial!=bank->serial){replayPerformance(engine);audioSerial=bank->serial;}
+    if(audioSerial!=bank->serial){replayPerformance(engine,bank->plan);audioSerial=bank->serial;}
     wasPlaying = context.isPlaying;
     const int channel = 0;
     const auto pending = sent.load (std::memory_order_acquire);
@@ -310,23 +310,39 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
     borrowed.store (nullptr);
 }
 void Plugin::clearPerformance() noexcept {
-    down={};held={};for(auto& c:cc)c.fill(-1);bends.fill(-1);pressures.fill(-1);
+    down={};held={};ages={};noteSequence=0;for(auto& c:cc)c.fill(-1);bends.fill(-1);pressures.fill(-1);
 }
 void Plugin::rememberMidi(int status,int a,int b) noexcept {
     const int c=status&15,type=status&240;
-    if(type==0x90&&b){down[c][a]=held[c][a]=b;}
+    if(type==0x90&&b){down[c][a]=held[c][a]=b;ages[c][a]=++noteSequence;}
     else if(type==0x80||type==0x90){down[c][a]=0;if(cc[c][64]<64)held[c][a]=0;}
-    else if(type==0xb0){cc[c][a]=b;if(a==64&&b<64)held[c]=down[c];if(a==120||a==123){down[c]={};held[c]={};}}
+    else if(type==0xb0){cc[c][a]=b;if(a==64&&b<64)held[c]=down[c];if(a==120||a==123){down[c]={};held[c]={};cc[c][64]=0;}}
     else if(type==0xe0)bends[c]=a|(b<<7);
     else if(type==0xd0)pressures[c]=a;
 }
-void Plugin::replayPerformance(Runtime& runtime) noexcept {
+void Plugin::replayPerformance(Runtime& runtime,const Plan& plan) noexcept {
+    // Chase the voices that can still sound after native voice stealing, in original note-on order.
+    // A union of at most four eight-voice sources bounds replay below the native 256-event queues.
+    struct Note {int channel=0,key=0;std::uint64_t age=0;};
+    std::array<Note,maxSources*synth::voicesPerLayer> notes{};int count=0;
+    for(const auto& node:plan.definition.nodes)if(node.kind==Kind::source&&node.source.layers[0].enabled){
+        std::array<Note,synth::voicesPerLayer> latest{};int used=0;const int limit=node.source.layers[0].voices;
+        for(int c=0;c<16;++c)if(node.source.receive==0||node.source.receive==c+1)for(int key=0;key<128;++key)if(held[c][key]){
+            Note next{c,key,ages[c][key]};int at=used;
+            if(used<limit)++used;else{at=0;for(int i=1;i<used;++i)if(latest[i].age<latest[at].age)at=i;if(next.age<=latest[at].age)continue;}
+            latest[at]=next;
+        }
+        for(int i=0;i<used;++i){bool found=false;for(int j=0;j<count;++j)found|=notes[j].channel==latest[i].channel&&notes[j].key==latest[i].key;
+            if(!found&&count<int(notes.size()))notes[count++]=latest[i];}
+    }
+    std::sort(notes.begin(),notes.begin()+count,[](const auto& a,const auto& b){return a.age<b.age;});
     for(int c=0;c<16;++c){
         for(int controller:{1,2,11,64})if(cc[c][controller]>=0)runtime.midi(0xb0|c,controller,cc[c][controller]);
         if(bends[c]>=0)runtime.midi(0xe0|c,bends[c]&127,bends[c]>>7);
         if(pressures[c]>=0)runtime.midi(0xd0|c,pressures[c],0);
-        for(int key=0;key<128;++key)if(held[c][key]){runtime.midi(0x90|c,key,held[c][key]);if(!down[c][key])runtime.midi(0x80|c,key,0);}
     }
+    for(int i=0;i<count;++i){const auto n=notes[i];runtime.midi(0x90|n.channel,n.key,held[n.channel][n.key]);
+        if(!down[n.channel][n.key])runtime.midi(0x80|n.channel,n.key,0);}
 }
 InstrumentDiagnosticSnapshot Plugin::resourceSnapshot() const {
     const std::lock_guard lock(publicationMutex); // Never taken by render. Protect preparation-thread ownership.
