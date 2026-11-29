@@ -9,7 +9,7 @@ class Editor final : public NativeInstrumentEditor, private ListBoxModel, privat
 public:
     explicit Editor(Plugin& p):plugin(p),list("SoundFont presets",this),keyboard(keys,MidiKeyboardComponent::horizontalKeyboard)
     {
-        for(auto* c:std::initializer_list<Component*>{&open,&previous,&next,&load,&advanced,&panic,&search,&list,&heading,&status,&keyboard,&reverb,&chorus,&quality,&polyphony,&gain,&bend,&attack,&release,&filter,&relink})addAndMakeVisible(c);
+        for(auto* c:std::initializer_list<Component*>{&open,&previous,&next,&load,&advanced,&panic,&search,&list,&heading,&status,&keyboard,&reverb,&chorus,&quality,&polyphony,&gain,&bend,&attack,&release,&filter,&relink,&outputMeter})addAndMakeVisible(c);
         open.onClick=[this]
         {
             chooser=std::make_unique<FileChooser>("Open or relink SoundFont",File(),"*.sf2;*.sf3");
@@ -41,7 +41,7 @@ public:
             labels[i].setText(names[i],dontSendNotification);addAndMakeVisible(labels[i]);
             sliders[i].onValueChange=[this,i]{plugin.controls[i]->setParameter(float(sliders[i].getValue()),juce::sendNotification);};
         }
-        keys.addListener(this);keyboard.setAvailableRange(36,96);keyboard.setKeyWidth(18);setSize(800,460);appearanceChanged();startTimerHz(20);refresh();
+        outputMeter.setTextToDisplay("Output");keys.addListener(this);keyboard.setAvailableRange(36,96);keyboard.setKeyWidth(18);setSize(800,460);appearanceChanged();startTimerHz(20);refresh();timerCallback();
     }
     ~Editor() override { keys.removeListener(this);plugin.reset(); }
     void setup(Slider& s,const char* name,double lo,double hi,double initial,const char* key)
@@ -65,7 +65,7 @@ public:
     {
         auto a=getLocalBounds().reduced(appearance.px(10));int h=appearance.control(28,12),gap=appearance.px(5);
         auto row=a.removeFromTop(h);open.setBounds(row.removeFromLeft(appearance.span(150)));relink.setBounds(row.removeFromLeft(appearance.span(65)));previous.setBounds(row.removeFromLeft(42));next.setBounds(row.removeFromLeft(42));advanced.setBounds(row.removeFromRight(appearance.span(100)));panic.setBounds(row.removeFromRight(appearance.span(65)));heading.setBounds(row);
-        a.removeFromTop(gap);status.setBounds(a.removeFromBottom(h));keyboard.setBounds(a.removeFromBottom(appearance.px(56)));a.removeFromBottom(gap);
+        a.removeFromTop(gap);auto footer=a.removeFromBottom(h);outputMeter.setBounds(footer.removeFromRight(appearance.span(100)));status.setBounds(footer);keyboard.setBounds(a.removeFromBottom(appearance.px(56)));a.removeFromBottom(gap);
         bool adv=advanced.getToggleState();for(auto* c:std::initializer_list<Component*>{&reverb,&chorus,&quality,&polyphony,&gain,&bend,&attack,&release,&filter})c->setVisible(adv);
         for(auto& l:advancedLabels)l.second->setVisible(adv);
         for(size_t i=0;i<sliders.size();++i){sliders[i].setVisible(!adv);labels[i].setVisible(!adv); }
@@ -82,6 +82,7 @@ public:
     }
 private:
     Plugin& plugin;TextButton open{"Open SoundFont"},previous{"<"},next{">"},load{"Load"},advanced{"Advanced"},panic{"Panic"};
+    double meterLevel=0;ProgressBar outputMeter{meterLevel};
     TextButton relink{"Relink"};Slider attack,release,filter;
     TextEditor search;ListBox list;Label heading,status;MidiKeyboardState keys;MidiKeyboardComponent keyboard;
     ToggleButton reverb,chorus;ComboBox quality;Slider polyphony,gain,bend;std::array<Slider,6> sliders;std::array<Label,6> labels;
@@ -119,9 +120,11 @@ private:
             heading.setText(File(d.getProperty("path").toString()).getFileName()+" | "+name,dontSendNotification);heading.setTooltip(heading.getText());
             reverb.setToggleState(bool(d.getProperty("reverb",false)),dontSendNotification);chorus.setToggleState(bool(d.getProperty("chorus",false)),dontSendNotification);
             quality.setSelectedId(int(d.getProperty("interpolation",4))+1,dontSendNotification);
+            sliders[4].setEnabled(bool(d.getProperty("reverb",false)));sliders[5].setEnabled(bool(d.getProperty("chorus",false)));
             polyphony.setValue(d.getProperty("polyphony",128),dontSendNotification);gain.setValue(d.getProperty("gain",.2),dontSendNotification);bend.setValue(d.getProperty("bendRange",2),dontSendNotification);
         }
         for(size_t i=0;i<6;++i)if(!sliders[i].isMouseButtonDown())sliders[i].setValue(plugin.controls[i]->getCurrentValue(),dontSendNotification);
+        meterLevel=jlimit(0.0,1.0,double(plugin.peak()));
         auto detail=plugin.status();if(detail.isEmpty())detail=String(plugin.voiceCount())+" voices | Peak "+String(Decibels::gainToDecibels(plugin.peak(),-100.0f),1)+" dBFS | Resident bank; memory unmeasured";
         status.setText(detail,dontSendNotification);status.setTooltip(detail);
     }

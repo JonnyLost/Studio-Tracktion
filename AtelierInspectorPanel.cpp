@@ -280,7 +280,7 @@ bool AtelierInspectorPanel::canSendMidi() const
     auto* t = track();
     auto* plugin = hosted();
     auto* external = dynamic_cast<te::ExternalPlugin*> (plugin);
-    const bool native = dynamic_cast<sampler::Plugin*> (plugin) != nullptr;
+    const bool native = dynamic_cast<sampler::Plugin*> (plugin) != nullptr || dynamic_cast<soundfont::Plugin*> (plugin) != nullptr;
     return editing && t != nullptr && plugin != nullptr
         && plugin->isEnabled() && (native || (external != nullptr && external->getAudioPluginInstance() != nullptr))
         && t->edit.getCurrentPlaybackContext() != nullptr
@@ -572,6 +572,8 @@ void AtelierInspectorPanel::refresh (te::AudioTrack* chosen, bool ready)
     }
     if(nativeMode) displayedInstrument=native->instrument().name;
     if(synthesizer) displayedInstrument=synthesizer->presetName();
+    if(auto* sf=dynamic_cast<soundfont::Plugin*>(hosted()))
+        for(const auto& p:sf->presets())if(p.bank==sf->soundingBank() && p.program==sf->soundingProgram())displayedInstrument=String(p.name);
     if (instrumentName.getText() != displayedInstrument)
         instrumentName.setText (displayedInstrument, dontSendNotification);
 

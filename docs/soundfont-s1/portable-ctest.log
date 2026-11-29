@@ -1,0 +1,81 @@
+Test project /workspace/studio-build
+      Start  1: StudioSoundFont
+ 1/38 Test  #1: StudioSoundFont ....................   Passed    0.73 sec
+      Start  2: StudioOstinatoCore
+ 2/38 Test  #2: StudioOstinatoCore .................   Passed    0.18 sec
+      Start  3: StudioInstrumentProfiles
+ 3/38 Test  #3: StudioInstrumentProfiles ...........   Passed    0.01 sec
+      Start  4: StudioUniversalInstrumentCatalog
+ 4/38 Test  #4: StudioUniversalInstrumentCatalog ...   Passed    0.19 sec
+      Start  5: StudioEnvironmentSelection
+ 5/38 Test  #5: StudioEnvironmentSelection .........   Passed    0.00 sec
+      Start  6: StudioFilmScoringCore
+ 6/38 Test  #6: StudioFilmScoringCore ..............   Passed    0.01 sec
+      Start  7: StudioFilmCueSheet
+ 7/38 Test  #7: StudioFilmCueSheet .................   Passed    0.01 sec
+      Start  8: StudioFilmPictureSync
+ 8/38 Test  #8: StudioFilmPictureSync ..............   Passed    0.01 sec
+      Start  9: StudioFilmCueDelivery
+ 9/38 Test  #9: StudioFilmCueDelivery ..............   Passed    0.00 sec
+      Start 10: StudioFilmStemDelivery
+10/38 Test #10: StudioFilmStemDelivery .............   Passed    0.04 sec
+      Start 11: StudioSynthAnalogOriginal
+11/38 Test #11: StudioSynthAnalogOriginal ..........   Passed    0.03 sec
+      Start 12: StudioSynthFMOriginal
+12/38 Test #12: StudioSynthFMOriginal ..............   Passed    0.03 sec
+      Start 13: StudioSynthWavetableOriginal
+13/38 Test #13: StudioSynthWavetableOriginal .......   Passed    0.08 sec
+      Start 14: StudioSynthAdditiveOriginal
+14/38 Test #14: StudioSynthAdditiveOriginal ........   Passed    0.11 sec
+      Start 15: StudioSynthGranularOriginal
+15/38 Test #15: StudioSynthGranularOriginal ........   Passed    0.09 sec
+      Start 16: StudioSynthPhysicalOriginal
+16/38 Test #16: StudioSynthPhysicalOriginal ........   Passed    0.07 sec
+      Start 17: StudioGeneralMidiBank
+17/38 Test #17: StudioGeneralMidiBank ..............   Passed    0.00 sec
+      Start 18: StudioKeyboardPerformanceState
+18/38 Test #18: StudioKeyboardPerformanceState .....   Passed    0.00 sec
+      Start 19: StudioKeyboardNoteState
+19/38 Test #19: StudioKeyboardNoteState ............   Passed    0.00 sec
+      Start 20: StudioMidiFocusPolicy
+20/38 Test #20: StudioMidiFocusPolicy ..............   Passed    0.00 sec
+      Start 21: StudioMilestoneMidi
+21/38 Test #21: StudioMilestoneMidi ................   Passed    0.01 sec
+      Start 22: StudioSpatialModel
+22/38 Test #22: StudioSpatialModel .................   Passed    2.03 sec
+      Start 23: StudioSpatialSource
+23/38 Test #23: StudioSpatialSource ................   Passed    4.49 sec
+      Start 24: StudioSpatialBinaural
+24/38 Test #24: StudioSpatialBinaural ..............   Passed    5.87 sec
+      Start 25: StudioSpatialEarly
+25/38 Test #25: StudioSpatialEarly .................   Passed    0.02 sec
+      Start 26: StudioPhysicalStage
+26/38 Test #26: StudioPhysicalStage ................   Passed    0.90 sec
+      Start 27: StudioSeatingAtlas
+27/38 Test #27: StudioSeatingAtlas .................   Passed    0.38 sec
+      Start 28: StudioAcousticQuality
+28/38 Test #28: StudioAcousticQuality ..............   Passed    4.35 sec
+      Start 29: StudioAriaCatalog
+29/38 Test #29: StudioAriaCatalog ..................   Passed    0.06 sec
+      Start 30: StudioSamplerMapping
+30/38 Test #30: StudioSamplerMapping ...............   Passed    0.01 sec
+      Start 31: StudioSamplerArticulations
+31/38 Test #31: StudioSamplerArticulations .........   Passed    0.14 sec
+      Start 32: StudioSamplerEngine
+32/38 Test #32: StudioSamplerEngine ................   Passed    0.05 sec
+      Start 33: StudioSamplerStreaming
+33/38 Test #33: StudioSamplerStreaming .............   Passed    0.45 sec
+      Start 34: StudioSamplerPerformance
+34/38 Test #34: StudioSamplerPerformance ...........   Passed    0.18 sec
+      Start 35: StudioSfzParser
+35/38 Test #35: StudioSfzParser ....................   Passed    0.01 sec
+      Start 36: StudioSfzPlayback
+36/38 Test #36: StudioSfzPlayback ..................   Passed    0.00 sec
+      Start 37: StudioSoundBanks
+37/38 Test #37: StudioSoundBanks ...................   Passed    0.15 sec
+      Start 38: StudioExsParser
+38/38 Test #38: StudioExsParser ....................   Passed    0.01 sec
+
+100% tests passed out of 38
+
+Total Test time (real) =  20.69 sec

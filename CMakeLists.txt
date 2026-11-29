@@ -998,7 +998,7 @@ if(BUILD_TESTING)
 
 
     target_sources(Studio PRIVATE tests/SoundFontIntegrationTest.cpp tests/SpatialRoutingTest.cpp tests/SamplerIntegrationTest.cpp tests/SynthIntegrationTest.cpp tests/ComposerTransportTest.cpp tests/ComposerMidiTest.cpp tests/ComposerBounceTest.cpp tests/GarritanLibraryTest.cpp tests/UniversalInstrumentImportTest.cpp)
-    target_compile_definitions(Studio PRIVATE STUDIO_SOUNDFONT_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/soundfont/original.sf2")
+    set_source_files_properties(tests/SoundFontIntegrationTest.cpp PROPERTIES COMPILE_DEFINITIONS STUDIO_SOUNDFONT_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/soundfont/original.sf2")
     add_test(NAME StudioSoundFontIntegration COMMAND $<TARGET_FILE:Studio> --studio-test-soundfont)
     add_test(NAME StudioComposerMidi COMMAND $<TARGET_FILE:Studio> --studio-test-composer-midi)
     set_tests_properties(StudioComposerMidi PROPERTIES TIMEOUT 90)

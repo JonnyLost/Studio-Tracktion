@@ -50,7 +50,8 @@ Engine::Engine (const std::string& path, Options o) : options (o)
 Engine::~Engine() { delete_fluid_synth(synth); delete_fluid_settings(settings); }
 bool Engine::select (int bank,int program) noexcept
 {
-    if (std::none_of(catalog.begin(),catalog.end(),[&](const auto& p){return p.bank==bank && p.program==program;})) return false;
+    const auto found=std::lower_bound(catalog.begin(),catalog.end(),std::pair{bank,program},[](const auto& p,const auto& key){return std::pair{p.bank,p.program}<key;});
+    if(found==catalog.end() || found->bank!=bank || found->program!=program)return false;
     panic();
     fluid_synth_set_channel_type(synth,0,bank==128 ? CHANNEL_TYPE_DRUM : CHANNEL_TYPE_MELODIC);
     if(fluid_synth_program_select(synth,0,font,bank,program)!=FLUID_OK)return false;

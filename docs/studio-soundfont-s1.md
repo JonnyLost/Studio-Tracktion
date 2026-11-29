@@ -118,6 +118,9 @@ measured RAM. Per-instance decoded-memory estimation is still outstanding.
 - ASan/UBSan wrapper tests passed with `ASAN_OPTIONS=detect_leaks=0`.
   FluidSynth itself was a Release dependency, not sanitizer-instrumented.
   LeakSanitizer failed because this environment traces processes; it did not pass.
+- 38 existing non-application CTest tests passed, including acoustic/spatial DSP,
+  sampler, importers, synth DSP, MIDI and film core checks. See
+  [CTest log](soundfont-s1/portable-ctest.log) and [JUnit XML](soundfont-s1/portable-ctest.xml).
 - 22 separately compiled existing portable tests passed. One initial compile
   omitted the repository include path; correcting that invocation passed.
   See [portable results](soundfont-s1/portable-regressions.txt).
@@ -143,13 +146,17 @@ Linux environment. CI configuration is not a passing CI result.
 | SF2 / SF3 | Pinned loader, generated fixtures render | Real-library compatibility |
 | Mono / stereo links | Original mono/linked fixtures render; channels differ | Reference phase/pan comparison |
 | Banks / presets / percussion | 8 presets, bank 1 and bank 128; exact selection tests | UI/recorded bank-event test |
-| Velocity / key zones / loops | FluidSynth native programming; fixtures contain velocity zones and loops | Boundary/audio comparison |
-| Envelopes / filters / modulators | FluidSynth native generators, default modulators; fixtures | Behavioral assertions/custom modulators |
-| Exclusive groups | Fixture and engine support | Choke behavior assertion |
+| Velocity / key zones / loops | FluidSynth native programming; fixtures contain velocity zones and loops | Additional velocity/key boundaries |
+| Envelopes / filters / modulators | FluidSynth native generators, default modulators; fixtures | Additional envelope/filter comparisons |
+| Exclusive groups | Fixture and engine support | Reference choke fade comparison |
 | Controllers / pressure / RPN / NRPN | Public FluidSynth MIDI API, expression/sustain asserted | Full behavioral matrix |
 | Voice stealing | Fixed polyphony; exhaustion exercised | Allocation/logging and stealing quality |
 | Missing/corrupt bank | Exception path and invalid fixture | Relink/undo/reopen application scenarios |
 | Stage / Rooms / export | Standard stereo track chain, explicit export prepare | End-to-end routing and render tests |
+
+Additional engine assertions now verify key-zone rejection, real velocity-layer
+frequency changes, pitch-bend frequency response, custom CC2 attenuation and
+exclusive-group choke completion after the FluidSynth release fade.
 
 ## Remaining production gates
 

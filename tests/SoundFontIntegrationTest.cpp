@@ -26,6 +26,12 @@ Result run(const File& directory)
     p->open(bank);if(auto result=p->waitForLoad();result.failed())return result;
     if(p->presets().size()!=8)return Result::fail("Preset catalog");
     p->select(0,1);if(auto result=p->waitForLoad();result.failed())return result;
+    if(!edit->getUndoManager().undo())return Result::fail("Preset undo unavailable");
+    if(auto result=p->waitForLoad();result.failed())return result;
+    if(int(p->settings().getProperty("program"))!=0)return Result::fail("Preset undo recall");
+    if(!edit->getUndoManager().redo())return Result::fail("Preset redo unavailable");
+    if(auto result=p->waitForLoad();result.failed())return result;
+    if(int(p->settings().getProperty("program"))!=1)return Result::fail("Preset redo recall");
     if(auto result=p->prepareForRender(48000);result.failed())return result;
     p->initialise({.sampleRate=48000,.blockSizeSamples=256});
     AudioBuffer<float> buffer(2,256);buffer.clear();p->preview(60,100);

@@ -56,7 +56,7 @@ void Plugin::restore()
     if (auto xml=XmlDocument::parse(state.getProperty(stateKey).toString())) document=ValueTree::fromXml(*xml);
     else document=ValueTree("SoundFont");
     if (document.getProperty("path").toString().isNotEmpty()) request(document.createCopy(),false);
-    else { ++serial; publish(nullptr); catalog.clear(); ++changes; }
+    else { ++serial; desired=document.createCopy(); publish(nullptr); catalog.clear(); ++changes; }
 }
 void Plugin::valueTreePropertyChanged(ValueTree& t,const Identifier& k)
 {
@@ -131,7 +131,7 @@ void Plugin::publish(std::unique_ptr<Engine> e)
 }
 void Plugin::timerCallback()
 {
-    if (requestedRate!=rate.load() && document.getProperty("path").toString().isNotEmpty()) request(document.createCopy(),false);
+    if (requestedRate!=rate.load() && desired.getProperty("path").toString().isNotEmpty()) request(desired.createCopy(),problem=="Loading SoundFont...");
     std::optional<Prepared> p;
     {std::lock_guard lock(mutex);p=std::move(completed);completed.reset();}
     if(p && p->serial==serial)

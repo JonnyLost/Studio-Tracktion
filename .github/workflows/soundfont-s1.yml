@@ -5,6 +5,9 @@ on:
     branches: [feature/studio-soundfont-player-s1]
   pull_request:
     branches: [feature/studio-soundfont-s0]
+concurrency:
+  group: soundfont-s1-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
