@@ -2999,6 +2999,17 @@ private:
         showWorkspace (workspace == destination ? Workspace::closed : destination);
     }
 
+    static bool isAcousticWorkspace (Workspace w)
+    {
+        return w == Workspace::stage || w == Workspace::rooms || w == Workspace::microphones;
+    }
+
+    int preferredWorkspaceHeight (Workspace w) const
+    {
+        const auto standard = studio::appearance.defaultWorkspaceHeight (getHeight());
+        return isAcousticWorkspace (w) ? jmax (standard, getHeight() * 55 / 100) : standard;
+    }
+
     void setDockMode (DockMode mode)
     {
         if (workspace == Workspace::filmScoring && mode != DockMode::split) return;
@@ -3006,7 +3017,7 @@ private:
         rememberWorkspaceScroll();
         dockMode = mode;
         if (mode == DockMode::split)
-            workspaceHeight = studio::appearance.defaultWorkspaceHeight (getHeight());
+            workspaceHeight = preferredWorkspaceHeight (workspace);
         syncWorkspace();
         restoreWorkspaceScroll();
     }
@@ -3026,10 +3037,10 @@ private:
         if (next == Workspace::instruments) { setLibraryOpen (true); return; }
         const bool changing = workspace != next;
         if (changing) rememberWorkspaceScroll();
-        if (changing && next != Workspace::closed)
+        if (changing && next != Workspace::closed && !(isAcousticWorkspace (workspace) && isAcousticWorkspace (next)))
         {
             dockMode = DockMode::split;
-            workspaceHeight = studio::appearance.defaultWorkspaceHeight (getHeight());
+            workspaceHeight = preferredWorkspaceHeight (next);
         }
         workspace = next;
         if (changing)
