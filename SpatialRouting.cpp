@@ -151,6 +151,8 @@ private:
         settings.listener = { (float) scene.getProperty ("listenerX", 0.f),
             (float) scene.getProperty ("listenerDepth", .08f) };
         settings.listenerHeight = (float) scene.getProperty ("listenerHeight", 1.4f);
+        settings.makeupDb = (float) scene.getProperty ("stageMakeupDb", 0.f);
+        settings.compensateDistance = (bool) scene.getProperty ("stageCompensate", false);
         auto owner = state.getParent();
         if (! owner.hasType (te::IDs::TRACK))
             if (auto* track = te::findAudioTrackForID (edit, te::EditItemID::fromString (state[trackKeyProperty].toString())))
@@ -334,6 +336,15 @@ private:
                 plan.leftGain = gain[0];
                 plan.rightGain = gain[1];
             }
+        }
+        if (isPhysicalScene (scene))
+        {
+            const Position listenerPosition { (float) scene.getProperty ("listenerX", 0.f),
+                (float) scene.getProperty ("listenerDepth", .08f) };
+            const float makeup = stage::stageMakeupDb (room, listenerPosition,
+                (float) scene.getProperty ("listenerHeight", 1.4f),
+                (float) scene.getProperty ("stageMakeupDb", 0.f), (bool) scene.getProperty ("stageCompensate", false));
+            plan.level *= source::gain (makeup);
         }
         bypassed.store (plan.bypass != 0);
         const auto values = std::bit_cast<PlanScalars> (plan);
