@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - integration/studio-0.2-complete-stage-instruments
+      - feature/studio-stage-designer-usability
       - integration/studio-0.2-m44-consolidated
       - feature/studio-ostinato-matrix-o3
       - feature/studio-ostinato-routing-o4
@@ -68,6 +69,7 @@ on:
   pull_request:
     branches:
       - integration/studio-0.2-complete-stage-instruments
+      - feature/studio-stage-designer-usability
       - feature/studio-complete-algorithmic-stage
       - feature/studio-stage-interface-s2
       - feature/studio-ostinato-polyrhythm-o2
