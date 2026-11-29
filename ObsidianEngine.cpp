@@ -50,6 +50,8 @@ bool compile (const Definition& d, Plan& result, std::string& error) {
     result=std::move(p); error.clear(); return true;
 }
 Runtime::Runtime (const Plan& p, double sr) : plan(p), rate(sr) {
+    Plan checked;std::string error;
+    if(!compile(p.definition,checked,error)||checked.order!=p.order||checked.output!=p.output){good=false;return;}
     if (!std::isfinite(sr) || sr<8000 || sr>192000) { good=false; return; }
     smoothing=float(1-std::exp(-1/(rate*.01)));
     for(int i:plan.order){gains[i]=plan.definition.nodes[i].enabled?plan.definition.nodes[i].gain:0;pans[i]=plan.definition.nodes[i].pan;cutoffs[i]=plan.definition.nodes[i].cutoff;}

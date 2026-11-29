@@ -26,7 +26,7 @@ std::vector<float> bounce(const Plan& p,int rate,int block) {
     l.insert(l.end(),right.begin(),right.end());return l;
 }
 int main(){
-    Plan p;std::string error;
+    Plan p;std::string error;Runtime uncompiled(p,48000);assert(!uncompiled.valid());
     auto d=fixture(0);assert(compile(d,p,error));const auto previous=p.order;
     auto bad=d;bad.nodes[0].inputs={5};assert(!compile(bad,p,error));assert(p.order==previous);
     bad=d;bad.nodes[2].inputs={1,2,4};assert(!compile(bad,p,error));

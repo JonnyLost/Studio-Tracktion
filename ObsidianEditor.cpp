@@ -22,7 +22,8 @@ class Editor final: public NativeInstrumentEditor, private Timer, private MidiKe
     void handleNoteOn(MidiKeyboardState*,int,int n,float v) override {plugin.preview(n,roundToInt(v*127));}
     void handleNoteOff(MidiKeyboardState*,int,int n,float) override {plugin.preview(n,0);}
     void update(){
-        refreshing=true;title.setText("OBSIDIAN  /  "+plugin.presetName(),dontSendNotification);
+        refreshing=true;title.setText("OBSIDIAN  /  "+plugin.presetName()+(plugin.dirty()?" *":""),dontSendNotification);
+        presets.setSelectedId(plugin.isUserPreset()?0:plugin.factoryID().fromLastOccurrenceOf(":",false,false).getIntValue(),dontSendNotification);
         status.setText(plugin.warning().isNotEmpty()?plugin.warning():"Play a note. Balance the sources, soften the filter, and shape their motion.",dontSendNotification);
         int selected=jmax(1,source.getSelectedId());source.clear();
         const auto nodes=plugin.getPatch()["nodes"];
@@ -68,12 +69,13 @@ public:
             if(i==2)sliders[i].setSkewFactorFromMidPoint(1800);
             sliders[i].onDragEnd=[this,i]{change(i+1);};
             sliders[i].onValueChange=[this,i]{if(!sliders[i].isMouseButtonDown())change(i+1);};}
+        presets.setTextWhenNothingSelected("Choose a factory sound...");
         presets.addItem("Evolving Dialogue Bed",1);presets.addItem("Organic Resonance",2);
         presets.onChange=[this]{
             const int choice=presets.getSelectedId()-1;
             if(!plugin.dirty()){plugin.selectFactory(choice);return;}
             AlertWindow::showAsync(MessageBoxOptions().withIconType(AlertWindow::QuestionIcon).withTitle("Load factory preset?").withMessage("Replace the current edited sound?").withButton("Load",1).withButton("Cancel",0),
-                [safe=Component::SafePointer<Editor>(this),choice](int result){if(safe&&result==1)safe->plugin.selectFactory(choice);});
+                [safe=Component::SafePointer<Editor>(this),choice](int result){if(safe){if(result==1)safe->plugin.selectFactory(choice);safe->update();}});
         };
         source.onChange=[this]{update();};enabled.onClick=[this]{change(0);};save.onClick=[this]{file(true);};load.onClick=[this]{file(false);};
         audition.onClick=[this]{held=!held;plugin.preview(48,held?85:0);audition.setButtonText(held?"Release C3":"Audition C3");};

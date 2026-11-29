@@ -167,6 +167,8 @@ Result Plugin::savePreset (const File& file)
 {
     auto next = document.clone();
     if (! validEnvelope (next)) return Result::fail ("No valid Obsidian patch to save.");
+    Plan validated; String validationWarning;
+    if(auto result=parsePatch(next["preset"]["patch"],validated,validationWarning);result.failed())return result;
     const auto name = file.getFileNameWithoutExtension().trim().substring (0, 80);
     if (name.isEmpty()) return Result::fail ("Enter a name for the Obsidian preset.");
     const auto identity = next["preset"];

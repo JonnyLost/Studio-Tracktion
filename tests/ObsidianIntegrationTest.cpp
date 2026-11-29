@@ -114,6 +114,9 @@ int runObsidianIntegrationTest(){
         }
     }
     }}appearance=originalAppearance;installTheme(originalTheme);
+    const auto savedText=preset.loadFileAsString();
+    plugin->state.setProperty("studioObsidianState","{}",nullptr);
+    if(plugin->savePreset(preset).wasOk()||preset.loadFileAsString()!=savedText)return fail("Invalid project state overwrote a valid preset");
     std::puts("Obsidian factory render, schema, native identity, preset/project restoration and editor construction passed.");
     return 0;
 }
