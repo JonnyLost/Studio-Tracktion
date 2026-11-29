@@ -690,7 +690,7 @@ string(REPLACE "${studio_room_role_anchor}" [=[void EditComponent::valueTreeProp
 file(CONFIGURE OUTPUT generated/Components.cpp CONTENT "${editor}" @ONLY)
 
 set(studio_synth_families Analog FM Wavetable Additive Granular Physical)
-add_library(StudioNativeSynth STATIC SynthEngine.cpp SynthDSP/src/StudioSharedPCM.cpp)
+add_library(StudioNativeSynth STATIC ObsidianEngine.cpp SynthEngine.cpp SynthDSP/src/StudioSharedPCM.cpp)
 foreach(family IN LISTS studio_synth_families)
     target_sources(StudioNativeSynth PRIVATE "SynthDSP/src/Studio${family}DSP.cpp")
 endforeach()
@@ -699,6 +699,8 @@ target_compile_features(StudioNativeSynth PUBLIC cxx_std_20)
 juce_add_binary_data(StudioSynthData
     HEADER_NAME StudioSynthData.h NAMESPACE StudioSynthData
     SOURCES SynthDSP/data/StudioSynthFactory.json)
+
+juce_add_binary_data(ObsidianData HEADER_NAME ObsidianData.h NAMESPACE ObsidianData SOURCES ObsidianFactory.json)
 
 set(STUDIO_ICON_FILE "" CACHE FILEPATH "Approved Studio icon PNG (normalized to 1024 x 1024)")
 set(studio_icon_args)
@@ -755,7 +757,7 @@ target_sources(Studio PRIVATE Studio.cpp OstinatoCore.h OstinatoLibrary.h Ostina
     SamplerEngine.cpp StudioSampler.cpp SamplerEditor.cpp
     InstrumentReaders.cpp InstrumentReaders.h SampleSources.h
     InstrumentLibrary.cpp InstrumentLibrary.h InstrumentImportWindow.cpp InstrumentImportWindow.h
-    StudioSynth.cpp SynthEditor.cpp InstrumentWorkspace.cpp InstrumentPerformance.cpp AtelierInstrumentEditor.cpp AtelierInstrumentEditor.h
+    StudioObsidian.cpp ObsidianEditor.cpp StudioSynth.cpp SynthEditor.cpp InstrumentWorkspace.cpp InstrumentPerformance.cpp AtelierInstrumentEditor.cpp AtelierInstrumentEditor.h
     SpatialStage.cpp SpatialStage.h SpatialPublication.h SpatialModel.h SpatialState.h SpatialReverb.cpp SpatialReverb.h SpatialRouting.cpp SpatialRouting.h
     StudioReverbEffect.cpp StudioReverbEffect.h StudioSpatialEffect.cpp StudioSpatialEffect.h SpatialSource.h SpatialBinaural.h SpatialEarlyReflections.h
     SpatialCanvas.cpp SpatialWorkspace.cpp SpatialWorkspace.h StagePresentation.h
@@ -770,7 +772,7 @@ target_compile_definitions(Studio PRIVATE
     JUCE_STRICT_REFCOUNTEDPOINTER=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0
     TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1)
 target_link_libraries(Studio PRIVATE
-    StudioNativeSynth StudioSynthData StudioEnvironmentsAssets StudioStageAssets Threads::Threads
+    StudioNativeSynth ObsidianData StudioSynthData StudioEnvironmentsAssets StudioStageAssets Threads::Threads
     tracktion::tracktion_core tracktion::tracktion_engine tracktion::tracktion_graph
     juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils)
 if(APPLE)
@@ -990,6 +992,11 @@ if(BUILD_TESTING)
     set_tests_properties(StudioComposerBounce PROPERTIES TIMEOUT 120)
     add_test(NAME StudioComposerTransport COMMAND $<TARGET_FILE:Studio> --studio-test-composer-transport)
     set_tests_properties(StudioComposerTransport PROPERTIES TIMEOUT 90)
+    target_sources(Studio PRIVATE tests/ObsidianIntegrationTest.cpp)
+    add_executable(StudioObsidianTests tests/ObsidianEngineTests.cpp)
+    target_link_libraries(StudioObsidianTests PRIVATE StudioNativeSynth)
+    add_test(NAME StudioObsidianDSP COMMAND StudioObsidianTests)
+    add_test(NAME StudioObsidianIntegration COMMAND $<TARGET_FILE:Studio> --studio-test-obsidian)
     add_test(NAME StudioSynthIntegration COMMAND $<TARGET_FILE:Studio> --studio-test-synth)
     set_tests_properties(StudioSynthIntegration PROPERTIES TIMEOUT 120)
     add_test(NAME StudioGarritanLibrary COMMAND $<TARGET_FILE:Studio> --studio-test-garritan-library)

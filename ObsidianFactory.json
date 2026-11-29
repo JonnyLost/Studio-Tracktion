@@ -1,0 +1,324 @@
+[
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z1:1",
+    "preset": {
+      "id": "obsidian:z1:1",
+      "name": "Evolving Dialogue Bed",
+      "category": "Dialogue Underscore",
+      "description": "Slow native envelope and timbral modulation; no Evolution Engine.",
+      "provenance": "Original parameter recipe; Studio native procedural DSP; no external assets.",
+      "version": 1,
+      "patch": {
+        "version": 1,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Analog",
+            "gain": 0.35,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-source-1",
+                  "engine": "analog",
+                  "enabled": true,
+                  "gain": 1,
+                  "pan": 0,
+                  "voices": 4,
+                  "analogPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 1,
+                      "1": 0,
+                      "2": 0.35,
+                      "3": 0.2,
+                      "4": 0,
+                      "6": 750,
+                      "9": 2.8,
+                      "10": 2,
+                      "11": 0.6,
+                      "12": 3,
+                      "17": 0.07,
+                      "18": 0.08,
+                      "19": 0.4
+                    }
+                  }
+                }
+              ],
+              "output": 0.55,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "destination": {
+                      "analog": {
+                        "_0": 6
+                      }
+                    },
+                    "depth": 0.25,
+                    "layerID": "obsidian-source-1",
+                    "enabled": true
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Wavetable",
+            "gain": 0.24,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-source-2",
+                  "engine": "wavetable",
+                  "enabled": true,
+                  "gain": 1,
+                  "pan": 0,
+                  "voices": 4,
+                  "wavetablePatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 0,
+                      "1": 2,
+                      "2": 0.3,
+                      "3": 0.2,
+                      "5": 3.5,
+                      "6": 2,
+                      "7": 0.65,
+                      "8": 4,
+                      "9": 0.35,
+                      "11": 0.05,
+                      "12": 0.15
+                    }
+                  }
+                }
+              ],
+              "output": 0.55,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "destination": {
+                      "wavetable": {
+                        "_0": 12
+                      }
+                    },
+                    "depth": 0.25,
+                    "layerID": "obsidian-source-2",
+                    "enabled": true
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1400,
+            "enabled": true
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z1:2",
+    "preset": {
+      "id": "obsidian:z1:2",
+      "name": "Organic Resonance",
+      "category": "Organic and Modeled Instruments",
+      "description": "Bowed acoustic-inspired physical model with soft FM support.",
+      "provenance": "Original parameter recipe; Studio native procedural DSP; no external assets.",
+      "version": 1,
+      "patch": {
+        "version": 1,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Physical",
+            "gain": 0.35,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-source-1",
+                  "engine": "physical",
+                  "enabled": true,
+                  "gain": 1,
+                  "pan": 0,
+                  "voices": 4,
+                  "physicalPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 2,
+                      "1": 0.35,
+                      "4": 0.5,
+                      "6": 0.35,
+                      "10": 0.45,
+                      "11": 0.4,
+                      "12": 0.12
+                    }
+                  }
+                }
+              ],
+              "output": 0.55,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "destination": {
+                      "physical": {
+                        "_0": 1
+                      }
+                    },
+                    "depth": 0.25,
+                    "layerID": "obsidian-source-1",
+                    "enabled": true
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Fm",
+            "gain": 0.24,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-source-2",
+                  "engine": "fm",
+                  "enabled": true,
+                  "gain": 1,
+                  "pan": 0,
+                  "voices": 4,
+                  "fmPatch": {
+                    "version": 1,
+                    "values": {
+                      "20": 0.4
+                    }
+                  }
+                }
+              ],
+              "output": 0.55,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "destination": {
+                      "fm": {
+                        "_0": 1
+                      }
+                    },
+                    "depth": 0.25,
+                    "layerID": "obsidian-source-2",
+                    "enabled": true
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 2600,
+            "enabled": true
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ]
+      }
+    }
+  }
+]

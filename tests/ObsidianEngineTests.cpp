@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "../ObsidianEngine.h"
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <chrono>
+#include "ObsidianFixtures.h"
+using namespace studio::obsidian;
+std::vector<float> bounce(const Plan& p,int rate,int block) {
+    Runtime r(p,rate);assert(r.valid());r.midi(0x92,48,90);r.midi(0x92,55,80);
+    const int total=rate*5;std::vector<float> l(total),right(total);
+    for(int i=0;i<total;) {
+        if(i==rate*3)r.midi(0xb2,11,64);
+        if(i==rate*4){r.midi(0x82,48,0);r.midi(0x82,55,0);}
+        int end=std::min(total,i+block);
+        if(i<rate*3)end=std::min(end,rate*3);else if(i<rate*4)end=std::min(end,rate*4);
+        r.render(l.data()+i,right.data()+i,end-i);i=end;
+    }
+    float peak=0;bool stereo=false;for(int i=0;i<total;++i){assert(std::isfinite(l[i])&&std::isfinite(right[i]));peak=std::max(peak,std::abs(l[i]));stereo|=l[i]!=right[i];}
+    assert(peak>1e-5f && peak<1 && stereo);
+    r.clear();float a[64]{},b[64]{};r.render(a,b,64);for(float x:a)assert(x==0);
+    l.insert(l.end(),right.begin(),right.end());return l;
+}
+int main(){
+    Plan p;std::string error;
+    auto d=fixture(0);assert(compile(d,p,error));const auto previous=p.order;
+    auto bad=d;bad.nodes[0].inputs={5};assert(!compile(bad,p,error));assert(p.order==previous);
+    bad=d;bad.nodes[1].id=1;assert(!compile(bad,p,error));
+    bad=d;bad.nodes[2].inputs={99};assert(!compile(bad,p,error));
+    bad=d;bad.nodes[4].kind=Kind::mixer;assert(!compile(bad,p,error));
+    bad=d;bad.nodes[0].gain=std::nanf("");assert(!compile(bad,p,error));
+    bad=d;bad.version=2;assert(!compile(bad,p,error));
+    bad=d;bad.nodes[4].inputs={1};assert(!compile(bad,p,error));
+    for(int preset=0;preset<2;++preset)for(int rate:{44100,48000,96000}){
+        assert(compile(fixture(preset),p,error));auto a=bounce(p,rate,256);
+        for(int block:{64,128,512,1024})assert(a==bounce(p,rate,block));
+        assert(a==bounce(p,rate,256));
+    }
+    assert(compile(fixture(1),p,error));
+    Runtime r(p,48000);for(int n=0;n<32;++n)r.midi(0x90,40+n,100);r.midi(0xb0,64,127);
+    float l[256]{},rr[256]{};r.render(l,rr,256);r.midi(0xb0,120,0);r.clear();
+    const auto start=std::chrono::steady_clock::now();
+    for(int i=0;i<1000;++i){std::fill_n(l,256,0);std::fill_n(rr,256,0);r.render(l,rr,256);}
+    printf("Obsidian graph/audio/rate/block determinism passed; idle 1000x256: %.1f ms\n",std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
+}

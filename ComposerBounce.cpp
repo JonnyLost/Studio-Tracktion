@@ -5,6 +5,7 @@
 #include "SpatialRouting.h"
 #include "StudioSampler.h"
 #include "StudioSynth.h"
+#include "StudioObsidian.h"
 
 namespace studio::bounce
 {
@@ -28,6 +29,8 @@ Result checkSources (te::Edit& edit)
                 if (zone.problem.isNotEmpty() || ! zone.file.existsAsFile())
                     return Result::fail ("Sampler source unavailable: " + zone.file.getFileName());
         }
+        if(const auto* obsidian=dynamic_cast<studio::obsidian::Plugin*>(plugin))
+            if(obsidian->warning().isNotEmpty()) return Result::fail(obsidian->warning());
         if (const auto* synth = dynamic_cast<studio::synth::Plugin*> (plugin))
             if (synth->warning().isNotEmpty())
                 return Result::fail (synth->warning());

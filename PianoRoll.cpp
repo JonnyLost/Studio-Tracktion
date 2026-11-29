@@ -2,6 +2,7 @@
 #include "PianoRoll.h"
 #include "StudioSampler.h"
 #include "StudioSynth.h"
+#include "StudioObsidian.h"
 #include "MusicalRuler.h"
 #include "StudioUI.h"
 #include <cmath>
@@ -431,6 +432,17 @@ void StudioPianoRoll::audition (int pitch, int velocity)
             return;
         }
 
+    for (auto* plugin : target->pluginList)
+        if (auto* synth = dynamic_cast<studio::obsidian::Plugin*> (plugin))
+        {
+            auditionSampler = synth;
+            auditionPitch = jlimit (0, 127, pitch);
+            synth->preview (auditionPitch, jlimit (1, 127, velocity));
+            startTimer (450);
+            repaint (keyboard);
+            return;
+        }
+
     // Hosted instruments use the exclusive input route already assigned to the track.
 
     for (auto* instance : clip->edit.getAllInputDevices())
@@ -477,6 +489,7 @@ void StudioPianoRoll::stopAudition()
         else if (auto* synth = dynamic_cast<studio::synth::Plugin*> (auditionSampler.get()))
             synth->preview (auditionPitch, 0);
     }
+    if(auto* obs=dynamic_cast<studio::obsidian::Plugin*>(auditionSampler.get()))obs->preview(auditionPitch,0);
     auditionPitch = -1;
     auditionSampler = nullptr;
     auditionDevice.reset();

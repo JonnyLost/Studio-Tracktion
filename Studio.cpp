@@ -46,6 +46,7 @@ using namespace tracktion::literals;
 #include "SamplerEditor.h"
 #include "SamplerReviewCapture.h"
 #include "StudioSynth.h"
+#include "StudioObsidian.h"
 #include "StudioGeneralMidi.h"
 #include <cstdint>
 #include "InstrumentWorkspace.h"
@@ -445,6 +446,7 @@ public:
         studio::spatial::registerPlugins (engine);
         studio::sampler::registerPlugin (engine);
         studio::synth::registerPlugin (engine);
+        studio::obsidian::registerPlugin(engine);
         auto& prefs = engine.getPropertyStorage().getPropertiesFile();
         studio::appearance.set (prefs.getIntValue ("studio.interfaceScale", 100),
                                 prefs.getIntValue ("studio.textScale", 100));
@@ -5917,6 +5919,12 @@ private:
                     pluginStatus (reason);
                     return;
                 }
+            if(family == "obsidian") {
+                auto plugin=edit->getPluginCache().createNewPlugin(studio::obsidian::Plugin::xmlTypeName,{});
+                if(!plugin){pluginStatus("Could not create Obsidian");return;}
+                commitPlugin(plugin,target!=nullptr?target->itemID:te::EditItemID{},addNew,true);
+                return;
+            }
             auto plugin = edit->getPluginCache().createNewPlugin (studio::synth::Plugin::xmlTypeName, {});
             auto* synth = dynamic_cast<studio::synth::Plugin*> (plugin.get());
             if (synth == nullptr)
@@ -9147,6 +9155,7 @@ public:
             quit();
             return;
         }
+        if(commandLine == "--studio-test-obsidian") {setApplicationReturnValue(studio::obsidian::runObsidianIntegrationTest());quit();return;}
         if (commandLine == "--studio-test-synth")
         {
             const auto path = SystemStats::getEnvironmentVariable ("STUDIO_SYNTH_SCREENSHOTS", {});
