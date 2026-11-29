@@ -50,6 +50,7 @@ void Renderer::setPlan (const Plan& plan) noexcept
         pending = false;
         fade = 0;
     }
+    targetMakeup = std::isfinite (plan.makeup) ? std::clamp (plan.makeup, .25f, 8.f) : 1.f;
     targetBypass = plan.bypass;
     targetPerspective = plan.microphoneMix;
 }
@@ -65,6 +66,7 @@ void Renderer::reset() noexcept
     fade = 0;
     pending = false;
     current = next = Bank { requested };
+    makeup = targetMakeup;
     bypass = targetBypass ? 1.f : 0.f;
     perspective = targetPerspective ? 1.f : 0.f;
 }
@@ -173,6 +175,9 @@ std::array<float, microphoneLimit> Renderer::process (float* left, float* right,
             fade = 0;
         }
         cursor = (cursor + 1) & mask;
+        const auto delta = targetMakeup - makeup;
+        makeup += std::abs (delta) < 1.e-5f ? delta : delta * smoothing;
+        l *= makeup; r *= makeup;
         l = std::lerp (l, dryL, bypass);
         r = std::lerp (r, dryR, bypass);
         left[i] = right != nullptr ? clean (l) : clean (.5f * (l + r));
