@@ -148,7 +148,7 @@ private:
     struct StagePage final : juce::Component, juce::DragAndDropContainer {} stagePage;
     juce::Component roomPage, micPage, stageRoster, stageInspector, stageToolbar;
     juce::Label stageStatus, roomStatus, roomDraftStatus, micStatus, stageSignal, roomSignalLabel;
-    juce::Label rosterTitle, selectedName, stageSummary;
+    juce::Label rosterTitle, selectedName, stageSummary, distanceInfo;
     SpatialMap stageMap, micMap;
     RoomGraphic roomGraphic;
 
