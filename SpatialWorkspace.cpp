@@ -719,7 +719,7 @@ void SpatialWorkspace::syncStage()
             const auto room = readRoom (activeRoom());
             const Position listener { (float) root.getProperty ("listenerX", 0.f), (float) root.getProperty ("listenerDepth", .08f) };
             const float height = (float) root.getProperty ("listenerHeight", 1.4f);
-            const auto metres = stage::early::length (point, stage::receiverPoint (room, listener, height));
+            const auto metres = early::length (point, stage::receiverPoint (room, listener, height));
             const float loss = 20.f * std::log10 (stage::distanceGain (metres));
             const float makeup = stage::stageMakeupDb (room, listener, height, (float) root.getProperty ("stageMakeupDb", 0.f),
                 (bool) root.getProperty ("stageCompensate", false));
