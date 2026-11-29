@@ -158,10 +158,11 @@ the estimate; process footprint remains a separate measured value.
   See [portable results](soundfont-s1/portable-regressions.txt).
 - [Benchmark CSV](soundfont-s1/linux-engine-bench.csv): 75 combinations,
   256 timed blocks each after warmup, 8 held stereo notes per instance,
-  1/4/8/16/32 instances. Shared Linux worker, with competing build activity.
-  156 nominal deadline overruns, worst block 56.6563 ms, process high-water RSS
-  59,156 KiB. RSS is cumulative process high-water, not per-case instrument RAM.
-  No inference about Intel MacBook deadlines is justified.
+  1/4/8/16/32 instances. Shared Linux worker, OpenMP disabled.
+  2 nominal deadline overruns, worst block 22.0305 ms, process high-water RSS
+  57,984 KiB. RSS is cumulative process high-water, not per-case instrument RAM.
+  These replace preliminary measurements from an inherited OpenMP-enabled local
+  build. No inference about Intel MacBook deadlines is justified.
 - A standalone CLI fast-render comparison of the original three-note chord
   found a 64-frame leading delay in the MIDI-file reference. After alignment,
   the first 20,000 frames differed by RMS `1.75549e-5` (PCM16 reference versus
@@ -174,17 +175,22 @@ the estimate; process footprint remains a separate measured value.
 
 Linux application integration passed: native registration/discovery, direct
 callback audio and sub-block MIDI offset, transport-stop voice termination,
-preset undo/redo, SF3 native callback playback, state-copy duplication, save and
-reopen, latest-request preset switching, failed-load preservation, actual hosted
+preset undo/redo, SF3 native callback playback, state-copy and Studio command
+track duplication, copied-project reopen, save and reopen, exact-identity moved/
+renamed-bank relink, rejection of mismatched relink, latest-request preset switching, failed-load preservation, actual hosted
 device changes at 44.1/48/96 kHz, Stage/Room Return wet output and a non-silent
 native offline WAV. Additional checks passed for concurrent render/load handoffs,
 controller reapplication after engine replacement, controller settings on reopen,
-strict rejection of corrupt numeric project state, dock/float/redock and saved
-editor view. Engines use unique lifetime tokens so allocator address reuse cannot
+strict rejection of corrupt numeric project state, dock/float/redock, saved
+editor view and recall of all three Advanced generator controls. Pending Advanced
+edits retain their displayed values until preparation finishes. Device-change
+tests pump both callbacks and the message loop until the prepared rate matches;
+macOS may defer graph initialization to the first callback. Sampler test-only
+modal checks wait for actual dismissal instead of assuming a 20 ms delay. Engines use unique lifetime tokens so allocator address reuse cannot
 skip controller reapplication. See [native log](soundfont-s1/linux-native/integration.log)
 and [Studio-rendered audio](soundfont-s1/linux-native/SoundFont%20Native%20Bounce.wav).
 
-The full built Linux suite passed **53/53 tests** in 40.36 seconds, including
+The full built Linux suite passed **53/53 tests** in 40.62 seconds, including
 Sampler, Synth integration, importers, MIDI, bounce, transport, spatial routing,
 acoustic checks, film workspaces, instrument docking/workspace and unified Stage.
 See [full log](soundfont-s1/linux-full-ctest.log) and [JUnit](soundfont-s1/linux-full-ctest.xml).
@@ -200,8 +206,8 @@ These are native editor captures, not proof of every full-application dock layou
 The [native application benchmark](soundfont-s1/linux-application-bench.csv)
 covers the same 75 rate/buffer/instance combinations, with 32 warmup and 256 timed
 hosted-device `processBlock` calls per case, eight held stereo notes per instance.
-It reached 512 active voices and measured 49 nominal deadline overruns in 19,200
-timed blocks, a 36.3245 ms worst block, and 147,420 KiB cumulative process
+It reached 512 active voices and measured 45 nominal deadline overruns in 19,200
+timed blocks, a 35.9741 ms worst block, and 141,608 KiB cumulative process
 high-water RSS. These are synchronous virtual-host callbacks on a shared two-core
 Linux quota, not physical-device scheduling or Intel MacBook acceptance.
 The phase-aligned 32-track sum peaked at 5.67547 full scale; no limiter or
@@ -224,7 +230,7 @@ Linux environment. CI configuration is not a passing CI result.
 
 | Capability | Engine implementation / evidence | Acceptance remaining |
 |---|---|---|
-| SF2 / SF3 | Pinned loader, generated fixtures render | Real-library compatibility |
+| SF2 / SF3 | Pinned loader; generated banks and all 136 installed TimGM SF2 presets render | Additional real-library audition |
 | Mono / stereo links | Original mono/linked fixtures render; channels differ | Reference phase/pan comparison |
 | Banks / presets / percussion | 8 presets, bank 1 and bank 128; exact selection tests | UI/recorded bank-event test |
 | Velocity / key zones / loops | FluidSynth native programming; fixtures contain velocity zones and loops | Additional velocity/key boundaries |
@@ -232,7 +238,7 @@ Linux environment. CI configuration is not a passing CI result.
 | Exclusive groups | Fixture and engine support | Reference choke fade comparison |
 | Controllers / pressure / RPN / NRPN | Public FluidSynth MIDI API, expression/sustain asserted | Full behavioral matrix |
 | Voice stealing | Fixed polyphony; exhaustion exercised | Allocation/logging and stealing quality |
-| Missing/corrupt bank | Invalid fixture, failed replacement, project reopen/undo and strict numeric-state rejection | Moved-library relink and real-library recovery |
+| Missing/corrupt bank | Invalid fixture, failed replacement, project reopen/undo, moved/renamed-bank relink and strict numeric-state rejection | Real-library recovery acceptance |
 | Stage / Rooms / export | Native host graph, wet Room Return, master output and non-silent offline WAV passed | Physical microphone/room configurations |
 
 Additional engine assertions now verify key-zone rejection, real velocity-layer
@@ -241,10 +247,11 @@ exclusive-group choke completion after the FluidSynth release fade.
 
 ## Remaining production gates
 
-Finish macOS bundling/Intel CI, full-application dock/floating layout acceptance,
-physical project/track duplication, moved-library relink and real-library tests.
+Finish macOS bundling/Intel CI, full-application dock/floating layout acceptance
+and physical-device real-library audition.
 Linux automated checks cover undo/redo, offsets, missing replacements, state
-copy/reopen, sample-rate changes, routing and clean test shutdown. Add behavioral assertions for every required fixture feature, compare
+copy/reopen, actual track duplication, renamed-bank relink, sample-rate changes,
+routing and clean test shutdown. Add behavioral assertions for every required fixture feature, compare
 estimates with footprint measurements on real banks, instrument callback
 allocation/locking, reduce preset-switch latency and audition real libraries. No S2–S5 work is authorized by this implementation.
 

@@ -6,115 +6,115 @@
 	skipped="0"
 	hostname="754db48bdf87"
 	time="40"
-	timestamp="2026-11-29T13:18:46"
+	timestamp="2026-11-29T13:23:04"
 	>
-	<testcase name="StudioSoundFont" classname="StudioSoundFont" time="0.247634" status="run">
+	<testcase name="StudioSoundFont" classname="StudioSoundFont" time="0.233783" status="run">
 		<properties/>
 		<system-out>SoundFont engine SF2/SF3 tests passed
 </system-out>
 	</testcase>
-	<testcase name="StudioOstinatoCore" classname="StudioOstinatoCore" time="0.0391262" status="run">
+	<testcase name="StudioOstinatoCore" classname="StudioOstinatoCore" time="0.0356424" status="run">
 		<properties/>
 		<system-out>O1–O10 ostinato core: 68526 checks passed
 </system-out>
 	</testcase>
-	<testcase name="StudioInstrumentProfiles" classname="StudioInstrumentProfiles" time="0.00555194" status="run">
+	<testcase name="StudioInstrumentProfiles" classname="StudioInstrumentProfiles" time="0.00557168" status="run">
 		<properties/>
 		<system-out></system-out>
 	</testcase>
-	<testcase name="StudioUniversalInstrumentCatalog" classname="StudioUniversalInstrumentCatalog" time="0.0196806" status="run">
+	<testcase name="StudioUniversalInstrumentCatalog" classname="StudioUniversalInstrumentCatalog" time="0.0193518" status="run">
 		<properties/>
 		<system-out>559 instruments, 433 techniques, 61 controls
 </system-out>
 	</testcase>
-	<testcase name="StudioEnvironmentSelection" classname="StudioEnvironmentSelection" time="0.00249902" status="run">
+	<testcase name="StudioEnvironmentSelection" classname="StudioEnvironmentSelection" time="0.00258669" status="run">
 		<properties/>
 		<system-out>Studio Environments rotation and templates passed.
 </system-out>
 	</testcase>
-	<testcase name="StudioFilmScoringCore" classname="StudioFilmScoringCore" time="0.00292828" status="run">
+	<testcase name="StudioFilmScoringCore" classname="StudioFilmScoringCore" time="0.00311654" status="run">
 		<properties/>
 		<system-out>Film scoring timing, spotting, and persistence passed
 </system-out>
 	</testcase>
-	<testcase name="StudioFilmCueSheet" classname="StudioFilmCueSheet" time="0.00257101" status="run">
+	<testcase name="StudioFilmCueSheet" classname="StudioFilmCueSheet" time="0.00215168" status="run">
 		<properties/>
 		<system-out>Frame-anchored film cue sheet checks passed
 </system-out>
 	</testcase>
-	<testcase name="StudioFilmPictureSync" classname="StudioFilmPictureSync" time="0.00204765" status="run">
+	<testcase name="StudioFilmPictureSync" classname="StudioFilmPictureSync" time="0.00193613" status="run">
 		<properties/>
 		<system-out>Picture sync state, loop, drift, stop and seek checks passed
 </system-out>
 	</testcase>
-	<testcase name="StudioFilmCueDelivery" classname="StudioFilmCueDelivery" time="0.00244144" status="run">
+	<testcase name="StudioFilmCueDelivery" classname="StudioFilmCueDelivery" time="0.00184816" status="run">
 		<properties/>
 		<system-out>Film cue delivery ranges and safe filenames passed
 </system-out>
 	</testcase>
-	<testcase name="StudioFilmStemDelivery" classname="StudioFilmStemDelivery" time="0.00220358" status="run">
+	<testcase name="StudioFilmStemDelivery" classname="StudioFilmStemDelivery" time="0.0020182" status="run">
 		<properties/>
 		<system-out>Explicit family stems, stable track IDs, omissions and overlap checks passed
 </system-out>
 	</testcase>
-	<testcase name="StudioSynthAnalogOriginal" classname="StudioSynthAnalogOriginal" time="0.00995738" status="run">
+	<testcase name="StudioSynthAnalogOriginal" classname="StudioSynthAnalogOriginal" time="0.00968068" status="run">
 		<properties/>
 		<system-out>Studio Analog DSP smoke test passed (436.55 Hz)
 </system-out>
 	</testcase>
-	<testcase name="StudioSynthFMOriginal" classname="StudioSynthFMOriginal" time="0.0107643" status="run">
+	<testcase name="StudioSynthFMOriginal" classname="StudioSynthFMOriginal" time="0.00994799" status="run">
 		<properties/>
 		<system-out>Studio FM original DSP smoke test passed
 </system-out>
 	</testcase>
-	<testcase name="StudioSynthWavetableOriginal" classname="StudioSynthWavetableOriginal" time="0.0181414" status="run">
+	<testcase name="StudioSynthWavetableOriginal" classname="StudioSynthWavetableOriginal" time="0.0164692" status="run">
 		<properties/>
 		<system-out>Studio Wavetable standalone DSP checks passed
 </system-out>
 	</testcase>
-	<testcase name="StudioSynthAdditiveOriginal" classname="StudioSynthAdditiveOriginal" time="0.0362555" status="run">
+	<testcase name="StudioSynthAdditiveOriginal" classname="StudioSynthAdditiveOriginal" time="0.0356564" status="run">
 		<properties/>
 		<system-out>Studio Additive DSP standalone checks passed
 </system-out>
 	</testcase>
-	<testcase name="StudioSynthGranularOriginal" classname="StudioSynthGranularOriginal" time="0.0269706" status="run">
+	<testcase name="StudioSynthGranularOriginal" classname="StudioSynthGranularOriginal" time="0.0255455" status="run">
 		<properties/>
 		<system-out>Studio Granular DSP standalone checks passed
 </system-out>
 	</testcase>
-	<testcase name="StudioSynthPhysicalOriginal" classname="StudioSynthPhysicalOriginal" time="0.0149509" status="run">
+	<testcase name="StudioSynthPhysicalOriginal" classname="StudioSynthPhysicalOriginal" time="0.0147662" status="run">
 		<properties/>
 		<system-out>StudioPhysicalDSP all 8 models / 6 rates passed
 </system-out>
 	</testcase>
-	<testcase name="StudioGeneralMidiBank" classname="StudioGeneralMidiBank" time="0.00155106" status="run">
+	<testcase name="StudioGeneralMidiBank" classname="StudioGeneralMidiBank" time="0.00105484" status="run">
 		<properties/>
 		<system-out></system-out>
 	</testcase>
-	<testcase name="StudioKeyboardPerformanceState" classname="StudioKeyboardPerformanceState" time="0.00132578" status="run">
+	<testcase name="StudioKeyboardPerformanceState" classname="StudioKeyboardPerformanceState" time="0.00119574" status="run">
 		<properties/>
 		<system-out></system-out>
 	</testcase>
-	<testcase name="StudioKeyboardNoteState" classname="StudioKeyboardNoteState" time="0.0016587" status="run">
+	<testcase name="StudioKeyboardNoteState" classname="StudioKeyboardNoteState" time="0.00103033" status="run">
 		<properties/>
 		<system-out></system-out>
 	</testcase>
-	<testcase name="StudioMidiFocusPolicy" classname="StudioMidiFocusPolicy" time="0.00123755" status="run">
+	<testcase name="StudioMidiFocusPolicy" classname="StudioMidiFocusPolicy" time="0.00147953" status="run">
 		<properties/>
 		<system-out>Studio MIDI audition focus policy passed.
 </system-out>
 	</testcase>
-	<testcase name="StudioMilestoneMidi" classname="StudioMilestoneMidi" time="0.00289011" status="run">
+	<testcase name="StudioMilestoneMidi" classname="StudioMilestoneMidi" time="0.00289849" status="run">
 		<properties/>
 		<system-out>MIDI values, articulation mapping round-trip, and resource sample tests passed.
 </system-out>
 	</testcase>
-	<testcase name="StudioSpatialModel" classname="StudioSpatialModel" time="0.572137" status="run">
+	<testcase name="StudioSpatialModel" classname="StudioSpatialModel" time="0.582673" status="run">
 		<properties/>
 		<system-out>Spatial validation, state/undo, and deterministic stereo reverb tests passed.
 </system-out>
 	</testcase>
-	<testcase name="StudioSpatialSource" classname="StudioSpatialSource" time="1.47592" status="run">
+	<testcase name="StudioSpatialSource" classname="StudioSpatialSource" time="1.38868" status="run">
 		<properties/>
 		<system-out>P1 native spatial tests passed
 rate,position,125Hz_dB,1kHz_dB,8kHz_dB
@@ -138,7 +138,7 @@ rate,position,125Hz_dB,1kHz_dB,8kHz_dB
 96000,1,-30.015,-30.9121,-47.9831
 </system-out>
 	</testcase>
-	<testcase name="StudioSpatialBinaural" classname="StudioSpatialBinaural" time="2.88946" status="run">
+	<testcase name="StudioSpatialBinaural" classname="StudioSpatialBinaural" time="2.74895" status="run">
 		<properties/>
 		<system-out>rate,angle,timing_strength,measured_right_minus_left_ms
 8000,-90,0,0
@@ -203,7 +203,7 @@ rate,position,125Hz_dB,1kHz_dB,8kHz_dB
 [This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
 </system-out>
 	</testcase>
-	<testcase name="StudioSpatialEarly" classname="StudioSpatialEarly" time="0.0201827" status="run">
+	<testcase name="StudioSpatialEarly" classname="StudioSpatialEarly" time="0.016458" status="run">
 		<properties/>
 		<system-out>room,rate,angle,distance,surface,delay_ms,left_gain,right_gain,pole
 0,8000,-45,-1,0,17.4975,0.00931495,0.000550682,0.916331
@@ -228,7 +228,7 @@ rate,position,125Hz_dB,1kHz_dB,8kHz_dB
 [This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
 </system-out>
 	</testcase>
-	<testcase name="StudioPhysicalStage" classname="StudioPhysicalStage" time="0.413575" status="run">
+	<testcase name="StudioPhysicalStage" classname="StudioPhysicalStage" time="0.445001" status="run">
 		<properties/>
 		<system-out>mode,first_ms,T30_s,low_T30_s,high_T30_s,occupancy_first_50ms,tail_LR_corr,local_spectral_peak_db,delay_bytes
 Legacy P4,33.33,2.820,3.980,1.962,0.201,0.000,5.53,518144
@@ -237,69 +237,69 @@ Standard,33.33,2.779,3.881,1.951,0.240,0.008,5.40,518144
 High,33.33,2.749,3.963,1.871,0.340,-0.016,6.90,518144
 </system-out>
 	</testcase>
-	<testcase name="StudioSeatingAtlas" classname="StudioSeatingAtlas" time="0.145999" status="run">
+	<testcase name="StudioSeatingAtlas" classname="StudioSeatingAtlas" time="0.145585" status="run">
 		<properties/>
 		<system-out>Seating atlas: 40 plates, 30 editable, 27 single stage, 1817 original markers verified
 </system-out>
 	</testcase>
-	<testcase name="StudioAcousticQuality" classname="StudioAcousticQuality" time="1.18151" status="run">
+	<testcase name="StudioAcousticQuality" classname="StudioAcousticQuality" time="1.22536" status="run">
 		<properties/>
 		<system-out></system-out>
 	</testcase>
-	<testcase name="StudioAriaCatalog" classname="StudioAriaCatalog" time="0.0119524" status="run">
+	<testcase name="StudioAriaCatalog" classname="StudioAriaCatalog" time="0.00900788" status="run">
 		<properties/>
 		<system-out>ARIA catalog fixtures passed
 </system-out>
 	</testcase>
-	<testcase name="StudioSamplerMapping" classname="StudioSamplerMapping" time="0.0025806" status="run">
+	<testcase name="StudioSamplerMapping" classname="StudioSamplerMapping" time="0.00333242" status="run">
 		<properties/>
 		<system-out>Filename note detection, deterministic boundaries and trimmed loop validation passed.
 </system-out>
 	</testcase>
-	<testcase name="StudioSamplerArticulations" classname="StudioSamplerArticulations" time="0.0480321" status="run">
+	<testcase name="StudioSamplerArticulations" classname="StudioSamplerArticulations" time="0.0487143" status="run">
 		<properties/>
 		<system-out>Keyswitch/CC groups, mute/solo, releases, crossfades and allocation-free rendering passed.
 </system-out>
 	</testcase>
-	<testcase name="StudioSamplerEngine" classname="StudioSamplerEngine" time="0.00357247" status="run">
+	<testcase name="StudioSamplerEngine" classname="StudioSamplerEngine" time="0.00403142" status="run">
 		<properties/>
 		<system-out>Sampler playback, expression, mapping and offline render passed.
 </system-out>
 	</testcase>
-	<testcase name="StudioSamplerStreaming" classname="StudioSamplerStreaming" time="0.187639" status="run">
+	<testcase name="StudioSamplerStreaming" classname="StudioSamplerStreaming" time="0.184659" status="run">
 		<properties/>
 		<system-out>Sampler disk streaming: resident equivalence, loops, offline, disk worker, pin safety and failure handling passed.
 </system-out>
 	</testcase>
-	<testcase name="StudioSamplerPerformance" classname="StudioSamplerPerformance" time="0.0497154" status="run">
+	<testcase name="StudioSamplerPerformance" classname="StudioSamplerPerformance" time="0.0585484" status="run">
 		<properties/>
-		<system-out>Sampler M26: shared allocation, budget, adaptive page capacity, 1024-zone indexed parity, 128 voices, 32-engine stress passed (39.4 ms synthetic workload).
+		<system-out>Sampler M26: shared allocation, budget, adaptive page capacity, 1024-zone indexed parity, 128 voices, 32-engine stress passed (47.6 ms synthetic workload).
 </system-out>
 	</testcase>
-	<testcase name="StudioSfzParser" classname="StudioSfzParser" time="0.00227737" status="run">
+	<testcase name="StudioSfzParser" classname="StudioSfzParser" time="0.00296829" status="run">
 		<properties/>
 		<system-out>SFZ parser: inheritance, includes, macros, spaces, MIDI notes, aliases and malformed input passed.
 </system-out>
 	</testcase>
-	<testcase name="StudioSfzPlayback" classname="StudioSfzPlayback" time="0.00300023" status="run">
+	<testcase name="StudioSfzPlayback" classname="StudioSfzPlayback" time="0.00300389" status="run">
 		<properties/>
 		<system-out>SFZ playback: velocity curves, keyswitch defaults, pan, and sustain-loop release passed.
 </system-out>
 	</testcase>
-	<testcase name="StudioSoundBanks" classname="StudioSoundBanks" time="0.0240504" status="run">
+	<testcase name="StudioSoundBanks" classname="StudioSoundBanks" time="0.0220622" status="run">
 		<properties/>
 		<system-out>Legacy banks: S1000/S3000 PCM, keygroups, loops, ambiguous samples, GIG dimension cues and unsupported dimensions tested.
 Sound banks: catalogs, SF2 inheritance/ranges, SF24, SF3 metadata, DLS wave links, loops and invalid offsets passed.
 </system-out>
 	</testcase>
-	<testcase name="StudioExsParser" classname="StudioExsParser" time="0.00276688" status="run">
+	<testcase name="StudioExsParser" classname="StudioExsParser" time="0.00261336" status="run">
 		<properties/>
 		<system-out>EXS: little/big endian, extended blocks, legacy/long names, groups, loops, bounds and malformed links passed.
 </system-out>
 	</testcase>
-	<testcase name="StudioSoundFontIntegration" classname="StudioSoundFontIntegration" time="3.01099" status="run">
+	<testcase name="StudioSoundFontIntegration" classname="StudioSoundFontIntegration" time="3.2405" status="run">
 		<properties/>
-		<system-out>Settings file: /tmp/studio-soundfont4/Settings.xml
+		<system-out>Settings file: /tmp/studio-soundfont5/Settings.xml
 ALSA lib seq_hw.c:540:(snd_seq_hw_open) open /dev/snd/seq failed: No such file or directory
 Creating Default Controllers...
 Audio block size: 256  Rate: 48000.000000
@@ -313,7 +313,7 @@ Cleaning up temp files..
 SoundFont integration: PASS
 </system-out>
 	</testcase>
-	<testcase name="StudioComposerMidi" classname="StudioComposerMidi" time="0.0917379" status="run">
+	<testcase name="StudioComposerMidi" classname="StudioComposerMidi" time="0.0992863" status="run">
 		<properties/>
 		<system-out>Settings file: /home/agent/.config/Studio Composer MIDI Test/Settings.xml
 ALSA lib seq_hw.c:540:(snd_seq_hw_open) open /dev/snd/seq failed: No such file or directory
@@ -323,7 +323,7 @@ Composer MIDI type 0/1, join, undo, persistence and track editing passed.
 Cleaning up temp files..
 </system-out>
 	</testcase>
-	<testcase name="StudioComposerBounce" classname="StudioComposerBounce" time="4.63223" status="run">
+	<testcase name="StudioComposerBounce" classname="StudioComposerBounce" time="4.69665" status="run">
 		<properties/>
 		<system-out>Settings file: /home/agent/.config/Studio Composer Bounce Test/Settings.xml
 ALSA lib seq_hw.c:540:(snd_seq_hw_open) open /dev/snd/seq failed: No such file or directory
@@ -345,7 +345,7 @@ Composer bounce and Film Scoring stereo, track and family WAV delivery passed.
 Cleaning up temp files..
 </system-out>
 	</testcase>
-	<testcase name="StudioComposerTransport" classname="StudioComposerTransport" time="2.53068" status="run">
+	<testcase name="StudioComposerTransport" classname="StudioComposerTransport" time="2.57875" status="run">
 		<properties/>
 		<system-out>Settings file: /home/agent/.config/Studio Composer Transport Test/Settings.xml
 ALSA lib seq_hw.c:540:(snd_seq_hw_open) open /dev/snd/seq failed: No such file or directory
@@ -367,7 +367,7 @@ Composer musical transport, cycle, undo and persistence passed.
 Cleaning up temp files..
 </system-out>
 	</testcase>
-	<testcase name="StudioSynthIntegration" classname="StudioSynthIntegration" time="1.75398" status="run">
+	<testcase name="StudioSynthIntegration" classname="StudioSynthIntegration" time="1.63646" status="run">
 		<properties/>
 		<system-out>Settings file: /tmp/studio-synth-validation/Settings.xml
 ALSA lib seq_hw.c:540:(snd_seq_hw_open) open /dev/snd/seq failed: No such file or directory
@@ -383,12 +383,12 @@ Cleaning up temp files..
 201 original Synth patches, hosted routing, preset/project restoration and offline bounce passed.
 </system-out>
 	</testcase>
-	<testcase name="StudioGarritanLibrary" classname="StudioGarritanLibrary" time="0.0498082" status="run">
+	<testcase name="StudioGarritanLibrary" classname="StudioGarritanLibrary" time="0.0442698" status="run">
 		<properties/>
 		<system-out>Garritan read-only inventory, sampler conversion, MIDI and memory sharing passed.
 </system-out>
 	</testcase>
-	<testcase name="StudioUniversalImport" classname="StudioUniversalImport" time="0.184198" status="run">
+	<testcase name="StudioUniversalImport" classname="StudioUniversalImport" time="0.23992" status="run">
 		<properties/>
 		<system-out>Settings file: /home/agent/.config/Studio Universal Import Test/Settings.xml
 ALSA lib seq_hw.c:540:(snd_seq_hw_open) open /dev/snd/seq failed: No such file or directory
@@ -398,7 +398,7 @@ Cleaning up temp files..
 Universal format discovery, reconstruction, cached rescans, and native playback passed.
 </system-out>
 	</testcase>
-	<testcase name="StudioSamplerIntegration" classname="StudioSamplerIntegration" time="1.54169" status="run">
+	<testcase name="StudioSamplerIntegration" classname="StudioSamplerIntegration" time="1.40066" status="run">
 		<properties/>
 		<system-out>Settings file: /tmp/studio-sampler-test3/Settings.xml
 ALSA lib seq_hw.c:540:(snd_seq_hw_open) open /dev/snd/seq failed: No such file or directory
@@ -424,7 +424,7 @@ Cleaning up temp files..
 Studio Sampler editor, hosted MIDI recording and playback, Room Return and restoration passed.
 </system-out>
 	</testcase>
-	<testcase name="StudioSpatialRouting" classname="StudioSpatialRouting" time="9.62335" status="run">
+	<testcase name="StudioSpatialRouting" classname="StudioSpatialRouting" time="9.62915" status="run">
 		<properties/>
 		<system-out>Settings file: /home/agent/.config/Studio spatial tests/Settings.xml
 ALSA lib seq_hw.c:540:(snd_seq_hw_open) open /dev/snd/seq failed: No such file or directory
@@ -455,7 +455,7 @@ Settings file: /home/agent/.confi...
 [This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
 </system-out>
 	</testcase>
-	<testcase name="StudioAdaptiveWorkspace" classname="StudioAdaptiveWorkspace" time="1.04733" status="run">
+	<testcase name="StudioAdaptiveWorkspace" classname="StudioAdaptiveWorkspace" time="1.05948" status="run">
 		<properties/>
 		<system-out>Settings file: /home/agent/.config/Studio 0.1/Settings.xml
 ALSA lib seq_hw.c:540:(snd_seq_hw_open) open /dev/snd/seq failed: No such file or directory
@@ -477,7 +477,7 @@ Adaptive workspace, MIDI entry, Float/Dock, appearance and project reopening pas
 Cleaning up temp files..
 </system-out>
 	</testcase>
-	<testcase name="StudioInstrumentWorkspace" classname="StudioInstrumentWorkspace" time="1.18673" status="run">
+	<testcase name="StudioInstrumentWorkspace" classname="StudioInstrumentWorkspace" time="1.24536" status="run">
 		<properties/>
 		<system-out>Settings file: /home/agent/.config/Studio 0.1/Settings.xml
 ALSA lib seq_hw.c:540:(snd_seq_hw_open) open /dev/snd/seq failed: No such file or directory
@@ -499,7 +499,7 @@ Native instrument workspace, playback, preset browser, appearance, restoration a
 Cleaning up temp files..
 </system-out>
 	</testcase>
-	<testcase name="StudioInterfaceReview" classname="StudioInterfaceReview" time="3.63403" status="run">
+	<testcase name="StudioInterfaceReview" classname="StudioInterfaceReview" time="3.70942" status="run">
 		<properties/>
 		<system-out>Settings file: /home/agent/.config/Studio 0.1/Settings.xml
 ALSA lib seq_hw.c:540:(snd_seq_hw_open) open /dev/snd/seq failed: No such file or directory
@@ -509,7 +509,7 @@ Studio interface review passed at 45 size and appearance combinations.
 Cleaning up temp files..
 </system-out>
 	</testcase>
-	<testcase name="StudioFilmScoringWorkspace" classname="StudioFilmScoringWorkspace" time="0.810115" status="run">
+	<testcase name="StudioFilmScoringWorkspace" classname="StudioFilmScoringWorkspace" time="0.814411" status="run">
 		<properties/>
 		<system-out>Settings file: /home/agent/.config/Studio 0.1/Settings.xml
 ALSA lib seq_hw.c:540:(snd_seq_hw_open) open /dev/snd/seq failed: No such file or directory
@@ -519,7 +519,7 @@ Film Scoring workspace, frame anchors, project isolation and reload passed.
 Cleaning up temp files..
 </system-out>
 	</testcase>
-	<testcase name="StudioSeatingProject" classname="StudioSeatingProject" time="0.725794" status="run">
+	<testcase name="StudioSeatingProject" classname="StudioSeatingProject" time="0.735908" status="run">
 		<properties/>
 		<system-out>Settings file: /home/agent/.config/Studio 0.1/Settings.xml
 ALSA lib seq_hw.c:540:(snd_seq_hw_open) open /dev/snd/seq failed: No such file or directory
@@ -529,7 +529,7 @@ Orchestral seating project, routing isolation, undo and restoration passed.
 Cleaning up temp files..
 </system-out>
 	</testcase>
-	<testcase name="StudioUnifiedStage" classname="StudioUnifiedStage" time="2.03637" status="run">
+	<testcase name="StudioUnifiedStage" classname="StudioUnifiedStage" time="2.14188" status="run">
 		<properties/>
 		<system-out>Settings file: /home/agent/.config/Studio 0.1/Settings.xml
 ALSA lib seq_hw.c:540:(snd_seq_hw_open) open /dev/snd/seq failed: No such file or directory

@@ -5,6 +5,7 @@
 #include "../SpatialRouting.h"
 #include "../SpatialState.h"
 #include "../ComposerBounce.h"
+#include "../ComposerTracks.h"
 #include <cstdio>
 #include <chrono>
 #include <fstream>
@@ -128,7 +129,18 @@ Result run(const File& directory)
         workspace.setProject(directory.getChildFile("test.tracktionedit"));
         if(workspace.rememberedInstrument()!=p->itemID || !workspace.open(*p,*track) || workspace.getEditor()->viewState()!="midi")return Result::fail("Editor view persistence");
     }
+    p->configure("attackOffset",1200);p->configure("releaseOffset",-1200);p->configure("filterOffset",-2400);
+    if(auto result=p->waitForLoad();result.failed())return result;
     auto editor=p->createEditor();if(!dynamic_cast<NativeInstrumentEditor*>(editor.get()))return Result::fail("Dockable editor");
+    for(const auto& expected:std::array<std::pair<const char*,double>,3>{{{"Attack offset",1200},{"Release offset",-1200},{"Filter offset",-2400}}})
+    {
+        Slider* control=nullptr;
+        for(auto* child:editor->getChildren())if(auto* slider=dynamic_cast<Slider*>(child);slider && slider->getName()==expected.first)control=slider;
+        if(!control || control->getValue()!=expected.second)return Result::fail("Advanced editor did not restore "+String(expected.first));
+    }
+    p->configure("attackOffset",0);p->configure("releaseOffset",0);p->configure("filterOffset",0);
+    if(auto result=p->waitForLoad();result.failed())return result;
+    MessageManager::getInstance()->runDispatchLoopUntil(100);
     StudioLookAndFeel look;
     editor->setLookAndFeel(&look);
     for(int theme:{themes::deepBlackIndex,themes::graphiteIndex})
@@ -152,6 +164,29 @@ Result run(const File& directory)
     auto duplicate=edit->getPluginCache().createNewPlugin(saved);auto* copy=dynamic_cast<Plugin*>(duplicate.get());
     if(!copy)return Result::fail("Duplicate plugin state");if(auto result=copy->waitForLoad();result.failed())return result;
     if(copy->settings().getProperty("fingerprint")!=p->settings().getProperty("fingerprint"))return Result::fail("Duplicate identity");
+    {
+        auto duplicatedTrack=tracks::duplicate(*track);
+        auto* duplicatedAudio=dynamic_cast<te::AudioTrack*>(duplicatedTrack.get());
+        auto* duplicatedSF=duplicatedAudio?dynamic_cast<Plugin*>(findInstrument(*duplicatedAudio)):nullptr;
+        if(!duplicatedSF || duplicatedSF->itemID==p->itemID)return Result::fail("Studio track duplication lost native instrument");
+        if(auto result=duplicatedSF->waitForLoad();result.failed())return result;
+        if(duplicatedSF->settings().getProperty("fingerprint")!=p->settings().getProperty("fingerprint") || int(duplicatedSF->settings().getProperty("program"))!=1)return Result::fail("Duplicated track changed SoundFont preset");
+        edit->deleteTrack(duplicatedTrack.get());
+    }
+    {
+        const auto original=directory.getChildFile("relocation-original.sf2"),moved=directory.getChildFile("relocation-renamed.sf2");
+        original.deleteFile();moved.deleteFile();if(!bank.copyFileTo(original))return Result::fail("Prepare moved-bank fixture");
+        const auto identity=p->settings().getProperty("fingerprint").toString();
+        copy->openPreset(original,0,1,identity);if(auto result=copy->waitForLoad();result.failed())return result;
+        auto missingState=copy->state.createCopy();edit->createNewItemID().writeID(missingState,nullptr);
+        if(!original.moveFileTo(moved))return Result::fail("Move SoundFont fixture");
+        auto missingPlugin=edit->getPluginCache().createNewPlugin(missingState);auto* missing=dynamic_cast<Plugin*>(missingPlugin.get());
+        if(!missing || missing->waitForLoad().wasOk() || missing->soundingBank()!=-1)return Result::fail("Missing moved bank silently substituted");
+        missing->openPreset(moved,0,1,identity);if(auto result=missing->waitForLoad();result.failed())return result;
+        if(missing->soundingBank()!=0 || missing->soundingProgram()!=1)return Result::fail("Relink changed requested preset");
+        missing->openPreset(bank.getSiblingFile("original.sf3"),0,1,identity);
+        if(missing->waitForLoad().wasOk() || missing->soundingProgram()!=1)return Result::fail("Relink accepted a different bank identity");
+    }
     copy->open(bank.getSiblingFile("original.sf3"));if(auto result=copy->waitForLoad();result.failed())return result;
     copy->select(0,1);if(auto result=copy->waitForLoad();result.failed())return result;
     if(auto result=copy->prepareForRender(48000);result.failed())return result;
@@ -160,6 +195,15 @@ Result run(const File& directory)
     p->controls[0]->setParameter(83,sendNotificationSync);p->configure("ccExpression",2);
     if(auto result=p->waitForLoad();result.failed())return result;
     if(!te::EditFileOperations(*edit).writeToFile(directory.getChildFile("test.tracktionedit"),false))return Result::fail("Save project");
+    {
+        const auto copiedProject=directory.getChildFile("duplicated.tracktionedit");
+        copiedProject.deleteFile();if(!directory.getChildFile("test.tracktionedit").copyFileTo(copiedProject))return Result::fail("Copy project");
+        auto duplicatedProject=te::loadEditFromFile(host,copiedProject);Plugin* duplicatedSF=nullptr;
+        for(auto* t:te::getAudioTracks(*duplicatedProject))if(auto* sf=dynamic_cast<Plugin*>(findInstrument(*t)))duplicatedSF=sf;
+        if(!duplicatedSF)return Result::fail("Duplicated project lost SoundFont instrument");
+        if(auto result=duplicatedSF->waitForLoad();result.failed())return result;
+        if(duplicatedSF->settings().getProperty("fingerprint")!=p->settings().getProperty("fingerprint"))return Result::fail("Duplicated project changed SoundFont identity");
+    }
     auto reopened=te::loadEditFromFile(host,directory.getChildFile("test.tracktionedit"));
     Plugin* restored=nullptr;for(auto* t:te::getAudioTracks(*reopened))if(auto* sf=dynamic_cast<Plugin*>(findInstrument(*t)))restored=sf;
     if(!restored)return Result::fail("Reopen plugin");if(auto result=restored->waitForLoad();result.failed())return result;

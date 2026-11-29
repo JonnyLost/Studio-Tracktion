@@ -35,6 +35,9 @@ public:
         quality.addItem("No interpolation",1);quality.addItem("Linear",2);quality.addItem("4th order",5);quality.addItem("7th order",8);
         quality.onChange=[this]{plugin.configure("interpolation",quality.getSelectedId()-1);};
         setup(attack,"Attack offset",-12000,12000,0,"attackOffset");setup(release,"Release offset",-12000,12000,0,"releaseOffset");setup(filter,"Filter offset",-12000,12000,0,"filterOffset");
+        attack.setTooltip("SoundFont attack timecent offset. +1200 doubles time; 0 preserves the bank.");
+        release.setTooltip("SoundFont release timecent offset. +1200 doubles time; 0 preserves the bank.");
+        filter.setTooltip("SoundFont cutoff offset in cents. +1200 raises one octave; 0 preserves the bank.");
         setup(polyphony,"Polyphony",1,1024,128,"polyphony");setup(gain,"Engine gain",0,2,.2,"gain");setup(bend,"Bend semitones",0,96,2,"bendRange");
         constexpr const char* names[]{"Volume","Pan","Expression","Modulation","Reverb send","Chorus send"};
         for(size_t i=0;i<sliders.size();++i)
@@ -135,12 +138,16 @@ private:
             revision=plugin.revision();refresh();auto d=plugin.settings();String name;
             for(const auto& p:plugin.presets())if(p.bank==plugin.soundingBank() && p.program==plugin.soundingProgram())name=p.name;
             heading.setText(File(d.getProperty("path").toString()).getFileName()+" | "+name,dontSendNotification);heading.setTooltip(heading.getText());
+            if(plugin.status()!="Loading SoundFont...")
+            {
             reverb.setToggleState(bool(d.getProperty("reverb",false)),dontSendNotification);chorus.setToggleState(bool(d.getProperty("chorus",false)),dontSendNotification);
             quality.setSelectedId(int(d.getProperty("interpolation",4))+1,dontSendNotification);
-            sliders[4].setEnabled(bool(d.getProperty("reverb",false)));sliders[5].setEnabled(bool(d.getProperty("chorus",false)));
             constexpr const char* mappingKeys[]{"ccVolume","ccPan","ccExpression","ccModulation","ccReverb","ccChorus"};constexpr int defaults[]{7,10,11,1,91,93};
             for(size_t i=0;i<assignments.size();++i)assignments[i].setValue(d.getProperty(mappingKeys[i],defaults[i]),dontSendNotification);
             polyphony.setValue(d.getProperty("polyphony",128),dontSendNotification);gain.setValue(d.getProperty("gain",.2),dontSendNotification);bend.setValue(d.getProperty("bendRange",2),dontSendNotification);
+            attack.setValue(d.getProperty("attackOffset",0),dontSendNotification);release.setValue(d.getProperty("releaseOffset",0),dontSendNotification);filter.setValue(d.getProperty("filterOffset",0),dontSendNotification);
+            }
+            sliders[4].setEnabled(bool(d.getProperty("reverb",false)));sliders[5].setEnabled(bool(d.getProperty("chorus",false)));
         }
         for(size_t i=0;i<6;++i)if(!sliders[i].isMouseButtonDown())sliders[i].setValue(plugin.controls[i]->getCurrentValue(),dontSendNotification);
         meterLevel=jlimit(0.0,1.0,double(plugin.peak()));
