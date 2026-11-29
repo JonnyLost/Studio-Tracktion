@@ -585,6 +585,15 @@ Result verifyPhysicalStage()
     auto expected = device.capture (*edit);
     if (! expected.room || expected.room->wetPeak < .001f || ! expected.room->reachesMaster)
         return Result::fail ("managed shared late-field contribution");
+    undo.beginNewTransaction ("Stage makeup test");
+    root.setProperty ("stageMakeupDb", 6.f, &undo);
+    undo.beginNewTransaction();
+    const auto makeup = device.capture (*edit);
+    if (! makeup.room || std::abs (energyDb (makeup.output, 1) - energyDb (expected.output, 1) - 6.f) > .8f
+        || std::abs (20.f * std::log10 (makeup.room->wetPeak / expected.room->wetPeak) - 6.f) > .8f)
+        return Result::fail ("scene makeup must scale both hosted source and shared wet paths");
+    if (! undo.undo() || std::abs (energyDb (device.capture (*edit).output, 1) - energyDb (expected.output, 1)) > .8f)
+        return Result::fail ("undo Stage makeup");
     source->setMute (true);
     const auto trackMuted = device.capture (*edit);
     if (energyDb (trackMuted.output, 0) > -100 || energyDb (trackMuted.output, 1) > -100)
