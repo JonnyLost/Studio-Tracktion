@@ -175,3 +175,5 @@ GPL-3.0-or-later. See LICENSE.
 ## Studio Obsidian foundation
 
 The separate native cinematic graph instrument is available on `feature/studio-obsidian-foundation-z1` for Z1 acceptance. [Play, build and test Obsidian](docs/obsidian.md) · [Architecture audit](docs/obsidian-z0-audit.md).
+
+[Obsidian Z0–Z1 development report and acceptance status](docs/obsidian-z1-report.md).
