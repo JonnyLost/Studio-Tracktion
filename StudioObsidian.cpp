@@ -225,8 +225,12 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
     auto& engine = *bank->engine;
     const auto* midi = context.bufferForMidiMessages;
     const bool stopped = wasPlaying && ! context.isPlaying;
+    const bool timed=context.isPlaying||context.isRendering;
+    const auto position=context.editTime.getStart().inSeconds();
+    const bool discontinuity=timed&&std::isfinite(expectedPosition)&&std::abs(position-expectedPosition)>1.5/bank->rate;
+    expectedPosition=timed?position+context.bufferNumSamples/bank->rate:std::numeric_limits<double>::quiet_NaN();
     const bool previewOverflowed = overflow.exchange (false);
-    if (resetPending.exchange (false) || previewOverflowed || (midi && midi->isAllNotesOff) || stopped)
+    if (resetPending.exchange (false) || previewOverflowed || (midi && midi->isAllNotesOff) || stopped || discontinuity)
     {
         engine.clear();
         if(bank->fading){bank->fading->clear();bank->transition=int(bank->rate*.005);}

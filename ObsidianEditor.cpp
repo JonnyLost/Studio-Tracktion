@@ -23,12 +23,13 @@ class Editor final: public NativeInstrumentEditor, private Timer, private MidiKe
     void handleNoteOff(MidiKeyboardState*,int,int n,float) override {plugin.preview(n,0);}
     void update(){
         refreshing=true;title.setText("OBSIDIAN  /  "+plugin.presetName(),dontSendNotification);
-        status.setText(plugin.warning().isNotEmpty()?plugin.warning():"Z1 • Source → stereo low-pass → mix → output. Motion uses native slow modulation.",dontSendNotification);
+        status.setText(plugin.warning().isNotEmpty()?plugin.warning():"Play a note. Balance the sources, soften the filter, and shape their motion.",dontSendNotification);
         int selected=jmax(1,source.getSelectedId());source.clear();
         const auto nodes=plugin.getPatch()["nodes"];
         if(!nodes.isArray()||nodes.size()==0){source.clear();for(auto& slider:sliders)slider.setEnabled(false);enabled.setEnabled(false);revision=plugin.changeCount();refreshing=false;return;}
         for(auto& slider:sliders)slider.setEnabled(true);enabled.setEnabled(true);
-        for(int i=0;i<nodes.size();++i) if(nodes[i]["type"].toString()=="source") source.addItem(nodes[i]["name"].toString(),i+1);
+        for(int i=0;i<nodes.size();++i) if(nodes[i]["type"].toString()=="source") source.addItem(nodes[i]["name"].toString().isEmpty()?"Source "+String(i+1):nodes[i]["name"].toString(),i+1);
+        if(source.indexOfItemId(selected)<0)selected=source.getItemId(0);
         source.setSelectedId(selected,dontSendNotification);
         const auto n=nodes[selected-1];enabled.setToggleState(bool(n["enabled"]),dontSendNotification);
         sliders[0].setValue(double(n["gain"]),dontSendNotification);sliders[1].setValue(double(n["pan"]),dontSendNotification);
@@ -50,7 +51,7 @@ class Editor final: public NativeInstrumentEditor, private Timer, private MidiKe
         chooser=std::make_unique<FileChooser>(writing?"Save Obsidian preset":"Load Obsidian preset",File::getSpecialLocation(File::userDocumentsDirectory),"*.obsidian");
         chooser->launchAsync((writing?FileBrowserComponent::saveMode|FileBrowserComponent::warnAboutOverwriting:FileBrowserComponent::openMode)|FileBrowserComponent::canSelectFiles,
             [safe=Component::SafePointer<Editor>(this),writing](const FileChooser& c){if(!safe)return;auto f=c.getResult();if(f==File())return;
-                auto r=writing?safe->plugin.savePreset(f.withFileExtension("obsidian")):safe->plugin.loadPreset(f);if(r.failed())safe->status.setText(r.getErrorMessage(),dontSendNotification);safe->update();});
+                auto r=writing?safe->plugin.savePreset(f.withFileExtension("obsidian")):safe->plugin.loadPreset(f);safe->update();if(r.failed())safe->status.setText(r.getErrorMessage(),dontSendNotification);});
     }
     void timerCallback() override {if(revision!=plugin.changeCount())update();if(auto parameter=plugin.getAutomatableParameterByID("obsidianMacroOffset"))motion.setValue(parameter->getCurrentValue(),dontSendNotification);}
 public:
@@ -83,7 +84,7 @@ public:
     ~Editor()override{if(held)plugin.preview(48,0);keys.reset();keys.removeListener(this);setLookAndFeel(nullptr);}
     ComponentBoundsConstrainer* getBoundsConstrainer() override{return &limits;}
     bool allowWindowResizing() override{return true;}
-    void appearanceChanged()override{resized();repaint();}
+    void appearanceChanged()override{style.refreshTheme();resized();repaint();}
     int minimumDockHeight()const override{return appearance.px(400);}
     String viewState()const override{return {};}
     void restoreView(const String&)override{}

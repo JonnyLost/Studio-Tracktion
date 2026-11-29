@@ -63,3 +63,5 @@ Principal risks: source wrapper limitations; one-sample CPU overhead; synchronou
 - Preparation is synchronous off the audio callback; UI responsiveness under rapid, expensive source replacements is unmeasured. Retired plans are safely reclaimed off audio, but no hard upper bound on queued preparation requests is needed because preparation serializes rather than queues.
 - No arbitrary graph drag editor or external audio sources in Z1. JSON graph authoring is supported and validated. Factory audio is original procedural synthesis.
 - No subjective musical, dialogue or acoustic acceptance has been inferred from tests.
+
+Transport policy: Obsidian detects noncontiguous playing/rendering blocks (more than 1.5 samples from the expected next position), clears previous voices/tails and restarts deterministic modulation. It does not chase arbitrary pre-seek sustained notes; host note chasing/retriggering is required. The hosted integration test exercises sample-offset note onset and a real audio consumer concurrently with valid/invalid graph publication. These are tests to execute in linked CI, not evidence of a local hosted run.

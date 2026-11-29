@@ -72,6 +72,7 @@ private:
     std::atomic<double> rate { 44100 };
     std::atomic<bool> resetPending { false };
     bool wasPlaying = false;
+    double expectedPosition=std::numeric_limits<double>::quiet_NaN();
     tracktion::AutomatableParameter::Ptr outputTrim;
     tracktion::AutomatableParameter::Ptr macroOffset;
     std::array<std::atomic<std::uint64_t>, 2> noteBits {};

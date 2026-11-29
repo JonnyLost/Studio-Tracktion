@@ -2,6 +2,7 @@
 #include "../StudioObsidian.h"
 #include "../InstrumentWorkspace.h"
 #include <cstdio>
+#include <thread>
 namespace studio::obsidian {
 using namespace juce;
 namespace te=tracktion;
@@ -42,6 +43,30 @@ int runObsidianIntegrationTest(){
     tracks[0]->pluginList.insertPlugin(instance,0,nullptr);
     if(!isNativeInstrument(*plugin)||plugin->warning().isNotEmpty())return fail("Native workspace integration failed");
     if(plugin->selectFactory(1).failed())return fail("Select factory");
+    plugin->initialise({0_tp,48000,256});
+    AudioBuffer<float> timed(2,256);timed.clear();te::MidiMessageArray midi;
+    midi.addMidiMessage(MidiMessage::noteOn(1,48,uint8(100)),32.0/48000,{});
+    te::PluginRenderContext context(&timed,0,256,&midi,0,te::TimeRange(0_tp,1_tp),false,false,false,false);
+    plugin->applyToBuffer(context);
+    for(int i=0;i<32;++i)if(timed.getSample(0,i)!=0||timed.getSample(1,i)!=0)return fail("MIDI sounded before its sample offset");
+    // Real audio consumer alongside message-thread graph preparation/publication.
+    std::atomic<bool> running{true},finite{true};std::atomic<unsigned> blocks{0};
+    std::thread audioThread([&]{
+        AudioBuffer<float> audio(2,256);te::PluginRenderContext pc(&audio,0,256,nullptr,0,te::TimeRange(0_tp,1_tp),false,false,false,false);
+        while(running.load()){audio.clear();plugin->applyToBuffer(pc);for(int c=0;c<2;++c)for(int i=0;i<256;++i)if(!std::isfinite(audio.getSample(c,i)))finite=false;++blocks;}
+    });
+    bool validEdits=true;
+    for(int i=0;i<40;++i){
+        if(i%10==0)validEdits &= plugin->selectFactory((i/10)%2).wasOk();
+        auto changed=plugin->getPatch().clone();changed["nodes"][0].getDynamicObject()->setProperty("pan",double(i%10)/10-.5);
+        validEdits &= plugin->editPatch(changed,false).wasOk();
+        auto invalid=changed.clone();invalid["nodes"][2].getDynamicObject()->setProperty("inputs",Array<var>{99});
+        validEdits &= plugin->editPatch(invalid,true).failed();
+        plugin->preview(48,i%2?0:80);
+    }
+    running=false;audioThread.join();
+    if(!finite||!validEdits||blocks==0)return fail("Concurrent graph publication failed");
+    plugin->selectFactory(1);plugin->reset();
     const auto expected=JSON::toString(plugin->getPatch(),true);
     const auto preset=dir.getChildFile("Organic.obsidian");
     if(plugin->savePreset(preset).failed()||plugin->selectFactory(0).failed()||plugin->loadPreset(preset).failed()
