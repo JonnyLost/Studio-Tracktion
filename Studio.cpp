@@ -8576,18 +8576,31 @@ int StudioView::runInterfaceReview (const File& output)
         return fail ("composer navigation contains redundant rail destinations");
     setDockMode (DockMode::split);
     showWorkspace (Workspace::stage);
-    if (dockMode != DockMode::split || workspaceHeight != studio::appearance.defaultWorkspaceHeight (getHeight())
+    const int expectedStageHeight = jmax (studio::appearance.defaultWorkspaceHeight (getHeight()), getHeight() * 55 / 100);
+    if (dockMode != DockMode::split || workspaceHeight != expectedStageHeight
         || ! stageButton.getToggleState() || ! spatialWorkspace.isVisible()
         || contextLinks()[0].destination != Workspace::rooms
         || contextLinks()[1].destination != Workspace::microphones)
-        return fail ("Stage exposes Rooms and Microphones");
+        return fail ("Stage opens at its larger default and exposes Rooms and Microphones");
+    // Switching acoustic pages must preserve a custom split height and the
+    // expanded view instead of resetting to the standard workspace dock.
+    const int customStageHeight = jlimit (jmin (studio::appearance.px (minimumSplitHeight), splitLimit),
+                                          splitLimit, expectedStageHeight - studio::appearance.px (24));
+    workspaceHeight = customStageHeight;
+    resized();
     for (auto target : { Workspace::rooms, Workspace::microphones })
     {
         showWorkspace (target);
         if (! stageButton.getToggleState() || ! spatialWorkspace.isVisible()
-            || workspaceTitle.getText().isEmpty())
-            return fail ("Stage subview remains in Stage navigation");
+            || workspaceTitle.getText().isEmpty() || dockMode != DockMode::split
+            || workspaceHeight != customStageHeight)
+            return fail ("Stage subview preserves split height and navigation");
     }
+    setDockMode (DockMode::expanded);
+    showWorkspace (Workspace::stage);
+    if (dockMode != DockMode::expanded || ! spatialWorkspace.isVisible())
+        return fail ("Acoustic subview preserves expanded mode");
+    setDockMode (DockMode::split);
    #if JUCE_MAC
     showWorkspace (Workspace::stage);
     if (! spatialWorkspace.onOpenSeating)
