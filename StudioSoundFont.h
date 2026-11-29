@@ -45,6 +45,8 @@ public:
     int voiceCount() const { return voices.load(); }
     int soundingBank() const { return activeBank.load(); }
     int soundingProgram() const { return activeProgram.load(); }
+    // Message-thread diagnostic: the published engine can lag device preparation.
+    double preparedSampleRate() const { return current ? current->options.rate : 0; }
     unsigned revision() const { return changes; }
     InstrumentDiagnosticSnapshot resourceSnapshot() const override;
     std::array<tracktion::AutomatableParameter::Ptr,6> controls;

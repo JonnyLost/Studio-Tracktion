@@ -186,8 +186,17 @@ Result run(const File& directory)
     for(double sampleRate:{44100.,48000.,96000.})
     {
         audio.prepareToPlay(sampleRate,256);devices.dispatchPendingUpdates();transport.ensureContextAllocated(true);
-        MessageManager::getInstance()->runDispatchLoopUntil(100);
-        if(auto result=p->waitForLoad();result.failed())return result;
+        // Graph preparation can be deferred until the first hosted callback.
+        // Keep the message loop alive, as the running application does, until
+        // the non-RT loader publishes the new rate. A fixed sleep can observe
+        // the old engine before initialise() has even requested the new rate.
+        const auto deadline=Time::getMillisecondCounter()+5000;
+        do
+        {
+            buffer.clear();hostMidi.clear();audio.processBlock(buffer,hostMidi);
+            devices.dispatchPendingUpdates();MessageManager::getInstance()->runDispatchLoopUntil(20);
+        }while(p->preparedSampleRate()!=sampleRate && Time::getMillisecondCounter()<deadline);
+        if(p->preparedSampleRate()!=sampleRate)return Result::fail("Hosted device engine preparation timed out: "+String(sampleRate)+"; "+p->status());
         transport.setPosition(0_tp);transport.play(false);float ratePeak=0;
         for(int block=0;block<32;++block){buffer.clear();hostMidi.clear();audio.processBlock(buffer,hostMidi);ratePeak=jmax(ratePeak,buffer.getMagnitude(0,0,256));}
         transport.stop(false,false);transport.freePlaybackContext();

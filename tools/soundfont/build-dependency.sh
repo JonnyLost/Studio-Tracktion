@@ -23,5 +23,9 @@ if ! grep -q "^#define LIBSNDFILE_HASVORBIS 1" "$base/build/config.h"; then
     echo "FluidSynth requires libsndfile with Ogg/Vorbis for Studio SF3 playback" >&2
     exit 1
 fi
+if grep -q '^#define HAVE_OPENMP 1' "$base/build/config.h"; then
+    echo "Studio requires OpenMP disabled: its runtime may allocate/free while mixing" >&2
+    exit 1
+fi
 cmake --build "$base/build" --parallel 3
 cmake --install "$base/build"

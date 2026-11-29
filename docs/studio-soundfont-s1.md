@@ -90,8 +90,12 @@ mutex and does no application file I/O or buffer allocation.
 This is not a completed hard real-time certification. Studio configures its owned FluidSynth backend's process-global log sinks to
 null once during native registration, before playback; this bypasses formatting
 and stdio even on voice-exhaustion paths. Load/initialization failures still
-return explicit plugin errors. Library internal allocation/locking under every
-MIDI message has not yet been instrumented. Malformed banks are handed to the pinned
+return explicit plugin errors. A Linux/glibc interposer exercised MIDI/render paths with effects enabled,
+voice exhaustion, presets and all CC numbers across 15 rate/buffer combinations
+for both generated formats and TimGM. With the declared OpenMP-disabled build,
+it recorded zero allocations and non-null frees. See the
+[probe and scope](../tools/soundfont/rt-allocation-probe.md). This does not certify
+every application callback, allocator API or library lock. Malformed banks are handed to the pinned
 parser, not sandboxed. File size is capped at 1 GiB. Non-RT RIFF/sample-header and Ogg-page inspection
 bounds a conservative stored-plus-decoded sample budget to 512 MiB before
 FluidSynth parses/allocates the bank. SF3 chained streams, invalid page bounds,
@@ -131,6 +135,14 @@ the estimate; process footprint remains a separate measured value.
   all 8 presets in each bank produced finite non-silent audio. See
   [SF2 results](soundfont-s1/probe-sf2.json) and [SF3 results](soundfont-s1/probe-sf3.json).
   The user's original S0 bank was not present and was not reproduced.
+- An installed real bank, TimGM6mb (Debian package, GPL-2), was checked without
+  committing the bank or its rendered audio. All 136 presets rendered finite,
+  non-silent output in the standalone probe; its 5,969,788-byte bank loaded in
+  85.8 ms in that run. The production C++ backend also loaded the bank through
+  its memory/identity guards and rendered preset 0:0 at 48 kHz (finite output,
+  peak 0.0373443). See [provenance and scope](soundfont-s1/timgm-compatibility.json)
+  and [full probe](soundfont-s1/timgm-standalone-probe.json). This is an automated
+  compatibility check, not subjective audition or physical-device acceptance.
 - Portable C++ engine tests passed: enumeration, exact preset lookup/rejection,
   stereo difference, sustain release, expression attenuation, panic, repeated
   preset changes, exclusive-group release, preserved-mtime cache replacement rejection, SF3
@@ -172,7 +184,7 @@ editor view. Engines use unique lifetime tokens so allocator address reuse canno
 skip controller reapplication. See [native log](soundfont-s1/linux-native/integration.log)
 and [Studio-rendered audio](soundfont-s1/linux-native/SoundFont%20Native%20Bounce.wav).
 
-The full built Linux suite passed **53/53 tests** in 40.24 seconds, including
+The full built Linux suite passed **53/53 tests** in 40.36 seconds, including
 Sampler, Synth integration, importers, MIDI, bounce, transport, spatial routing,
 acoustic checks, film workspaces, instrument docking/workspace and unified Stage.
 See [full log](soundfont-s1/linux-full-ctest.log) and [JUnit](soundfont-s1/linux-full-ctest.xml).
@@ -247,7 +259,9 @@ The generated test banks/audio are CC0, contain no commercial recordings, and ca
 be regenerated from `tools/soundfont/fixtures.py`.
 
 `tools/soundfont/build-dependency.sh` fetches the exact reviewed commit and builds
-shared playback dependencies with drivers disabled. It requires build-time GLib
+shared playback dependencies with drivers and OpenMP disabled. An explicit
+configuration check rejects OpenMP: an inherited local OpenMP-enabled build
+freed runtime memory once per mix call despite one synthesis CPU being selected. It requires build-time GLib
 and libsndfile with Vorbis; SF3 tests must pass before packaging. On macOS run
 `cmake/BundleSoundFont.cmake` on the unsigned finished application, include all
 licenses and source offer, then sign and verify the bundle. A build-machine
@@ -271,7 +285,10 @@ cmake -S . -B build-s1 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECT
 cmake --build build-s1 --parallel 3
 ctest --test-dir build-s1 --output-on-failure
 cmake -DSTUDIO_APP="$PWD/build-s1/Studio_artefacts/Release/Studio.app" -DSOUNDFONT_LIBRARY_DIRS="$PWD/../soundfont-dependency/install/lib" -P cmake/BundleSoundFont.cmake
+mkdir -p build-s1/Studio_artefacts/Release/Studio.app/Contents/Resources/Licenses
+cp cmake/FluidSynth-LICENSE.txt build-s1/Studio_artefacts/Release/Studio.app/Contents/Resources/Licenses/
 codesign --force --deep --sign - build-s1/Studio_artefacts/Release/Studio.app
+tools/verify-intel-studio.sh build-s1/Studio_artefacts/Release/Studio.app
 open build-s1/Studio_artefacts/Release/Studio.app
 ```
 

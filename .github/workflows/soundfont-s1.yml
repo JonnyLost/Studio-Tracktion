@@ -54,6 +54,13 @@ jobs:
       - name: Linux native host-graph timing matrix
         if: runner.os == 'Linux'
         run: STUDIO_SOUNDFONT_BENCHMARK="$PWD/soundfont-application-bench.csv" xvfb-run -a build/Studio_artefacts/Release/Studio --studio-test-soundfont
+      - name: Linux backend allocation probe
+        if: runner.os == 'Linux'
+        run: |
+          cc -shared -fPIC -O2 tools/soundfont/rt-allocation-hook.c -o rt-allocation-hook.so
+          c++ -std=c++20 -O2 -I. -I"$RUNNER_TEMP/soundfont/install/include" tools/soundfont/rt-allocation-probe.cpp build/libStudioSoundFontEngine.a -L"$RUNNER_TEMP/soundfont/install/lib" -lfluidsynth -ldl -Wl,-rpath,"$RUNNER_TEMP/soundfont/install/lib" -o rt-allocation-probe
+          LD_PRELOAD="$PWD/rt-allocation-hook.so" ./rt-allocation-probe tests/fixtures/soundfont/original.sf2 > rt-allocation-sf2.csv
+          LD_PRELOAD="$PWD/rt-allocation-hook.so" ./rt-allocation-probe tests/fixtures/soundfont/original.sf3 > rt-allocation-sf3.csv
       - name: Intel macOS native host-graph timing matrix
         if: runner.os == 'macOS'
         run: STUDIO_SOUNDFONT_BENCHMARK="$PWD/soundfont-application-bench.csv" build/Studio_artefacts/Release/Studio.app/Contents/MacOS/Studio --studio-test-soundfont
@@ -65,12 +72,27 @@ jobs:
           cp cmake/FluidSynth-LICENSE.txt build/Studio_artefacts/Release/Studio.app/Contents/Resources/Licenses/
           codesign --force --deep --sign - build/Studio_artefacts/Release/Studio.app
           tools/verify-intel-studio.sh build/Studio_artefacts/Release/Studio.app
+      - name: Verify relocated macOS playback runtime
+        if: runner.os == 'macOS'
+        run: |
+          DYLD_PRINT_LIBRARIES=1 build/Studio_artefacts/Release/Studio.app/Contents/MacOS/Studio --studio-test-soundfont > soundfont-bundle-runtime.log 2>&1
+          grep -E 'Studio.app/Contents/(MacOS/../)?Frameworks/libfluidsynth' soundfont-bundle-runtime.log
+          if grep -E '(/usr/local/(Cellar|opt|lib)/|/opt/homebrew/|/soundfont/install/)' soundfont-bundle-runtime.log; then
+            echo 'Packaged application loaded a build-machine dependency' >&2
+            exit 1
+          fi
+          { uname -a; sw_vers; sysctl -n machdep.cpu.brand_string hw.physicalcpu hw.memsize; } > soundfont-host.txt
+          ditto -c -k --sequesterRsrc --keepParent build/Studio_artefacts/Release/Studio.app Studio-SoundFont-S1-Intel.zip
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: SoundFont-S1-${{ matrix.os }}
           path: |
             soundfont-application-bench.csv
+            rt-allocation-*.csv
+            soundfont-bundle-runtime.log
+            soundfont-host.txt
+            Studio-SoundFont-S1-Intel.zip
             soundfont-screenshots/
             build/results.xml
             build/Studio_artefacts/Release/

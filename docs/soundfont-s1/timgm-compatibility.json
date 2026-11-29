@@ -1,0 +1,19 @@
+{
+  "bank": "TimGM6mb.sf2, installed Debian timgm6mb-soundfont package",
+  "license": "GPL-2 per /usr/share/doc/timgm6mb-soundfont/copyright; bank and rendered bank audio are not committed",
+  "sha256": "c5378b62028c920cb11e4803327983fee2f2cdff5dc89c708e39da417e51c854",
+  "bytes": 5969788,
+  "standalone_fluidsynth_version": "2.4.4",
+  "standalone_presets": 136,
+  "standalone_finite_presets": 136,
+  "standalone_audible_presets": 136,
+  "native_cpp_backend_check": {
+    "bank": 0,
+    "program": 0,
+    "frames": 48000,
+    "rate": 48000,
+    "finite": true,
+    "peak": 0.03734426945447922
+  },
+  "scope": "Automated standalone probe and production C++ backend check; no subjective audition or physical-device acceptance"
+}
