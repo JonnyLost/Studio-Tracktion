@@ -156,9 +156,22 @@ std::unique_ptr<tracktion::Plugin::EditorComponent> Plugin::createEditor(){retur
 bool Editor::verifyWorkflow(const File& userFile){
     auto pump=[&]{MessageManager::getInstance()->runDispatchLoopUntil(40);};
     const auto select=[&](int id){factory.setSelectedId(id,sendNotificationSync);};
-    auto r=plugin.selectFactory(0);if(r.failed())return false;refresh();select(2);
+    // Exercise the real UI while the plugin's audio consumer continues a held note.
+    const auto audio=[&](int blocks){
+        std::vector<float> samples; samples.reserve(blocks*256);
+        AudioBuffer<float> buffer(2,256);
+        tracktion::PluginRenderContext context(&buffer,0,256,nullptr,0,{},false,false,false,false);
+        for(int i=0;i<blocks;++i){buffer.clear();plugin.applyToBuffer(context);
+            for(int j=0;j<256;++j)samples.push_back(buffer.getSample(0,j));}
+        return samples;
+    };
+    const auto audible=[](const auto& samples){float peak=0;for(float x:samples){if(!std::isfinite(x)||std::abs(x)>=1)return false;peak=jmax(peak,std::abs(x));}return peak>1e-5f;};
+    auto r=plugin.selectFactory(0);if(r.failed())return false;refresh();plugin.reset();audio(1);
+    plugin.preview(48,96);const auto bed=audio(96);if(!audible(bed))return false;
+    select(2);const auto organic=audio(96);if(!audible(organic)||bed==organic||plugin.resourceSnapshot().activeVoices.value_or(0)==0)return false;
     if(plugin.factoryID()!="obsidian:z1:2"||plugin.isUserPreset()||plugin.dirty())return false;
-    panels[0].gain.setValue(.31,sendNotificationSync);if(!plugin.dirty())return false;
+    if(sourceCount!=2||panels[0].name.getText()!="Physical"||std::abs(panels[0].gain.getValue()-double(plugin.getPatch()["nodes"][0]["gain"]))>1e-6)return false;
+    panels[0].gain.setValue(.31,sendNotificationSync);if(!plugin.dirty()||!title.getText().endsWith(" *"))return false;
     const auto before=JSON::toString(plugin.getPatch());select(1);pump();
     auto* prompt=dynamic_cast<AlertWindow*>(Component::getCurrentlyModalComponent());if(!pending||!prompt)return false;
     prompt->triggerButtonClick("Keep Editing");for(int i=0;i<8&&pending;++i)pump();
@@ -166,13 +179,16 @@ bool Editor::verifyWorkflow(const File& userFile){
     select(1);pump();prompt=dynamic_cast<AlertWindow*>(Component::getCurrentlyModalComponent());if(!prompt)return false;
     prompt->triggerButtonClick("Load Sound");for(int i=0;i<8&&pending;++i)pump();
     if(pending||plugin.factoryID()!="obsidian:z1:1"||plugin.dirty())return false;
-    for(int i=0;i<12;++i){select(i%2+1);if(plugin.factoryID()!=String("obsidian:z1:")+String(i%2+1))return false;}
+    for(int i=0;i<12;++i){select(i%2+1);if(plugin.factoryID()!=String("obsidian:z1:")+String(i%2+1)||!audible(audio(8)))return false;}
     if(plugin.savePreset(userFile).failed())return false;refresh();if(!plugin.isUserPreset()||factory.getSelectedId()!=0)return false;
     select(1);if(plugin.isUserPreset()||plugin.factoryID()!="obsidian:z1:1")return false;
     if(plugin.loadPreset(userFile).failed())return false;refresh();if(!plugin.isUserPreset())return false;
     controls[1].setValue(.5,sendNotificationSync);if(std::abs(plugin.getAutomatableParameterByID("obsidianMacroOffset")->getCurrentValue()-.5f)>.001f)return false;
+    const auto halfMotion=audio(96);if(!audible(halfMotion))return false;
     controls[1].setValue(1,sendNotificationSync);if(std::abs(plugin.getAutomatableParameterByID("obsidianMacroOffset")->getCurrentValue()-1)>.001f)return false;
+    const auto fullMotion=audio(96);if(!audible(fullMotion)||halfMotion==fullMotion)return false;
     controls[1].setValue(0,sendNotificationSync);
+    plugin.preview(48,0);audio(1);
     const auto identity=plugin.factoryID();result(plugin.loadPreset(userFile.getSiblingFile("Unavailable.obsidian")));pump();
     if(error.isEmpty()||plugin.factoryID()!=identity)return false;
     return true;

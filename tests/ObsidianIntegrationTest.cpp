@@ -107,16 +107,19 @@ int runObsidianIntegrationTest(){
     auto resources=plugin->resourceSnapshot();
     if(resources.attribution!=ResourceAttribution::estimated||!resources.memoryBytes||*resources.memoryBytes<sizeof(Plugin)||!resources.activeVoices)return fail("Obsidian diagnostics missing");
     // Equal processing with and without a no-op continuous bank publication during a topology crossfade.
+    // Isolated peers: the earlier project fixture intentionally has a -3 dB automation curve.
+    // Comparing that instance against an unautomated peer would not isolate a bank publication.
+    auto reference=edit->getPluginCache().createNewPlugin(Plugin::xmlTypeName,{});auto* primary=dynamic_cast<Plugin*>(reference.get());
     auto other=edit->getPluginCache().createNewPlugin(Plugin::xmlTypeName,{});auto* peer=dynamic_cast<Plugin*>(other.get());
-    if(!peer)return fail("Crossfade peer");
-    plugin->selectFactory(0);peer->selectFactory(0);plugin->initialise({0_tp,48000,64});peer->initialise({0_tp,48000,64});
-    plugin->preview(48,90);peer->preview(48,90);
+    if(!primary||!peer)return fail("Crossfade peers");
+    primary->selectFactory(0);peer->selectFactory(0);primary->initialise({0_tp,48000,64});peer->initialise({0_tp,48000,64});
+    primary->preview(48,90);peer->preview(48,90);
     const auto process=[](Plugin& p){AudioBuffer<float> b(2,64);b.clear();te::PluginRenderContext pc(&b,0,64,nullptr,0,te::TimeRange(0_tp,1_tp),false,false,false,false);p.applyToBuffer(pc);return b;};
-    for(int i=0;i<120;++i){process(*plugin);process(*peer);}
-    plugin->selectFactory(1);peer->selectFactory(1);process(*plugin);process(*peer);
+    for(int i=0;i<120;++i){auto a=process(*primary),b=process(*peer);for(int c=0;c<2;++c)for(int j=0;j<64;++j)if(a.getSample(c,j)!=b.getSample(c,j))return fail("Crossfade peers differ before publication");}
+    primary->selectFactory(1);peer->selectFactory(1);process(*primary);process(*peer);
     if(peer->editPatch(peer->getPatch().clone(),false).failed())return fail("Continuous crossfade edit");
-    for(int i=0;i<20;++i){auto a=process(*plugin),b=process(*peer);for(int c=0;c<2;++c)for(int j=0;j<64;++j)if(std::abs(a.getSample(c,j)-b.getSample(c,j))>1e-7f)return fail("Continuous edit interrupted active crossfade");}
-    if(!plugin->resourceSnapshot().activeVoices||*plugin->resourceSnapshot().activeVoices==0)return fail("Held notes were not replayed after factory switching");
+    for(int i=0;i<20;++i){auto a=process(*primary),b=process(*peer);for(int c=0;c<2;++c)for(int j=0;j<64;++j)if(std::abs(a.getSample(c,j)-b.getSample(c,j))>1e-7f)return fail("Continuous edit interrupted active crossfade");}
+    if(primary->resourceSnapshot().activeVoices.value_or(0)==0)return fail("Held notes were not replayed after factory switching");
     // Many held keys must chase only the native voice-stealing budget rather than overflow MIDI queues.
     plugin->reset();process(*plugin);te::MidiMessageArray many;
     for(int key=90;key>=30;--key)many.addMidiMessage(MidiMessage::noteOn(1,key,uint8(80)),0.0,{});

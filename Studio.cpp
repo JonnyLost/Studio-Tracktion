@@ -2749,7 +2749,12 @@ private:
         // for their own console. The right Inspector remains available.
         const bool dockedAtelier = workspace == Workspace::instrumentEditor
             && instrumentWorkspace.isAtelier() && ! instrumentWorkspace.isFloating();
-        if (workspace == Workspace::mix || workspace == Workspace::filmScoring || dockedAtelier)
+        const bool dockedObsidian = workspace == Workspace::instrumentEditor
+            && dynamic_cast<studio::obsidian::Plugin*>(instrumentWorkspace.getPlugin()) != nullptr
+            && ! instrumentWorkspace.isFloating();
+        // Obsidian already contains Motion, Trim, audition and a keyboard. A second
+        // performance strip takes the vertical space needed to keep that keyboard visible.
+        if (workspace == Workspace::mix || workspace == Workspace::filmScoring || dockedAtelier || dockedObsidian)
         {
             performance.setVisible (false);
             articulationStrip.setVisible (false);
@@ -2805,6 +2810,9 @@ private:
         int requestedHeight = workspaceHeight;
         if (workspace == Workspace::filmScoring)
             requestedHeight = m.px (438);
+        if (workspace == Workspace::instrumentEditor && !instrumentWorkspace.isFloating()
+            && dynamic_cast<studio::obsidian::Plugin*>(instrumentWorkspace.getPlugin()) != nullptr)
+            requestedHeight = jmax(requestedHeight, headerHeight + instrumentWorkspace.minimumContentHeight());
         const auto room = m.dockRoom (available, requestedHeight, dockMode);
         splitLimit = room.splitLimit;
         const int panelHeight = workspace == Workspace::closed ? 0 : room.panelHeight;
@@ -8454,9 +8462,11 @@ int StudioView::runInstrumentWorkspaceReview (const File& output)
                 setSize(dimensions.x,dimensions.y);
                 for(auto mode:{DockMode::compact,DockMode::split,DockMode::expanded}){
                     setDockMode(mode);instrumentWorkspace.appearanceChanged();
-                    if(instrumentWorkspace.getEditor()!=obsidianEditor||instrumentWorkspace.getPlugin()!=obsidian||!obsidianEditor->isShowing())return fail("Obsidian dock identity/visibility");
-                    for(auto* child:obsidianEditor->getChildren())if(auto* key=dynamic_cast<MidiKeyboardComponent*>(child))
-                        if(!obsidianEditor->getLocalBounds().contains(key->getBounds())||key->getHeight()<40)return fail("Obsidian production dock keyboard clipped");
+                    // Compact is Studio's intentional collapsed header, not a small open editor.
+                    if(instrumentWorkspace.getEditor()!=obsidianEditor||instrumentWorkspace.getPlugin()!=obsidian||obsidianEditor->isShowing()!=(mode!=DockMode::compact))return fail("Obsidian dock identity/visibility");
+                    if(mode!=DockMode::compact)for(auto* child:obsidianEditor->getChildren())if(auto* key=dynamic_cast<MidiKeyboardComponent*>(child))
+                        if(!obsidianEditor->getLocalBounds().contains(key->getBounds())||key->getHeight()<40
+                            ||!workspaceViewport.getLocalBounds().contains(workspaceViewport.getLocalArea(key,key->getLocalBounds())))return fail("Obsidian production dock keyboard clipped");
                     if(!snapshot(*this,"obsidian-studio-"+String(dimensions.x)+"-text"+String(text)+"-theme"+String(theme)+"-dock"+String(int(mode))))return fail("Obsidian Studio layout capture");
                 }
             }
