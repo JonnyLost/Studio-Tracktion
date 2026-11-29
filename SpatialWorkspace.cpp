@@ -49,7 +49,7 @@ Section inferSection (te::AudioTrack& track)
 
 int fieldHeight() { return appearance.line (12, 1) + appearance.control (28) + appearance.px (4); }
 bool sideBySide (int width) { return width >= appearance.span (650); }
-int mapHeight() { return appearance.px (236); }
+int mapHeight() { return appearance.px (290); }
 
 int fieldRows (int width, int fields)
 {
@@ -200,7 +200,9 @@ SpatialWorkspace::SpatialWorkspace()
     stageToolbar.addChildComponent (floatStage);
     add (stageRoster, rosterTitle, trackList);
     add (stageInspector, selectedName, sections, pan, depth, trim, placeSelected, resetSeat, toggleSend, sourceOptions, stageStatus, stageSignal,
-         directLevel, sourceWidth, sourceEarly);
+         directLevel, sourceWidth, sourceEarly, distanceInfo);
+    distanceInfo.setFont (uiFont (11.f));
+    distanceInfo.setColour (Label::textColourId, colours::secondary);
     sourceOptions.setButtonText ("Advanced source");
     directLevel.onChange = [this] { editSourceField (&stage::Source::directDb, directLevel.get()); };
     sourceWidth.onChange = [this] { editSourceField (&stage::Source::width, sourceWidth.get()); };
@@ -699,6 +701,7 @@ void SpatialWorkspace::syncStage()
     for (auto* control : { &directLevel, &sourceWidth, &sourceEarly }) control->setEnabled (physicalControls);
     stageOptions.setEnabled (editable);
     atlasButton.setEnabled (editable);
+    distanceInfo.setText ("", dontSendNotification);
     if (hasTrack)
     {
         const auto seatValue = found->seat;
@@ -711,8 +714,21 @@ void SpatialWorkspace::syncStage()
         const auto point = stage::sourcePoint (readRoom (activeRoom()), seatValue.position,
                                                readSource (track->state.getChildWithName (seatType)).height);
         if (isPhysicalScene (scene()))
+        {
+            const auto root = scene();
+            const auto room = readRoom (activeRoom());
+            const Position listener { (float) root.getProperty ("listenerX", 0.f), (float) root.getProperty ("listenerDepth", .08f) };
+            const float height = (float) root.getProperty ("listenerHeight", 1.4f);
+            const auto metres = stage::early::length (point, stage::receiverPoint (room, listener, height));
+            const float loss = 20.f * std::log10 (stage::distanceGain (metres));
+            const float makeup = stage::stageMakeupDb (room, listener, height, (float) root.getProperty ("stageMakeupDb", 0.f),
+                (bool) root.getProperty ("stageCompensate", false));
+            const auto detail = String (metres, 1) + " m | Distance " + String (loss, 1) + " dB | Makeup " + String (makeup, 1) + " dB";
+            distanceInfo.setText (detail, dontSendNotification);
+            distanceInfo.setTooltip (detail + " (listener geometry only; direction and other gains not included)");
             selectedName.setTooltip (selectedName.getText() + " | " + String (point.x, 1) + " m across, "
                 + String (point.y, 1) + " m from front wall, " + String (point.z, 1) + " m high");
+        }
     }
     const auto liveGain = enabled ? activeRoomSendDb (*track) : std::nullopt;
     const auto signal = liveGain ? "Stage audio on | Room send " + String (*liveGain, 1) + " dB"
@@ -996,6 +1012,26 @@ void SpatialWorkspace::showStageOptions()
         listener ("Listener left / right", "listenerX", 0, -1, 1, .01);
         listener ("Listener front / rear", "listenerDepth", .08f, 0, 1, .01);
         listener ("Listener height (m)", "listenerHeight", 1.4f, .25, 20, .05);
+        auto& trim = panel->make<SpatialField> ("Stage output trim", -12, 12, .5, " dB");
+        trim.set ((float) sceneState.getProperty ("stageMakeupDb", 0.f));
+        trim.setTooltip ("Applies to all managed Stage sources and shared wet output; watch Master headroom.");
+        trim.onChange = [safe, project, &trim]
+        {
+            if (safe == nullptr || safe->edit != project || ! safe->editable) return;
+            safe->begin ("Adjust Stage output trim");
+            safe->scene().setProperty ("stageMakeupDb", trim.get(), &project->getUndoManager());
+            safe->finish();
+        };
+        auto& compensate = panel->make<ToggleButton> ("Compensate listening distance");
+        compensate.setToggleState ((bool) sceneState.getProperty ("stageCompensate", false), dontSendNotification);
+        compensate.setTooltip ("Optional scene-wide front-center distance makeup, capped at +12 dB; combined trim capped at +18 dB.");
+        compensate.onClick = [safe, project, &compensate]
+        {
+            if (safe == nullptr || safe->edit != project || ! safe->editable) return;
+            safe->begin ("Toggle Stage distance compensation");
+            safe->scene().setProperty ("stageCompensate", compensate.getToggleState(), &project->getUndoManager());
+            safe->finish();
+        };
     }
     panel->open (stageOptions);
 }
@@ -1867,6 +1903,7 @@ int SpatialWorkspace::layoutWorkspace (int width, bool bounds, int extra)
                 sourceWidth.setBounds (directRow);
             }
             put (sourceEarly, fieldHeight());
+            put (distanceInfo, 2 * m.line (11, 1));
             put (sourceOptions, m.control (26));
             put (stageStatus, 2 * m.line (11, 1));
             put (stageSignal, 2 * m.line (11, 1));
@@ -1921,7 +1958,6 @@ int SpatialWorkspace::layoutWorkspace (int width, bool bounds, int extra)
     {
         toolbar (area, { { &placement, 106 }, { &micMixer, 106 }, { &monitorMics, 192 } });
         place (area, micStatus, 2 * m.line (12, 1));
-        toolbar (area, { { &setups, 137 }, { &setupName, 140 }, { &saveSetup, 105 }, { &recallSetup, 112 }, { &removeSetup, 108 } });
         if (mixer)
         {
             toolbar (area, { { &micRoomBypass, 177 } });
@@ -1948,6 +1984,7 @@ int SpatialWorkspace::layoutWorkspace (int width, bool bounds, int extra)
                 else region.removeFromTop (fieldRows (region.getWidth(), 5) * fieldHeight());
             });
         }
+        toolbar (area, { { &setups, 137 }, { &setupName, 140 }, { &saveSetup, 105 }, { &recallSetup, 112 }, { &removeSetup, 108 } });
         if (bounds)
         {
             placement.setToggleState (! mixer, dontSendNotification);
