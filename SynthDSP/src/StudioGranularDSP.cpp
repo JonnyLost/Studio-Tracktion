@@ -425,3 +425,14 @@ void sgr_render(SGRSynth* s,float* left,float* right,int32_t frames){
     s->pendingCount-=cursor;
 }
 }
+
+extern "C" uint32_t sgr_active_voices(const SGRSynth* s) {
+    if (!s) return 0; uint32_t count=0;
+    for(int i=0;i<s->polyphony;++i) if(s->voices[i].active) ++count;
+    return count;
+}
+extern "C" uint64_t sgr_fixed_bytes(void) { return sizeof(SGRSynth); }
+
+extern "C" void sgr_reset_deterministic_stopped(SGRSynth* s) {
+    if(!s)return;sgr_reset_stopped(s);s->sequence=0;
+}

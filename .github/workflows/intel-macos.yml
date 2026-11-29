@@ -216,11 +216,13 @@ jobs:
             -DTRACKTION_ROOT="$RUNNER_TEMP/tracktion-engine" \
             -DCMAKE_OSX_ARCHITECTURES=x86_64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
-          cmake --build build --config "$STUDIO_CONFIG" --target Studio StudioUniversalInstrumentCatalogTests StudioInstrumentProfileTests StudioOstinatoCoreTests StudioAriaCatalogTests StudioEnvironmentTests StudioMidiFocusPolicyTests StudioKeyboardNoteStateTests StudioKeyboardPerformanceStateTests StudioGeneralMidiBankTests StudioMilestoneTests StudioSpatialTests StudioAcousticComparison StudioSamplerEngineTests StudioSamplerStreamingTests StudioSamplerPerformanceTests StudioSfzParserTests StudioSfzPlaybackTests StudioSoundBankTests StudioExsParserTests StudioSamplerArticulationTests StudioSamplerMappingTests StudioSynthValidation StudioSeatingModelTests StudioFilmScoringTests StudioFilmCueSheetTests StudioFilmPictureSyncTests StudioFilmCueDeliveryTests StudioFilmStemDeliveryTests --parallel 4
+          cmake --build build --config "$STUDIO_CONFIG" --target Studio StudioUniversalInstrumentCatalogTests StudioInstrumentProfileTests StudioOstinatoCoreTests StudioAriaCatalogTests StudioEnvironmentTests StudioMidiFocusPolicyTests StudioKeyboardNoteStateTests StudioKeyboardPerformanceStateTests StudioGeneralMidiBankTests StudioMilestoneTests StudioSpatialTests StudioAcousticComparison StudioSamplerEngineTests StudioSamplerStreamingTests StudioSamplerPerformanceTests StudioSfzParserTests StudioSfzPlaybackTests StudioSoundBankTests StudioExsParserTests StudioSamplerArticulationTests StudioSamplerMappingTests StudioSynthValidation StudioObsidianTests StudioObsidianMotion StudioObsidianBench StudioSeatingModelTests StudioFilmScoringTests StudioFilmCueSheetTests StudioFilmPictureSyncTests StudioFilmCueDeliveryTests StudioFilmStemDeliveryTests --parallel 4
           test "$(lipo -archs build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/MacOS/Studio)" = x86_64
       - name: Test Studio and render interface review
         env:
           STUDIO_INSTRUMENT_SCREENSHOTS: ${{ runner.temp }}/studio-instrument-workspace
+          STUDIO_OBSIDIAN_SCREENSHOTS: ${{ runner.temp }}/studio-instrument-workspace/obsidian
+          STUDIO_OBSIDIAN_AUDIO: ${{ runner.temp }}/studio-instrument-workspace/obsidian/audio
           STUDIO_SEATING_SCREENSHOTS: ${{ runner.temp }}/studio-seating-review
           STUDIO_UNIFIED_STAGE_SCREENSHOTS: ${{ runner.temp }}/studio-unified-stage
           STUDIO_SYNTH_SCREENSHOTS: ${{ runner.temp }}/studio-synth-review
@@ -230,6 +232,10 @@ jobs:
           STUDIO_M9_SCREENSHOTS: ${{ runner.temp }}/studio-m9-review
           STUDIO_INTERFACE_SCREENSHOTS: ${{ runner.temp }}/studio-interface-review
         run: ctest --test-dir build -C "$STUDIO_CONFIG" --verbose --output-on-failure --no-tests=error --output-junit "$RUNNER_TEMP/ctest-intel-macos.xml"
+      - name: Measure Obsidian Z1.1 equivalent-patch DSP costs
+        run: |
+          mkdir -p "$RUNNER_TEMP/studio-instrument-workspace/obsidian"
+          build/$STUDIO_CONFIG/StudioObsidianBench > "$RUNNER_TEMP/studio-instrument-workspace/obsidian/bench.csv"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

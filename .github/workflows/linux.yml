@@ -208,6 +208,8 @@ jobs:
         env:
           STUDIO_SAMPLER_SCREENSHOTS: ${{ runner.temp }}/studio-sampler-review
           STUDIO_INSTRUMENT_SCREENSHOTS: ${{ runner.temp }}/studio-instrument-workspace
+          STUDIO_OBSIDIAN_SCREENSHOTS: ${{ runner.temp }}/studio-instrument-workspace/obsidian
+          STUDIO_OBSIDIAN_AUDIO: ${{ runner.temp }}/studio-instrument-workspace/obsidian/audio
           STUDIO_UNIFIED_STAGE_SCREENSHOTS: ${{ runner.temp }}/studio-unified-stage
           STUDIO_INTERFACE_SCREENSHOTS: ${{ runner.temp }}/studio-composer-images
           STUDIO_FILM_SCORING_SCREENSHOTS: ${{ runner.temp }}/studio-film-scoring
@@ -218,6 +220,10 @@ jobs:
         run: |
           build/StudioSamplerBench > "$RUNNER_TEMP/studio-sampler-bench.tsv"
           build/StudioSynthBench --matrix > "$RUNNER_TEMP/studio-composer-bench.tsv"
+      - name: Measure Obsidian Z1.1 equivalent-patch DSP costs
+        run: |
+          mkdir -p "$RUNNER_TEMP/studio-instrument-workspace/obsidian"
+          build/StudioObsidianBench > "$RUNNER_TEMP/studio-instrument-workspace/obsidian/bench.csv"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

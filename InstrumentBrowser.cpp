@@ -275,6 +275,7 @@ void InstrumentBrowser::rebuildCatalog()
                 description + " | " + patch.health + " | " + patch.source.getFullPathName(),
                 unit, available, false, false, -1, {}, &patch, patchStatus });
         }
+    entries.push_back({"studio-synth-obsidian", "Studio Obsidian", "Synth", "Obsidian", "Studio | Native instrument", "Cinematic dual-source graph instrument. Open Perform to play and edit.", {}, true});
     for (int i = 0; i < 7; ++i)
     {
         const auto engine = static_cast<synth::Family> (i);
