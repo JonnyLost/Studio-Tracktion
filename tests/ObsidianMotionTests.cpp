@@ -36,8 +36,10 @@ int main(){
         for(float motion:{0.0f,.5f,1.0f}){
             auto samples=motion==0?zero:render(preset,motion,held);double energy=0,difference=0;float step=0;
             for(size_t i=48000*4*2;i<samples.size();++i){energy+=samples[i]*samples[i];auto d=samples[i]-zero[i];difference+=d*d;if(i>=2)step=std::max(step,std::abs(samples[i]-samples[i-2]));}
+            for(size_t i=2;i<samples.size();++i)step=std::max(step,std::abs(samples[i]-samples[i-2]));
+            if(held)for(size_t i=0;i<size_t((48000*3+17)*2);++i)assert(samples[i]==zero[i]);
             const double count=48000*4*2,rms=std::sqrt(energy/count),delta=std::sqrt(difference/count);
-            if(motion>0)assert(delta>1e-4&&delta/rms>.05);assert(step<.25f);
+            if(motion>0)assert(delta>1e-4&&delta/rms>.05);assert(step<.03f);
             printf("%d,%d,%.1f,%.7f,%.7f,%.7f\n",preset,held,motion,rms,delta,step);
             if(output)wav(std::filesystem::path(output)/("preset-"+std::to_string(preset)+(held?"-held":"-new")+"-motion-"+std::to_string(int(motion*100))+".wav"),samples);
             if(motion==1)assert(samples==render(preset,motion,held,127));
