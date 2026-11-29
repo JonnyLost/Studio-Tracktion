@@ -122,6 +122,8 @@ struct Settings
     std::array<Mic, microphoneLimit> microphones {};
     int microphoneCount = 0;
     bool microphoneMix = false, bypass = false;
+    float makeupDb = 0;
+    bool compensateDistance = false;
 };
 
 inline std::array<float, 2> diffuseFieldGain (const std::array<Mic, microphoneLimit>& mics, int count)
@@ -171,11 +173,22 @@ struct Plan
     early::Plan earlyField;
     MicPlan microphones;
     bool microphoneMix = false, bypass = false;
+    float makeup = 1;
 };
 
 inline float distanceGain (double metres)
 {
     return float (std::clamp (4. / std::max (metres, 4.), .055, 1.));
+}
+
+// One scene-wide gain, independent of individual seat and microphone position.
+// Preserve relative direct/early/late balance; old projects default to unity.
+inline float stageMakeupDb (Room room, Position listener, float listenerHeight, float trim, bool compensate)
+{
+    const auto reference = receiverPoint (room, listener, listenerHeight);
+    const auto front = sourcePoint (room, {0, 0}, 1.2f);
+    const float offset = compensate ? std::clamp (-20.f * std::log10 (distanceGain (early::length (front, reference))), 0.f, 12.f) : 0.f;
+    return std::clamp (bounded (trim, -12, 12, 0) + offset, -12.f, 18.f);
 }
 
 inline Plan makePlan (double rate, Settings raw)
@@ -200,6 +213,7 @@ inline Plan makePlan (double rate, Settings raw)
     p.direction.focus = .25f;
     Plan plan;
     plan.bypass = raw.bypass;
+    plan.makeup = source::gain (stageMakeupDb (room, raw.listener, raw.listenerHeight, raw.makeupDb, raw.compensateDistance));
     plan.direct = source::makePlan (rate, p);
     plan.direct.level = distanceGain (distance) * directivity.low;
     plan.direct.airPole = source::coefficient (rate, 17500. / (1 + .11 * distance));
@@ -295,6 +309,7 @@ private:
     size_t cursor = 0, mask = 0;
     int fade = 0, fadeLength = 1, silentFrames = 0, historyFrames = 0;
     float bypass = 0, perspective = 0, smoothing = .001f;
+    float makeup = 1, targetMakeup = 1;
     bool targetBypass = false, targetPerspective = false, ready = false, pending = false;
     std::array<float, microphoneLimit> peaks {};
     std::array<float, 2> render (Bank&) noexcept;
