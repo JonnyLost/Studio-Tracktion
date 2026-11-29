@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StudioSoundFont.h"
+#include <fluidsynth.h>
 #include <algorithm>
 #include <cmath>
 namespace studio::soundfont
@@ -49,7 +50,15 @@ Plugin::~Plugin()
     { std::lock_guard lock(mutex); quitting=true; } wake.notify_one(); worker.join();
     for(auto& p:controls) p->detachFromCurrentValue();
 }
-void registerPlugin(te::Engine& e) { e.getPluginManager().createBuiltInType<Plugin>(); }
+void registerPlugin(te::Engine& e)
+{
+    // FluidSynth logging is process-global. Configure Studio's owned backend
+    // once at startup, before plugins/audio callbacks are created. A null sink
+    // skips formatting and stdio even on voice-exhaustion error paths.
+    static std::once_flag logging;
+    std::call_once(logging,[]{for(int level:{FLUID_PANIC,FLUID_ERR,FLUID_WARN,FLUID_INFO,FLUID_DBG})fluid_set_log_function(level,nullptr,nullptr);});
+    e.getPluginManager().createBuiltInType<Plugin>();
+}
 Plugin::BusLayout Plugin::getBusses() const { BusLayout b; b.outputs.push_back(te::ChannelConfiguration::stereo()); return b; }
 void Plugin::restore()
 {
@@ -106,6 +115,8 @@ void Plugin::work()
             Options o; o.rate=r.rate;o.polyphony=int(r.doc.getProperty("polyphony",128));o.interpolation=int(r.doc.getProperty("interpolation",4));
             o.attackOffset=float(r.doc.getProperty("attackOffset",0));o.releaseOffset=float(r.doc.getProperty("releaseOffset",0));o.filterOffset=float(r.doc.getProperty("filterOffset",0));
             o.gain=float(r.doc.getProperty("gain",.2));o.bendRange=int(r.doc.getProperty("bendRange",2));
+            constexpr const char* mappings[]{"ccVolume","ccPan","ccExpression","ccModulation","ccReverb","ccChorus"};
+            for(size_t i=0;i<o.controllerSources.size();++i)o.controllerSources[i]=int(r.doc.getProperty(mappings[i],o.controllerSources[i]));
             o.reverb=bool(r.doc.getProperty("reverb",false));o.chorus=bool(r.doc.getProperty("chorus",false));
             p.engine=std::make_unique<Engine>(f.getFullPathName().toStdString(),o);
             p.availablePresets=p.engine->presets();
@@ -199,7 +210,7 @@ void Plugin::applyToBuffer(const te::PluginRenderContext& c)
     for(size_t i=0;i<controls.size();++i)
     {
         float v=controls[i]->getCurrentValue();
-        if(rendered!=e || v!=lastControls[i]){e->midi(0xb0,cc[i],unsigned(jlimit(0,127,roundToInt(v))));lastControls[i]=v;}
+        if(rendered!=e || v!=lastControls[i]){e->controller(unsigned(cc[i]),unsigned(jlimit(0,127,roundToInt(v))));lastControls[i]=v;}
     }
     rendered=e;
     auto pending=sent.load(std::memory_order_acquire);
@@ -233,7 +244,8 @@ void Plugin::applyToBuffer(const te::PluginRenderContext& c)
 InstrumentDiagnosticSnapshot Plugin::resourceSnapshot() const
 {
     InstrumentDiagnosticSnapshot r;r.activeVoices=unsigned(voiceCount());
-    r.detail="FluidSynth resident samples; no disk streaming. Bank file size "+String(double(document.getProperty("fileBytes",0))/1000000.0,2)+" MB; decoded memory not measured.";
+    if(current){r.attribution=ResourceAttribution::estimated;r.memoryBytes=current->estimatedMemoryBytes();r.sampleBytes=current->estimatedSampleBytes();}
+    r.detail="Conservative resident budget estimate, not measured RAM: bank file + decoded Vorbis + 32 KiB/voice + 1 MiB engine. Shared PCM can be counted in several instances. No disk streaming.";
     return r;
 }
 }

@@ -14,7 +14,7 @@ int main(int argc,char** argv)
     const std::string directory=argc>1?argv[1]:"soundfont-fixtures";
     for(const auto* ext:{"sf2","sf3"})
     {
-        Engine e(directory+"/original."+ext,{}); assert(e.presets().size()==8);
+        Engine e(directory+"/original."+ext,{}); assert(e.presets().size()==8);assert(e.estimatedSampleBytes()>38000 && e.estimatedSampleBytes()<100000);assert(e.estimatedMemoryBytes()>e.estimatedSampleBytes());
         std::array<float,8192> l{},r{};
         auto energy=[&]{double sum=0;for(auto v:l){assert(std::isfinite(v));sum+=v*v;}return sum;};
         for(const auto& p:e.presets())
@@ -44,6 +44,12 @@ int main(int argc,char** argv)
         e.panic();e.midi(0xe0,127,127);e.midi(0xa0,60,64);e.midi(0xd0,80,0);
         for(int i=0;i<20;++i){assert(e.select(0,i%2));e.midi(0x90,60,100);e.render(l.data(),r.data(),128);}
     }
+    {
+        Options routed;routed.controllerSources[2]=2;Engine e(directory+"/original.sf2",routed);assert(e.select(0,0));
+        std::array<float,8192> l{},r{};e.midi(0x90,60,100);e.render(l.data(),r.data(),8192);
+        assert(*std::max_element(l.begin(),l.end())>1e-4f);e.midi(0xb0,2,0);e.render(l.data(),r.data(),8192);e.render(l.data(),r.data(),8192);
+        assert(std::all_of(l.begin(),l.end(),[](float v){return std::abs(v)<1e-5f;}));
+    }
     const auto temporary=std::filesystem::temp_directory_path()/std::filesystem::path("studio-sf-cache-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".sf2");
     std::filesystem::copy_file(directory+"/original.sf2",temporary);
     {
@@ -53,6 +59,15 @@ int main(int argc,char** argv)
         bool staleRejected=false;try{Engine changed(temporary.string(),{});}catch(...){staleRejected=true;}assert(staleRejected);
     }
     {Engine replacement(temporary.string(),{});assert(replacement.select(0,0));}
+    std::filesystem::remove(temporary);
+    std::filesystem::copy_file(directory+"/original.sf3",temporary);
+    {
+        std::ifstream source(temporary,std::ios::binary);std::string bytes{std::istreambuf_iterator<char>(source),std::istreambuf_iterator<char>()};source.close();
+        const auto page=bytes.find("OggS");assert(page!=std::string::npos);
+        std::fstream file(temporary,std::ios::binary|std::ios::in|std::ios::out);file.seekp(std::streamoff(page+6));
+        const std::array<char,8> oversizedFrames{0,0,0,0,0,0,0,1};file.write(oversizedFrames.data(),8);file.close();
+        bool budgetRejected=false;try{Engine expanded(temporary.string(),{});}catch(const std::exception& e){budgetRejected=std::string(e.what()).find("budget")!=std::string::npos;}assert(budgetRejected);
+    }
     std::filesystem::remove(temporary);
     bool rejected=false;try{Engine bad(directory+"/invalid.sf2",{});}catch(...){rejected=true;}assert(rejected);
     for(double rate:{44100.,48000.,96000.})for(int block:{64,128,256,512,1024})

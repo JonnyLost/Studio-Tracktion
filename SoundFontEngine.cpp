@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SoundFontEngine.h"
+#include "SoundFontMemory.h"
 #include <fluidsynth.h>
 #include <algorithm>
 #include <cmath>
@@ -49,11 +50,13 @@ Engine::Engine (const std::string& path, Options o) : options (o)
         || !std::isfinite(o.attackOffset) || std::abs(o.attackOffset)>12000 || !std::isfinite(o.releaseOffset) || std::abs(o.releaseOffset)>12000 || !std::isfinite(o.filterOffset) || std::abs(o.filterOffset)>12000
         || (o.interpolation != 0 && o.interpolation != 1 && o.interpolation != 4 && o.interpolation != 7))
         throw std::runtime_error("Invalid SoundFont engine settings");
+    for(auto source:o.controllerSources)if(source<0 || source>119)throw std::runtime_error("Invalid MIDI controller assignment");
     settings = new_fluid_settings();
     if (!settings) throw std::runtime_error("FluidSynth settings allocation failed");
     try
     {
         cachePath=acquireCache(path);
+        const auto memory=inspectMemory(path,o.polyphony);sampleBudget=memory.samples;memoryBudget=memory.budget;
         fluid_settings_setnum(settings,"synth.sample-rate",o.rate);
         fluid_settings_setnum(settings,"synth.gain",o.gain);
         fluid_settings_setint(settings,"synth.polyphony",o.polyphony);
@@ -97,6 +100,7 @@ bool Engine::select (int bank,int program) noexcept
     activeBank=bank;activeProgram=program;bankMSB=bank/128;bankLSB=bank%128;return true;
 }
 void Engine::panic() noexcept { fluid_synth_all_sounds_off(synth,0); fluid_synth_cc(synth,0,64,0); fluid_synth_cc(synth,0,66,0); }
+void Engine::controller(unsigned cc,unsigned value) noexcept {if(cc<120 && value<128)fluid_synth_cc(synth,0,int(cc),int(value));}
 void Engine::midi (unsigned status,unsigned a,unsigned b) noexcept
 {
     if (a>127 || b>127) return;
@@ -109,6 +113,9 @@ void Engine::midi (unsigned status,unsigned a,unsigned b) noexcept
             if (a==0) bankMSB=int(b);
             else if (a==32) bankLSB=int(b);
             else fluid_synth_cc(synth,0,int(a),int(b));
+            // Additional routes retain the bank's original controller traffic.
+            {constexpr std::array<unsigned,6> targets{7,10,11,1,91,93};
+             for(size_t i=0;i<targets.size();++i)if(options.controllerSources[i]>0 && unsigned(options.controllerSources[i])==a && targets[i]!=a)controller(targets[i],b);}
             break;
         case 0xc0: select(bankMSB*128+bankLSB,int(a)); break;
         case 0xd0: fluid_synth_channel_pressure(synth,0,int(a)); break;

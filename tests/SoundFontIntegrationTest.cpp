@@ -3,6 +3,7 @@
 #include "../StudioMixing.h"
 #include "../InstrumentWorkspace.h"
 #include "../SpatialRouting.h"
+#include "../SpatialState.h"
 #include "../ComposerBounce.h"
 #include <cstdio>
 namespace studio::soundfont
@@ -74,6 +75,7 @@ Result run(const File& directory)
         installTheme(theme);appearance.set(100,text);look.refreshTheme();
         dynamic_cast<NativeInstrumentEditor*>(editor.get())->appearanceChanged();
         editor->setSize(size.x,size.y);FileOutputStream output(directory.getChildFile("soundfont-"+String(theme)+"-"+String(text)+"-"+String(size.x)+".png"));
+        if(!output.openedOk() || !output.setPosition(0) || output.truncate().failed())return Result::fail("Open screenshot output");
         if(!PNGImageFormat().writeImageToStream(editor->createComponentSnapshot(editor->getLocalBounds()),output))return Result::fail("Editor capture");
     }
     editor->setLookAndFeel(nullptr);editor.reset();appearance.set(100,100);
@@ -81,6 +83,11 @@ Result run(const File& directory)
     auto duplicate=edit->getPluginCache().createNewPlugin(saved);auto* copy=dynamic_cast<Plugin*>(duplicate.get());
     if(!copy)return Result::fail("Duplicate plugin state");if(auto result=copy->waitForLoad();result.failed())return result;
     if(copy->settings().getProperty("fingerprint")!=p->settings().getProperty("fingerprint"))return Result::fail("Duplicate identity");
+    copy->open(bank.getSiblingFile("original.sf3"));if(auto result=copy->waitForLoad();result.failed())return result;
+    copy->select(0,1);if(auto result=copy->waitForLoad();result.failed())return result;
+    if(auto result=copy->prepareForRender(48000);result.failed())return result;
+    copy->preview(60,100);buffer.clear();copy->applyToBuffer(context);
+    if(buffer.getMagnitude(0,0,256)<1e-5f)return Result::fail("Native SF3 playback silent");copy->reset();
     if(!te::EditFileOperations(*edit).writeToFile(directory.getChildFile("test.tracktionedit"),false))return Result::fail("Save project");
     auto reopened=te::loadEditFromFile(host,directory.getChildFile("test.tracktionedit"));
     Plugin* restored=nullptr;for(auto* t:te::getAudioTracks(*reopened))if(auto* sf=dynamic_cast<Plugin*>(findInstrument(*t)))restored=sf;
@@ -89,6 +96,7 @@ Result run(const File& directory)
     spatial::prepareRoomPlayback(*reopened);
     if(auto result=bounce::prepareSoundFonts(*reopened,48000);result.failed())return result;
     const auto rendered=directory.getChildFile("SoundFont Native Bounce.wav");
+    rendered.deleteFile();
     if(!te::Renderer::renderToFile(*reopened,rendered,false))return Result::fail("Offline SoundFont bounce");
     WavAudioFormat wav;auto input=rendered.createInputStream();std::unique_ptr<AudioFormatReader> reader(wav.createReaderFor(input.release(),true));
     AudioBuffer<float> bounced(2,4000);

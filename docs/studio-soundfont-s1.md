@@ -38,8 +38,10 @@ only sound when their corresponding internal effects are enabled.
 Native factory type: `studioSoundFont`. Controls use stable Tracktion automation
 IDs `sfVolume`, `sfPan`, `sfExpression`, `sfModulation`, `sfReverbSend`,
 `sfChorusSend`. Standard controller traffic goes to FluidSynth, including RPN,
-NRPN, pedals, pressure, pitch bend and reset commands. No custom controller
-remapping editor is implemented yet. Advanced settings include voice limit,
+NRPN, pedals, pressure, pitch bend and reset commands. Advanced MIDI routes add a configurable CC source for each performance target
+(0 disables the extra route). These retain original bank CC/modulator traffic;
+logical UI/automation controls bypass additional source routing. Controller
+assignments are saved with the instrument. Advanced settings include voice limit,
 engine gain, interpolation, bend range and additive envelope/filter generator
 offsets; zero offsets preserve the bank. These advanced edits prepare a new
 engine and terminate the previous part's notes when adopted.
@@ -84,11 +86,16 @@ thread. The callback uses fixed 512-frame stereo scratch, a bounded 256-event
 preview queue and at most 4096 host MIDI events per block. It takes no application
 mutex and does no application file I/O or buffer allocation.
 
-This is not a completed hard real-time certification. FluidSynth's note-allocation
-failure path can log, and library internal allocation/locking under every MIDI
-message has not been instrumented. Malformed banks are handed to the pinned
-parser, not sandboxed. File size is capped at 1 GiB; decoded SF3 memory expansion
-is not currently bounded. Each synth owns its preset/voice state. The pinned default loader internally
+This is not a completed hard real-time certification. Studio configures its owned FluidSynth backend's process-global log sinks to
+null once during native registration, before playback; this bypasses formatting
+and stdio even on voice-exhaustion paths. Load/initialization failures still
+return explicit plugin errors. Library internal allocation/locking under every
+MIDI message has not yet been instrumented. Malformed banks are handed to the pinned
+parser, not sandboxed. File size is capped at 1 GiB. Non-RT RIFF/sample-header and Ogg-page inspection
+bounds a conservative stored-plus-decoded sample budget to 512 MiB before
+FluidSynth parses/allocates the bank. SF3 chained streams, invalid page bounds,
+missing end pages and unbounded granules are rejected. Ordinary mono Vorbis
+streams and linked stereo pairs are supported. Each synth owns its preset/voice state. The pinned default loader internally
 shares resident PCM through FluidSynth’s process-wide, reference-counted sample
 cache (filename, modification time and sample-layout key). S1 uses this supported
 default mechanism without sharing font/synth pointers. A non-RT identity lease
@@ -107,8 +114,12 @@ film export use explicit blocking preparation outside audio rendering. Device
 change and other renderer entry points require application tests.
 
 Diagnostics distinguish measured voice counts and numeric output peaks from
-unavailable decoded memory. File size is reported as file size, not presented as
-measured RAM. Per-instance decoded-memory estimation is still outstanding.
+a conservative resident-memory budget estimate: complete file bytes plus
+decoded Vorbis frames, 32 KiB per configured voice and 1 MiB engine allowance.
+This is not measured RAM or an allocator-exact measurement. Shared PCM can be
+charged to several instances, and encoded Vorbis data is deliberately counted
+conservatively alongside decoded data. The Resource Inspector and editor label
+the estimate; process footprint remains a separate measured value.
 
 ## Executed evidence
 
@@ -120,7 +131,8 @@ measured RAM. Per-instance decoded-memory estimation is still outstanding.
   The user's original S0 bank was not present and was not reproduced.
 - Portable C++ engine tests passed: enumeration, exact preset lookup/rejection,
   stereo difference, sustain release, expression attenuation, panic, repeated
-  preset changes and 32-voice bound at 44.1/48/96 kHz with 64/128/256/512/1024 frames.
+  preset changes exclusive-group release, preserved-mtime cache replacement rejection, SF3
+  decoded-budget rejection, and 32-voice bound at 44.1/48/96 kHz with 64/128/256/512/1024 frames.
 - ASan/UBSan wrapper tests passed with `ASAN_OPTIONS=detect_leaks=0`.
   FluidSynth itself was a Release dependency, not sanitizer-instrumented.
   LeakSanitizer failed because this environment traces processes; it did not pass.
@@ -176,10 +188,9 @@ Complete and execute the application integration suite, full existing regression
 suite, macOS bundling/Intel CI, largest-text layout captures in both themes,
 project and track duplication, undo/redo, moved/missing/corrupt libraries, MIDI
 offset comparison, simultaneous engine handoffs, sample-rate changes and clean
-shutdown. Add behavioral assertions for every required fixture feature, bounded
-SF3 decoded-memory accounting, callback allocation/lock instrumentation, safe
-logging suppression or avoidance, lower-latency preset changes and real library
-audition. No S2–S5 work is authorized by this implementation.
+shutdown. Add behavioral assertions for every required fixture feature, compare
+estimates with footprint measurements on real banks, instrument callback
+allocation/locking, reduce preset-switch latency and audition real libraries. No S2–S5 work is authorized by this implementation.
 
 ## Dependency, licensing and packaging
 

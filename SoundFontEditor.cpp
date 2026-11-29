@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StudioSoundFont.h"
 #include "InstrumentWorkspace.h"
+#include "StudioAuditionKeyboard.h"
 namespace studio::soundfont
 {
 using namespace juce;
 class Editor final : public NativeInstrumentEditor, private ListBoxModel, private Timer, private MidiKeyboardStateListener
 {
 public:
-    explicit Editor(Plugin& p):plugin(p),list("SoundFont presets",this),keyboard(keys,MidiKeyboardComponent::horizontalKeyboard)
+    explicit Editor(Plugin& p):plugin(p),list("SoundFont presets",this),keyboard(keys)
     {
-        for(auto* c:std::initializer_list<Component*>{&open,&previous,&next,&load,&advanced,&panic,&search,&list,&heading,&status,&keyboard,&reverb,&chorus,&quality,&polyphony,&gain,&bend,&attack,&release,&filter,&relink,&outputMeter})addAndMakeVisible(c);
+        for(auto* c:std::initializer_list<Component*>{&open,&previous,&next,&load,&advanced,&panic,&search,&list,&heading,&status,&keyboard,&reverb,&chorus,&quality,&polyphony,&gain,&bend,&attack,&release,&filter,&relink,&outputMeter,&mappingPage,&mappingHint})addAndMakeVisible(c);
         open.onClick=[this]
         {
             chooser=std::make_unique<FileChooser>("Open or relink SoundFont",File(),"*.sf2;*.sf3");
@@ -29,6 +30,8 @@ public:
         advanced.setClickingTogglesState(true);advanced.onClick=[this]{resized();};
         reverb.setButtonText("Internal reverb");chorus.setButtonText("Internal chorus");
         reverb.onClick=[this]{plugin.configure("reverb",reverb.getToggleState());};chorus.onClick=[this]{plugin.configure("chorus",chorus.getToggleState());};
+        mappingPage.onClick=[this]{showMappings=!showMappings;resized();};
+        mappingHint.setText("Additional source CCs (0 = off); original bank controller programming is retained.",dontSendNotification);
         quality.addItem("No interpolation",1);quality.addItem("Linear",2);quality.addItem("4th order",5);quality.addItem("7th order",8);
         quality.onChange=[this]{plugin.configure("interpolation",quality.getSelectedId()-1);};
         setup(attack,"Attack offset",-12000,12000,0,"attackOffset");setup(release,"Release offset",-12000,12000,0,"releaseOffset");setup(filter,"Filter offset",-12000,12000,0,"filterOffset");
@@ -43,6 +46,9 @@ public:
             sliders[i].onDragEnd=[this,i]{plugin.controls[i]->parameterChangeGestureEnd();};
             sliders[i].onValueChange=[this,i]{plugin.controls[i]->setParameter(float(sliders[i].getValue()),juce::sendNotification);};
         }
+        constexpr const char* mappingKeys[]{"ccVolume","ccPan","ccExpression","ccModulation","ccReverb","ccChorus"};
+        constexpr int mappingDefaults[]{7,10,11,1,91,93};
+        for(size_t i=0;i<assignments.size();++i){addAndMakeVisible(assignments[i]);setup(assignments[i],names[i],0,119,mappingDefaults[i],mappingKeys[i]);}
         outputMeter.setTextToDisplay("Output");keys.addListener(this);keyboard.setAvailableRange(36,96);keyboard.setKeyWidth(18);setSize(800,460);appearanceChanged();startTimerHz(20);refresh();timerCallback();
     }
     ~Editor() override { keys.removeListener(this);plugin.reset(); }
@@ -54,39 +60,48 @@ public:
     }
     void appearanceChanged() override
     {
-        for(auto& l:labels)l.setFont(uiFont(12));for(auto& l:advancedLabels)l.second->setFont(uiFont(12));heading.setFont(uiFont(13,Font::bold));status.setFont(uiFont(12));
-        list.setRowHeight(appearance.control(25,12));resized();repaint();
+        mappingHint.setFont(uiFont(12));for(auto& l:labels)l.setFont(uiFont(12));for(auto& l:advancedLabels)l.second->setFont(uiFont(12));heading.setFont(uiFont(13,Font::bold));status.setFont(uiFont(12));
+        keyboard.refreshTheme();list.setRowHeight(appearance.control(25,12));resized();repaint();
     }
     bool allowWindowResizing() override { return true; }
     ComponentBoundsConstrainer* getBoundsConstrainer() override { return nullptr; }
     int minimumDockHeight() const override { return appearance.px(360); }
-    String viewState() const override { return advanced.getToggleState()?"advanced":"perform"; }
-    void restoreView(const String& s) override {advanced.setToggleState(s=="advanced",dontSendNotification);resized();}
+    String viewState() const override { return advanced.getToggleState()?(showMappings?"midi":"advanced"):"perform"; }
+    void restoreView(const String& s) override {showMappings=s=="midi";advanced.setToggleState(s=="advanced" || showMappings,dontSendNotification);resized();}
     void paint(Graphics& g) override {g.fillAll(colours::panel);}
     void resized() override
     {
         auto a=getLocalBounds().reduced(appearance.px(10));int h=appearance.control(28,12),gap=appearance.px(5);
         auto row=a.removeFromTop(h);open.setBounds(row.removeFromLeft(appearance.span(150)));relink.setBounds(row.removeFromLeft(appearance.span(65)));previous.setBounds(row.removeFromLeft(42));next.setBounds(row.removeFromLeft(42));advanced.setBounds(row.removeFromRight(appearance.span(100)));panic.setBounds(row.removeFromRight(appearance.span(65)));heading.setBounds(row);
         a.removeFromTop(gap);auto footer=a.removeFromBottom(h);outputMeter.setBounds(footer.removeFromRight(appearance.span(100)));status.setBounds(footer);keyboard.setBounds(a.removeFromBottom(appearance.px(56)));a.removeFromBottom(gap);
-        bool adv=advanced.getToggleState();for(auto* c:std::initializer_list<Component*>{&reverb,&chorus,&quality,&polyphony,&gain,&bend,&attack,&release,&filter})c->setVisible(adv);
-        for(auto& l:advancedLabels)l.second->setVisible(adv);
+        bool adv=advanced.getToggleState();for(auto* c:std::initializer_list<Component*>{&reverb,&chorus,&quality,&polyphony,&gain,&bend,&attack,&release,&filter})c->setVisible(adv && !showMappings);
+        for(auto& l:advancedLabels){const bool mapping=std::any_of(assignments.begin(),assignments.end(),[&](const auto& s){return &s==l.first;});l.second->setVisible(adv && mapping==showMappings);}
+        for(auto& s:assignments)s.setVisible(adv && showMappings);mappingPage.setVisible(adv);mappingPage.setButtonText(showMappings?"Sound controls":"MIDI routes");mappingHint.setVisible(adv && showMappings);
         for(size_t i=0;i<sliders.size();++i){sliders[i].setVisible(!adv);labels[i].setVisible(!adv); }
         if(adv)
         {
             const auto place=[&](Slider& s,Rectangle<int> r){for(auto& l:advancedLabels)if(l.first==&s)l.second->setBounds(r.removeFromLeft(jmin(appearance.span(100),r.getWidth()/2)));s.setBounds(r);};
+            if(showMappings)
+            {
+                auto group=a.removeFromBottom(3*h);mappingHint.setBounds(group.removeFromTop(h));
+                for(size_t i=0;i<assignments.size();++i){auto cell=group.withTrimmedTop(int(i/3)*h).withHeight(h);cell.setX(group.getX()+int(i%3)*group.getWidth()/3);cell.setWidth(group.getWidth()/3);place(assignments[i],cell);}
+            }
+            else {
             auto all=a.removeFromBottom(3*h);auto env=all.removeFromRight(all.getWidth()/3);place(attack,env.removeFromTop(h));place(release,env.removeFromTop(h));place(filter,env.removeFromTop(h));auto r=all;auto l=r.removeFromLeft(r.getWidth()/2);reverb.setBounds(l.removeFromTop(h));chorus.setBounds(l.removeFromTop(h));quality.setBounds(l.removeFromTop(h));place(polyphony,r.removeFromTop(h));place(gain,r.removeFromTop(h));place(bend,r.removeFromTop(h));
+            }
         }
         else
         {
             auto r=a.removeFromBottom(2*h);for(size_t i=0;i<6;++i){auto cell=r.withTrimmedTop(int(i/3)*h).withHeight(h);cell.setX(r.getX()+int(i%3)*r.getWidth()/3);cell.setWidth(r.getWidth()/3);labels[i].setBounds(cell.removeFromLeft(jmin(appearance.span(85),cell.getWidth()/2)));sliders[i].setBounds(cell);}
         }
-        row=a.removeFromTop(h);search.setBounds(row.withTrimmedRight(appearance.span(80)));load.setBounds(row.removeFromRight(appearance.span(75)));a.removeFromTop(gap);list.setBounds(a);
+        row=a.removeFromTop(h);load.setBounds(row.removeFromRight(appearance.span(75)));if(adv)mappingPage.setBounds(row.removeFromRight(appearance.span(105)));search.setBounds(row);a.removeFromTop(gap);list.setBounds(a);
     }
 private:
     Plugin& plugin;TextButton open{"Open SoundFont"},previous{"<"},next{">"},load{"Load"},advanced{"Advanced"},panic{"Panic"};
+    TextButton mappingPage{"MIDI routes"};Label mappingHint;bool showMappings=false;std::array<Slider,6> assignments;
     double meterLevel=0;ProgressBar outputMeter{meterLevel};
     TextButton relink{"Relink"};Slider attack,release,filter;
-    TextEditor search;ListBox list;Label heading,status;MidiKeyboardState keys;MidiKeyboardComponent keyboard;
+    TextEditor search;ListBox list;Label heading,status;MidiKeyboardState keys;ActivityMidiKeyboard keyboard;
     ToggleButton reverb,chorus;ComboBox quality;Slider polyphony,gain,bend;std::array<Slider,6> sliders;std::array<Label,6> labels;
     std::vector<std::pair<Slider*,std::unique_ptr<Label>>> advancedLabels;
     std::unique_ptr<FileChooser> chooser;std::vector<int> rows;unsigned revision=~0u;
@@ -123,11 +138,13 @@ private:
             reverb.setToggleState(bool(d.getProperty("reverb",false)),dontSendNotification);chorus.setToggleState(bool(d.getProperty("chorus",false)),dontSendNotification);
             quality.setSelectedId(int(d.getProperty("interpolation",4))+1,dontSendNotification);
             sliders[4].setEnabled(bool(d.getProperty("reverb",false)));sliders[5].setEnabled(bool(d.getProperty("chorus",false)));
+            constexpr const char* mappingKeys[]{"ccVolume","ccPan","ccExpression","ccModulation","ccReverb","ccChorus"};constexpr int defaults[]{7,10,11,1,91,93};
+            for(size_t i=0;i<assignments.size();++i)assignments[i].setValue(d.getProperty(mappingKeys[i],defaults[i]),dontSendNotification);
             polyphony.setValue(d.getProperty("polyphony",128),dontSendNotification);gain.setValue(d.getProperty("gain",.2),dontSendNotification);bend.setValue(d.getProperty("bendRange",2),dontSendNotification);
         }
         for(size_t i=0;i<6;++i)if(!sliders[i].isMouseButtonDown())sliders[i].setValue(plugin.controls[i]->getCurrentValue(),dontSendNotification);
         meterLevel=jlimit(0.0,1.0,double(plugin.peak()));
-        auto detail=plugin.status();if(detail.isEmpty())detail=String(plugin.voiceCount())+" voices | Peak "+String(Decibels::gainToDecibels(plugin.peak(),-100.0f),1)+" dBFS | Resident bank; memory unmeasured";
+        auto detail=plugin.status();if(detail.isEmpty())detail=String(plugin.voiceCount())+" voices | Peak "+String(Decibels::gainToDecibels(plugin.peak(),-100.0f),1)+" dBFS | Est. "+String(double(plugin.resourceSnapshot().memoryBytes.value_or(0))/1000000.0,1)+" MB resident budget";
         status.setText(detail,dontSendNotification);status.setTooltip(detail);
     }
 };
