@@ -52,6 +52,10 @@ void spm_reset_stopped(SPMSynth* synth);
 /* Planar float stereo, overwrites the output. No memory allocation,
  * locks, file I/O or system calls occur during rendering. */
 void spm_render(SPMSynth* synth, float* left, float* right, int32_t frames);
+/* Audio-owner diagnostics; no allocation, locks or voice mutation. Fixed bytes exclude dynamic storage. */
+uint32_t spm_active_voices(const SPMSynth*);
+uint64_t spm_fixed_bytes(void);
+
 #ifdef __cplusplus
 }
 #endif

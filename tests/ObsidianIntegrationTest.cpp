@@ -101,6 +101,23 @@ int runObsidianIntegrationTest(){
     auto old=edit->getPluginCache().createNewPlugin(synth::Plugin::xmlTypeName,{});
     if(!dynamic_cast<synth::Plugin*>(old.get()))return fail("Studio Synth identity regressed");
     auto editor=plugin->createEditor();
+    editor->addToDesktop(0);editor->setVisible(true);
+    if(!verifyObsidianEditor(*editor,dir.getChildFile("Workflow.obsidian")))return fail("Factory selector confirmation/identity workflow failed");
+    editor->removeFromDesktop();
+    auto resources=plugin->resourceSnapshot();
+    if(resources.attribution!=ResourceAttribution::estimated||!resources.memoryBytes||*resources.memoryBytes<sizeof(Plugin)||!resources.activeVoices)return fail("Obsidian diagnostics missing");
+    // Equal processing with and without a no-op continuous bank publication during a topology crossfade.
+    auto other=edit->getPluginCache().createNewPlugin(Plugin::xmlTypeName,{});auto* peer=dynamic_cast<Plugin*>(other.get());
+    if(!peer)return fail("Crossfade peer");
+    plugin->selectFactory(0);peer->selectFactory(0);plugin->initialise({0_tp,48000,64});peer->initialise({0_tp,48000,64});
+    plugin->preview(48,90);peer->preview(48,90);
+    const auto process=[](Plugin& p){AudioBuffer<float> b(2,64);b.clear();te::PluginRenderContext pc(&b,0,64,nullptr,0,te::TimeRange(0_tp,1_tp),false,false,false,false);p.applyToBuffer(pc);return b;};
+    for(int i=0;i<120;++i){process(*plugin);process(*peer);}
+    plugin->selectFactory(1);peer->selectFactory(1);process(*plugin);process(*peer);
+    if(peer->editPatch(peer->getPatch().clone(),false).failed())return fail("Continuous crossfade edit");
+    for(int i=0;i<20;++i){auto a=process(*plugin),b=process(*peer);for(int c=0;c<2;++c)for(int j=0;j<64;++j)if(std::abs(a.getSample(c,j)-b.getSample(c,j))>1e-7f)return fail("Continuous edit interrupted active crossfade");}
+    if(!plugin->resourceSnapshot().activeVoices||*plugin->resourceSnapshot().activeVoices==0)return fail("Held notes were not replayed after factory switching");
+
     const auto output=SystemStats::getEnvironmentVariable("STUDIO_OBSIDIAN_SCREENSHOTS",{});
     const auto originalAppearance=appearance;const int originalTheme=activeTheme;
     for(int theme:{themes::deepBlackIndex,themes::graphiteIndex}){installTheme(theme);
@@ -114,6 +131,26 @@ int runObsidianIntegrationTest(){
         }
     }
     }}appearance=originalAppearance;installTheme(originalTheme);
+    PropertiesFile::Options options;options.applicationName="Obsidian Z1.1 test";options.filenameSuffix="settings";options.folderName="Studio Obsidian Validation";
+    PropertiesFile preferences(dir.getChildFile("workspace.settings"),options);
+    InstrumentWorkspace workspace(preferences);Component host;host.addAndMakeVisible(workspace);host.setSize(1024,640);host.addToDesktop(0);host.setVisible(true);
+    if(!workspace.open(*plugin,*tracks[0]))return fail("Dock Obsidian through InstrumentWorkspace");
+    for(int text:{100,130}){appearance.set(100,text);workspace.appearanceChanged();
+        for(auto bounds:{Rectangle<int>(0,390,1024,250),Rectangle<int>(0,280,1024,360),Rectangle<int>(0,40,1024,600),Rectangle<int>(0,200,440,280)}){
+            workspace.setBounds(bounds);MessageManager::getInstance()->runDispatchLoopUntil(20);
+            auto* native=workspace.getEditor();
+            if(!native||native->getHeight()<=0)return fail("Dock geometry");
+            // The keyboard is pinned to the actual editor; the module body scrolls independently.
+            MidiKeyboardComponent* keys=nullptr;for(auto* child:native->getChildren())if(auto* k=dynamic_cast<MidiKeyboardComponent*>(child))keys=k;
+            if(!keys||!native->getLocalBounds().contains(keys->getBounds())||keys->getHeight()<40)return fail("Docked keyboard clipping");
+            if(output.isNotEmpty()){FileOutputStream stream(File(output).getChildFile("obsidian-docked-"+String(bounds.getWidth())+"-"+String(bounds.getHeight())+"-text"+String(text)+".png"));if(!PNGImageFormat().writeImageToStream(host.createComponentSnapshot(host.getLocalBounds()),stream))return fail("Dock screenshot");}
+        }
+    }
+    workspace.setFloating(true);MessageManager::getInstance()->runDispatchLoopUntil(30);
+    if(!workspace.isFloating()||!workspace.getEditor()->isShowing())return fail("Native floating peer");
+    if(output.isNotEmpty()){FileOutputStream stream(File(output).getChildFile("obsidian-floating.png"));auto* top=workspace.getEditor()->getTopLevelComponent();if(!PNGImageFormat().writeImageToStream(top->createComponentSnapshot(top->getLocalBounds()),stream))return fail("Floating capture");}
+    workspace.setFloating(false);if(workspace.isFloating()||workspace.getPlugin()!=plugin)return fail("Return to dock preserved identity");
+    workspace.clear();host.removeFromDesktop();appearance=originalAppearance;
     const auto savedText=preset.loadFileAsString();
     plugin->state.setProperty("studioObsidianState","{}",nullptr);
     if(plugin->savePreset(preset).wasOk()||preset.loadFileAsString()!=savedText)return fail("Invalid project state overwrote a valid preset");

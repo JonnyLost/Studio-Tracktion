@@ -12,10 +12,15 @@ struct Node {
     std::vector<int> inputs;
     synth::Patch source;
     float gain = 1, pan = 0, cutoff = 1800;
+    float motionGain = 0, motionOctaves = 0; // Optional Z1 performance mappings; zero preserves old patches.
     bool enabled = true;
 };
 struct Definition { int version = 1; std::vector<Node> nodes; };
-struct Plan { Definition definition; std::vector<int> order; int output = -1; };
+struct Plan {
+    Definition definition; std::vector<int> order; int output = -1;
+    std::array<std::array<int,maxNodes>,maxNodes> inputs{};
+    std::array<int,maxNodes> inputCounts{};
+};
 // Preparation only. Failure leaves the previous plan unchanged.
 bool compile (const Definition&, Plan&, std::string& error);
 class Runtime {
@@ -23,6 +28,8 @@ public:
     Runtime (const Plan&, double sampleRate);
     bool valid() const { return good; }
     void clear() noexcept;
+    unsigned activeVoices() const noexcept;
+    std::size_t memoryLowerBound() const noexcept;
     void midi (int status, int a, int b) noexcept;
     void render (float* left, float* right, int frames, float trim = 1, float macro = 0, const Plan* controls = nullptr) noexcept;
 private:
@@ -34,6 +41,8 @@ private:
     std::array<std::array<float, 2>, maxNodes> filterState {};
     float fade = 0, smoothedTrim = 0;
     std::array<float,maxNodes> gains{}, pans{}, cutoffs{};
-    float smoothing=0;
+    float smoothing=0, smoothedMacro=0;
+    int clock=0;
+    std::array<float,maxNodes> poles{}, targetPoles{};
 };
 }

@@ -7,9 +7,9 @@
       "id": "obsidian:z1:1",
       "name": "Evolving Dialogue Bed",
       "category": "Dialogue Underscore",
-      "description": "Slow native envelope and timbral modulation; no Evolution Engine.",
+      "description": "Slow native envelope and timbral modulation; no Evolution Engine. Z1.1: Motion opens harmonic space and blends supporting texture.",
       "provenance": "Original parameter recipe; Studio native procedural DSP; no external assets.",
-      "version": 1,
+      "version": 2,
       "patch": {
         "version": 1,
         "nodes": [
@@ -40,7 +40,7 @@
                       "2": 0.35,
                       "3": 0.2,
                       "4": 0,
-                      "6": 750,
+                      "6": 550,
                       "9": 2.8,
                       "10": 2,
                       "11": 0.6,
@@ -58,18 +58,19 @@
                 "routes": [
                   {
                     "source": "macro1",
+                    "enabled": true,
                     "destination": {
                       "analog": {
                         "_0": 6
                       }
                     },
-                    "depth": 0.25,
                     "layerID": "obsidian-source-1",
-                    "enabled": true
+                    "depth": 0.34
                   }
                 ]
               }
-            }
+            },
+            "motionGain": -0.15
           },
           {
             "id": 2,
@@ -93,8 +94,8 @@
                   "wavetablePatch": {
                     "version": 1,
                     "values": {
-                      "0": 0,
-                      "1": 2,
+                      "0": 1,
+                      "1": 3,
                       "2": 0.3,
                       "3": 0.2,
                       "5": 3.5,
@@ -103,7 +104,7 @@
                       "8": 4,
                       "9": 0.35,
                       "11": 0.05,
-                      "12": 0.15
+                      "12": 0.08
                     }
                   }
                 }
@@ -114,18 +115,19 @@
                 "routes": [
                   {
                     "source": "macro1",
+                    "enabled": true,
                     "destination": {
                       "wavetable": {
                         "_0": 12
                       }
                     },
-                    "depth": 0.25,
                     "layerID": "obsidian-source-2",
-                    "enabled": true
+                    "depth": 0.65
                   }
                 ]
               }
-            }
+            },
+            "motionGain": 0.65
           },
           {
             "id": 3,
@@ -149,8 +151,9 @@
             "name": "Stereo low-pass",
             "gain": 1,
             "pan": 0,
-            "cutoff": 1400,
-            "enabled": true
+            "cutoff": 950,
+            "enabled": true,
+            "motionOctaves": 2.2
           },
           {
             "id": 5,
@@ -176,9 +179,9 @@
       "id": "obsidian:z1:2",
       "name": "Organic Resonance",
       "category": "Organic and Modeled Instruments",
-      "description": "Bowed acoustic-inspired physical model with soft FM support.",
+      "description": "Bowed acoustic-inspired physical model with soft FM support. Z1.1: Motion opens harmonic space and blends supporting texture.",
       "provenance": "Original parameter recipe; Studio native procedural DSP; no external assets.",
-      "version": 1,
+      "version": 2,
       "patch": {
         "version": 1,
         "nodes": [
@@ -205,10 +208,10 @@
                     "version": 1,
                     "values": {
                       "0": 2,
-                      "1": 0.35,
+                      "1": 0.18,
                       "4": 0.5,
                       "6": 0.35,
-                      "10": 0.45,
+                      "10": 0.35,
                       "11": 0.4,
                       "12": 0.12
                     }
@@ -221,25 +224,37 @@
                 "routes": [
                   {
                     "source": "macro1",
+                    "enabled": true,
                     "destination": {
                       "physical": {
                         "_0": 1
                       }
                     },
-                    "depth": 0.25,
                     "layerID": "obsidian-source-1",
-                    "enabled": true
+                    "depth": 0.65
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "physical": {
+                        "_0": 10
+                      }
+                    },
+                    "layerID": "obsidian-source-1",
+                    "depth": 0.3
                   }
                 ]
               }
-            }
+            },
+            "motionGain": -0.15
           },
           {
             "id": 2,
             "type": "source",
             "inputs": [],
             "name": "Fm",
-            "gain": 0.24,
+            "gain": 0.16,
             "pan": 0.18,
             "cutoff": 1800,
             "enabled": true,
@@ -256,7 +271,12 @@
                   "fmPatch": {
                     "version": 1,
                     "values": {
-                      "20": 0.4
+                      "20": 0.4,
+                      "1": 0.03,
+                      "11": 0.1,
+                      "23": 0.07,
+                      "6": 0.45,
+                      "9": 2
                     }
                   }
                 }
@@ -267,18 +287,30 @@
                 "routes": [
                   {
                     "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 11
+                      }
+                    },
+                    "layerID": "obsidian-source-2",
+                    "depth": 0.5
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
                     "destination": {
                       "fm": {
                         "_0": 1
                       }
                     },
-                    "depth": 0.25,
                     "layerID": "obsidian-source-2",
-                    "enabled": true
+                    "depth": 0.38
                   }
                 ]
               }
-            }
+            },
+            "motionGain": 0.9
           },
           {
             "id": 3,
@@ -302,8 +334,9 @@
             "name": "Stereo low-pass",
             "gain": 1,
             "pan": 0,
-            "cutoff": 2600,
-            "enabled": true
+            "cutoff": 1600,
+            "enabled": true,
+            "motionOctaves": 1.8
           },
           {
             "id": 5,

@@ -3,104 +3,177 @@
 #include "InstrumentWorkspace.h"
 namespace studio::obsidian {
 using namespace juce;
-class Editor final: public NativeInstrumentEditor, private Timer, private MidiKeyboardState::Listener {
+class Editor final : public NativeInstrumentEditor, private Timer, private MidiKeyboardState::Listener {
+    struct SourcePanel : Component {
+        Label name, gainLabel, panLabel;
+        ToggleButton enabled{"Enabled"};
+        Slider gain, pan;
+        SourcePanel() {
+            for(Component* c:std::array<Component*,6>{&name,&gainLabel,&panLabel,&enabled,&gain,&pan})addAndMakeVisible(c);
+            gainLabel.setText("Gain",dontSendNotification);panLabel.setText("Pan",dontSendNotification);
+            gain.setRange(0,1,.01);pan.setRange(-1,1,.01);
+            for(auto* s:{&gain,&pan}){s->setSliderStyle(Slider::LinearHorizontal);s->setTextBoxStyle(Slider::TextBoxRight,false,60,22);}
+            gain.setTooltip("Source balance, smoothed without retriggering voices");pan.setTooltip("Stereo position of this source");
+        }
+        void paint(Graphics& g) override {g.setColour(colours::canvas);g.fillRoundedRectangle(getLocalBounds().toFloat(),5);g.setColour(colours::divider);g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(.5f),5,1);}
+        void resized() override {
+            auto a=getLocalBounds().reduced(8);const int row=appearance.control(24,12);
+            auto top=a.removeFromTop(row);enabled.setBounds(top.removeFromRight(appearance.span(96)));name.setBounds(top);
+            for(auto pair:{std::pair<Label*,Slider*>{&gainLabel,&gain},{&panLabel,&pan}}){auto r=a.removeFromTop(row);pair.first->setBounds(r.removeFromLeft(appearance.span(44)));pair.second->setBounds(r);}
+        }
+    };
     Plugin& plugin;
     StudioLookAndFeel style;
     ComponentBoundsConstrainer limits;
-    Slider motion; Label motionLabel;
-    Label title, status;
-    ComboBox presets, source;
-    TextButton save{"Save Preset"}, load{"Load Preset"}, audition{"Audition C3"}, panic{"Panic"};
-    ToggleButton enabled{"Source enabled"};
-    std::array<Slider,3> sliders;
+    Label title,status,factoryLabel;
+    ComboBox factory;
+    TextButton load{"Open User Preset..."},save{"Save User Preset..."},audition{"Audition C3"},panic{"Panic"};
+    Viewport viewport;Component body;
+    std::array<SourcePanel,maxSources> panels;
+    std::array<int,maxSources> nodeIndexes{};int sourceCount=0;
     std::array<Label,3> labels;
-    MidiKeyboardState keys;
-    MidiKeyboardComponent keyboard{keys,MidiKeyboardComponent::horizontalKeyboard};
+    std::array<Slider,3> controls;
+    MidiKeyboardState keys;MidiKeyboardComponent keyboard{keys,MidiKeyboardComponent::horizontalKeyboard};
     std::unique_ptr<FileChooser> chooser;
-    bool refreshing=false, held=false;
-    unsigned revision=0;
+    unsigned seen=0;bool updating=false,pending=false,held=false;String error;
     void handleNoteOn(MidiKeyboardState*,int,int n,float v) override {plugin.preview(n,roundToInt(v*127));}
     void handleNoteOff(MidiKeyboardState*,int,int n,float) override {plugin.preview(n,0);}
-    void update(){
-        refreshing=true;title.setText("OBSIDIAN  /  "+plugin.presetName()+(plugin.dirty()?" *":""),dontSendNotification);
-        presets.setSelectedId(plugin.isUserPreset()?0:plugin.factoryID().fromLastOccurrenceOf(":",false,false).getIntValue(),dontSendNotification);
-        status.setText(plugin.warning().isNotEmpty()?plugin.warning():"Play a note. Balance the sources, soften the filter, and shape their motion.",dontSendNotification);
-        int selected=jmax(1,source.getSelectedId());source.clear();
-        const auto nodes=plugin.getPatch()["nodes"];
-        if(!nodes.isArray()||nodes.size()==0){source.clear();for(auto& slider:sliders)slider.setEnabled(false);enabled.setEnabled(false);revision=plugin.changeCount();refreshing=false;return;}
-        for(auto& slider:sliders)slider.setEnabled(true);enabled.setEnabled(true);
-        for(int i=0;i<nodes.size();++i) if(nodes[i]["type"].toString()=="source") source.addItem(nodes[i]["name"].toString().isEmpty()?"Source "+String(i+1):nodes[i]["name"].toString(),i+1);
-        if(source.indexOfItemId(selected)<0)selected=source.getItemId(0);
-        source.setSelectedId(selected,dontSendNotification);
-        const auto n=nodes[selected-1];enabled.setToggleState(bool(n["enabled"]),dontSendNotification);
-        sliders[0].setValue(double(n["gain"]),dontSendNotification);sliders[1].setValue(double(n["pan"]),dontSendNotification);
-        for(const auto& node:*nodes.getArray())if(node["type"].toString()=="filter") {sliders[2].setValue(double(node["cutoff"]),dontSendNotification);break;}
-        revision=plugin.changeCount();refreshing=false;
-    }
-    void change(int which){
-        if(refreshing)return;
-        auto patch=plugin.getPatch().clone();auto nodes=patch["nodes"];
-        if(which==3) {for(auto& n:*nodes.getArray())if(n["type"].toString()=="filter")n.getDynamicObject()->setProperty("cutoff",sliders[2].getValue());}
-        else {auto n=nodes[source.getSelectedId()-1];n.getDynamicObject()->setProperty(which==0?"enabled":which==1?"gain":"pan",which==0?var(enabled.getToggleState()):var(sliders[which-1].getValue()));}
-        auto r=plugin.editPatch(patch,false);if(r.failed())status.setText(r.getErrorMessage(),dontSendNotification);
-    }
-    void file(bool writing,bool confirmed=false){
-        if(!writing&&!confirmed&&plugin.dirty()){
-            AlertWindow::showAsync(MessageBoxOptions().withIconType(AlertWindow::QuestionIcon).withTitle("Load user preset?").withMessage("Replace the current edited sound?").withButton("Load",1).withButton("Cancel",0),
-                [safe=Component::SafePointer<Editor>(this)](int result){if(safe&&result==1)safe->file(false,true);});return;
+    void result(Result r) {error=r.failed()?r.getErrorMessage():String();refresh();}
+    void refresh() {
+        const ScopedValueSetter<bool> scope(updating,true);
+        seen=plugin.changeCount();
+        title.setText("OBSIDIAN  /  "+plugin.presetName()+(plugin.dirty()?" *":""),dontSendNotification);
+        if(!pending)factory.setSelectedId(plugin.isUserPreset()?0:plugin.factoryID().fromLastOccurrenceOf(":",false,false).getIntValue(),dontSendNotification);
+        status.setText(error.isNotEmpty()?error:plugin.warning().isNotEmpty()?plugin.warning():"Motion shapes tone and source balance. * indicates unsaved sound edits.",dontSendNotification);
+        sourceCount=0;const auto nodes=plugin.getPatch()["nodes"];
+        bool filterFound=false;
+        if(nodes.isArray())for(int i=0;i<nodes.size();++i){const auto& node=nodes[i];
+            if(node["type"].toString()=="source"&&sourceCount<maxSources){
+                const int index=sourceCount++;nodeIndexes[index]=i;auto& panel=panels[index];
+                panel.name.setText(node["name"].toString().isNotEmpty()?node["name"].toString():"Source "+String(index+1),dontSendNotification);
+                panel.enabled.setToggleState(bool(node["enabled"]),dontSendNotification);
+                panel.gain.setValue(double(node["gain"]),dontSendNotification);panel.pan.setValue(double(node["pan"]),dontSendNotification);
+            }
+            if(node["type"].toString()=="filter"&&!filterFound){controls[0].setValue(double(node["cutoff"]),dontSendNotification);filterFound=true;}
         }
-        chooser=std::make_unique<FileChooser>(writing?"Save Obsidian preset":"Load Obsidian preset",File::getSpecialLocation(File::userDocumentsDirectory),"*.obsidian");
-        chooser->launchAsync((writing?FileBrowserComponent::saveMode|FileBrowserComponent::warnAboutOverwriting:FileBrowserComponent::openMode)|FileBrowserComponent::canSelectFiles,
-            [safe=Component::SafePointer<Editor>(this),writing](const FileChooser& c){if(!safe)return;auto f=c.getResult();if(f==File())return;
-                auto r=writing?safe->plugin.savePreset(f.withFileExtension("obsidian")):safe->plugin.loadPreset(f);safe->update();if(r.failed())safe->status.setText(r.getErrorMessage(),dontSendNotification);});
+        for(int i=0;i<maxSources;++i)panels[i].setVisible(i<sourceCount);
+        controls[0].setEnabled(filterFound&&!pending);
+        factory.setEnabled(!pending);load.setEnabled(!pending);save.setEnabled(!pending);
+        status.setTooltip(status.getText());
+        resized();
     }
-    void timerCallback() override {if(revision!=plugin.changeCount())update();if(auto parameter=plugin.getAutomatableParameterByID("obsidianMacroOffset"))motion.setValue(parameter->getCurrentValue(),dontSendNotification);}
+    void editSource(int panel,const char* key,var value){
+        if(updating||pending||panel>=sourceCount)return;
+        auto patch=plugin.getPatch().clone();patch["nodes"][nodeIndexes[panel]].getDynamicObject()->setProperty(key,value);
+        result(plugin.editPatch(patch,false));
+    }
+    // Capture the requested action and revision, never re-read a ComboBox after an async refresh.
+    void replace(std::function<void(Editor&)> action) {
+        if(pending)return;
+        if(!plugin.dirty()){action(*this);return;}
+        pending=true;refresh();
+        auto* prompt=new AlertWindow("Keep Obsidian edits?","Discard the current sound edits and load another sound?",MessageBoxIconType::QuestionIcon,this);
+        prompt->addButton("Keep Editing",0,KeyPress(KeyPress::escapeKey),KeyPress(KeyPress::returnKey));prompt->addButton("Load Sound",1);
+        prompt->enterModalState(true,ModalCallbackFunction::create([safe=SafePointer<Editor>(this),revision=plugin.changeCount(),action=std::move(action)](int answer){
+            if(!safe)return;safe->pending=false;
+            if(answer==1){if(safe->plugin.changeCount()==revision)action(*safe);else safe->result(Result::fail("The sound changed while confirmation was open. Choose the sound again."));}
+            safe->refresh();
+        }),true);prompt->setVisible(true);
+    }
+    void chooseFactory(int index) {replace([index](Editor& e){e.result(e.plugin.selectFactory(index));});}
+    void chooseFile(bool writing){
+        chooser=std::make_unique<FileChooser>(writing?"Save Obsidian user preset":"Open Obsidian user preset",File::getSpecialLocation(File::userDocumentsDirectory),"*.obsidian");
+        chooser->launchAsync((writing?FileBrowserComponent::saveMode|FileBrowserComponent::warnAboutOverwriting:FileBrowserComponent::openMode)|FileBrowserComponent::canSelectFiles,
+            [safe=SafePointer<Editor>(this),writing](const FileChooser& c){if(!safe||c.getResult()==File())return;const auto file=c.getResult();
+                if(writing)safe->result(safe->plugin.savePreset(file.withFileExtension("obsidian")));
+                else safe->replace([file](Editor& e){e.result(e.plugin.loadPreset(file));});
+            });
+    }
+    void timerCallback() override {
+        if(seen!=plugin.changeCount())refresh();
+        for(int i=1;i<3;++i)if(!controls[i].isMouseButtonDown())
+            if(auto p=plugin.getAutomatableParameterByID(i==1?"obsidianMacroOffset":"obsidianTrim"))controls[i].setValue(p->getCurrentValue(),dontSendNotification);
+    }
 public:
     explicit Editor(Plugin& p):plugin(p){
-        setLookAndFeel(&style);limits.setSizeLimits(620,400,1600,1000);
-        addAndMakeVisible(motion);addAndMakeVisible(motionLabel);motionLabel.setText("Motion",dontSendNotification);
-        motion.setRange(0,1,.01);motion.setSliderStyle(Slider::RotaryHorizontalVerticalDrag);motion.setTextBoxStyle(Slider::TextBoxBelow,false,100,24);
-        motion.setTooltip("Native timbral motion offset. MIDI CC1 and pressure also shape the native sources.");
-        motion.onValueChange=[this]{if(auto parameter=plugin.getAutomatableParameterByID("obsidianMacroOffset"))parameter->setParameter(float(motion.getValue()),sendNotification);};
-        for(Component* c:std::array<Component*,11>{&title,&status,&presets,&source,&save,&load,&audition,&panic,&enabled,&keyboard,&labels[0]})addAndMakeVisible(c);
-        for(int i=0;i<3;++i){addAndMakeVisible(labels[i]);addAndMakeVisible(sliders[i]);labels[i].setText(i==0?"Source gain":i==1?"Source pan":"Low-pass / Hz",dontSendNotification);
-            sliders[i].setSliderStyle(Slider::RotaryHorizontalVerticalDrag);sliders[i].setTextBoxStyle(Slider::TextBoxBelow,false,100,24);
-            sliders[i].setRange(i==2?40:i==1?-1:0,i==2?18000:1,i==2?1:.01);sliders[i].setTooltip(labels[i].getText());
-            if(i==2)sliders[i].setSkewFactorFromMidPoint(1800);
-            sliders[i].onDragEnd=[this,i]{change(i+1);};
-            sliders[i].onValueChange=[this,i]{if(!sliders[i].isMouseButtonDown())change(i+1);};}
-        presets.setTextWhenNothingSelected("Choose a factory sound...");
-        presets.addItem("Evolving Dialogue Bed",1);presets.addItem("Organic Resonance",2);
-        presets.onChange=[this]{
-            const int choice=presets.getSelectedId()-1;
-            if(!plugin.dirty()){plugin.selectFactory(choice);return;}
-            AlertWindow::showAsync(MessageBoxOptions().withIconType(AlertWindow::QuestionIcon).withTitle("Load factory preset?").withMessage("Replace the current edited sound?").withButton("Load",1).withButton("Cancel",0),
-                [safe=Component::SafePointer<Editor>(this),choice](int result){if(safe){if(result==1)safe->plugin.selectFactory(choice);safe->update();}});
-        };
-        source.onChange=[this]{update();};enabled.onClick=[this]{change(0);};save.onClick=[this]{file(true);};load.onClick=[this]{file(false);};
-        audition.onClick=[this]{held=!held;plugin.preview(48,held?85:0);audition.setButtonText(held?"Release C3":"Audition C3");};
+        setName("Studio Obsidian Perform");setLookAndFeel(&style);limits.setSizeLimits(440,220,1600,1000);
+        for(Component* c:std::array<Component*,10>{&title,&factoryLabel,&factory,&load,&save,&audition,&panic,&viewport,&keyboard,&status})addAndMakeVisible(c);
+        viewport.setViewedComponent(&body,false);viewport.setScrollBarsShown(true,false);
+        factoryLabel.setText("Factory",dontSendNotification);factory.setTitle("Factory sound");factory.setTextWhenNothingSelected("Choose factory sound...");
+        factory.addItem("Evolving Dialogue Bed",1);factory.addItem("Organic Resonance",2);
+        factory.onChange=[this]{if(!updating&&!pending&&factory.getSelectedId()>0)chooseFactory(factory.getSelectedId()-1);};
+        for(int i=0;i<maxSources;++i){body.addAndMakeVisible(panels[i]);
+            panels[i].enabled.onClick=[this,i]{editSource(i,"enabled",panels[i].enabled.getToggleState());};
+            panels[i].gain.onValueChange=[this,i]{editSource(i,"gain",panels[i].gain.getValue());};
+            panels[i].pan.onValueChange=[this,i]{editSource(i,"pan",panels[i].pan.getValue());};
+        }
+        for(int i=0;i<3;++i){body.addAndMakeVisible(labels[i]);body.addAndMakeVisible(controls[i]);labels[i].setText(i==0?"Low-pass / Hz":i==1?"Motion":"Trim / dB",dontSendNotification);
+            controls[i].setSliderStyle(Slider::RotaryHorizontalVerticalDrag);controls[i].setTextBoxStyle(Slider::TextBoxBelow,false,80,22);
+            controls[i].setRange(i==0?40:i==1?0:-24,i==0?18000:i==1?1:12,i==0?1:.01);controls[i].setTooltip(labels[i].getText());
+            if(i==0)controls[i].setSkewFactorFromMidPoint(1800);
+            controls[i].onValueChange=[this,i]{if(updating)return;
+                if(i>0){if(auto p=plugin.getAutomatableParameterByID(i==1?"obsidianMacroOffset":"obsidianTrim"))p->setParameter(float(controls[i].getValue()),sendNotification);}
+                else{auto patch=plugin.getPatch().clone();if(auto* nodes=patch["nodes"].getArray()){for(auto& node:*nodes)if(node["type"].toString()=="filter")node.getDynamicObject()->setProperty("cutoff",controls[0].getValue());result(plugin.editPatch(patch,false));}}
+            };
+        }
+        load.onClick=[this]{chooseFile(false);};save.onClick=[this]{chooseFile(true);};
+        audition.onClick=[this]{held=!held;plugin.preview(48,held?90:0);audition.setButtonText(held?"Release C3":"Audition C3");};
         panic.onClick=[this]{plugin.reset();keys.reset();held=false;audition.setButtonText("Audition C3");};
-        setName("Studio Obsidian Perform");source.setTitle("Synthesis source");presets.setTitle("Factory preset");
-        keys.addListener(this);setSize(760,420);update();startTimerHz(15);
+        keys.addListener(this);keyboard.setAvailableRange(24,108);keyboard.setLowestVisibleKey(36);
+        setSize(820,420);refresh();startTimerHz(12);
     }
-    ~Editor()override{if(held)plugin.preview(48,0);keys.reset();keys.removeListener(this);setLookAndFeel(nullptr);}
+    ~Editor() override {if(held)plugin.preview(48,0);keys.reset();keys.removeListener(this);viewport.setViewedComponent(nullptr,false);setLookAndFeel(nullptr);}
     ComponentBoundsConstrainer* getBoundsConstrainer() override{return &limits;}
     bool allowWindowResizing() override{return true;}
-    void appearanceChanged()override{style.refreshTheme();resized();repaint();}
-    int minimumDockHeight()const override{return appearance.px(400);}
-    String viewState()const override{return {};}
-    void restoreView(const String&)override{}
-    void paint(Graphics& g)override{g.fillAll(colours::panel);g.setColour(colours::action);g.fillRect(0,0,getWidth(),3);}
-    void resized()override{
-        auto a=getLocalBounds().reduced(14);const int row=appearance.line(14,12);
-        title.setFont(uiFont(20));title.setBounds(a.removeFromTop(row+10));
-        auto top=a.removeFromTop(row);presets.setBounds(top.removeFromLeft(top.getWidth()/2).reduced(2));load.setBounds(top.removeFromLeft(top.getWidth()/2).reduced(2));save.setBounds(top.reduced(2));
-        auto sel=a.removeFromTop(row);source.setBounds(sel.removeFromLeft(sel.getWidth()/2).reduced(2));enabled.setBounds(sel);
-        keyboard.setBounds(a.removeFromBottom(64));status.setBounds(a.removeFromBottom(row*2));
-        auto buttons=a.removeFromBottom(row);audition.setBounds(buttons.removeFromLeft(buttons.getWidth()/2).reduced(2));panic.setBounds(buttons.reduced(2));
-        int width=a.getWidth()/4;for(int i=0;i<3;++i){auto col=a.removeFromLeft(width).reduced(6);labels[i].setBounds(col.removeFromTop(row));sliders[i].setBounds(col);}
-        a=a.reduced(6);motionLabel.setBounds(a.removeFromTop(row));motion.setBounds(a);
+    void appearanceChanged() override{style.refreshTheme();resized();repaint();}
+    int minimumDockHeight() const override{return appearance.px(220);}
+    String viewState() const override{return {};}
+    void restoreView(const String&) override{}
+    void paint(Graphics& g) override{g.fillAll(colours::panel);g.setColour(colours::action);g.fillRect(0,0,getWidth(),2);}
+    void resized() override {
+        auto a=getLocalBounds().reduced(8);const int row=appearance.control(26,12),gap=appearance.px(6);
+        title.setFont(FontOptions(18));title.setBounds(a.removeFromTop(row));
+        auto selector=a.removeFromTop(row);factoryLabel.setBounds(selector.removeFromLeft(appearance.span(55)));
+        const int button= jmin(appearance.span(158),selector.getWidth()/3);save.setBounds(selector.removeFromRight(button).reduced(2,0));load.setBounds(selector.removeFromRight(button).reduced(2,0));factory.setBounds(selector.reduced(0,1));
+        a.removeFromTop(gap);keyboard.setBounds(a.removeFromBottom(appearance.px(48)));a.removeFromBottom(gap);
+        auto footer=a.removeFromBottom(row);panic.setBounds(footer.removeFromRight(appearance.span(65)));audition.setBounds(footer.removeFromRight(appearance.span(120)));status.setBounds(footer.reduced(0,1));
+        viewport.setBounds(a);const int width=jmax(200,viewport.getWidth()-appearance.scrollbar());
+        const bool columns=width>=appearance.px(620);const int panelHeight=3*appearance.control(24,12)+16;
+        const int rows=columns?(sourceCount+1)/2:sourceCount;
+        for(int i=0;i<sourceCount;++i){int w=columns?(width-gap)/2:width;panels[i].setBounds(columns?(i%2)*(w+gap):0,(columns?i/2:i)*(panelHeight+gap),w,panelHeight);}
+        const int y=rows*(panelHeight+gap),controlHeight=appearance.px(105)+row;
+        const int groupWidth=jmin(width,appearance.span(420));
+        for(int i=0;i<3;++i){auto cell=Rectangle<int>(i*groupWidth/3,y,groupWidth/3,controlHeight);labels[i].setBounds(cell.removeFromTop(row));
+            const int diameter=jmin(appearance.px(84),cell.getWidth()-8);controls[i].setBounds(cell.withSizeKeepingCentre(diameter,appearance.px(100)));}
+        const int h=y+controlHeight+gap;if(body.getWidth()!=width||body.getHeight()!=h)body.setSize(width,h);
     }
+#if STUDIO_SPATIAL_TESTS
+    bool verifyWorkflow(const File& userFile);
+#endif
 };
 std::unique_ptr<tracktion::Plugin::EditorComponent> Plugin::createEditor(){return std::make_unique<Editor>(*this);}
+#if STUDIO_SPATIAL_TESTS
+bool Editor::verifyWorkflow(const File& userFile){
+    auto pump=[&]{MessageManager::getInstance()->runDispatchLoopUntil(40);};
+    const auto select=[&](int id){factory.setSelectedId(id,sendNotificationSync);};
+    auto r=plugin.selectFactory(0);if(r.failed())return false;refresh();select(2);
+    if(plugin.factoryID()!="obsidian:z1:2"||plugin.isUserPreset()||plugin.dirty())return false;
+    panels[0].gain.setValue(.31,sendNotificationSync);if(!plugin.dirty())return false;
+    const auto before=JSON::toString(plugin.getPatch());select(1);pump();
+    auto* prompt=dynamic_cast<AlertWindow*>(Component::getCurrentlyModalComponent());if(!pending||!prompt)return false;
+    prompt->triggerButtonClick("Keep Editing");for(int i=0;i<8&&pending;++i)pump();
+    if(pending||JSON::toString(plugin.getPatch())!=before||factory.getSelectedId()!=2)return false;
+    select(1);pump();prompt=dynamic_cast<AlertWindow*>(Component::getCurrentlyModalComponent());if(!prompt)return false;
+    prompt->triggerButtonClick("Load Sound");for(int i=0;i<8&&pending;++i)pump();
+    if(pending||plugin.factoryID()!="obsidian:z1:1"||plugin.dirty())return false;
+    for(int i=0;i<12;++i){select(i%2+1);if(plugin.factoryID()!=String("obsidian:z1:")+String(i%2+1))return false;}
+    if(plugin.savePreset(userFile).failed())return false;refresh();if(!plugin.isUserPreset()||factory.getSelectedId()!=0)return false;
+    select(1);if(plugin.isUserPreset()||plugin.factoryID()!="obsidian:z1:1")return false;
+    if(plugin.loadPreset(userFile).failed())return false;refresh();if(!plugin.isUserPreset())return false;
+    const auto identity=plugin.factoryID();result(plugin.loadPreset(userFile.getSiblingFile("Unavailable.obsidian")));pump();
+    if(error.isEmpty()||plugin.factoryID()!=identity)return false;
+    return true;
+}
+bool verifyObsidianEditor(tracktion::Plugin::EditorComponent& c,const File& f){auto* e=dynamic_cast<Editor*>(&c);return e&&e->verifyWorkflow(f);}
+#endif
 }

@@ -23,6 +23,8 @@ Result parsePatch(const var& raw,Plan& plan,String& warning){
         Node n;
         if(!integer(v["id"],1,1000000)||!v["enabled"].isBool()||!number(v["gain"],0,1)||!number(v["pan"],-1,1)
             || !number(v["cutoff"],20,20000)||!v["inputs"].isArray()||v["inputs"].size()>maxNodes) return Result::fail("Invalid node properties");
+        for(const auto* key:{"motionGain","motionOctaves"})if(!v[key].isVoid()&&!number(v[key],-4,4))return Result::fail("Invalid Motion mapping");
+        n.motionGain=v["motionGain"].isVoid()?0:float(v["motionGain"]);n.motionOctaves=v["motionOctaves"].isVoid()?0:float(v["motionOctaves"]);
         n.id=int(v["id"]);n.gain=float(v["gain"]);n.pan=float(v["pan"]);n.enabled=bool(v["enabled"]);n.cutoff=float(v["cutoff"]);
         StringArray kinds{"source","filter","mixer","output"};int kind=kinds.indexOf(v["type"].toString());
         if(kind<0)return Result::fail("Unknown module type");n.kind=static_cast<Kind>(kind);
@@ -45,6 +47,7 @@ Plugin::Plugin (const te::PluginCreationInfo& info) : te::Plugin (info)
     macroOffset = addParam ("obsidianMacroOffset", "Obsidian Motion Offset", { -1.0f, 1.0f, .01f });
     macroValue.referTo (state, Identifier ("obsidianMacroBase"), getUndoManager(), 0.0f);
     macroOffset->attachToCurrentValue (macroValue);
+    clearPerformance();
     restore();
     startTimerHz (20);
 }
@@ -80,11 +83,13 @@ Result Plugin::build (const var& root, bool rebuild, const File& base, std::uniq
     next = std::make_unique<Bank>();
     if (auto parsed = parsePatch(root["preset"]["patch"], next->plan, warning); parsed.failed()) return parsed;
     next->rate = rate.load();
-    auto signature=[](var patch){patch=patch.clone();for(auto& n:*patch["nodes"].getArray())for(const auto* k:{"gain","pan","enabled","cutoff"})n.getDynamicObject()->removeProperty(k);return JSON::toString(patch,true);};
+    auto signature=[](var patch){patch=patch.clone();for(auto& n:*patch["nodes"].getArray())for(const auto* k:{"gain","pan","enabled","cutoff","motionGain","motionOctaves"})n.getDynamicObject()->removeProperty(k);return JSON::toString(patch,true);};
     const bool same = !rebuild && current && current->rate == next->rate
         && signature(root["preset"]["patch"]) == signature(getPatch());
     next->engine = same ? current->engine : std::make_shared<Runtime>(next->plan, next->rate);
-    if(!same && current && current->rate==next->rate){next->fading=current->engine;next->fadePlan=current->plan;}
+    next->serial=same?current->serial:++nextSerial;
+    if(same)next->fade=current->fade;
+    else if(current&&current->rate==next->rate){next->fade=std::make_shared<Fade>();next->fade->engine=current->engine;next->fade->plan=current->plan;}
     if (!next->engine->valid()) return Result::fail("Obsidian source preparation failed");
     ignoreUnused(base);
     return Result::ok();
@@ -146,7 +151,7 @@ Result Plugin::commit (var nextDoc, bool rebuild, const File& base)
     publish (std::move (next));
     return Result::ok();
 }
-Result Plugin::selectFactory(int index) { return commit(factoryPreset(index),true,projectDirectory()); }
+Result Plugin::selectFactory(int index) { if(index<0||index>1)return Result::fail("Unknown Obsidian factory sound");return commit(factoryPreset(index),true,projectDirectory()); }
 Result Plugin::editPatch (var changed, bool rebuild)
 {
     auto copy = document.clone();
@@ -191,7 +196,8 @@ void Plugin::initialise (const te::PluginInitialisationInfo& info)
     rate.store (info.sampleRate);
     if (current && current->rate != info.sampleRate)
     {
-        auto next = std::make_unique<Bank> (*current);
+        auto next = std::make_unique<Bank>();
+        next->plan=current->plan;next->serial=++nextSerial;
         next->rate = info.sampleRate;
         next->engine = std::make_shared<Runtime> (next->plan, next->rate);
         if (next->engine->valid()) publish (std::move (next));
@@ -235,9 +241,11 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
     if (resetPending.exchange (false) || previewOverflowed || (midi && midi->isAllNotesOff) || stopped || discontinuity)
     {
         engine.clear();
-        if(bank->fading){bank->fading->clear();bank->transition=int(bank->rate*.005);}
+        if(bank->fade){bank->fade->engine->clear();bank->fade->position=int(bank->rate*.005);}
+        clearPerformance();
         for (auto& bits : noteBits) bits.store (0, std::memory_order_relaxed);
     }
+    if(audioSerial!=bank->serial){replayPerformance(engine);audioSerial=bank->serial;}
     wasPlaying = context.isPlaying;
     const int channel = 0;
     const auto pending = sent.load (std::memory_order_acquire);
@@ -247,6 +255,7 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
             const auto value = previewQueue[index % previewQueue.size()];
             const int note = value >> 8;
             const int velocity = value & 127;
+            rememberMidi((velocity?0x90:0x80)|channel,note,velocity);
             engine.midi ((velocity ? 0x90 : 0x80) | channel, note, velocity);
             auto& bits = noteBits[note / 64];
             const auto mask = std::uint64_t { 1 } << (note % 64);
@@ -263,16 +272,18 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
     const auto render = [&] (int end)
     {
         if (end <= offset) return;
-        if(bank->fading && bank->transition<int(bank->rate*.005)) {
-            for(int i=offset;i<end;++i){
-                float nl=0,nr=0,ol=0,orr=0;
-                engine.render(&nl,&nr,1,trim,macro,&bank->plan);
-                bank->fading->render(&ol,&orr,1,trim,macro,&bank->fadePlan);
-                const float mix=jlimit(0.0f,1.0f,float(bank->transition++)/float(bank->rate*.005));
-                const float a=nl*mix+ol*(1-mix),b=nr*mix+orr*(1-mix);
-                l[i]+=r?a:.5f*(a+b);if(r)r[i]+=b;
+        int pos=offset;
+        while(pos<end){
+            const int n=jmin(quantum,end-pos);float nl[quantum]{},nr[quantum]{},ol[quantum]{},orr[quantum]{};
+            engine.render(nl,nr,n,trim,macro,&bank->plan);
+            auto* fade=bank->fade.get();const int length=jmax(1,int(bank->rate*.005));
+            if(fade&&fade->position<length)fade->engine->render(ol,orr,n,trim,macro,&fade->plan);
+            for(int i=0;i<n;++i){const float mix=fade?jmin(1.0f,float(fade->position)/length):1;if(fade&&fade->position<length)++fade->position;
+                const float a=nl[i]*mix+ol[i]*(1-mix),b=nr[i]*mix+orr[i]*(1-mix);
+                l[pos+i]+=r?a:.5f*(a+b);if(r)r[pos+i]+=b;
             }
-        } else engine.render(l+offset,r?r+offset:nullptr,end-offset,trim,macro,&bank->plan);
+            pos+=n;
+        }
         offset = end;
     };
     if (midi)
@@ -288,10 +299,44 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
             if (data[0] < 0x80 || data[0] >= 0xf0) continue;
             const auto sample = static_cast<int> (jlimit (0.0, static_cast<double> (context.bufferNumSamples), time * bank->rate + .5));
             render (sample);
+            rememberMidi(data[0],data[1]&127,count==3?data[2]&127:0);
             engine.midi (data[0], data[1] & 127, count == 3 ? data[2] & 127 : 0);
         }
     }
     render (context.bufferNumSamples);
+    const unsigned active=engine.activeVoices()+(bank->fade&&bank->fade->position<int(bank->rate*.005)?bank->fade->engine->activeVoices():0);
+    reportedVoices.store(active,std::memory_order_relaxed);if(active>peakVoices.load(std::memory_order_relaxed))peakVoices.store(active,std::memory_order_relaxed);
     borrowed.store (nullptr);
+}
+void Plugin::clearPerformance() noexcept {
+    down={};held={};for(auto& c:cc)c.fill(-1);bends.fill(-1);pressures.fill(-1);
+}
+void Plugin::rememberMidi(int status,int a,int b) noexcept {
+    const int c=status&15,type=status&240;
+    if(type==0x90&&b){down[c][a]=held[c][a]=b;}
+    else if(type==0x80||type==0x90){down[c][a]=0;if(cc[c][64]<64)held[c][a]=0;}
+    else if(type==0xb0){cc[c][a]=b;if(a==64&&b<64)held[c]=down[c];if(a==120||a==123){down[c]={};held[c]={};}}
+    else if(type==0xe0)bends[c]=a|(b<<7);
+    else if(type==0xd0)pressures[c]=a;
+}
+void Plugin::replayPerformance(Runtime& runtime) noexcept {
+    for(int c=0;c<16;++c){
+        for(int controller:{1,2,11,64})if(cc[c][controller]>=0)runtime.midi(0xb0|c,controller,cc[c][controller]);
+        if(bends[c]>=0)runtime.midi(0xe0|c,bends[c]&127,bends[c]>>7);
+        if(pressures[c]>=0)runtime.midi(0xd0|c,pressures[c],0);
+        for(int key=0;key<128;++key)if(held[c][key]){runtime.midi(0x90|c,key,held[c][key]);if(!down[c][key])runtime.midi(0x80|c,key,0);}
+    }
+}
+InstrumentDiagnosticSnapshot Plugin::resourceSnapshot() const {
+    InstrumentDiagnosticSnapshot stats;stats.attribution=ResourceAttribution::estimated;
+    unsigned sources=0,polyphony=0;std::size_t bytes=sizeof(*this);
+    // Resource Inspector runs on the message thread, where preparation/publication is serialized.
+    if(current){bytes+=sizeof(Bank)+current->engine->memoryLowerBound();
+        for(const auto& node:current->plan.definition.nodes)if(node.kind==Kind::source&&node.enabled){++sources;polyphony+=node.source.layers[0].voices;}
+        if(current->fade)bytes+=sizeof(Fade)+current->fade->engine->memoryLowerBound();
+    }
+    stats.memoryBytes=bytes;stats.activeVoices=reportedVoices.load(std::memory_order_relaxed);stats.peakVoices=peakVoices.load(std::memory_order_relaxed);
+    stats.detail=String(sources)+" enabled sources | "+String(polyphony)+" configured voices | Memory lower bound: C++ state + native fixed storage; excludes native dynamic/shared tables, allocator overhead and retired snapshots. Includes retained transition source.";
+    return stats;
 }
 }

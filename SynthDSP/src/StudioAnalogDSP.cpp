@@ -732,3 +732,10 @@ int32_t sa_load_patch(SASynth *synth, const SARoute *routes, size_t count) {
     return sa_submit_patch(synth, routes, count);
 }
 } // extern "C"
+
+extern "C" uint32_t sa_active_voices(const SASynth* s) {
+    if (!s) return 0; uint32_t count=0;
+    for(int i=0;i<s->voiceCount;++i) if(s->voices[i].active) ++count;
+    return count;
+}
+extern "C" uint64_t sa_fixed_bytes(void) { return sizeof(SASynth); }

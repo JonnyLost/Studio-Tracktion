@@ -507,3 +507,10 @@ void spm_render(SPMSynth* s,float* left,float* right,int32_t frames) {
     s->pendingCount-=cursor;
 }
 }
+
+extern "C" uint32_t spm_active_voices(const SPMSynth* s) {
+    if (!s) return 0; uint32_t count=0;
+    for(int i=0;i<s->polyphony;++i) if(s->voices[i].active) ++count;
+    return count;
+}
+extern "C" uint64_t spm_fixed_bytes(void) { return sizeof(SPMSynth); }

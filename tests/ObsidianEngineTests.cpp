@@ -39,12 +39,12 @@ int main(){
     bad=d;bad.nodes[4].inputs={1};assert(!compile(bad,p,error));
     for(int preset=0;preset<2;++preset)for(int rate:{44100,48000,96000}){
         assert(compile(fixture(preset),p,error));auto a=bounce(p,rate,256);
-        for(int block:{64,128,512,1024})assert(a==bounce(p,rate,block));
+        for(int block:{17,64,127,128,512,1024})assert(a==bounce(p,rate,block));
         assert(a==bounce(p,rate,256));
     }
     assert(compile(fixture(1),p,error));
-    Runtime r(p,48000);for(int n=0;n<32;++n)r.midi(0x90,40+n,100);r.midi(0xb0,64,127);
-    float l[256]{},rr[256]{};r.render(l,rr,256);r.midi(0xb0,120,0);r.clear();
+    Runtime r(p,48000);assert(r.memoryLowerBound()>sizeof(Runtime));assert(r.activeVoices()==0);for(int n=0;n<32;++n)r.midi(0x90,40+n,100);r.midi(0xb0,64,127);
+    float l[256]{},rr[256]{};r.render(l,rr,256);assert(r.activeVoices()>0&&r.activeVoices()<=8);r.midi(0xb0,120,0);r.clear();
     // Check that each source contributes, and that the stereo graph is linear.
     assert(compile(fixture(0),p,error));auto together=bounce(p,48000,256);
     auto onlyA=fixture(0),onlyB=fixture(0);onlyA.nodes[1].enabled=false;onlyB.nodes[0].enabled=false;

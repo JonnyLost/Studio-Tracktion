@@ -13,6 +13,7 @@ bool compile (const Definition& d, Plan& result, std::string& error) {
     for(int i=0;i<(int)d.nodes.size();++i){
         const auto& n=d.nodes[i];
         if(!std::isfinite(n.gain)||n.gain<0||n.gain>1||!std::isfinite(n.pan)||std::abs(n.pan)>1||!std::isfinite(n.cutoff)||n.cutoff<20||n.cutoff>20000)return fail("Invalid module parameter");
+        if(!std::isfinite(n.motionGain)||std::abs(n.motionGain)>1||!std::isfinite(n.motionOctaves)||std::abs(n.motionOctaves)>4)return fail("Invalid Motion mapping");
         if(n.id<1 || std::count_if(d.nodes.begin(),d.nodes.end(),[&](const auto& x){return x.id==n.id;})!=1)return fail("Duplicate or invalid ID");
         if(n.kind==Kind::source){
             if(!n.inputs.empty()||++sourceCount>maxSources||n.source.count!=1)return fail("Invalid source");
@@ -47,6 +48,8 @@ bool compile (const Definition& d, Plan& result, std::string& error) {
         for(int id:d.nodes[*it].inputs)
             for(int j=0;j<(int)d.nodes.size();++j) if(d.nodes[j].id==id) reachable[j]=true;
     for(int i=0;i<(int)d.nodes.size();++i) if(!reachable[i]) return fail("Disconnected module");
+    for(int i:p.order)for(int id:d.nodes[i].inputs)
+        for(int j:p.order)if(d.nodes[j].id==id)p.inputs[i][p.inputCounts[i]++]=j;
     result=std::move(p); error.clear(); return true;
 }
 Runtime::Runtime (const Plan& p, double sr) : plan(p), rate(sr) {
@@ -55,6 +58,7 @@ Runtime::Runtime (const Plan& p, double sr) : plan(p), rate(sr) {
     if (!std::isfinite(sr) || sr<8000 || sr>192000) { good=false; return; }
     smoothing=float(1-std::exp(-1/(rate*.01)));
     for(int i:plan.order){gains[i]=plan.definition.nodes[i].enabled?plan.definition.nodes[i].gain:0;pans[i]=plan.definition.nodes[i].pan;cutoffs[i]=plan.definition.nodes[i].cutoff;}
+    for(int i:plan.order)poles[i]=targetPoles[i]=std::exp(-2.0f*std::numbers::pi_v<float>*std::min(cutoffs[i],float(rate*.45))/float(rate));
     for (int i:plan.order) if (plan.definition.nodes[i].kind==Kind::source) {
         sources[i]=std::make_unique<synth::Engine>(plan.definition.nodes[i].source, sr);
         good = good && sources[i]->valid();
@@ -62,40 +66,64 @@ Runtime::Runtime (const Plan& p, double sr) : plan(p), rate(sr) {
 }
 void Runtime::clear() noexcept {
     for(auto& s:sources) if(s) s->clear();
-    filterState={}; fade=0; smoothedTrim=0;
+    filterState={}; fade=0; smoothedTrim=0; smoothedMacro=0;clock=0;
 }
 void Runtime::midi(int s,int a,int b) noexcept {
     if(s<0x80 || s>=0xf0 || a<0 || a>127 || b<0 || b>127) return;
     for(auto& source:sources) if(source) source->midi(s,a,b);
 }
+unsigned Runtime::activeVoices() const noexcept {
+    unsigned count=0;for(const auto& source:sources)if(source)count+=source->activeVoices();return count;
+}
+std::size_t Runtime::memoryLowerBound() const noexcept {
+    std::size_t bytes=sizeof(*this)+plan.definition.nodes.capacity()*sizeof(Node)+plan.order.capacity()*sizeof(int);
+    for(const auto& node:plan.definition.nodes)bytes+=node.inputs.capacity()*sizeof(int);
+    for(const auto& source:sources)if(source)bytes+=source->fixedMemoryBytes();
+    return bytes;
+}
 void Runtime::render(float* l,float* r,int frames,float trim,float macro,const Plan* controls) noexcept {
-    if(!good || !l || frames<=0) return;
+    if(!good||!l||frames<=0)return;
     trim=std::isfinite(trim)?std::clamp(trim,0.0f,4.0f):0;
-    while(frames>0) {
-        // A fixed one-sample control quantum makes modulation independent of host block partition.
-        // Z1 favors reproducibility; profile before increasing this quantum in future milestones.
-        const int n=1;
-        for(int i:plan.order) {
-            auto& buf=scratch[i]; const auto& node=(controls?controls->definition:plan.definition).nodes[i];
-            gains[i]+=(node.enabled?node.gain-gains[i]:-gains[i])*smoothing;
-            pans[i]+=(node.pan-pans[i])*smoothing;cutoffs[i]+=(node.cutoff-cutoffs[i])*smoothing;
-            for(auto& channel:buf) std::fill_n(channel.data(),n,0.0f);
-            if(sources[i]) sources[i]->render(buf[0].data(),buf[1].data(),n,1,macro);
-            for(int id:node.inputs) for(int j:plan.order) if(plan.definition.nodes[j].id==id)
-                for(int c=0;c<2;++c) for(int k=0;k<n;++k) buf[c][k]+=scratch[j][c][k];
-            const auto pole=std::exp(-2.0f*std::numbers::pi_v<float>*std::min(cutoffs[i],float(rate*.45))/float(rate));
-            for(int c=0;c<2;++c) for(int k=0;k<n;++k) {
-                auto v=buf[c][k];
-                if(node.kind==Kind::filter) { filterState[i][c]=(1-pole)*v+pole*filterState[i][c]; v=filterState[i][c]; }
-                buf[c][k]=v*gains[i]*(c==0?1-std::max(0.0f,pans[i]):1+std::min(0.0f,pans[i]));
+    macro=std::isfinite(macro)?std::clamp(macro,0.0f,1.0f):0;
+    const auto& settings=controls?*controls:plan;
+    while(frames>0){
+        const int n=std::min(frames,quantum-clock);
+        if(clock==0)for(int i:plan.order){
+            const auto& node=settings.definition.nodes[i];
+            if(node.kind==Kind::filter){
+                const float cutoff=std::clamp(node.cutoff*std::exp2(node.motionOctaves*smoothedMacro),20.0f,float(rate*.45));
+                targetPoles[i]=std::exp(-2.0f*std::numbers::pi_v<float>*cutoff/float(rate));
             }
         }
-        smoothedTrim += (trim-smoothedTrim)*smoothing;
-        fade=std::min(1.0f,fade+float(1/(rate*.005)));
-        const auto& out=scratch[plan.output];
-        const float a=out[0][0]*smoothedTrim*fade,b=out[1][0]*smoothedTrim*fade;
-        *l++ += r ? a : .5f*(a+b); if(r) *r++ += b;
-        frames-=n;
+        for(int i:plan.order){
+            auto& buf=scratch[i];const auto& node=settings.definition.nodes[i];
+            std::fill_n(buf[0].data(),n,0.0f);std::fill_n(buf[1].data(),n,0.0f);
+            if(sources[i])sources[i]->renderFixed(buf[0].data(),buf[1].data(),n,1,smoothedMacro);
+            for(int edge=0;edge<plan.inputCounts[i];++edge){const auto& input=scratch[plan.inputs[i][edge]];
+                for(int k=0;k<n;++k){buf[0][k]+=input[0][k];buf[1][k]+=input[1][k];}}
+            // Per-sample smoothing is inexpensive and independent of callback partitioning.
+            // The native control clock and coefficient targets run at 64 samples, not per sample.
+            float motion=smoothedMacro;
+            for(int k=0;k<n;++k){
+                motion+=(macro-motion)*smoothing;
+                const float target=node.enabled?std::clamp(node.gain*(1+node.motionGain*motion),0.0f,1.0f):0;
+                gains[i]+=(target-gains[i])*smoothing;pans[i]+=(node.pan-pans[i])*smoothing;
+                if(node.kind==Kind::filter)poles[i]+=(targetPoles[i]-poles[i])*smoothing;
+                const float gl=gains[i]*(1-std::max(0.0f,pans[i])),gr=gains[i]*(1+std::min(0.0f,pans[i]));
+                for(int c=0;c<2;++c){float v=buf[c][k];
+                    if(node.kind==Kind::filter){filterState[i][c]=(1-poles[i])*v+poles[i]*filterState[i][c];
+                        if(std::abs(filterState[i][c])<1e-20f)filterState[i][c]=0;v=filterState[i][c];}
+                    buf[c][k]=v*(c==0?gl:gr);
+                }
+            }
+        }
+        const auto& output=scratch[plan.output];
+        for(int k=0;k<n;++k){smoothedMacro+=(macro-smoothedMacro)*smoothing;smoothedTrim+=(trim-smoothedTrim)*smoothing;
+            fade=std::min(1.0f,fade+float(1/(rate*.005)));
+            const float a=output[0][k]*smoothedTrim*fade,b=output[1][k]*smoothedTrim*fade;
+            l[k]+=r?a:.5f*(a+b);if(r)r[k]+=b;
+        }
+        clock=(clock+n)%quantum;frames-=n;l+=n;if(r)r+=n;
     }
 }
 }

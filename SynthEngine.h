@@ -57,6 +57,10 @@ public:
     Engine& operator= (const Engine&) = delete;
     bool valid() const { return good; }
     unsigned layersPlaying() const;
+    unsigned activeVoices() const noexcept; // Audio owner only, includes native release tails.
+    std::size_t fixedMemoryBytes() const noexcept;
+    // Obsidian-only opt-in control clock. Legacy render() keeps its established behavior.
+    void renderFixed(float*,float*,int,float level=1,float macro=0,double bpm=120) noexcept;
     void settings (const Patch&) noexcept;
     void clear() noexcept;
     void midi (int status, int first, int second) noexcept;
@@ -76,6 +80,9 @@ private:
     std::array<double, 2> cycle {};
     double rate;
     bool good = true;
+    int controlRemaining=0;
+    bool controlsDirty=true, commandsPending=true;
+    void renderAudio(float*,float*,int,float) noexcept;
     void updateGate() noexcept;
     void updateControls (int frames, float macro, double bpm) noexcept;
 };

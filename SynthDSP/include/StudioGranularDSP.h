@@ -44,6 +44,10 @@ int32_t sgr_midi_event(SGRSynth* synth, uint8_t status, uint8_t data1,
 int32_t sgr_all_notes_off(SGRSynth* synth);
 void sgr_reset_stopped(SGRSynth* synth);
 void sgr_render(SGRSynth* synth, float* left, float* right, int32_t frames);
+/* Audio-owner diagnostics; no allocation, locks or voice mutation. Fixed bytes exclude dynamic storage. */
+uint32_t sgr_active_voices(const SGRSynth*);
+uint64_t sgr_fixed_bytes(void);
+
 #ifdef __cplusplus
 }
 #endif

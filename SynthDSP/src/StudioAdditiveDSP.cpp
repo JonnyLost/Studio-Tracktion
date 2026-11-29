@@ -474,3 +474,10 @@ void sadd_render(SADDSynth* synth,float* left,float* right,int32_t frames) {
     synth->pendingCount-=cursor;
 }
 }
+
+extern "C" uint32_t sadd_active_voices(const SADDSynth* s) {
+    if (!s) return 0; uint32_t count=0;
+    for(int i=0;i<s->voices;++i) if(s->voice[i].active) ++count;
+    return count;
+}
+extern "C" uint64_t sadd_fixed_bytes(void) { return sizeof(SADDSynth); }

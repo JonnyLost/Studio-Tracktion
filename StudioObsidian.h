@@ -2,10 +2,11 @@
 #pragma once
 #include "StudioSynth.h"
 #include "ObsidianEngine.h"
+#include "StudioResources.h"
 namespace studio::obsidian {
 juce::var factoryPreset(int index);
 juce::Result parsePatch(const juce::var&, Plan&, juce::String&);
-class Plugin final : public tracktion::Plugin, private juce::Timer
+class Plugin final : public tracktion::Plugin, public InstrumentDiagnostics, private juce::Timer
 {
 public:
     static constexpr auto xmlTypeName = "studioObsidian";
@@ -42,16 +43,21 @@ public:
     bool isUserPreset() const;
     void preview (int key, int velocity);
     bool noteActive (int note) const noexcept;
+    InstrumentDiagnosticSnapshot resourceSnapshot() const override;
 
 private:
+    struct Fade {
+        std::shared_ptr<Runtime> engine;
+        Plan plan;
+        int position=0; // Audio-owner only. Continuous snapshots share this object, never copy its cursor.
+    };
     struct Bank
     {
         Plan plan;
         std::shared_ptr<Runtime> engine;
         double rate = 0;
-        std::shared_ptr<Runtime> fading;
-        Plan fadePlan;
-        mutable int transition=0;
+        std::shared_ptr<Fade> fade;
+        std::uint64_t serial=0;
     };
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
     void restore();
@@ -80,8 +86,18 @@ private:
     std::atomic<unsigned> sent { 0 }, received { 0 };
     std::atomic<bool> overflow { false };
     juce::CachedValue<float> trimValue, macroValue;
+    std::uint64_t nextSerial=0, audioSerial=0;
+    std::array<std::array<int,128>,16> down{}, held{}, cc{}; // Audio-owner MIDI chase for live patch replacement.
+    std::array<int,16> bends{}, pressures{};
+    void clearPerformance() noexcept;
+    void rememberMidi(int,int,int) noexcept;
+    void replayPerformance(Runtime&) noexcept;
+    std::atomic<unsigned> reportedVoices{0}, peakVoices{0};
 };
 
 void registerPlugin(tracktion::Engine&);
 int runObsidianIntegrationTest();
+#if STUDIO_SPATIAL_TESTS
+bool verifyObsidianEditor(tracktion::Plugin::EditorComponent&,const juce::File&);
+#endif
 }

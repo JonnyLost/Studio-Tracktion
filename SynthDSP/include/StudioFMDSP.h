@@ -79,6 +79,10 @@ void sfm_reset_stopped(SFMSynth *synth);
  * no locks, invokes no OS APIs and performs no file I/O. */
 void sfm_render(SFMSynth *synth, float *left, float *right, int32_t frames);
 
+/* Audio-owner diagnostics; no allocation, locks or voice mutation. Fixed bytes exclude dynamic storage. */
+uint32_t sfm_active_voices(const SFMSynth*);
+uint64_t sfm_fixed_bytes(void);
+
 #ifdef __cplusplus
 }
 #endif
