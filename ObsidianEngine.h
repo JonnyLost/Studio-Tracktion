@@ -29,6 +29,7 @@ public:
     bool valid() const { return good; }
     void clear() noexcept;
     unsigned activeVoices() const noexcept;
+    unsigned activeSources() const noexcept;
     std::size_t memoryLowerBound() const noexcept;
     void midi (int status, int a, int b) noexcept;
     void render (float* left, float* right, int frames, float trim = 1, float macro = 0, const Plan* controls = nullptr) noexcept;

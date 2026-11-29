@@ -305,6 +305,7 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
     }
     render (context.bufferNumSamples);
     const unsigned active=engine.activeVoices()+(bank->fade&&bank->fade->position<int(bank->rate*.005)?bank->fade->engine->activeVoices():0);
+    reportedSources.store(engine.activeSources(),std::memory_order_relaxed);
     reportedVoices.store(active,std::memory_order_relaxed);if(active>peakVoices.load(std::memory_order_relaxed))peakVoices.store(active,std::memory_order_relaxed);
     borrowed.store (nullptr);
 }
@@ -336,7 +337,7 @@ InstrumentDiagnosticSnapshot Plugin::resourceSnapshot() const {
         if(current->fade)bytes+=sizeof(Fade)+current->fade->engine->memoryLowerBound();
     }
     stats.memoryBytes=bytes;stats.activeVoices=reportedVoices.load(std::memory_order_relaxed);stats.peakVoices=peakVoices.load(std::memory_order_relaxed);
-    stats.detail=String(sources)+" enabled sources | "+String(polyphony)+" configured voices | Memory lower bound: C++ state + native fixed storage; excludes native dynamic/shared tables, allocator overhead and retired snapshots. Includes retained transition source.";
+    stats.detail=String(reportedSources.load(std::memory_order_relaxed))+" sounding sources | "+String(sources)+" enabled sources | "+String(polyphony)+" configured voices | Memory lower bound: C++ state + native fixed storage; excludes native dynamic/shared tables, allocator overhead and retired snapshots. Includes retained transition source.";
     return stats;
 }
 }

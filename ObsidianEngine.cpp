@@ -75,6 +75,7 @@ void Runtime::midi(int s,int a,int b) noexcept {
 unsigned Runtime::activeVoices() const noexcept {
     unsigned count=0;for(const auto& source:sources)if(source)count+=source->activeVoices();return count;
 }
+unsigned Runtime::activeSources() const noexcept {unsigned n=0;for(const auto& s:sources)if(s&&s->activeVoices()>0)++n;return n;}
 std::size_t Runtime::memoryLowerBound() const noexcept {
     std::size_t bytes=sizeof(*this)+plan.definition.nodes.capacity()*sizeof(Node)+plan.order.capacity()*sizeof(int);
     for(const auto& node:plan.definition.nodes)bytes+=node.inputs.capacity()*sizeof(int);

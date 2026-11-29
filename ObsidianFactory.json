@@ -66,6 +66,17 @@
                     },
                     "layerID": "obsidian-source-1",
                     "depth": 0.34
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "analog": {
+                        "_0": 18
+                      }
+                    },
+                    "layerID": "obsidian-source-1",
+                    "depth": 0.3
                   }
                 ]
               }
@@ -123,6 +134,17 @@
                     },
                     "layerID": "obsidian-source-2",
                     "depth": 0.65
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "wavetable": {
+                        "_0": 11
+                      }
+                    },
+                    "layerID": "obsidian-source-2",
+                    "depth": 0.12
                   }
                 ]
               }

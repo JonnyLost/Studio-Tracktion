@@ -92,7 +92,7 @@ private:
     void clearPerformance() noexcept;
     void rememberMidi(int,int,int) noexcept;
     void replayPerformance(Runtime&) noexcept;
-    std::atomic<unsigned> reportedVoices{0}, peakVoices{0};
+    std::atomic<unsigned> reportedVoices{0}, peakVoices{0}, reportedSources{0};
 };
 
 void registerPlugin(tracktion::Engine&);

@@ -170,6 +170,9 @@ bool Editor::verifyWorkflow(const File& userFile){
     if(plugin.savePreset(userFile).failed())return false;refresh();if(!plugin.isUserPreset()||factory.getSelectedId()!=0)return false;
     select(1);if(plugin.isUserPreset()||plugin.factoryID()!="obsidian:z1:1")return false;
     if(plugin.loadPreset(userFile).failed())return false;refresh();if(!plugin.isUserPreset())return false;
+    controls[1].setValue(.5,sendNotificationSync);if(std::abs(plugin.getAutomatableParameterByID("obsidianMacroOffset")->getCurrentValue()-.5f)>.001f)return false;
+    controls[1].setValue(1,sendNotificationSync);if(std::abs(plugin.getAutomatableParameterByID("obsidianMacroOffset")->getCurrentValue()-1)>.001f)return false;
+    controls[1].setValue(0,sendNotificationSync);
     const auto identity=plugin.factoryID();result(plugin.loadPreset(userFile.getSiblingFile("Unavailable.obsidian")));pump();
     if(error.isEmpty()||plugin.factoryID()!=identity)return false;
     return true;

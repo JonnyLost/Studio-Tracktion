@@ -8439,6 +8439,36 @@ int StudioView::runInstrumentWorkspaceReview (const File& output)
         return fail ("replace instrument without losing track, MIDI or effects");
     replacementClip = nullptr; effect = nullptr;
     setLibraryOpen (false);
+    // Hardware correction coverage through the production Studio dock, not a standalone editor rectangle.
+    edit->getTransport().stop(false,false);
+    browser.loadSynth("obsidian",true);
+    auto* obsidian=dynamic_cast<studio::obsidian::Plugin*>(instrumentWorkspace.getPlugin());
+    if(!obsidian||workspace!=Workspace::instrumentEditor)return fail("Obsidian browser insertion into native workspace");
+    auto* obsidianEditor=instrumentWorkspace.getEditor();
+    for(int theme:{studio::themes::deepBlackIndex,studio::themes::graphiteIndex}){
+        studio::installTheme(theme);
+        for(int text:{100,130}){
+            applyAppearance(100,text,false);
+            for(auto dimensions:{Point<int>(1024,640),Point<int>(1280,800)}){
+                setSize(dimensions.x,dimensions.y);
+                for(auto mode:{DockMode::compact,DockMode::split,DockMode::expanded}){
+                    setDockMode(mode);instrumentWorkspace.appearanceChanged();
+                    if(instrumentWorkspace.getEditor()!=obsidianEditor||instrumentWorkspace.getPlugin()!=obsidian||!obsidianEditor->isShowing())return fail("Obsidian dock identity/visibility");
+                    for(auto* child:obsidianEditor->getChildren())if(auto* key=dynamic_cast<MidiKeyboardComponent*>(child))
+                        if(!obsidianEditor->getLocalBounds().contains(key->getBounds())||key->getHeight()<40)return fail("Obsidian production dock keyboard clipped");
+                    if(!snapshot(*this,"obsidian-studio-"+String(dimensions.x)+"-text"+String(text)+"-theme"+String(theme)+"-dock"+String(int(mode))))return fail("Obsidian Studio layout capture");
+                }
+            }
+        }
+    }
+    obsidian->preview(48,100);edit->dispatchPendingUpdatesSynchronously();edit->getTransport().ensureContextAllocated(true);
+    if(period()<.00001f)return fail("Obsidian track audio");
+    instrumentWorkspace.setFloating(true);
+    if(!instrumentWorkspace.isFloating()||instrumentWorkspace.getEditor()!=obsidianEditor||period()<.00001f)return fail("Obsidian float interrupted audio or identity");
+    if(!snapshot(*obsidianEditor->getTopLevelComponent(),"obsidian-studio-floating"))return fail("Obsidian Studio floating capture");
+    instrumentWorkspace.setFloating(false);obsidian->preview(48,0);
+    if(instrumentWorkspace.isFloating()||instrumentWorkspace.getEditor()!=obsidianEditor)return fail("Obsidian production redock");
+    applyAppearance(100,100,false);
     std::puts ("Native instrument workspace, playback, preset browser, appearance, restoration and replacement passed.");
     return 0;
 }
