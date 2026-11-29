@@ -26,6 +26,8 @@ class Editor final: public NativeInstrumentEditor, private Timer, private MidiKe
         status.setText(plugin.warning().isNotEmpty()?plugin.warning():"Z1 • Source → stereo low-pass → mix → output. Motion uses native slow modulation.",dontSendNotification);
         int selected=jmax(1,source.getSelectedId());source.clear();
         const auto nodes=plugin.getPatch()["nodes"];
+        if(!nodes.isArray()||nodes.size()==0){source.clear();for(auto& slider:sliders)slider.setEnabled(false);enabled.setEnabled(false);revision=plugin.changeCount();refreshing=false;return;}
+        for(auto& slider:sliders)slider.setEnabled(true);enabled.setEnabled(true);
         for(int i=0;i<nodes.size();++i) if(nodes[i]["type"].toString()=="source") source.addItem(nodes[i]["name"].toString(),i+1);
         source.setSelectedId(selected,dontSendNotification);
         const auto n=nodes[selected-1];enabled.setToggleState(bool(n["enabled"]),dontSendNotification);
@@ -40,7 +42,11 @@ class Editor final: public NativeInstrumentEditor, private Timer, private MidiKe
         else {auto n=nodes[source.getSelectedId()-1];n.getDynamicObject()->setProperty(which==0?"enabled":which==1?"gain":"pan",which==0?var(enabled.getToggleState()):var(sliders[which-1].getValue()));}
         auto r=plugin.editPatch(patch,false);if(r.failed())status.setText(r.getErrorMessage(),dontSendNotification);
     }
-    void file(bool writing){
+    void file(bool writing,bool confirmed=false){
+        if(!writing&&!confirmed&&plugin.dirty()){
+            AlertWindow::showAsync(MessageBoxOptions().withIconType(AlertWindow::QuestionIcon).withTitle("Load user preset?").withMessage("Replace the current edited sound?").withButton("Load",1).withButton("Cancel",0),
+                [safe=Component::SafePointer<Editor>(this)](int result){if(safe&&result==1)safe->file(false,true);});return;
+        }
         chooser=std::make_unique<FileChooser>(writing?"Save Obsidian preset":"Load Obsidian preset",File::getSpecialLocation(File::userDocumentsDirectory),"*.obsidian");
         chooser->launchAsync((writing?FileBrowserComponent::saveMode|FileBrowserComponent::warnAboutOverwriting:FileBrowserComponent::openMode)|FileBrowserComponent::canSelectFiles,
             [safe=Component::SafePointer<Editor>(this),writing](const FileChooser& c){if(!safe)return;auto f=c.getResult();if(f==File())return;
@@ -74,7 +80,7 @@ public:
         setName("Studio Obsidian Perform");source.setTitle("Synthesis source");presets.setTitle("Factory preset");
         keys.addListener(this);setSize(760,420);update();startTimerHz(15);
     }
-    ~Editor()override{if(held)plugin.preview(48,0);keys.removeListener(this);plugin.reset();setLookAndFeel(nullptr);}
+    ~Editor()override{if(held)plugin.preview(48,0);keys.reset();keys.removeListener(this);setLookAndFeel(nullptr);}
     ComponentBoundsConstrainer* getBoundsConstrainer() override{return &limits;}
     bool allowWindowResizing() override{return true;}
     void appearanceChanged()override{resized();repaint();}

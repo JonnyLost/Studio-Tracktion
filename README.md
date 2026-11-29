@@ -171,3 +171,7 @@ Intel macOS CI builds Studio with Xcode and runs the appearance, MIDI, articulat
 The Tracktion checkout is read during configuration. Studio writes the adapted example editor into its own build directory. Project files use the existing `.tracktionedit` format and Studio retains the previous audio-device and plugin settings location.
 
 GPL-3.0-or-later. See LICENSE.
+
+## Studio Obsidian foundation
+
+The separate native cinematic graph instrument is available on `feature/studio-obsidian-foundation-z1` for Z1 acceptance. [Play, build and test Obsidian](docs/obsidian.md) · [Architecture audit](docs/obsidian-z0-audit.md).

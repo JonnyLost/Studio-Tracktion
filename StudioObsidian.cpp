@@ -229,6 +229,7 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
     if (resetPending.exchange (false) || previewOverflowed || (midi && midi->isAllNotesOff) || stopped)
     {
         engine.clear();
+        if(bank->fading){bank->fading->clear();bank->transition=int(bank->rate*.005);}
         for (auto& bits : noteBits) bits.store (0, std::memory_order_relaxed);
     }
     wasPlaying = context.isPlaying;

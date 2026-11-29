@@ -221,6 +221,7 @@ jobs:
       - name: Test Studio and render interface review
         env:
           STUDIO_INSTRUMENT_SCREENSHOTS: ${{ runner.temp }}/studio-instrument-workspace
+          STUDIO_OBSIDIAN_SCREENSHOTS: ${{ runner.temp }}/studio-instrument-workspace/obsidian
           STUDIO_SEATING_SCREENSHOTS: ${{ runner.temp }}/studio-seating-review
           STUDIO_UNIFIED_STAGE_SCREENSHOTS: ${{ runner.temp }}/studio-unified-stage
           STUDIO_SYNTH_SCREENSHOTS: ${{ runner.temp }}/studio-synth-review

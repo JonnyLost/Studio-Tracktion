@@ -208,6 +208,7 @@ jobs:
         env:
           STUDIO_SAMPLER_SCREENSHOTS: ${{ runner.temp }}/studio-sampler-review
           STUDIO_INSTRUMENT_SCREENSHOTS: ${{ runner.temp }}/studio-instrument-workspace
+          STUDIO_OBSIDIAN_SCREENSHOTS: ${{ runner.temp }}/studio-instrument-workspace/obsidian
           STUDIO_UNIFIED_STAGE_SCREENSHOTS: ${{ runner.temp }}/studio-unified-stage
           STUDIO_INTERFACE_SCREENSHOTS: ${{ runner.temp }}/studio-composer-images
           STUDIO_FILM_SCORING_SCREENSHOTS: ${{ runner.temp }}/studio-film-scoring

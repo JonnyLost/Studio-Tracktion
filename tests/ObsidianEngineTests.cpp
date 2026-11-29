@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <chrono>
+#include <algorithm>
 #include "ObsidianFixtures.h"
 using namespace studio::obsidian;
 std::vector<float> bounce(const Plan& p,int rate,int block) {
@@ -28,6 +29,8 @@ int main(){
     Plan p;std::string error;
     auto d=fixture(0);assert(compile(d,p,error));const auto previous=p.order;
     auto bad=d;bad.nodes[0].inputs={5};assert(!compile(bad,p,error));assert(p.order==previous);
+    bad=d;bad.nodes[2].inputs={1,2,4};assert(!compile(bad,p,error));
+    bad=d;bad.nodes[2].inputs={1,1,2};assert(!compile(bad,p,error));
     bad=d;bad.nodes[1].id=1;assert(!compile(bad,p,error));
     bad=d;bad.nodes[2].inputs={99};assert(!compile(bad,p,error));
     bad=d;bad.nodes[4].kind=Kind::mixer;assert(!compile(bad,p,error));
@@ -42,6 +45,28 @@ int main(){
     assert(compile(fixture(1),p,error));
     Runtime r(p,48000);for(int n=0;n<32;++n)r.midi(0x90,40+n,100);r.midi(0xb0,64,127);
     float l[256]{},rr[256]{};r.render(l,rr,256);r.midi(0xb0,120,0);r.clear();
+    // Check that each source contributes, and that the stereo graph is linear.
+    assert(compile(fixture(0),p,error));auto together=bounce(p,48000,256);
+    auto onlyA=fixture(0),onlyB=fixture(0);onlyA.nodes[1].enabled=false;onlyB.nodes[0].enabled=false;
+    Plan pa,pb;assert(compile(onlyA,pa,error)&&compile(onlyB,pb,error));
+    auto a=bounce(pa,48000,256),b=bounce(pb,48000,256);
+    for(size_t i=0;i<a.size();++i)assert(std::abs(together[i]-a[i]-b[i])<1e-6f);
+    // A prepared continuous snapshot must preserve voices and smooth to silence.
+    Runtime live(p,48000);live.midi(0x90,48,100);
+    std::vector<float> held(48000),heldR(48000);live.render(held.data(),heldR.data(),48000);
+    auto mute=p;mute.definition.nodes[mute.output].gain=0;
+    std::fill(held.begin(),held.end(),0);std::fill(heldR.begin(),heldR.end(),0);
+    live.render(held.data(),heldR.data(),48000,1,0,&mute);assert(std::abs(held.back())<1e-15f);
+    // Informational active callback benchmark: Linux container, not Intel MacBook acceptance.
+    for(int preset=0;preset<2;++preset){
+        assert(compile(fixture(preset),p,error));Runtime active(p,48000);
+        active.midi(0x90,48,100);active.midi(0x90,55,85);active.midi(0x90,60,75);
+        std::vector<double> times;int misses=0;
+        for(int i=0;i<600;++i){float x[256]{},y[256]{};auto begin=std::chrono::steady_clock::now();active.render(x,y,256);
+            double us=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-begin).count();if(i>100){times.push_back(us);misses+=us>256e6/48000;}}
+        std::sort(times.begin(),times.end());double sum=0;for(double t:times)sum+=t;
+        printf("Preset %d active 48k/256 mean %.1f us p95 %.1f us p99 %.1f us misses %d\n",preset,sum/times.size(),times[times.size()*95/100],times[times.size()*99/100],misses);
+    }
     const auto start=std::chrono::steady_clock::now();
     for(int i=0;i<1000;++i){std::fill_n(l,256,0);std::fill_n(rr,256,0);r.render(l,rr,256);}
     printf("Obsidian graph/audio/rate/block determinism passed; idle 1000x256: %.1f ms\n",std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
