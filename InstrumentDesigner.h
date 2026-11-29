@@ -68,14 +68,14 @@ public:
         reviewDiscovered.onClick=[this]{importDiscovered(false,true);};
         discoveryStatus.setFont(uiFont(11));discoveryStatus.setJustificationType(Justification::centredLeft);
         setupField(name,"Profile name"); setupField(library,"Library"); setupField(patch,"Patch name or stable ID");
-        setupField(variant,"Patch variant"); setupField(channel,"MIDI channel 1–16"); setupField(slot,"ARIA slot 1–16");
+        setupField(variant,"Patch variant"); setupField(channel,"MIDI channel 1-16"); setupField(slot,"ARIA slot 1-16");
         setupField(instrumentSearch,"Search instruments"); setupField(artworkSearch,"Search vector artwork");
         setupField(candidateSearch,"Search available techniques or controls"); setupField(label,"Custom button or control label");
         kind.addItem("Articulations",1); kind.addItem("Performance controls",2); kind.setSelectedId(1,dontSendNotification);
         bindingKind.addItem("Unassigned",1);bindingKind.addItem("Keyswitch",2);bindingKind.addItem("MIDI CC",3);
         bindingKind.addItem("Channel pressure",4);bindingKind.addItem("Pitch bend",5);
-        setupField(bindingChannel,"Channel (0 = profile)");setupField(bindingNumber,"Note / CC (0–127; C4 = 60)");
-        setupField(bindingValue,"Value / velocity (bend: 0–16383)");
+        setupField(bindingChannel,"Channel (0 = profile)");setupField(bindingNumber,"Note / CC (0-127; C4 = 60)");
+        setupField(bindingValue,"Value / velocity (bend: 0-16383)");
         assign.onClick=[this]{applyBinding();};learn.onClick=[this]{startLearn();};audition.onClick=[this]{auditionSelected();};
         bindingKind.onChange=[this]{updateBindingFields();};
         style.addItem("Button",1); style.addItem("Knob",2); style.addItem("Fader",3);
@@ -106,6 +106,23 @@ public:
             if(saved){profile=*saved;dirty=false;refresh();say("Restored saved profile.");}
             else startNew();
         };
+        for (auto* item : std::initializer_list<Component*>{&guidedMode,&stepInstrument,&stepArticulations,&stepControls,&stepFinish,
+             &pageTitle,&pageHint,&candidateList,&bindTypeTitle,&bindChannelTitle,&bindNumberTitle,&bindValueTitle})
+            body.addAndMakeVisible(*item);
+        guidedMode.onClick=[this]{if(commitElementDraft()){advancedMode=!advancedMode;cancelLive();resized();viewport.setViewPosition(0,0);}};
+        stepInstrument.onClick=[this]{setPage(0);};
+        stepArticulations.onClick=[this]{setPage(1);};
+        stepControls.onClick=[this]{setPage(2);};
+        stepFinish.onClick=[this]{setPage(3);};
+        pageTitle.setFont(uiFont(17,Font::bold));pageHint.setFont(uiFont(12));
+        pageHint.setColour(Label::textColourId,colours::secondary);
+        candidateList.setRowHeight(appearance.control(28));
+        candidateList.setColour(ListBox::backgroundColourId,colours::well);
+        candidateList.setTitle("Available articulations and controls; click to add");
+        bindTypeTitle.setText("Assignment type",dontSendNotification);
+        bindChannelTitle.setText("MIDI channel (0 = profile)",dontSendNotification);
+        bindNumberTitle.setText("Note / CC number",dontSendNotification);
+        bindValueTitle.setText("Value / velocity",dontSendNotification);
         refreshCollection(); startNew();
         if(!ready){ say(result.getErrorMessage()); body.setEnabled(false); }
         setSize(920,620);
@@ -157,17 +174,85 @@ public:
     {
         heading.setFont(uiFont(20,juce::Font::bold));
         contextLabel.setFont(uiFont(12)); status.setFont(uiFont(12));
+        candidateList.setRowHeight(appearance.control(28));
         resized(); repaint();
     }
-    ~DesignerPanel() override { cancelLive();viewport.setViewedComponent(nullptr,false); }
+    ~DesignerPanel() override { cancelLive();candidateList.setModel(nullptr);viewport.setViewedComponent(nullptr,false); }
     void resized() override
     {
+        using namespace juce;
         viewport.setBounds(getLocalBounds());
+        for(auto* c:body.getChildren())c->setVisible(false);
+        guidedMode.setButtonText(advancedMode?"Guided builder":"Advanced");
+        if(advancedMode){layoutAdvanced();return;}
+        const int w=jmax(340,getWidth()-appearance.scrollbar()-4), line=jmax(30,appearance.control(30));
+        const int previewHeight=appearance.px(190), listHeight=appearance.px(174);
+        const int rows=page==0?14:page==3?10:9;
+        body.setSize(w,jmax(getHeight(),rows*line+previewHeight+(page==1||page==2?listHeight:0)+40));
+        auto r=body.getLocalBounds().reduced(12);
+        const auto row=[&](std::initializer_list<Component*> items)
+        {
+            auto a=r.removeFromTop(line);int remaining=(int)items.size();
+            for(auto* item:items){item->setVisible(true);item->setBounds(a.removeFromLeft(a.getWidth()/remaining--).reduced(2));}
+        };
+        const auto section=[&](Component& c,int height){c.setVisible(true);c.setBounds(r.removeFromTop(height).reduced(2));};
+        auto top=r.removeFromTop(line);
+        guidedMode.setVisible(true);guidedMode.setBounds(top.removeFromRight(jmin(135,w/3)).reduced(2));
+        heading.setVisible(true);heading.setBounds(top);
+        section(contextLabel,line);
+        row({&stepInstrument,&stepArticulations,&stepControls,&stepFinish});
+        for(auto* b:{&stepInstrument,&stepArticulations,&stepControls,&stepFinish})b->setToggleState(false,dontSendNotification);
+        (page==0?stepInstrument:page==1?stepArticulations:page==2?stepControls:stepFinish).setToggleState(true,dontSendNotification);
+        const char* titles[]={"Choose your instrument","Choose articulations","Choose performance controls","Assign, preview and save"};
+        const char* hints[]={"Choose a local patch or enter its name. Select the instrument and artwork.",
+            "Click an available articulation to add it. Select existing items to edit or remove them.",
+            "Add the controls you want. Choose knobs or faders and where they appear.",
+            "Choose an item, assign MIDI or use Learn. Right-click the preview for shortcuts."};
+        pageTitle.setText(titles[page],dontSendNotification);pageHint.setText(hints[page],dontSendNotification);
+        section(pageTitle,line);section(pageHint,line);
+        if(page==0)
+        {
+            row({&collection,&load,&newProfile});
+            row({&installedSearch,&installedChoice,&scanInstalled});
+            row({&linkInstalled,&name});
+            row({&library,&patch});
+            row({&variant,&channel,&slot});
+            row({&instrumentSearch,&instrument});
+            row({&artworkSearch,&artwork});
+            row({&channelInfo,&duplicate,&discard});
+        }
+        else if(page==1||page==2)
+        {
+            row({&candidateSearch,&allTechniques});
+            section(candidateList,listHeight);
+            if(page==1){row({&discoveryChoice,&addDiscovered,&addAllDiscovered});section(discoveryStatus,line);}
+            row({&elements,&remove});
+            row({&label,&style,&apply});
+            row({&up,&down,&transport,&full});
+        }
+        else
+        {
+            row({&elements,&bindingStatus});
+            row({&bindTypeTitle,&bindChannelTitle,&bindNumberTitle,&bindValueTitle});
+            row({&bindingKind,&bindingChannel,&bindingNumber,&bindingValue});
+            row({&assign,&learn,&audition});
+            row({&label,&style,&transport,&full,&apply});
+        }
+        section(preview,jmax(previewHeight,r.getHeight()-line*2));
+        row({&status});row({&save});
+    }
+private:
+    void layoutAdvanced()
+    {
+        for(auto* c:body.getChildren())c->setVisible(true);
+        for(auto* c:std::initializer_list<juce::Component*>{&stepInstrument,&stepArticulations,&stepControls,&stepFinish,&pageTitle,&pageHint,&candidateList})
+            c->setVisible(false);
         const int w=juce::jmax(640,getWidth()-22), line=juce::jmax(28,appearance.control(30));
-        const int h=juce::jmax(getHeight(), 22*line+205);
+        const int h=juce::jmax(getHeight(), 24*line+205);
         body.setSize(w,h);
         auto r=body.getLocalBounds().reduced(12);
-        heading.setBounds(r.removeFromTop(line)); contextLabel.setBounds(r.removeFromTop(line));
+        auto header=r.removeFromTop(line);
+        guidedMode.setBounds(header.removeFromRight(135).reduced(2));heading.setBounds(header); contextLabel.setBounds(r.removeFromTop(line));
         auto row=r.removeFromTop(line);
         collection.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2));
         load.setBounds(row.removeFromLeft(row.getWidth()/4).reduced(2));
@@ -198,6 +283,8 @@ public:
         auto reorder=right.removeFromTop(line);
         up.setBounds(reorder.removeFromLeft(reorder.getWidth()/3).reduced(2));
         down.setBounds(reorder.removeFromLeft(reorder.getWidth()/2).reduced(2)); remove.setBounds(reorder.reduced(2));
+        auto captions=r.removeFromTop(line);
+        for(auto* title:{&bindTypeTitle,&bindChannelTitle,&bindNumberTitle,&bindValueTitle})title->setBounds(captions.removeFromLeft(captions.getWidth()/ (title==&bindTypeTitle?4:title==&bindChannelTitle?3:title==&bindNumberTitle?2:1)).reduced(2));
         auto bind=r.removeFromTop(line);
         bindingKind.setBounds(bind.removeFromLeft(bind.getWidth()/3).reduced(2));
         bindingChannel.setBounds(bind.removeFromLeft(bind.getWidth()/3).reduced(2));
@@ -250,6 +337,48 @@ private:
                add{"Add to layout"},apply{"Apply element"},up{"Move up"},down{"Move down"},remove{"Remove"};
     ToggleButton allTechniques{"Show all techniques"},transport{"Transport"},full{"Full view"},channelInfo{"Show channel information"};
     StringArray instrumentIds,artworkIds,candidateIds;
+    bool advancedMode=false;
+    int page=0;
+    TextButton guidedMode{"Advanced"},stepInstrument{"1. Instrument"},stepArticulations{"2. Articulations"},
+        stepControls{"3. Controls"},stepFinish{"4. Finish"};
+    Label pageTitle,pageHint,bindTypeTitle,bindChannelTitle,bindNumberTitle,bindValueTitle;
+    struct CandidateRows final : juce::ListBoxModel
+    {
+        explicit CandidateRows(DesignerPanel& p):owner(p){}
+        DesignerPanel& owner;
+        int getNumRows() override {return owner.candidateIds.size();}
+        void paintListBoxItem(int row,Graphics& g,int w,int h,bool selected) override
+        {
+            using namespace juce;
+            if(!isPositiveAndBelow(row,owner.candidateIds.size()))return;
+            const auto id=owner.candidateIds[row];
+            const bool art=owner.kind.getSelectedId()==1;
+            const auto item=art?owner.catalog.technique(id):owner.catalog.control(id);
+            const bool added=std::any_of(owner.profile.elements.begin(),owner.profile.elements.end(),[&](const auto& e){return e.semantic==id;});
+            if(selected){g.setColour(colours::control);g.fillRect(0,0,w,h);}
+            g.setColour(added?colours::action:colours::secondary);
+            g.drawRoundedRectangle(Rectangle<float>(8.f,float(h-15)*.5f,15.f,15.f),2.f,1.f);
+            if(added){g.drawLine(11.f,float(h)*.5f,14.f,float(h)*.5f+3.f,1.5f);g.drawLine(14.f,float(h)*.5f+3.f,20.f,float(h)*.5f-4.f,1.5f);}
+            g.setColour(colours::text);g.setFont(uiFont(12));
+            g.drawFittedText(item["name"].toString(),Rectangle<int>(30,0,juce::jmax(1,w-38),h),Justification::centredLeft,1);
+        }
+        void listBoxItemClicked(int row,const juce::MouseEvent&) override
+        {
+            if(!juce::isPositiveAndBelow(row,owner.candidateIds.size())||!owner.commitElementDraft())return;
+            const auto id=owner.candidateIds[row];
+            const auto found=std::find_if(owner.profile.elements.begin(),owner.profile.elements.end(),[&](const auto& e){return e.semantic==id;});
+            if(found!=owner.profile.elements.end()){owner.refreshElements(int(found-owner.profile.elements.begin()));return;}
+            owner.candidates.setSelectedId(row+1,juce::dontSendNotification);owner.addElement();
+        }
+    } candidateRows{*this};
+    juce::ListBox candidateList{"Available controls",&candidateRows};
+    void setPage(int next)
+    {
+        if(!commitElementDraft())return;
+        cancelLive();page=juce::jlimit(0,3,next);
+        if(page==1||page==2){kind.setSelectedId(page,juce::dontSendNotification);candidateSearch.setText({},false);refillCandidates();}
+        resized();viewport.setViewPosition(0,0);
+    }
     struct Preview final : Component
     {
         explicit Preview(DesignerPanel& p):owner(p){}
@@ -267,7 +396,7 @@ private:
             g.fillAll(colours::panel);
             auto area=getLocalBounds().reduced(8);
             g.setColour(colours::text);g.setFont(uiFont(13,Font::bold));
-            g.drawText("Layout preview — right-click a control to assign",area.removeFromTop(24),Justification::centredLeft);
+            g.drawText("Layout preview  -  right-click a control to assign",area.removeFromTop(24),Justification::centredLeft);
             auto strip=area.removeFromTop(38);
             g.setColour(colours::well);g.fillRoundedRectangle(strip.toFloat(),4);
             g.setColour(colours::secondary);g.setFont(uiFont(10));
@@ -374,6 +503,7 @@ private:
             candidateIds.add(id);candidates.addItem(title+" ["+id+"]",candidateIds.size());
         }
         if(!candidateIds.isEmpty())candidates.setSelectedId(1,dontSendNotification);
+        candidateList.updateContent();candidateList.repaint();
     }
     void refreshElements(int selected)
     {
@@ -382,10 +512,10 @@ private:
         for(int i=0;i<(int)profile.elements.size();++i)
         {
             const auto& e=profile.elements[(size_t)i];
-            elements.addItem(String(i+1)+". "+e.label+" ["+(e.transport?"T":"")+(e.full?"F":"")+"]"+(e.binding.type=="unassigned"?" · unassigned":" · "+e.binding.type),i+1);
+            elements.addItem(String(i+1)+". "+e.label+" ["+(e.transport?"T":"")+(e.full?"F":"")+"]"+(e.binding.type=="unassigned"?"  |  unassigned":"  |  "+e.binding.type),i+1);
         }
         elements.setSelectedId(validIndex(selected)?selected+1:0,dontSendNotification);
-        refreshElement();preview.repaint();
+        refreshElement();preview.repaint();candidateList.repaint();
     }
     void refreshElement()
     {
@@ -407,7 +537,7 @@ private:
         bindingKind.setSelectedId(b.type=="note"?2:b.type=="cc"?3:b.type=="pressure"?4:b.type=="bend"?5:1,dontSendNotification);
         bindingChannel.setText(String(b.channel),false);bindingNumber.setText(String(b.number),false);bindingValue.setText(String(b.value),false);
         updateBindingFields();
-        bindingStatus.setText(b.type=="unassigned"?"Unassigned — no MIDI":
+        bindingStatus.setText(b.type=="unassigned"?"Unassigned  -  no MIDI":
             "Assigned: "+b.type+(b.type=="note"?" "+MidiMessage::getMidiNoteName(b.number,true,true,4)+" ("+String(b.number)+")":
             b.type=="cc"?" "+String(b.number):String())+" / channel "+(b.channel==0?"profile":String(b.channel)),dontSendNotification);
     }
@@ -423,7 +553,7 @@ private:
         auto parse=[](const TextEditor& e,int& out){auto t=e.getText().trim();if(t.isEmpty()||t.length()>5||!t.containsOnly("0123456789"))return false;out=t.getIntValue();return true;};
         b.type=k==2?"note":k==3?"cc":k==4?"pressure":"bend";
         if(!parse(bindingChannel,b.channel)||!parse(bindingValue,b.value)||((k==2||k==3)&&!parse(bindingNumber,b.number))
-           ||!b.valid()||(b.type=="cc"&&b.number>=120)){say("Invalid MIDI assignment; CC 120–127 are reserved.");return {};}
+           ||!b.valid()||(b.type=="cc"&&b.number>=120)){say("Invalid MIDI assignment; CC 120-127 are reserved.");return {};}
         return b;
     }
     void applyBinding()
@@ -447,7 +577,7 @@ private:
         if(pollLearn)
             if(auto b=pollLearn())
             {
-                cancelLive();showBinding(*b);bindingStatus.setText("Captured — not saved yet",juce::dontSendNotification);say("MIDI captured. Review channel and value, then Save assignment.");return;
+                cancelLive();showBinding(*b);bindingStatus.setText("Captured  -  not saved yet",juce::dontSendNotification);say("MIDI captured. Review channel and value, then Save assignment.");return;
             }
         if(juce::Time::getMillisecondCounterHiRes()>=learnDeadline){cancelLive();say("MIDI Learn timed out.");}
     }
@@ -467,7 +597,7 @@ private:
                     ||safe->profile.elements[(size_t)safe->editingIndex].id!=elementId
                     ||!(safe->profile.elements[(size_t)safe->editingIndex].binding==b))return;
                 auto r=safe->sendAudition(safe->profile,b,safe->release);
-                safe->say(r.wasOk()?"MIDI sent — verify the sound in the instrument.":r.getErrorMessage());
+                safe->say(r.wasOk()?"MIDI sent  -  verify the sound in the instrument.":r.getErrorMessage());
                 if(safe->release)safe->startTimer(120);
             }));
     }
@@ -483,7 +613,8 @@ private:
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&preview),[safe,pid,id](int result){
             if(safe==nullptr||safe->profile.id!=pid||!safe->validIndex(safe->editingIndex)
                ||safe->profile.elements[(size_t)safe->editingIndex].id!=id)return;
-            if(result==1){safe->viewport.setViewPosition(0,safe->bindingKind.getY());safe->bindingKind.grabKeyboardFocus();}
+            if(result==1||result==2){if(!safe->advancedMode)safe->setPage(3);safe->viewport.setViewPosition(0,safe->bindingKind.getY());}
+            if(result==1)safe->bindingKind.grabKeyboardFocus();
             if(result==2)safe->startLearn();
             if(result==3)safe->auditionSelected();
             if(result==4){safe->cancelLive();safe->profile.elements[(size_t)safe->editingIndex].binding={};safe->dirty=true;safe->refreshElements(safe->editingIndex);}
@@ -507,7 +638,7 @@ private:
             if(query.isNotEmpty()&&!p.name.containsIgnoreCase(query)&&!p.library.containsIgnoreCase(query)&&!p.source.getFullPathName().containsIgnoreCase(query))continue;
             visibleInstalled.push_back(i);
             const int item=(int)visibleInstalled.size();
-            installedChoice.addItem(p.library+" / "+p.name+" — "+p.source.getParentDirectory().getFileName()+(p.present?"":" (missing)"),item);
+            installedChoice.addItem(p.library+" / "+p.name+"  -  "+p.source.getParentDirectory().getFileName()+(p.present?"":" (missing)"),item);
             if(p.id==current)choiceId=item;
         }
         installedChoice.setTextWhenNothingSelected("Choose a scanned patch ("+String(installed.size())+")");
@@ -521,7 +652,7 @@ private:
         for(int i=0;i<(int)suggestions.size();++i)
         {
             const auto& h=suggestions[(size_t)i];
-            discoveryChoice.addItem(h.label+" — "+(h.note>=0?"MIDI "+String(h.note):h.printedNote.isNotEmpty()?"manual "+h.printedNote:"unassigned"),i+1);
+            discoveryChoice.addItem(h.label+"  -  "+(h.note>=0?"MIDI "+String(h.note):h.printedNote.isNotEmpty()?"manual "+h.printedNote:"unassigned"),i+1);
         }
         discoveryChoice.setTextWhenNothingSelected("Discovered articulations");
         if(!suggestions.empty())discoveryChoice.setSelectedId(1,dontSendNotification);
@@ -538,14 +669,14 @@ private:
         const bool valid=juce::isPositiveAndBelow(i,(int)suggestions.size());
         reviewDiscovered.setEnabled(linked&&fresh&&valid&&suggestions[(size_t)i].note>=0);
         String message;
-        if(!p)message=installed.empty()?"No local catalog yet — scan libraries first.":"Choose the exact installed patch and link it.";
+        if(!p)message=installed.empty()?"No local catalog yet  -  scan libraries first.":"Choose the exact installed patch and link it.";
         else if(!p->present||!fresh)message="Unavailable, stale or original-player-only patch. Rescan or map manually.";
         else if(!linked)message="Link this exact patch to the profile first. Existing mappings will be preserved.";
         else if(valid)
         {
-            const auto& h=suggestions[(size_t)i];message=String(suggestions.size())+" suggestions · "+h.evidence+(h.printedNote.isNotEmpty()?" · printed "+h.printedNote:"");
+            const auto& h=suggestions[(size_t)i];message=String(suggestions.size())+" suggestions  |  "+h.evidence+(h.printedNote.isNotEmpty()?"  |  printed "+h.printedNote:"");
         }
-        else message=p->mappingInspected?"No readable articulation labels — use manual assignment.":"Older inventory — rescan to discover switches.";
+        else message=p->mappingInspected?"No readable articulation labels  -  use manual assignment.":"Older inventory  -  rescan to discover switches.";
         discoveryStatus.setText(message,juce::dontSendNotification);
         discoveryStatus.setTooltip(message);
     }
@@ -587,7 +718,7 @@ private:
             if(e.binding.type!="unassigned"){say("Existing assignment preserved. Edit manually if you want to replace it.");return;}
             if(h.note<0){say("No current unambiguous literal note. Use manual mapping.");return;}
             showBinding(Binding{"note",0,h.note,100});
-            bindingStatus.setText("Proposed SFZ note — not saved; review and audition",juce::dontSendNotification);
+            bindingStatus.setText("Proposed SFZ note  -  not saved; review and audition",juce::dontSendNotification);
             viewport.setViewPosition(0,bindingKind.getY());
             say("Review note, channel and velocity. Save assignment only after checking the patch.");
         }
@@ -629,7 +760,7 @@ private:
     {
         if(!applyElement(false))return false;
         auto p=profile;p.name=name.getText().trim();p.library=library.getText().trim();p.patch=patch.getText().trim();p.variant=variant.getText().trim();
-        if(!channel.getText().containsOnly("0123456789")||!slot.getText().containsOnly("0123456789")){say("Channel and slot must be integers 1–16.");return false;}
+        if(!channel.getText().containsOnly("0123456789")||!slot.getText().containsOnly("0123456789")){say("Channel and slot must be integers 1-16.");return false;}
         p.channel=channel.getText().getIntValue();p.slot=slot.getText().getIntValue();
         if(p.library!=profile.library||p.patch!=profile.patch){p.catalogPatchId.clear();p.catalogLibraryVersion.clear();p.catalogStamp.clear();}
         if(auto r=p.validate();r.failed()){say(r.getErrorMessage());return false;}
@@ -651,7 +782,7 @@ private:
     {
         profile=Profile{};saved.reset();editingIndex=-1;
         if(context.track.isNotEmpty()){profile.name=context.track;profile.pluginId=context.pluginId;profile.pluginVersion=context.pluginVersion;}
-        dirty=false;refresh();say("Choose an instrument, then add articulations and controls.");
+        dirty=false;refresh();if(!advancedMode)setPage(0);say("Choose an instrument, then add articulations and controls.");
     }
     void refreshCollection()
     {
@@ -667,7 +798,7 @@ private:
     void loadSelected()
     {
         int i=collection.getSelectedItemIndex();if(!juce::isPositiveAndBelow(i,(int)profiles.size()))return;
-        profile=profiles[(size_t)i];saved=profile;dirty=false;refresh();say("Profile opened — no live instrument changes.");
+        profile=profiles[(size_t)i];saved=profile;dirty=false;refresh();say("Profile opened  -  no live instrument changes.");
     }
     void saveCurrent()
     {
@@ -680,7 +811,7 @@ class DesignerWindow final : public juce::DocumentWindow
 {
 public:
     explicit DesignerWindow(SourceContext context)
-        : DocumentWindow("Studio — Instrument Designer",colours::canvas,closeButton)
+        : DocumentWindow("Studio  -  Instrument Designer",colours::canvas,closeButton)
     {
         setUsingNativeTitleBar(true);setResizable(true,false);setResizeLimits(660,420,1800,1200);
         panel=new DesignerPanel(std::move(context));setContentOwned(panel,true);
