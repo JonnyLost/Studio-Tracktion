@@ -15,6 +15,7 @@ public:
     void set (double);
     float get() const;
     void setControlStyle (juce::Slider::SliderStyle);
+    void setTooltip (const juce::String& text) { label.setTooltip (text); number.setTooltip (text); }
     void resized() override;
 private:
     juce::Label label;
