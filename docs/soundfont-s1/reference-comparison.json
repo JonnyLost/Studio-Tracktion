@@ -1,0 +1,7 @@
+{
+  "reference": "FluidSynth 2.4.4 command-line fast renderer, 48kHz PCM16, original MIDI chord",
+  "wrapper": "SoundFontEngine 48kHz float, same original SF2 and notes",
+  "best_reference_delay_frames": 64,
+  "aligned_first_20000_frame_rms_error": 1.7554916651513393e-05,
+  "comparison": "steady note-on segment; not application export or full MIDI timing certification"
+}

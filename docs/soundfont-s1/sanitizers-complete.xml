@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="(empty)"
+	tests="1"
+	failures="0"
+	disabled="0"
+	skipped="0"
+	hostname=""
+	time="2"
+	timestamp="2026-11-29T13:35:59"
+	>
+	<testcase name="StudioSoundFont" classname="StudioSoundFont" time="2.3586" status="run">
+		<properties/>
+		<system-out>fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: SF Version: 3.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 12309, loop_start 0, loop_end 4800, src_end 16417
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 8209, loop_start 0, loop_end 4800, src_end 12308
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4100, loop_start 0, loop_end 4800, src_end 8208
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4099
+fluidsynth: debug: SF Version: 2.1
+fluid...
+[This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
+</system-out>
+	</testcase>
+</testsuite>

@@ -46,6 +46,7 @@ using namespace tracktion::literals;
 #include "SamplerEditor.h"
 #include "SamplerReviewCapture.h"
 #include "StudioSynth.h"
+#include "StudioSoundFont.h"
 #include "StudioGeneralMidi.h"
 #include <cstdint>
 #include "InstrumentWorkspace.h"
@@ -445,6 +446,7 @@ public:
         studio::spatial::registerPlugins (engine);
         studio::sampler::registerPlugin (engine);
         studio::synth::registerPlugin (engine);
+        studio::soundfont::registerPlugin (engine);
         auto& prefs = engine.getPropertyStorage().getPropertiesFile();
         studio::appearance.set (prefs.getIntValue ("studio.interfaceScale", 100),
                                 prefs.getIntValue ("studio.textScale", 100));
@@ -5876,6 +5878,34 @@ private:
         {
             startImportedPreset (file, newTrack);
         };
+        browser.loadSoundFontPreset = [this] (File file,int bank,int program,String fingerprint,bool addNew)
+        {
+            if (! canInsertPlugin()) return;
+            auto* target=workflowTrack();
+            if (!addNew)
+            {
+                if(auto reason=instrumentTrackRestriction(target);reason.isNotEmpty()){pluginStatus(reason);return;}
+                if(target!=nullptr)if(auto* existing=dynamic_cast<studio::soundfont::Plugin*>(studio::findInstrument(*target)))
+                {existing->openPreset(file,bank,program,fingerprint);showNativeInstrument(*existing);return;}
+            }
+            auto plugin=edit->getPluginCache().createNewPlugin(studio::soundfont::Plugin::xmlTypeName,{});
+            if(auto* sf=dynamic_cast<studio::soundfont::Plugin*>(plugin.get()))sf->openPreset(file,bank,program,fingerprint);
+            commitPlugin(plugin,target!=nullptr?target->itemID:te::EditItemID{},addNew,true);
+        };
+        browser.loadSoundFont = [this] (bool addNew)
+        {
+            if (! canInsertPlugin()) return;
+            auto* target = workflowTrack();
+            if (! addNew)
+            {
+                if (auto reason = instrumentTrackRestriction (target); reason.isNotEmpty()) { pluginStatus (reason); return; }
+                if (target != nullptr)
+                    if (auto* existing = dynamic_cast<studio::soundfont::Plugin*> (studio::findInstrument (*target)))
+                    { showNativeInstrument (*existing); return; }
+            }
+            auto plugin = edit->getPluginCache().createNewPlugin (studio::soundfont::Plugin::xmlTypeName, {});
+            commitPlugin (plugin, target != nullptr ? target->itemID : te::EditItemID {}, addNew, true);
+        };
         browser.loadSampler = [this] (bool addNew)
         {
             if (! canInsertPlugin()) return;
@@ -9146,6 +9176,10 @@ public:
             setApplicationReturnValue (studio::spatial::runSpatialRoutingTest());
             quit();
             return;
+        }
+        if (commandLine == "--studio-test-soundfont")
+        {
+            setApplicationReturnValue(studio::soundfont::runIntegrationTest());quit();return;
         }
         if (commandLine == "--studio-test-synth")
         {

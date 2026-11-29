@@ -3,6 +3,7 @@
 #include "StudioMixing.h"
 #include "StudioSampler.h"
 #include "StudioSynth.h"
+#include "StudioSoundFont.h"
 
 namespace studio
 {
@@ -75,6 +76,7 @@ void InstrumentPerformance::refresh (te::AudioTrack* track, bool canEdit)
     auto currentRevision = 0u;
     if (const auto* inst = dynamic_cast<synth::Plugin*> (plugin)) currentRevision = inst->changeCount();
     if (const auto* inst = dynamic_cast<sampler::Plugin*> (plugin)) currentRevision = inst->changeCount();
+    if (const auto* inst = dynamic_cast<soundfont::Plugin*> (plugin)) currentRevision = inst->revision();
     const auto* hosted = dynamic_cast<te::ExternalPlugin*> (plugin);
     const bool hasProcessor = hosted != nullptr && hosted->getAudioPluginInstance() != nullptr;
     const bool bindingChanged = changed || revision != currentRevision || editable != canEdit
@@ -155,7 +157,7 @@ void InstrumentPerformance::refreshControls()
     String description, explanation;
     accent = colours::focus;
     const bool native = dynamic_cast<synth::Plugin*> (instrument.get()) != nullptr
-                     || dynamic_cast<sampler::Plugin*> (instrument.get()) != nullptr;
+                     || dynamic_cast<sampler::Plugin*> (instrument.get()) != nullptr || dynamic_cast<soundfont::Plugin*> (instrument.get()) != nullptr;
     auto* hosted = dynamic_cast<te::ExternalPlugin*> (instrument.get());
     open.setVisible (instrument != nullptr);
     open.setEnabled (editable && (hosted == nullptr || availableProcessor));
@@ -268,6 +270,11 @@ void InstrumentPerformance::refreshControls()
         set ("Tuning", &Settings::semitones, -24, 24, .1, 1, " st");
         set ("Bend range", &Settings::bendRange, 0, 24, 1, 1, " st");
         set ("Level", &Settings::gainDb, -60, 12, .1, 1, " dB");
+    }
+    else if (auto* sf = dynamic_cast<soundfont::Plugin*> (instrument.get()))
+    {
+        description = "Studio SoundFont";
+        for (auto& parameter : sf->controls) defineAutomatable(*parameter);
     }
     else if (hosted != nullptr)
     {

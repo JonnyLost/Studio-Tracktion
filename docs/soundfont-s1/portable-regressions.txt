@@ -1,0 +1,22 @@
+SamplerEngine PASS
+SamplerMapping PASS
+SamplerArticulation PASS
+SamplerStreaming PASS
+SamplerPerformance PASS
+SfzParser PASS
+SfzPlayback PASS
+SoundBank PASS
+ExsParser PASS
+OstinatoCore PASS
+EnvironmentSelection PASS
+GeneralMidiBank PASS
+KeyboardPerformanceState PASS
+KeyboardNoteState PASS
+MidiFocusPolicy PASS (rerun with repository include path)
+FilmCueSheet PASS
+FilmPictureSync PASS
+FilmCueDelivery PASS
+FilmStemDelivery PASS
+SpatialSource PASS
+SpatialBinaural PASS
+SpatialEarlyReflection PASS

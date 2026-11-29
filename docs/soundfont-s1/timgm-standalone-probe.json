@@ -1,0 +1,1369 @@
+{
+  "version": "2.4.4",
+  "rate": 48000,
+  "load_seconds": 0.08578306799972779,
+  "bank_bytes": 5969788,
+  "effects": "disabled",
+  "presets": [
+    {
+      "bank": 0,
+      "program": 0,
+      "name": "Piano 1",
+      "peak": 0.03734426945447922,
+      "rms": 0.008408607644525367,
+      "lr_difference_rms": 0.00010572586816186633,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 1,
+      "name": "Piano 2",
+      "peak": 0.04295334219932556,
+      "rms": 0.008556918761701606,
+      "lr_difference_rms": 0.00010759065469876974,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 2,
+      "name": "Piano 3",
+      "peak": 0.070551298558712,
+      "rms": 0.013988683204334848,
+      "lr_difference_rms": 0.0016725812769053455,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 3,
+      "name": "Honky Tonk",
+      "peak": 0.06279134005308151,
+      "rms": 0.009970417586027585,
+      "lr_difference_rms": 0.0018410330093751803,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 4,
+      "name": "E.Piano 1",
+      "peak": 0.057677093893289566,
+      "rms": 0.016707398661274207,
+      "lr_difference_rms": 0.004022989522778821,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 5,
+      "name": "E.Piano 2",
+      "peak": 0.06219407171010971,
+      "rms": 0.01225166027211451,
+      "lr_difference_rms": 2.2198707223922013e-05,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 6,
+      "name": "Harpsichord",
+      "peak": 0.043120816349983215,
+      "rms": 0.009740631534665296,
+      "lr_difference_rms": 0.00011174696254237181,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 7,
+      "name": "Clavinet",
+      "peak": 0.06646639853715897,
+      "rms": 0.014474827546641261,
+      "lr_difference_rms": 1.5139217431524015e-07,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 8,
+      "name": "Celesta",
+      "peak": 0.06676255166530609,
+      "rms": 0.011500890085824125,
+      "lr_difference_rms": 3.097287450304423e-07,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 9,
+      "name": "Glockenspiel",
+      "peak": 0.08687746524810791,
+      "rms": 0.01136587247577732,
+      "lr_difference_rms": 0.00014126207650424466,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 10,
+      "name": "MusicBox",
+      "peak": 0.0831390768289566,
+      "rms": 0.019206853872313946,
+      "lr_difference_rms": 1.2130769087999582e-05,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 11,
+      "name": "Vibraphone",
+      "peak": 0.12312285602092743,
+      "rms": 0.031198780247982595,
+      "lr_difference_rms": 1.8212059979178126e-05,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 12,
+      "name": "Marimba",
+      "peak": 0.07786497473716736,
+      "rms": 0.00800182159305222,
+      "lr_difference_rms": 0.0001016806862960035,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 13,
+      "name": "Xylophone",
+      "peak": 0.11921270936727524,
+      "rms": 0.006326591402066121,
+      "lr_difference_rms": 0.0006800575227717301,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 14,
+      "name": "Tubular Bells",
+      "peak": 0.1270337849855423,
+      "rms": 0.02274637645618728,
+      "lr_difference_rms": 0.00028597812463170203,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 15,
+      "name": "Dulcimer",
+      "peak": 0.06125503405928612,
+      "rms": 0.011378446000364447,
+      "lr_difference_rms": 6.512532004116447e-05,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 16,
+      "name": "Organ 1",
+      "peak": 0.05501803010702133,
+      "rms": 0.01892895780492685,
+      "lr_difference_rms": 9.952874156670714e-05,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 17,
+      "name": "Organ 2",
+      "peak": 0.06042187288403511,
+      "rms": 0.01662350508928417,
+      "lr_difference_rms": 1.9159839103250936e-06,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 18,
+      "name": "Organ 3",
+      "peak": 0.06503526866436005,
+      "rms": 0.02071062601220541,
+      "lr_difference_rms": 0.0018609773364858177,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 19,
+      "name": "Church Organ",
+      "peak": 0.06119091063737869,
+      "rms": 0.01949539749480755,
+      "lr_difference_rms": 0.0011948666308655557,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 20,
+      "name": "Reed Organ",
+      "peak": 0.08096066117286682,
+      "rms": 0.029241963390988928,
+      "lr_difference_rms": 6.481443642691419e-05,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 21,
+      "name": "Accordion",
+      "peak": 0.10157828032970428,
+      "rms": 0.021074816960133053,
+      "lr_difference_rms": 0.002303461294121591,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 22,
+      "name": "Harmonica",
+      "peak": 0.10462135076522827,
+      "rms": 0.02894523636187011,
+      "lr_difference_rms": 0.00033387441360175247,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 23,
+      "name": "Bandoneon",
+      "peak": 0.06847699731588364,
+      "rms": 0.01696494808300385,
+      "lr_difference_rms": 0.005046057564701234,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 24,
+      "name": "Nylon Guitar",
+      "peak": 0.06848456710577011,
+      "rms": 0.017773820803756352,
+      "lr_difference_rms": 7.004604049532041e-07,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 25,
+      "name": "Steel Guitar",
+      "peak": 0.0706348717212677,
+      "rms": 0.013956229796105701,
+      "lr_difference_rms": 3.0043980294416416e-06,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 26,
+      "name": "Jazz Guitar",
+      "peak": 0.10289131104946136,
+      "rms": 0.024415039709429487,
+      "lr_difference_rms": 2.4743764031570572e-09,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 27,
+      "name": "Clean Guitar",
+      "peak": 0.07172936946153641,
+      "rms": 0.00794007223976965,
+      "lr_difference_rms": 1.5203768757973923e-06,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 28,
+      "name": "Guitar Mutes",
+      "peak": 0.10532360523939133,
+      "rms": 0.016224201577859077,
+      "lr_difference_rms": 1.0988521084242338e-09,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 29,
+      "name": "Overdrive Guitar",
+      "peak": 0.05765058100223541,
+      "rms": 0.018425498723634786,
+      "lr_difference_rms": 8.333132270547386e-10,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 30,
+      "name": "DistortionGuitar",
+      "peak": 0.0725649744272232,
+      "rms": 0.027717236377083433,
+      "lr_difference_rms": 8.354115680765292e-10,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 31,
+      "name": "Guitar Harmonics",
+      "peak": 0.07646430283784866,
+      "rms": 0.01976860618090459,
+      "lr_difference_rms": 5.532564014730952e-10,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 32,
+      "name": "Acoustic Bass",
+      "peak": 0.11038271337747574,
+      "rms": 0.016252989960497746,
+      "lr_difference_rms": 0.00012520386898918042,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 33,
+      "name": "Fingered Bass",
+      "peak": 0.09716801345348358,
+      "rms": 0.018284516394605845,
+      "lr_difference_rms": 1.5790247626937366e-06,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 34,
+      "name": "Picked Bass",
+      "peak": 0.08396591246128082,
+      "rms": 0.015785562190429467,
+      "lr_difference_rms": 1.6979885291028864e-08,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 35,
+      "name": "Fretless Bass",
+      "peak": 0.08683206140995026,
+      "rms": 0.020953397824122925,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 36,
+      "name": "Slap Bass 1",
+      "peak": 0.0869758203625679,
+      "rms": 0.024330792322163616,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 37,
+      "name": "Slap Bass 2",
+      "peak": 0.08693035691976547,
+      "rms": 0.006842173923701587,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 38,
+      "name": "Synth Bass 1",
+      "peak": 0.10901089012622833,
+      "rms": 0.016182391658975642,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 39,
+      "name": "Synth Bass 2",
+      "peak": 0.07506462931632996,
+      "rms": 0.014710247715296082,
+      "lr_difference_rms": 2.4423776187088052e-05,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 40,
+      "name": "Violin",
+      "peak": 0.09770594537258148,
+      "rms": 0.032801294795220266,
+      "lr_difference_rms": 0.0004124252767604796,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 41,
+      "name": "Viola",
+      "peak": 0.09012030810117722,
+      "rms": 0.03701918927967987,
+      "lr_difference_rms": 0.0002589334893064568,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 42,
+      "name": "Cello",
+      "peak": 0.09823091328144073,
+      "rms": 0.03715906283006033,
+      "lr_difference_rms": 2.2955568181528026e-06,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 43,
+      "name": "Contrabass",
+      "peak": 0.05243834853172302,
+      "rms": 0.01854846979244873,
+      "lr_difference_rms": 9.025129600091099e-08,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 44,
+      "name": "Strings (Tremelo)",
+      "peak": 0.08509310334920883,
+      "rms": 0.020102592916682774,
+      "lr_difference_rms": 0.0035677826386311786,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 45,
+      "name": "Pizzicato",
+      "peak": 0.09003464132547379,
+      "rms": 0.012393267463299025,
+      "lr_difference_rms": 0.0003288035899349667,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 46,
+      "name": "Harp LP",
+      "peak": 0.13293865323066711,
+      "rms": 0.022619542978076602,
+      "lr_difference_rms": 0.011656985516780774,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 47,
+      "name": "Timpani",
+      "peak": 0.11182548850774765,
+      "rms": 0.01243204458939072,
+      "lr_difference_rms": 0.0008982471139760121,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 48,
+      "name": "Strings CLP",
+      "peak": 0.07354454696178436,
+      "rms": 0.018867321597137898,
+      "lr_difference_rms": 0.026541110495424614,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 49,
+      "name": "Slow Strings LP",
+      "peak": 0.07798875123262405,
+      "rms": 0.01927598610620879,
+      "lr_difference_rms": 0.026294618196398067,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 50,
+      "name": "Synth Strings 1",
+      "peak": 0.05575144290924072,
+      "rms": 0.01386058465294018,
+      "lr_difference_rms": 0.02056710032032802,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 51,
+      "name": "Synth Strings 2",
+      "peak": 0.06618714332580566,
+      "rms": 0.018192247735913575,
+      "lr_difference_rms": 0.013547442533620004,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 52,
+      "name": "Choir Aahs",
+      "peak": 0.09023112058639526,
+      "rms": 0.02590318027457764,
+      "lr_difference_rms": 0.019229321484290955,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 53,
+      "name": "Voice Oohs",
+      "peak": 0.07965920865535736,
+      "rms": 0.018152702810852055,
+      "lr_difference_rms": 0.003275367447135966,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 54,
+      "name": "Synth Vox",
+      "peak": 0.07084936648607254,
+      "rms": 0.02255302748240759,
+      "lr_difference_rms": 1.1941040328586417e-06,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 55,
+      "name": "Orchestra Hit",
+      "peak": 0.13712149858474731,
+      "rms": 0.03853275881161065,
+      "lr_difference_rms": 0.0004822727213469405,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 56,
+      "name": "SoloTrumpet",
+      "peak": 0.07543422281742096,
+      "rms": 0.021086295039110022,
+      "lr_difference_rms": 4.477674826160864e-05,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 57,
+      "name": "Trombone",
+      "peak": 0.05953003838658333,
+      "rms": 0.016423663094316185,
+      "lr_difference_rms": 1.0289451276942927e-07,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 58,
+      "name": "Tuba",
+      "peak": 0.09618410468101501,
+      "rms": 0.022287240753469082,
+      "lr_difference_rms": 4.5119552460018524e-08,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 59,
+      "name": "Mute Trumpet",
+      "peak": 0.05992061644792557,
+      "rms": 0.010495550321552673,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 60,
+      "name": "French Horns",
+      "peak": 0.15016260743141174,
+      "rms": 0.04072347722653165,
+      "lr_difference_rms": 0.011824105180564336,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 61,
+      "name": "Brass",
+      "peak": 0.05492858588695526,
+      "rms": 0.01336847055684151,
+      "lr_difference_rms": 0.0011566018631522105,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 62,
+      "name": "Synth Brass 1",
+      "peak": 0.08508440852165222,
+      "rms": 0.02457482628257191,
+      "lr_difference_rms": 1.1130287879811115e-05,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 63,
+      "name": "Synth Brass 2",
+      "peak": 0.07906745374202728,
+      "rms": 0.02606354736266067,
+      "lr_difference_rms": 4.793309337666834e-07,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 64,
+      "name": "SopSax (TB) v2.3",
+      "peak": 0.08279141783714294,
+      "rms": 0.019162120372871964,
+      "lr_difference_rms": 0.005994633454970622,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 65,
+      "name": "AltoSax (TB) v2.3",
+      "peak": 0.09743029624223709,
+      "rms": 0.02290702741820219,
+      "lr_difference_rms": 3.2091845590703274e-05,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 66,
+      "name": "Tenor Sax (TB) v2.3",
+      "peak": 0.08532129973173141,
+      "rms": 0.022570523480469534,
+      "lr_difference_rms": 0.00019058165041891027,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 67,
+      "name": "BariSax (TB) v2.3",
+      "peak": 0.07190314680337906,
+      "rms": 0.01397010758342333,
+      "lr_difference_rms": 0.008626541862997638,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 68,
+      "name": "Oboe (Orch)",
+      "peak": 0.0837339386343956,
+      "rms": 0.02407883227725233,
+      "lr_difference_rms": 2.9341533573796294e-05,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 69,
+      "name": "English Horn",
+      "peak": 0.06147657707333565,
+      "rms": 0.024060483690554198,
+      "lr_difference_rms": 0.00023597120229796884,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 70,
+      "name": "Bassoon",
+      "peak": 0.07081931084394455,
+      "rms": 0.022616237790770325,
+      "lr_difference_rms": 2.603848259869698e-06,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 71,
+      "name": "Clarinet",
+      "peak": 0.06090954691171646,
+      "rms": 0.0236033059125616,
+      "lr_difference_rms": 5.992358247714365e-08,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 72,
+      "name": "Piccolo",
+      "peak": 0.0713886022567749,
+      "rms": 0.02981341531762764,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 73,
+      "name": "Flute TB",
+      "peak": 0.08969559520483017,
+      "rms": 0.025376554636619628,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 74,
+      "name": "Recorder",
+      "peak": 0.09284889698028564,
+      "rms": 0.03077812195280058,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 75,
+      "name": "Pan Flute",
+      "peak": 0.07938212156295776,
+      "rms": 0.024099782932734175,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 76,
+      "name": "Bottle Chiff",
+      "peak": 0.07150860875844955,
+      "rms": 0.01911212715836993,
+      "lr_difference_rms": 1.1352300826773808e-08,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 77,
+      "name": "Shakuhachi",
+      "peak": 0.0809851810336113,
+      "rms": 0.02331416136032494,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 78,
+      "name": "Whistle",
+      "peak": 0.1323518604040146,
+      "rms": 0.043204525428258964,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 79,
+      "name": "Ocarina",
+      "peak": 0.089154452085495,
+      "rms": 0.04442170588547681,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 80,
+      "name": "Square Wave",
+      "peak": 0.10913068056106567,
+      "rms": 0.032705886552478566,
+      "lr_difference_rms": 0.00026405573494624646,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 81,
+      "name": "Saw Wave",
+      "peak": 0.10838371515274048,
+      "rms": 0.027117503661459937,
+      "lr_difference_rms": 4.16919691831426e-05,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 82,
+      "name": "Synth Calliope",
+      "peak": 0.11742936819791794,
+      "rms": 0.031544520640033345,
+      "lr_difference_rms": 0.000259082398245999,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 83,
+      "name": "Chiffer Lead",
+      "peak": 0.09413765370845795,
+      "rms": 0.023363074322749387,
+      "lr_difference_rms": 1.0358860563810676e-06,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 84,
+      "name": "Charang",
+      "peak": 0.07688155770301819,
+      "rms": 0.020266388031001586,
+      "lr_difference_rms": 1.8246232972397442e-07,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 85,
+      "name": "Solo Vox",
+      "peak": 0.13449950516223907,
+      "rms": 0.038488299747348284,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 86,
+      "name": "5th Saw Wave",
+      "peak": 0.0979866087436676,
+      "rms": 0.022403311058283467,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 87,
+      "name": "Bass & Lead",
+      "peak": 0.1541527807712555,
+      "rms": 0.03720017068775051,
+      "lr_difference_rms": 0.0029647624210917788,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 88,
+      "name": "Fantasia",
+      "peak": 0.07878058403730392,
+      "rms": 0.01811161957324773,
+      "lr_difference_rms": 6.160810693267018e-06,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 89,
+      "name": "Warm Pad",
+      "peak": 0.06308151036500931,
+      "rms": 0.017938736312249844,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 90,
+      "name": "Poly Synth",
+      "peak": 0.06869179010391235,
+      "rms": 0.01874488066916031,
+      "lr_difference_rms": 0.001725083910371256,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 91,
+      "name": "Space Voice",
+      "peak": 0.09160799533128738,
+      "rms": 0.026357504272750014,
+      "lr_difference_rms": 0.00015770547446784377,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 92,
+      "name": "Bowed Glass",
+      "peak": 0.05168019235134125,
+      "rms": 0.014949346000083756,
+      "lr_difference_rms": 1.746603318477198e-08,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 93,
+      "name": "Metal Pad",
+      "peak": 0.06479769945144653,
+      "rms": 0.016345812937252027,
+      "lr_difference_rms": 3.5175321814647166e-09,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 94,
+      "name": "Halo Pad",
+      "peak": 0.07072482258081436,
+      "rms": 0.022674108614017762,
+      "lr_difference_rms": 3.160433686464144e-06,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 95,
+      "name": "Sweep Pad",
+      "peak": 0.06914728134870529,
+      "rms": 0.01615079073630215,
+      "lr_difference_rms": 0.003348687766819542,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 96,
+      "name": "IceRain",
+      "peak": 0.10681940615177155,
+      "rms": 0.019422642341798975,
+      "lr_difference_rms": 0.0008621090842644485,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 97,
+      "name": "Soundtrack",
+      "peak": 0.09604190289974213,
+      "rms": 0.023942942392184273,
+      "lr_difference_rms": 0.007430268501485407,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 98,
+      "name": "Crystal",
+      "peak": 0.13538749516010284,
+      "rms": 0.019074361798013733,
+      "lr_difference_rms": 0.004583442084458386,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 99,
+      "name": "Atmosphere",
+      "peak": 0.08774910867214203,
+      "rms": 0.024342254284398585,
+      "lr_difference_rms": 0.0005121839784325216,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 100,
+      "name": "Brightness",
+      "peak": 0.10694310069084167,
+      "rms": 0.026969049239985117,
+      "lr_difference_rms": 0.003244947163665493,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 101,
+      "name": "Goblin",
+      "peak": 0.055567145347595215,
+      "rms": 0.01501170389166204,
+      "lr_difference_rms": 0.0005146131644491123,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 102,
+      "name": "Echo Drops",
+      "peak": 0.09863284975290298,
+      "rms": 0.02770488767094886,
+      "lr_difference_rms": 2.5595412574913782e-05,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 103,
+      "name": "Star Theme",
+      "peak": 0.0878191664814949,
+      "rms": 0.021657989543494675,
+      "lr_difference_rms": 1.7712679596661622e-06,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 104,
+      "name": "Sitar",
+      "peak": 0.07153797894716263,
+      "rms": 0.014505566755932774,
+      "lr_difference_rms": 2.0720314260146385e-06,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 105,
+      "name": "Banjo",
+      "peak": 0.1012258380651474,
+      "rms": 0.016328886030689257,
+      "lr_difference_rms": 5.887170755424473e-07,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 106,
+      "name": "Shamisen",
+      "peak": 0.08245348930358887,
+      "rms": 0.00859149253292249,
+      "lr_difference_rms": 4.099439557263928e-05,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 107,
+      "name": "Koto",
+      "peak": 0.09856569766998291,
+      "rms": 0.014556862051620259,
+      "lr_difference_rms": 0.000149264327611428,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 108,
+      "name": "Kalimba",
+      "peak": 0.11440527439117432,
+      "rms": 0.014601469153543423,
+      "lr_difference_rms": 1.071292813641788e-05,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 109,
+      "name": "Bagpipe",
+      "peak": 0.10909950733184814,
+      "rms": 0.02460031282298778,
+      "lr_difference_rms": 1.6175769296779883e-07,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 110,
+      "name": "Fiddle",
+      "peak": 0.07170311361551285,
+      "rms": 0.026778979612699164,
+      "lr_difference_rms": 0.00033668208507446433,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 111,
+      "name": "Shenai",
+      "peak": 0.08713634312152863,
+      "rms": 0.02312594516027797,
+      "lr_difference_rms": 4.684287597619178e-06,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 112,
+      "name": "Tinker Bell",
+      "peak": 0.07178745418787003,
+      "rms": 0.012388665660620407,
+      "lr_difference_rms": 1.6619989094260592e-06,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 113,
+      "name": "Agogo",
+      "peak": 0.1012025773525238,
+      "rms": 0.006956385504187341,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 114,
+      "name": "Steel Drum",
+      "peak": 0.11856669932603836,
+      "rms": 0.01095067875601261,
+      "lr_difference_rms": 2.2465263516529125e-06,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 115,
+      "name": "Wood Block",
+      "peak": 0.13739457726478577,
+      "rms": 0.0058839167194619,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 116,
+      "name": "Taiko Drum",
+      "peak": 0.10194367915391922,
+      "rms": 0.0179235453505663,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 117,
+      "name": "Melodic Tom",
+      "peak": 0.0689411610364914,
+      "rms": 0.007426917928627583,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 118,
+      "name": "Synth Drum",
+      "peak": 0.10471367835998535,
+      "rms": 0.014559855714262637,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 119,
+      "name": "Reverse Cymbal",
+      "peak": 0.016957662999629974,
+      "rms": 0.0032559082722985514,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 120,
+      "name": "Fret Noise",
+      "peak": 0.05601842701435089,
+      "rms": 0.004891494919180336,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 121,
+      "name": "Breath Noise",
+      "peak": 0.01539439707994461,
+      "rms": 0.0022774501115300112,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 122,
+      "name": "Seashore",
+      "peak": 0.0704440027475357,
+      "rms": 0.017234732860459383,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 123,
+      "name": "Bird",
+      "peak": 0.12593595683574677,
+      "rms": 0.018773970710922402,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 124,
+      "name": "Telephone",
+      "peak": 0.08472740650177002,
+      "rms": 0.013496514496730883,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 125,
+      "name": "Helicopter",
+      "peak": 0.022774051874876022,
+      "rms": 0.0028573586832141575,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 126,
+      "name": "Applause",
+      "peak": 0.03164232522249222,
+      "rms": 0.0041364377037138005,
+      "lr_difference_rms": 0.0018747908532448134,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 127,
+      "name": "Gun Shot",
+      "peak": 0.08888089656829834,
+      "rms": 0.012019419473814215,
+      "lr_difference_rms": 0.01281661359489445,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 128,
+      "program": 0,
+      "name": "Standard",
+      "peak": 0.1277174949645996,
+      "rms": 0.008931494721660348,
+      "lr_difference_rms": 0.0007654189634117463,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 128,
+      "program": 8,
+      "name": "Room",
+      "peak": 0.1994425654411316,
+      "rms": 0.016821141686246516,
+      "lr_difference_rms": 0.0008061181702640812,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 128,
+      "program": 16,
+      "name": "Power",
+      "peak": 0.1629851758480072,
+      "rms": 0.011791236198773885,
+      "lr_difference_rms": 0.0015311226953536143,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 128,
+      "program": 24,
+      "name": "Electronic",
+      "peak": 0.14911456406116486,
+      "rms": 0.011209608272223849,
+      "lr_difference_rms": 0.0007595523909642695,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 128,
+      "program": 25,
+      "name": "TR 808",
+      "peak": 0.12977762520313263,
+      "rms": 0.01111165278655371,
+      "lr_difference_rms": 5.2489396887081785e-05,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 128,
+      "program": 32,
+      "name": "Jazz",
+      "peak": 0.12771828472614288,
+      "rms": 0.008931588934544883,
+      "lr_difference_rms": 0.0007655564160261332,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 128,
+      "program": 40,
+      "name": "Brush",
+      "peak": 0.1256905198097229,
+      "rms": 0.006727224795103901,
+      "lr_difference_rms": 0.0015245734795696552,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 128,
+      "program": 48,
+      "name": "Orchestra",
+      "peak": 0.12449967861175537,
+      "rms": 0.007615932565529482,
+      "lr_difference_rms": 0.0007875816947877528,
+      "finite": true,
+      "audible": true
+    }
+  ]
+}

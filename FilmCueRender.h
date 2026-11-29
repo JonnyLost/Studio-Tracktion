@@ -117,6 +117,7 @@ public:
         if (renderEdit == nullptr)
             return juce::Result::fail ("Could not create the offline cue render graph.");
         auto& edit = *renderEdit;
+        if(auto result=studio::bounce::prepareSoundFonts(edit,48000);result.failed())return result;
         if (auto valid = studio::bounce::verifySamplerSources (edit, false); valid.failed()) return valid;
 
         const juce::String stem (deliveryStem (cue));

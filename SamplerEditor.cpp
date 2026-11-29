@@ -1806,6 +1806,13 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
                         const std::function<bool()>& auditionCheck)
 {
     const auto reviewFailure = [] (int line) { std::fprintf (stderr, "Sampler editor review failed at line %d\n", line); return false; };
+    const auto awaitDismissal = [] (const auto& window)
+    {
+        const auto deadline = Time::getMillisecondCounter() + 5000;
+        while (window && Time::getMillisecondCounter() < deadline)
+            MessageManager::getInstance()->runDispatchLoopUntil(10);
+        return window == nullptr;
+    };
     const auto capture = [this, &output, &reviewFailure] (const char* file)
     {
         if (output == File()) return true;
@@ -1825,7 +1832,7 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
         if(!PNGImageFormat().writeImageToStream(helpWindow->createComponentSnapshot(helpWindow->getLocalBounds()),file))return reviewFailure(__LINE__);
     }
     helpWindow->exitModalState(0);
-    MessageManager::getInstance()->runDispatchLoopUntil(20);
+    if (!awaitDismissal(helpWindow)) return reviewFailure(__LINE__);
     createInstrument.onClick();
     if(!guidedWindow||!guidedWindow->getContentComponent())return reviewFailure(__LINE__);
     if(output!=File())
@@ -1835,7 +1842,7 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
             return reviewFailure(__LINE__);
     }
     guidedWindow->exitModalState(0);
-    MessageManager::getInstance()->runDispatchLoopUntil(20);
+    if (!awaitDismissal(guidedWindow)) return reviewFailure(__LINE__);
     if(!plugin.instrument().zones.empty())return reviewFailure(__LINE__);
     startImport ({ first, second }, true);
     cancelImport.onClick();
@@ -1854,7 +1861,7 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     bool accepted = false;
     for (auto* child : importReview->getContentComponent()->getChildren())
         if (auto* button = dynamic_cast<TextButton*> (child); button && button->getButtonText() == "Import") { button->onClick(); accepted = true; break; }
-    MessageManager::getInstance()->runDispatchLoopUntil (20);
+    if (!awaitDismissal(importReview)) return reviewFailure(__LINE__);
     if (! accepted) return reviewFailure (__LINE__);
     play.onClick();
     if (page != Page::perform || display.isVisible() || root.slider.isVisible() || !gain.slider.isVisible() || !capture ("sampler-play.png")) return reviewFailure (__LINE__);

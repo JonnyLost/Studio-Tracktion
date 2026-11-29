@@ -1,0 +1,20 @@
+{
+  "run": "https://github.com/JonnyLost/Studio-Tracktion/actions/runs/46267275058",
+  "tested_native_source": "028f61a81f72ef2f3ae804f54d1c822593d9a312",
+  "linux_tests": {
+    "passed": 53,
+    "total": 53
+  },
+  "intel_tests": {
+    "passed": 55,
+    "total": 55
+  },
+  "intel_arch": "x86_64",
+  "minimum_macos": "15.0 for this archive: post-CI audit found a Homebrew PCRE2 bottle targeting 15.0; the Studio executable targets 14.0",
+  "bundle_signature": "ad-hoc, deep/strict verification passed",
+  "relocated_playback": "PASS; DYLD_PRINT_LIBRARIES confirmed bundled FluidSynth and no Homebrew/build-install libraries loaded",
+  "intel_artifact": "https://github.com/JonnyLost/Studio-Tracktion/actions/runs/46267275058/artifacts/15313271081",
+  "intel_inner_archive": "Studio-SoundFont-S1-Intel.zip",
+  "intel_archive_sha256": "48bf91536d1fac4c47663e132906c3fd6d5d0cf06ceab8a11f12d31ea6307d57",
+  "physical_macbook_acceptance": "not performed"
+}

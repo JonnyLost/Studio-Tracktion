@@ -1,0 +1,89 @@
+{
+  "version": "2.4.4",
+  "rate": 48000,
+  "load_seconds": 0.15657140200005415,
+  "bank_bytes": 17784,
+  "effects": "disabled",
+  "presets": [
+    {
+      "bank": 0,
+      "program": 0,
+      "name": "Mono loop",
+      "peak": 0.13583609461784363,
+      "rms": 0.07323831982363997,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 1,
+      "name": "Stereo linked",
+      "peak": 0.19284704327583313,
+      "rms": 0.10441647071307603,
+      "lr_difference_rms": 0.14791548677042748,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 2,
+      "name": "Velocity layers",
+      "peak": 0.13625642657279968,
+      "rms": 0.07429495507878962,
+      "lr_difference_rms": 0.0003174194292047322,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 3,
+      "name": "Envelope",
+      "peak": 0.13583630323410034,
+      "rms": 0.06690466202255922,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 4,
+      "name": "Filter",
+      "peak": 0.13924387097358704,
+      "rms": 0.0634286126223271,
+      "lr_difference_rms": 0.00019071074776537484,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 5,
+      "name": "Exclusive",
+      "peak": 0.1343197077512741,
+      "rms": 0.043267259535991275,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 1,
+      "program": 0,
+      "name": "Other bank",
+      "peak": 0.13625642657279968,
+      "rms": 0.07429838399899204,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 128,
+      "program": 0,
+      "name": "Percussion",
+      "peak": 0.17723791301250458,
+      "rms": 0.07269380500515203,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    }
+  ]
+}

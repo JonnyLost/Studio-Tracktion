@@ -102,6 +102,8 @@ All note changes use Tracktion's undo-aware MIDI sequence APIs on the message th
 
 ## Build and launch on Intel macOS
 
+On the SoundFont S1 development branch, use the [S1 build and launch commands](docs/studio-soundfont-s1.md#copy-and-paste-intel-macos-build-commands), including the pinned shared playback dependency and application bundling. The M11 commands below select that earlier milestone explicitly.
+
 Quit any running Studio instance. Run these commands once on macOS 14 or later with Xcode and CMake installed. The new folder keeps this test build separate from any current Studio checkout.
 
 ```bash
