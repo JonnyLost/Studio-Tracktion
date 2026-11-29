@@ -1,0 +1,960 @@
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: SF Version: 3.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 12309, loop_start 0, loop_end 4800, src_end 16417
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 8209, loop_start 0, loop_end 4800, src_end 12308
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4100, loop_start 0, loop_end 4800, src_end 8208
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4099
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 0, index 0, chan 0, key 36 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 1, index 1, chan 0, key 37 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 2, index 2, chan 0, key 38 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 3, index 3, chan 0, key 39 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 4, index 4, chan 0, key 40 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 5, index 5, chan 0, key 41 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 6, index 6, chan 0, key 42 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 7, index 7, chan 0, key 43 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 8, index 8, chan 0, key 44 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 9, index 9, chan 0, key 45 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 10, index 10, chan 0, key 46 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 11, index 11, chan 0, key 47 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 12, index 12, chan 0, key 48 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 13, index 13, chan 0, key 49 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 14, index 14, chan 0, key 50 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 15, index 15, chan 0, key 51 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 16, index 16, chan 0, key 52 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 17, index 17, chan 0, key 53 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 18, index 18, chan 0, key 54 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 19, index 19, chan 0, key 55 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 20, index 20, chan 0, key 56 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 21, index 21, chan 0, key 57 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 22, index 22, chan 0, key 58 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 23, index 23, chan 0, key 59 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 24, index 24, chan 0, key 60 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 25, index 25, chan 0, key 61 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 26, index 26, chan 0, key 62 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 27, index 27, chan 0, key 63 
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 0, index 0, chan 0, key 36 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 1, index 1, chan 0, key 37 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 2, index 2, chan 0, key 38 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 3, index 3, chan 0, key 39 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 4, index 4, chan 0, key 40 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 5, index 5, chan 0, key 41 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 6, index 6, chan 0, key 42 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 7, index 7, chan 0, key 43 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 8, index 8, chan 0, key 44 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 9, index 9, chan 0, key 45 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 10, index 10, chan 0, key 46 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 11, index 11, chan 0, key 47 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 12, index 12, chan 0, key 48 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 13, index 13, chan 0, key 49 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 14, index 14, chan 0, key 50 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 15, index 15, chan 0, key 51 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 16, index 16, chan 0, key 52 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 17, index 17, chan 0, key 53 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 18, index 18, chan 0, key 54 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 19, index 19, chan 0, key 55 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 20, index 20, chan 0, key 56 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 21, index 21, chan 0, key 57 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 22, index 22, chan 0, key 58 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 23, index 23, chan 0, key 59 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 24, index 24, chan 0, key 60 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 25, index 25, chan 0, key 61 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 26, index 26, chan 0, key 62 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 27, index 27, chan 0, key 63 
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 0, index 0, chan 0, key 36 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 1, index 1, chan 0, key 37 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 2, index 2, chan 0, key 38 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 3, index 3, chan 0, key 39 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 4, index 4, chan 0, key 40 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 5, index 5, chan 0, key 41 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 6, index 6, chan 0, key 42 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 7, index 7, chan 0, key 43 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 8, index 8, chan 0, key 44 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 9, index 9, chan 0, key 45 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 10, index 10, chan 0, key 46 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 11, index 11, chan 0, key 47 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 12, index 12, chan 0, key 48 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 13, index 13, chan 0, key 49 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 14, index 14, chan 0, key 50 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 15, index 15, chan 0, key 51 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 16, index 16, chan 0, key 52 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 17, index 17, chan 0, key 53 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 18, index 18, chan 0, key 54 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 19, index 19, chan 0, key 55 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 20, index 20, chan 0, key 56 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 21, index 21, chan 0, key 57 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 22, index 22, chan 0, key 58 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 23, index 23, chan 0, key 59 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 24, index 24, chan 0, key 60 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 25, index 25, chan 0, key 61 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 26, index 26, chan 0, key 62 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 27, index 27, chan 0, key 63 
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 0, index 0, chan 0, key 36 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 1, index 1, chan 0, key 37 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 2, index 2, chan 0, key 38 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 3, index 3, chan 0, key 39 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 4, index 4, chan 0, key 40 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 5, index 5, chan 0, key 41 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 6, index 6, chan 0, key 42 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 7, index 7, chan 0, key 43 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 8, index 8, chan 0, key 44 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 9, index 9, chan 0, key 45 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 10, index 10, chan 0, key 46 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 11, index 11, chan 0, key 47 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 12, index 12, chan 0, key 48 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 13, index 13, chan 0, key 49 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 14, index 14, chan 0, key 50 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 15, index 15, chan 0, key 51 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 16, index 16, chan 0, key 52 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 17, index 17, chan 0, key 53 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 18, index 18, chan 0, key 54 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 19, index 19, chan 0, key 55 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 20, index 20, chan 0, key 56 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 21, index 21, chan 0, key 57 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 22, index 22, chan 0, key 58 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 23, index 23, chan 0, key 59 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 24, index 24, chan 0, key 60 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 25, index 25, chan 0, key 61 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 26, index 26, chan 0, key 62 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 27, index 27, chan 0, key 63 
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 0, index 0, chan 0, key 36 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 1, index 1, chan 0, key 37 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 2, index 2, chan 0, key 38 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 3, index 3, chan 0, key 39 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 4, index 4, chan 0, key 40 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 5, index 5, chan 0, key 41 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 6, index 6, chan 0, key 42 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 7, index 7, chan 0, key 43 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 8, index 8, chan 0, key 44 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 9, index 9, chan 0, key 45 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 10, index 10, chan 0, key 46 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 11, index 11, chan 0, key 47 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 12, index 12, chan 0, key 48 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 13, index 13, chan 0, key 49 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 14, index 14, chan 0, key 50 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 15, index 15, chan 0, key 51 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 16, index 16, chan 0, key 52 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 17, index 17, chan 0, key 53 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 18, index 18, chan 0, key 54 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 19, index 19, chan 0, key 55 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 20, index 20, chan 0, key 56 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 21, index 21, chan 0, key 57 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 22, index 22, chan 0, key 58 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 23, index 23, chan 0, key 59 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 24, index 24, chan 0, key 60 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 25, index 25, chan 0, key 61 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 26, index 26, chan 0, key 62 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 27, index 27, chan 0, key 63 
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 0, index 0, chan 0, key 36 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 1, index 1, chan 0, key 37 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 2, index 2, chan 0, key 38 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 3, index 3, chan 0, key 39 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 4, index 4, chan 0, key 40 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 5, index 5, chan 0, key 41 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 6, index 6, chan 0, key 42 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 7, index 7, chan 0, key 43 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 8, index 8, chan 0, key 44 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 9, index 9, chan 0, key 45 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 10, index 10, chan 0, key 46 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 11, index 11, chan 0, key 47 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 12, index 12, chan 0, key 48 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 13, index 13, chan 0, key 49 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 14, index 14, chan 0, key 50 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 15, index 15, chan 0, key 51 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 16, index 16, chan 0, key 52 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 17, index 17, chan 0, key 53 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 18, index 18, chan 0, key 54 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 19, index 19, chan 0, key 55 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 20, index 20, chan 0, key 56 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 21, index 21, chan 0, key 57 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 22, index 22, chan 0, key 58 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 23, index 23, chan 0, key 59 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 24, index 24, chan 0, key 60 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 25, index 25, chan 0, key 61 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 26, index 26, chan 0, key 62 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 27, index 27, chan 0, key 63 
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 0, index 0, chan 0, key 36 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 1, index 1, chan 0, key 37 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 2, index 2, chan 0, key 38 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 3, index 3, chan 0, key 39 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 4, index 4, chan 0, key 40 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 5, index 5, chan 0, key 41 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 6, index 6, chan 0, key 42 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 7, index 7, chan 0, key 43 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 8, index 8, chan 0, key 44 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 9, index 9, chan 0, key 45 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 10, index 10, chan 0, key 46 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 11, index 11, chan 0, key 47 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 12, index 12, chan 0, key 48 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 13, index 13, chan 0, key 49 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 14, index 14, chan 0, key 50 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 15, index 15, chan 0, key 51 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 16, index 16, chan 0, key 52 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 17, index 17, chan 0, key 53 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 18, index 18, chan 0, key 54 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 19, index 19, chan 0, key 55 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 20, index 20, chan 0, key 56 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 21, index 21, chan 0, key 57 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 22, index 22, chan 0, key 58 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 23, index 23, chan 0, key 59 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 24, index 24, chan 0, key 60 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 25, index 25, chan 0, key 61 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 26, index 26, chan 0, key 62 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 27, index 27, chan 0, key 63 
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 0, index 0, chan 0, key 36 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 1, index 1, chan 0, key 37 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 2, index 2, chan 0, key 38 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 3, index 3, chan 0, key 39 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 4, index 4, chan 0, key 40 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 5, index 5, chan 0, key 41 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 6, index 6, chan 0, key 42 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 7, index 7, chan 0, key 43 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 8, index 8, chan 0, key 44 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 9, index 9, chan 0, key 45 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 10, index 10, chan 0, key 46 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 11, index 11, chan 0, key 47 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 12, index 12, chan 0, key 48 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 13, index 13, chan 0, key 49 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 14, index 14, chan 0, key 50 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 15, index 15, chan 0, key 51 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 16, index 16, chan 0, key 52 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 17, index 17, chan 0, key 53 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 18, index 18, chan 0, key 54 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 19, index 19, chan 0, key 55 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 20, index 20, chan 0, key 56 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 21, index 21, chan 0, key 57 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 22, index 22, chan 0, key 58 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 23, index 23, chan 0, key 59 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 24, index 24, chan 0, key 60 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 25, index 25, chan 0, key 61 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 26, index 26, chan 0, key 62 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 27, index 27, chan 0, key 63 
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 0, index 0, chan 0, key 36 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 1, index 1, chan 0, key 37 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 2, index 2, chan 0, key 38 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 3, index 3, chan 0, key 39 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 4, index 4, chan 0, key 40 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 5, index 5, chan 0, key 41 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 6, index 6, chan 0, key 42 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 7, index 7, chan 0, key 43 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 8, index 8, chan 0, key 44 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 9, index 9, chan 0, key 45 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 10, index 10, chan 0, key 46 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 11, index 11, chan 0, key 47 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 12, index 12, chan 0, key 48 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 13, index 13, chan 0, key 49 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 14, index 14, chan 0, key 50 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 15, index 15, chan 0, key 51 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 16, index 16, chan 0, key 52 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 17, index 17, chan 0, key 53 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 18, index 18, chan 0, key 54 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 19, index 19, chan 0, key 55 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 20, index 20, chan 0, key 56 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 21, index 21, chan 0, key 57 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 22, index 22, chan 0, key 58 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 23, index 23, chan 0, key 59 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 24, index 24, chan 0, key 60 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 25, index 25, chan 0, key 61 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 26, index 26, chan 0, key 62 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 27, index 27, chan 0, key 63 
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 0, index 0, chan 0, key 36 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 1, index 1, chan 0, key 37 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 2, index 2, chan 0, key 38 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 3, index 3, chan 0, key 39 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 4, index 4, chan 0, key 40 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 5, index 5, chan 0, key 41 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 6, index 6, chan 0, key 42 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 7, index 7, chan 0, key 43 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 8, index 8, chan 0, key 44 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 9, index 9, chan 0, key 45 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 10, index 10, chan 0, key 46 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 11, index 11, chan 0, key 47 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 12, index 12, chan 0, key 48 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 13, index 13, chan 0, key 49 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 14, index 14, chan 0, key 50 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 15, index 15, chan 0, key 51 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 16, index 16, chan 0, key 52 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 17, index 17, chan 0, key 53 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 18, index 18, chan 0, key 54 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 19, index 19, chan 0, key 55 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 20, index 20, chan 0, key 56 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 21, index 21, chan 0, key 57 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 22, index 22, chan 0, key 58 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 23, index 23, chan 0, key 59 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 24, index 24, chan 0, key 60 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 25, index 25, chan 0, key 61 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 26, index 26, chan 0, key 62 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 27, index 27, chan 0, key 63 
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 0, index 0, chan 0, key 36 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 1, index 1, chan 0, key 37 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 2, index 2, chan 0, key 38 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 3, index 3, chan 0, key 39 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 4, index 4, chan 0, key 40 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 5, index 5, chan 0, key 41 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 6, index 6, chan 0, key 42 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 7, index 7, chan 0, key 43 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 8, index 8, chan 0, key 44 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 9, index 9, chan 0, key 45 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 10, index 10, chan 0, key 46 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 11, index 11, chan 0, key 47 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 12, index 12, chan 0, key 48 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 13, index 13, chan 0, key 49 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 14, index 14, chan 0, key 50 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 15, index 15, chan 0, key 51 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 16, index 16, chan 0, key 52 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 17, index 17, chan 0, key 53 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 18, index 18, chan 0, key 54 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 19, index 19, chan 0, key 55 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 20, index 20, chan 0, key 56 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 21, index 21, chan 0, key 57 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 22, index 22, chan 0, key 58 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 23, index 23, chan 0, key 59 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 24, index 24, chan 0, key 60 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 25, index 25, chan 0, key 61 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 26, index 26, chan 0, key 62 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 27, index 27, chan 0, key 63 
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 0, index 0, chan 0, key 36 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 1, index 1, chan 0, key 37 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 2, index 2, chan 0, key 38 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 3, index 3, chan 0, key 39 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 4, index 4, chan 0, key 40 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 5, index 5, chan 0, key 41 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 6, index 6, chan 0, key 42 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 7, index 7, chan 0, key 43 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 8, index 8, chan 0, key 44 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 9, index 9, chan 0, key 45 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 10, index 10, chan 0, key 46 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 11, index 11, chan 0, key 47 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 12, index 12, chan 0, key 48 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 13, index 13, chan 0, key 49 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 14, index 14, chan 0, key 50 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 15, index 15, chan 0, key 51 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 16, index 16, chan 0, key 52 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 17, index 17, chan 0, key 53 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 18, index 18, chan 0, key 54 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 19, index 19, chan 0, key 55 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 20, index 20, chan 0, key 56 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 21, index 21, chan 0, key 57 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 22, index 22, chan 0, key 58 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 23, index 23, chan 0, key 59 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 24, index 24, chan 0, key 60 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 25, index 25, chan 0, key 61 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 26, index 26, chan 0, key 62 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 27, index 27, chan 0, key 63 
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 0, index 0, chan 0, key 36 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 1, index 1, chan 0, key 37 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 2, index 2, chan 0, key 38 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 3, index 3, chan 0, key 39 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 4, index 4, chan 0, key 40 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 5, index 5, chan 0, key 41 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 6, index 6, chan 0, key 42 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 7, index 7, chan 0, key 43 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 8, index 8, chan 0, key 44 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 9, index 9, chan 0, key 45 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 10, index 10, chan 0, key 46 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 11, index 11, chan 0, key 47 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 12, index 12, chan 0, key 48 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 13, index 13, chan 0, key 49 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 14, index 14, chan 0, key 50 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 15, index 15, chan 0, key 51 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 16, index 16, chan 0, key 52 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 17, index 17, chan 0, key 53 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 18, index 18, chan 0, key 54 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 19, index 19, chan 0, key 55 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 20, index 20, chan 0, key 56 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 21, index 21, chan 0, key 57 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 22, index 22, chan 0, key 58 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 23, index 23, chan 0, key 59 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 24, index 24, chan 0, key 60 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 25, index 25, chan 0, key 61 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 26, index 26, chan 0, key 62 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 27, index 27, chan 0, key 63 
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 0, index 0, chan 0, key 36 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 1, index 1, chan 0, key 37 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 2, index 2, chan 0, key 38 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 3, index 3, chan 0, key 39 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 4, index 4, chan 0, key 40 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 5, index 5, chan 0, key 41 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 6, index 6, chan 0, key 42 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 7, index 7, chan 0, key 43 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 8, index 8, chan 0, key 44 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 9, index 9, chan 0, key 45 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 10, index 10, chan 0, key 46 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 11, index 11, chan 0, key 47 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 12, index 12, chan 0, key 48 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 13, index 13, chan 0, key 49 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 14, index 14, chan 0, key 50 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 15, index 15, chan 0, key 51 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 16, index 16, chan 0, key 52 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 17, index 17, chan 0, key 53 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 18, index 18, chan 0, key 54 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 19, index 19, chan 0, key 55 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 20, index 20, chan 0, key 56 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 21, index 21, chan 0, key 57 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 22, index 22, chan 0, key 58 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 23, index 23, chan 0, key 59 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 24, index 24, chan 0, key 60 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 25, index 25, chan 0, key 61 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 26, index 26, chan 0, key 62 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 27, index 27, chan 0, key 63 
+fluidsynth: debug: SF Version: 2.1
+fluidsynth: debug: Discovering sample 'Wave 3', src_start 14538, loop_start 14538, loop_end 19338, src_end 19337
+fluidsynth: debug: Discovering sample 'Wave 2', src_start 9692, loop_start 9692, loop_end 14492, src_end 14491
+fluidsynth: debug: Discovering sample 'Wave 1', src_start 4846, loop_start 4846, loop_end 9646, src_end 9645
+fluidsynth: debug: Discovering sample 'Wave 0', src_start 0, loop_start 0, loop_end 4800, src_end 4799
+fluidsynth: debug: ftell(): 142, fread(): 38768 bytes
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 0, index 0, chan 0, key 36 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 1, index 1, chan 0, key 37 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 2, index 2, chan 0, key 38 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 3, index 3, chan 0, key 39 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 4, index 4, chan 0, key 40 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 5, index 5, chan 0, key 41 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 6, index 6, chan 0, key 42 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 7, index 7, chan 0, key 43 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 8, index 8, chan 0, key 44 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 9, index 9, chan 0, key 45 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 10, index 10, chan 0, key 46 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 11, index 11, chan 0, key 47 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 12, index 12, chan 0, key 48 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 13, index 13, chan 0, key 49 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 14, index 14, chan 0, key 50 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 15, index 15, chan 0, key 51 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 16, index 16, chan 0, key 52 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 17, index 17, chan 0, key 53 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 18, index 18, chan 0, key 54 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 19, index 19, chan 0, key 55 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 20, index 20, chan 0, key 56 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 21, index 21, chan 0, key 57 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 22, index 22, chan 0, key 58 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 23, index 23, chan 0, key 59 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 24, index 24, chan 0, key 60 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 25, index 25, chan 0, key 61 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 26, index 26, chan 0, key 62 
+fluidsynth: debug: Polyphony exceeded, trying to kill a voice
+fluidsynth: debug: Killing voice 27, index 27, chan 0, key 63 
+SoundFont engine SF2/SF3 tests passed

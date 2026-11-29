@@ -1,7 +1,8 @@
 # Studio SoundFont S1 development report
 
-Status: development branch; acceptance is incomplete. Do not merge or distribute
-this build as an accepted production release. No Obsidian branch was merged.
+Status: native implementation and automated Linux/Intel CI validation completed;
+production acceptance remains pending. Draft PR only: do not merge or distribute
+as an accepted production release. No Obsidian branch was merged.
 
 ## Starting point and architecture audit
 
@@ -147,9 +148,15 @@ the estimate; process footprint remains a separate measured value.
   stereo difference, sustain release, expression attenuation, panic, repeated
   preset changes, exclusive-group release, preserved-mtime cache replacement rejection, SF3
   decoded-budget rejection, and 32-voice bound at 44.1/48/96 kHz with 64/128/256/512/1024 frames.
-- ASan/UBSan wrapper tests passed with `ASAN_OPTIONS=detect_leaks=0`.
-  FluidSynth itself was a Release dependency, not sanitizer-instrumented.
-  LeakSanitizer failed because this environment traces processes; it did not pass.
+- ASan/UBSan wrapper tests passed against the Release dependency. A subsequent
+  CMake engine-only run passed with **both wrapper and pinned FluidSynth Debug
+  library instrumented**, ASan/UBSan halt-on-error and LeakSanitizer enabled
+  (2.36 seconds). See [sanitizer results](soundfont-s1/sanitizers-complete.xml),
+  [CTest log](soundfont-s1/sanitizers-complete.log) and
+  [instrumented FluidSynth log](soundfont-s1/fluidsynth-sanitized.log).
+  The initial restricted-sandbox leak check failed under process tracing; the
+  native run with tracing access passed. GLib, libsndfile and the full Studio
+  application were not sanitizer-instrumented in this run.
 - 38 existing non-application CTest tests passed, including acoustic/spatial DSP,
   sampler, importers, synth DSP, MIDI and film core checks. See
   [CTest log](soundfont-s1/portable-ctest.log) and [JUnit XML](soundfont-s1/portable-ctest.xml).
@@ -222,9 +229,43 @@ STUDIO_SOUNDFONT_BENCHMARK="$PWD/soundfont-application-bench.csv" \
 
 On Linux use `build-s1/Studio_artefacts/Release/Studio` under a display or `xvfb-run`.
 
-CI results must be recorded separately after execution. Native macOS screenshots, Intel application verification,
-physical MacBook audition and long-duration stability are not available from this
-Linux environment. CI configuration is not a passing CI result.
+The [source-specific CI run](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/46267275058)
+passed for native source `028f61a81f72ef2f3ae804f54d1c822593d9a312`:
+**53/53 Ubuntu tests and 55/55 Intel macOS tests**, with no skipped tests.
+Later evidence/build-recipe documentation does not alter that native source.
+See [Linux JUnit](soundfont-s1/linux-ci-ctest.xml),
+[Intel JUnit](soundfont-s1/macos-intel-ctest.xml) and
+[acceptance metadata](soundfont-s1/ci-acceptance.json).
+
+Both CI platforms completed the 75-case native callback benchmark with **zero
+nominal misses in 19,200 timed blocks each**. Intel CI reported i7-8700B 3.20 GHz,
+four CPU cores, 14 GiB RAM and macOS 15.7.9. Its worst block was 4.02561 ms,
+highest normalized callback load 56.9%, and process high-water RSS 139,084 KiB.
+See [p95/p99 comparison and context](soundfont-s1/benchmark-summary.md),
+[Intel matrix](soundfont-s1/macos-intel-application-bench.csv) and
+[host report](soundfont-s1/macos-intel-host.txt).
+
+Intel packaging passed BundleUtilities closure verification, x86_64 and minimum
+macOS 14.0 checks, and deep/strict ad-hoc signature verification. The finished
+application then passed the native SoundFont integration suite after relocation;
+its dyld log showed bundled FluidSynth and no Homebrew/build-install library
+loads. A subsequent Mach-O audit found the Homebrew PCRE2 bottle required macOS
+15 although the executable targeted 14; the archive below therefore requires
+macOS 15. The dependency recipe now builds pinned PCRE2 10.47 for macOS 14 and
+verification checks every bundled dylib. This packaging correction is awaiting
+its own native CI run. See [bundle verification](soundfont-s1/macos-intel-bundle-verification.log)
+and [actual loaded libraries](soundfont-s1/macos-intel-bundle-runtime.log).
+The [Intel application artifact](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/46267275058/artifacts/15313271081)
+contains `Studio-SoundFont-S1-Intel.zip`, which preserves bundle metadata.
+Archive SHA-256: `48bf91536d1fac4c47663e132906c3fd6d5d0cf06ceab8a11f12d31ea6307d57`.
+
+[Twenty-four native macOS captures](soundfont-s1/macos-intel-native/) cover both
+requested sizes, themes and text scales across all three pages. Largest-text
+Perform, Advanced and graphite MIDI-route captures were inspected visually.
+[Native Intel offline demonstration](soundfont-s1/macos-intel-native/SoundFont%20Native%20Bounce.wav)
+uses the original CC0 fixture. These are native component captures and virtual
+host tests. Physical MacBook audition, full-window layout acceptance, AU/ARIA
+playback, hardware-device changes and long-duration stability were not performed.
 
 ## Compatibility matrix
 
@@ -247,8 +288,9 @@ exclusive-group choke completion after the FluidSynth release fade.
 
 ## Remaining production gates
 
-Finish macOS bundling/Intel CI, full-application dock/floating layout acceptance
-and physical-device real-library audition.
+Finish full-application dock/floating layout acceptance and physical-device
+real-library audition. Native Intel CI and relocated-bundle playback passed;
+physical MacBook acceptance remains separate.
 Linux automated checks cover undo/redo, offsets, missing replacements, state
 copy/reopen, actual track duplication, renamed-bank relink, sample-rate changes,
 routing and clean test shutdown. Add behavioral assertions for every required fixture feature, compare
@@ -265,17 +307,47 @@ closure's notices too (GLib, libsndfile, Vorbis, Ogg and any transitive dependen
 The generated test banks/audio are CC0, contain no commercial recordings, and can
 be regenerated from `tools/soundfont/fixtures.py`.
 
+Common runtime dependencies are listed below. The actual closure depends on the
+build machine's libsndfile/GLib packages; its resolved dylibs and exact package
+versions must be recorded with a release. The S1 archive is an ad-hoc-signed
+development artifact, not a notarized distribution.
+
+| Runtime | Upstream license | Release packaging requirement |
+|---|---|---|
+| FluidSynth 2.4.4 | LGPL-2.1-or-later | Replaceable shared library, license, copyright and corresponding source/build flags |
+| GLib; gettext libintl if linked | LGPL-2.1-or-later | Library notices and corresponding source; omit build-time tools |
+| libsndfile; mpg123 if linked | LGPL-2.1-or-later | Library notices and corresponding source |
+| LAME if linked | LGPL-2.0-or-later | Library notices and corresponding source |
+| libogg, libvorbis, FLAC if linked | BSD-3-Clause | Preserve each component's copyright and license |
+| PCRE2 10.47; its pinned SLJIT | BSD-3-Clause WITH PCRE2-exception; BSD-2-Clause | Both upstream license files are copied into the bundle |
+| Opus if linked | BSD-3-Clause plus upstream patent grant | Preserve license, copyright and patent notice |
+
+Homebrew is a build-time source of these dependencies. BundleUtilities follows
+the actual non-system dependency closure into Studio.app before signing. FluidSynth, PCRE2 and SLJIT notices are copied automatically; the complete transitive
+notice/source package remains a release gate. Apple system libraries stay on the
+system and are not copied into the application.
+
 `tools/soundfont/build-dependency.sh` fetches the exact reviewed commit and builds
 shared playback dependencies with drivers and OpenMP disabled. An explicit
+On macOS it also source-builds PCRE2 10.47 at
+`f454e231fe5006dd7ff8f4693fd2b8eb94333429`, with SLJIT submodule
+`45f910b78c6605ebf5b53d3ec7cb00f2312fe417`, to preserve the macOS 14 deployment
+baseline when Homebrew bottles require a newer OS. BundleUtilities resolves
+GLib's PCRE2 dependency to that public-ABI-compatible source build; all bundled
+libraries must include x86_64 and target macOS 14.0 or earlier. The PCRE2
+interpreter/JIT/POSIX upstream tests passed locally (3/3). An explicit
 configuration check rejects OpenMP: an inherited local OpenMP-enabled build
 freed runtime memory once per mix call despite one synthesis CPU being selected. It requires build-time GLib
 and libsndfile with Vorbis; SF3 tests must pass before packaging. On macOS run
 `cmake/BundleSoundFont.cmake` on the unsigned finished application, include all
 licenses and source offer, then sign and verify the bundle. A build-machine
-Homebrew dependency must never remain a runtime requirement. Bundling is
-configured but self-contained deployment has not yet been verified on macOS.
+Homebrew dependency must never remain a runtime requirement. Bundling and relocated playback passed native Intel CI. Copy-to-clean-Mac
+acceptance, complete transitive notices/source packaging, distribution signing
+and notarization remain release checks. The older general Linux/Xcode workflows
+are aligned with the dependency recipe; those workflow variants were not rerun
+for this report (the dedicated native S1 CI used Ninja on both platforms).
 
-## Copy-and-paste Intel macOS build commands (not executed here)
+## Copy-and-paste Intel macOS build commands
 
 Run in a native x86_64 Terminal on an Intel Mac with Xcode command-line tools:
 
@@ -300,7 +372,9 @@ open build-s1/Studio_artefacts/Release/Studio.app
 ```
 
 Apple Silicon: use a native arm64 toolchain and dependencies and replace both
-architecture arguments with `arm64`. Do not mix Homebrew architectures.
+architecture arguments with `arm64`; replace the Intel-only verification command
+with `codesign --verify --deep --strict build-s1/Studio_artefacts/Release/Studio.app`.
+Do not mix Homebrew architectures. Apple Silicon has not been CI-verified here.
 
 Portable engine-only verification, with the pinned shared dependency installed:
 

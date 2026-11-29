@@ -4,6 +4,9 @@ set -eu
 base=${1:-"$PWD/soundfont-dependency"}
 if [ "$#" -gt 0 ]; then shift; fi
 mkdir -p "$base"
+if [ "$(uname -s)" = Darwin ]; then
+    "$(dirname "$0")/build-pcre2.sh" "$base" "$@"
+fi
 if [ ! -d "$base/source/.git" ]; then
     git init "$base/source"
     git -C "$base/source" fetch --depth 1 https://github.com/FluidSynth/fluidsynth.git 8a76c4f8c1cfa1476bbb3106dbfae5a6fc047fff
