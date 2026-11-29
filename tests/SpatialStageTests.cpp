@@ -76,6 +76,22 @@ void testStage()
     const auto backLeft = impulse (rearward);
     require (energy (backLeft[0]) > energy (backLeft[1]), "rear source retains its lateral side");
     require (energy (rear[0], 0, 20) < .4 * energy (front[0], 0, 20), "physical distance attenuation");
+    // Unity defaults preserve the earlier scene; one global gain applies
+    // consistently without changing relative source distances or stereo.
+    require (stage::makePlan (48000, setup).makeup == 1.f, "legacy project unity makeup");
+    auto boosted = setup;
+    boosted.makeupDb = 6;
+    const auto louder = impulse (boosted);
+    const auto factor = std::pow (10., 6. / 20.);
+    require (std::abs (energy (louder[0]) / energy (rear[0]) - factor * factor) < .001, "stage output makeup scales all direct and early energy");
+    boosted.compensateDistance = true;
+    auto near = boosted; near.seat.depth = 0;
+    require (stage::makePlan (48000, near).makeup == stage::makePlan (48000, boosted).makeup, "compensation is scene-wide, not per-seat normalization");
+    boosted.makeupDb = 1000;
+    require (stage::makePlan (48000, boosted).makeup <= 8.f, "bounded combined stage gain");
+    boosted.bypass = true;
+    const auto dry = impulse (boosted);
+    require (dry[0][0] == .5f && energy (dry[0], 1) == 0, "stage bypass ignores makeup");
     const auto rearPlan = stage::makePlan (48000, setup);
     require (rearPlan.earlyField.taps[0].delay > 10, "geometric sidewall reflection after direct signal");
     const auto s = stage::sourcePoint (setup.room, setup.seat, setup.source.height);
