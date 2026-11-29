@@ -73,7 +73,7 @@ public:
     {
         auto a=getLocalBounds().reduced(appearance.px(10));int h=appearance.control(28,12),gap=appearance.px(5);
         auto row=a.removeFromTop(h);open.setBounds(row.removeFromLeft(appearance.span(150)));relink.setBounds(row.removeFromLeft(appearance.span(65)));previous.setBounds(row.removeFromLeft(42));next.setBounds(row.removeFromLeft(42));advanced.setBounds(row.removeFromRight(appearance.span(100)));panic.setBounds(row.removeFromRight(appearance.span(65)));heading.setBounds(row);
-        a.removeFromTop(gap);auto footer=a.removeFromBottom(h);outputMeter.setBounds(footer.removeFromRight(appearance.span(100)));status.setBounds(footer);keyboard.setBounds(a.removeFromBottom(appearance.px(56)));a.removeFromBottom(gap);
+        a.removeFromTop(gap);auto footer=a.removeFromBottom(h);outputMeter.setBounds(footer.removeFromRight(appearance.span(100)));status.setBounds(footer);keyboard.setBounds(a.removeFromBottom(appearance.px(56)));keyboard.setKeyWidth(jmax(10.0f,float(keyboard.getWidth())/36.0f));keyboard.setLowestVisibleKey(36);a.removeFromBottom(gap);
         bool adv=advanced.getToggleState();for(auto* c:std::initializer_list<Component*>{&reverb,&chorus,&quality,&polyphony,&gain,&bend,&attack,&release,&filter})c->setVisible(adv && !showMappings);
         for(auto& l:advancedLabels){const bool mapping=std::any_of(assignments.begin(),assignments.end(),[&](const auto& s){return &s==l.first;});l.second->setVisible(adv && mapping==showMappings);}
         for(auto& s:assignments)s.setVisible(adv && showMappings);mappingPage.setVisible(adv);mappingPage.setButtonText(showMappings?"Sound controls":"MIDI routes");mappingHint.setVisible(adv && showMappings);

@@ -1,0 +1,14 @@
+{
+  "cases": 75,
+  "timed_blocks_per_case": 256,
+  "warmup_blocks": 32,
+  "notes_per_instance": 8,
+  "mode": "Native Studio hosted audio device processBlock; dry stereo tracks and master, synchronous virtual callbacks; no physical-device scheduling",
+  "deadline_misses": 49,
+  "worst_block_us": 36324.5,
+  "highest_process_highwater_rss_kib": 147420,
+  "max_voices": 512,
+  "largest_output_peak": 5.67547,
+  "cpu_quota": "2 cores, shared Linux worker",
+  "acceptance": "Not Intel MacBook real-time acceptance. Independent phase-aligned tracks intentionally sum above 0 dBFS; no automatic limiter."
+}

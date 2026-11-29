@@ -3,12 +3,36 @@
 #include <fluidsynth.h>
 #include <algorithm>
 #include <cmath>
+#include <sstream>
+#include <locale>
 namespace studio::soundfont
 {
 using namespace juce;
 namespace te=tracktion;
 namespace {
 const Identifier stateKey("studioSoundFontState");
+double setting(const ValueTree& doc,const char* key,double fallback,double low,double high,bool integral=false)
+{
+    if(!doc.hasProperty(key))return fallback;
+    const auto raw=doc.getProperty(key);double value=0;
+    if(raw.isInt() || raw.isInt64() || raw.isDouble())value=double(raw);
+    else if(raw.isString())
+    {
+        std::istringstream input(raw.toString().trim().toStdString());input.imbue(std::locale::classic());
+        if(!(input>>value) || input.peek()!=std::char_traits<char>::eof())throw std::runtime_error("Invalid SoundFont setting: "+std::string(key));
+    }
+    else throw std::runtime_error("Invalid SoundFont setting: "+std::string(key));
+    if(!std::isfinite(value) || value<low || value>high || (integral && std::floor(value)!=value))throw std::runtime_error("Out-of-range SoundFont setting: "+std::string(key));
+    return value;
+}
+bool effectSetting(const ValueTree& doc,const char* key)
+{
+    const auto raw=doc.getProperty(key,false);if(raw.isBool())return bool(raw);
+    if(raw.toString().equalsIgnoreCase("true"))return true;
+    if(raw.toString().equalsIgnoreCase("false"))return false;
+    return setting(doc,key,0,0,1,true)!=0;
+}
+
 File libraryFile() { return File::getSpecialLocation(File::userApplicationDataDirectory).getChildFile("Studio/SoundFontRecent.xml"); }
 void rememberBank(const ValueTree& doc,const std::vector<Preset>& presets)
 {
@@ -80,7 +104,7 @@ void Plugin::request(ValueTree doc,bool commit)
 }
 void Plugin::open(const File& f)
 {
-    auto d=desired.createCopy(); d.setProperty("path",f.getFullPathName(),nullptr);
+    auto d=desired.hasType("SoundFont")?desired.createCopy():ValueTree("SoundFont"); d.setProperty("path",f.getFullPathName(),nullptr);
     d.removeProperty("fingerprint",nullptr); d.removeProperty("bank",nullptr); d.removeProperty("program",nullptr);
     request(d,true);
 }
@@ -102,6 +126,8 @@ void Plugin::work()
         Prepared p; p.doc=r.doc;p.serial=r.serial;p.commit=r.commit;
         try
         {
+            if(!r.doc.hasType("SoundFont"))throw std::runtime_error("Unsupported SoundFont project state");
+            setting(r.doc,"version",1,1,1,true);
             File f(r.doc.getProperty("path").toString());
             if(!f.existsAsFile()) throw std::runtime_error("SoundFont missing. Open the relocated bank to relink; no substitute was loaded.");
             if(!f.hasFileExtension("sf2;sf3") || f.getSize()>1024ll*1024*1024 || f.getSize()<12) throw std::runtime_error("Invalid or oversized SoundFont (1 GiB file limit).");
@@ -111,19 +137,20 @@ void Plugin::work()
                 for(int i=0;i<count;++i) {hash^=static_cast<unsigned char>(bytes[size_t(i)]);hash*=1099511628211ull;}
             auto fingerprint=String::toHexString(static_cast<int64>(hash));
             const auto expected=r.doc.getProperty("fingerprint").toString();
+            if(!r.commit && expected.isEmpty())throw std::runtime_error("Saved SoundFont identity is missing. Open the bank explicitly to accept it.");
             if(expected.isNotEmpty() && expected!=fingerprint) throw std::runtime_error("SoundFont identity changed. Open the bank explicitly to accept it.");
-            Options o; o.rate=r.rate;o.polyphony=int(r.doc.getProperty("polyphony",128));o.interpolation=int(r.doc.getProperty("interpolation",4));
-            o.attackOffset=float(r.doc.getProperty("attackOffset",0));o.releaseOffset=float(r.doc.getProperty("releaseOffset",0));o.filterOffset=float(r.doc.getProperty("filterOffset",0));
-            o.gain=float(r.doc.getProperty("gain",.2));o.bendRange=int(r.doc.getProperty("bendRange",2));
+            Options o; o.rate=r.rate;o.polyphony=int(setting(r.doc,"polyphony",128,1,1024,true));o.interpolation=int(setting(r.doc,"interpolation",4,0,7,true));
+            o.attackOffset=float(setting(r.doc,"attackOffset",0,-12000,12000));o.releaseOffset=float(setting(r.doc,"releaseOffset",0,-12000,12000));o.filterOffset=float(setting(r.doc,"filterOffset",0,-12000,12000));
+            o.gain=float(setting(r.doc,"gain",.2,0,2));o.bendRange=int(setting(r.doc,"bendRange",2,0,96,true));
             constexpr const char* mappings[]{"ccVolume","ccPan","ccExpression","ccModulation","ccReverb","ccChorus"};
-            for(size_t i=0;i<o.controllerSources.size();++i)o.controllerSources[i]=int(r.doc.getProperty(mappings[i],o.controllerSources[i]));
-            o.reverb=bool(r.doc.getProperty("reverb",false));o.chorus=bool(r.doc.getProperty("chorus",false));
+            for(size_t i=0;i<o.controllerSources.size();++i)o.controllerSources[i]=int(setting(r.doc,mappings[i],o.controllerSources[i],0,119,true));
+            o.reverb=effectSetting(r.doc,"reverb");o.chorus=effectSetting(r.doc,"chorus");
             p.engine=std::make_unique<Engine>(f.getFullPathName().toStdString(),o);
             p.availablePresets=p.engine->presets();
             const auto first=p.engine->presets().front();
-            int bank=int(r.doc.getProperty("bank",first.bank)),program=int(r.doc.getProperty("program",first.program));
+            int bank=int(setting(r.doc,"bank",first.bank,0,65535,true)),program=int(setting(r.doc,"program",first.program,0,127,true));
             if(!p.engine->select(bank,program)) throw std::runtime_error("Requested preset is unavailable. Select an existing bank/program explicitly.");
-            p.doc.setProperty("fingerprint",fingerprint,nullptr);p.doc.setProperty("bank",bank,nullptr);p.doc.setProperty("program",program,nullptr);
+            p.doc.setProperty("version",1,nullptr);p.doc.setProperty("fingerprint",fingerprint,nullptr);p.doc.setProperty("bank",bank,nullptr);p.doc.setProperty("program",program,nullptr);
             p.doc.setProperty("fileBytes",f.getSize(),nullptr);
             // Detect modifications during parsing/loading as well.
             input=f.createInputStream(); uint64_t after=14695981039346656037ull;
@@ -210,9 +237,9 @@ void Plugin::applyToBuffer(const te::PluginRenderContext& c)
     for(size_t i=0;i<controls.size();++i)
     {
         float v=controls[i]->getCurrentValue();
-        if(rendered!=e || v!=lastControls[i]){e->controller(unsigned(cc[i]),unsigned(jlimit(0,127,roundToInt(v))));lastControls[i]=v;}
+        if(renderedToken!=e->instanceToken() || v!=lastControls[i]){e->controller(unsigned(cc[i]),unsigned(jlimit(0,127,roundToInt(v))));lastControls[i]=v;}
     }
-    rendered=e;
+    renderedToken=e->instanceToken();
     auto pending=sent.load(std::memory_order_acquire);
     for(auto i=received.load();i!=pending;++i)if(!c.isRendering && !stopped){int v=queue[i%queue.size()];e->midi((v&127)?0x90:0x80,unsigned(v>>8),unsigned(v&127));}
     received.store(pending,std::memory_order_release);

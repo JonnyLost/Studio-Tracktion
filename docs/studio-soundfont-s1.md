@@ -49,9 +49,10 @@ engine and terminate the previous part's notes when adopted.
 The Perform editor provides open/relink, preset search, explicit load and double
 click, previous/next, controller sliders, keyboard, numeric peak/voice readout.
 It implements NativeInstrumentEditor for existing docking and floating behavior.
-Global appearance metrics and Studio colors are used. Layout screenshots and
-largest-text usability remain acceptance gates, not inferred from code.
-Advanced slider labeling needs visual review.
+Global appearance metrics and Studio colors are used. Perform, Advanced and
+MIDI-route captures were generated at both requested sizes and both text scales;
+representative largest-text captures were inspected. Full-application layout and
+physical MacBook usability remain acceptance gates.
 
 Recent banks persist as a small catalog at the platform application-data
 `Studio/SoundFontRecent.xml` (16 banks, no folder scanning). Presets enter the
@@ -110,8 +111,9 @@ the loader and may wait for an in-progress parse.
 
 Sample-rate changes silence an incompatible instance while a non-RT replacement
 is prepared. The message timer schedules this replacement. Offline Composer and
-film export use explicit blocking preparation outside audio rendering. Device
-change and other renderer entry points require application tests.
+film export use explicit blocking preparation outside audio rendering. Hosted-device changes at 44.1/48/96 kHz were exercised in the native integration
+test; physical-device changes and other renderer entry points remain acceptance
+checks.
 
 Diagnostics distinguish measured voice counts and numeric output peaks from
 a conservative resident-memory budget estimate: complete file bytes plus
@@ -131,7 +133,7 @@ the estimate; process footprint remains a separate measured value.
   The user's original S0 bank was not present and was not reproduced.
 - Portable C++ engine tests passed: enumeration, exact preset lookup/rejection,
   stereo difference, sustain release, expression attenuation, panic, repeated
-  preset changes exclusive-group release, preserved-mtime cache replacement rejection, SF3
+  preset changes, exclusive-group release, preserved-mtime cache replacement rejection, SF3
   decoded-budget rejection, and 32-voice bound at 44.1/48/96 kHz with 64/128/256/512/1024 frames.
 - ASan/UBSan wrapper tests passed with `ASAN_OPTIONS=detect_leaks=0`.
   FluidSynth itself was a Release dependency, not sanitizer-instrumented.
@@ -158,8 +160,51 @@ the estimate; process footprint remains a separate measured value.
   mono, linked stereo, velocity-layer and percussion presets. Standalone engine
   render, not evidence of Studio export or subjective audition.
 
-Application integration, complete CTest results and CI results must be recorded
-separately after execution. Native macOS screenshots, Intel application verification,
+Linux application integration passed: native registration/discovery, direct
+callback audio and sub-block MIDI offset, transport-stop voice termination,
+preset undo/redo, SF3 native callback playback, state-copy duplication, save and
+reopen, latest-request preset switching, failed-load preservation, actual hosted
+device changes at 44.1/48/96 kHz, Stage/Room Return wet output and a non-silent
+native offline WAV. Additional checks passed for concurrent render/load handoffs,
+controller reapplication after engine replacement, controller settings on reopen,
+strict rejection of corrupt numeric project state, dock/float/redock and saved
+editor view. Engines use unique lifetime tokens so allocator address reuse cannot
+skip controller reapplication. See [native log](soundfont-s1/linux-native/integration.log)
+and [Studio-rendered audio](soundfont-s1/linux-native/SoundFont%20Native%20Bounce.wav).
+
+The full built Linux suite passed **53/53 tests** in 40.24 seconds, including
+Sampler, Synth integration, importers, MIDI, bounce, transport, spatial routing,
+acoustic checks, film workspaces, instrument docking/workspace and unified Stage.
+See [full log](soundfont-s1/linux-full-ctest.log) and [JUnit](soundfont-s1/linux-full-ctest.xml).
+This does not certify physical audio recording or macOS Audio Unit/ARIA playback.
+
+Twenty-four Linux native editor captures cover Deep Black and graphite, 100%/130% text
+and 1024×640/1280×800 component sizes across Perform, Advanced and MIDI routes.
+Representative largest-text Deep Black Perform/Advanced and graphite MIDI-route
+captures were inspected visually. See [captures](soundfont-s1/linux-native/), particularly
+[Deep Black, largest text](soundfont-s1/linux-native/soundfont-7-130-1024.png).
+These are native editor captures, not proof of every full-application dock layout.
+
+The [native application benchmark](soundfont-s1/linux-application-bench.csv)
+covers the same 75 rate/buffer/instance combinations, with 32 warmup and 256 timed
+hosted-device `processBlock` calls per case, eight held stereo notes per instance.
+It reached 512 active voices and measured 49 nominal deadline overruns in 19,200
+timed blocks, a 36.3245 ms worst block, and 147,420 KiB cumulative process
+high-water RSS. These are synchronous virtual-host callbacks on a shared two-core
+Linux quota, not physical-device scheduling or Intel MacBook acceptance.
+The phase-aligned 32-track sum peaked at 5.67547 full scale; no limiter or
+normalization hides the need for mix headroom. See [measurement context](soundfont-s1/linux-application-benchmark.json).
+
+To reproduce native measurements after building Studio:
+
+```sh
+STUDIO_SOUNDFONT_BENCHMARK="$PWD/soundfont-application-bench.csv" \
+  build-s1/Studio_artefacts/Release/Studio.app/Contents/MacOS/Studio --studio-test-soundfont
+```
+
+On Linux use `build-s1/Studio_artefacts/Release/Studio` under a display or `xvfb-run`.
+
+CI results must be recorded separately after execution. Native macOS screenshots, Intel application verification,
 physical MacBook audition and long-duration stability are not available from this
 Linux environment. CI configuration is not a passing CI result.
 
@@ -175,8 +220,8 @@ Linux environment. CI configuration is not a passing CI result.
 | Exclusive groups | Fixture and engine support | Reference choke fade comparison |
 | Controllers / pressure / RPN / NRPN | Public FluidSynth MIDI API, expression/sustain asserted | Full behavioral matrix |
 | Voice stealing | Fixed polyphony; exhaustion exercised | Allocation/logging and stealing quality |
-| Missing/corrupt bank | Exception path and invalid fixture | Relink/undo/reopen application scenarios |
-| Stage / Rooms / export | Standard stereo track chain, explicit export prepare | End-to-end routing and render tests |
+| Missing/corrupt bank | Invalid fixture, failed replacement, project reopen/undo and strict numeric-state rejection | Moved-library relink and real-library recovery |
+| Stage / Rooms / export | Native host graph, wet Room Return, master output and non-silent offline WAV passed | Physical microphone/room configurations |
 
 Additional engine assertions now verify key-zone rejection, real velocity-layer
 frequency changes, pitch-bend frequency response, custom CC2 attenuation and
@@ -184,11 +229,10 @@ exclusive-group choke completion after the FluidSynth release fade.
 
 ## Remaining production gates
 
-Complete and execute the application integration suite, full existing regression
-suite, macOS bundling/Intel CI, largest-text layout captures in both themes,
-project and track duplication, undo/redo, moved/missing/corrupt libraries, MIDI
-offset comparison, simultaneous engine handoffs, sample-rate changes and clean
-shutdown. Add behavioral assertions for every required fixture feature, compare
+Finish macOS bundling/Intel CI, full-application dock/floating layout acceptance,
+physical project/track duplication, moved-library relink and real-library tests.
+Linux automated checks cover undo/redo, offsets, missing replacements, state
+copy/reopen, sample-rate changes, routing and clean test shutdown. Add behavioral assertions for every required fixture feature, compare
 estimates with footprint measurements on real banks, instrument callback
 allocation/locking, reduce preset-switch latency and audition real libraries. No S2–S5 work is authorized by this implementation.
 

@@ -11,10 +11,12 @@
 #include <mutex>
 #include <unordered_map>
 #include <sys/stat.h>
+#include <atomic>
 namespace studio::soundfont
 {
 namespace
 {
+std::atomic<std::uint64_t> nextToken{1};
 struct CacheIdentity { uint64_t fingerprint; unsigned users; };
 std::mutex cacheMutex;
 std::unordered_map<std::string,CacheIdentity> cacheIdentities;
@@ -51,6 +53,7 @@ Engine::Engine (const std::string& path, Options o) : options (o)
         || (o.interpolation != 0 && o.interpolation != 1 && o.interpolation != 4 && o.interpolation != 7))
         throw std::runtime_error("Invalid SoundFont engine settings");
     for(auto source:o.controllerSources)if(source<0 || source>119)throw std::runtime_error("Invalid MIDI controller assignment");
+    token=nextToken.fetch_add(1,std::memory_order_relaxed);
     settings = new_fluid_settings();
     if (!settings) throw std::runtime_error("FluidSynth settings allocation failed");
     try

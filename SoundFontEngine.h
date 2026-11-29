@@ -24,6 +24,7 @@ public:
     void controller(unsigned cc,unsigned value) noexcept;
     void render (float* left, float* right, int frames) noexcept;
     int voices() const noexcept;
+    std::uint64_t instanceToken() const noexcept { return token; }
     std::uint64_t estimatedMemoryBytes() const noexcept { return memoryBudget; }
     std::uint64_t estimatedSampleBytes() const noexcept { return sampleBudget; }
     int selectedBank() const noexcept { return activeBank; }
@@ -36,6 +37,6 @@ private:
     int font = -1, bankMSB = 0, bankLSB = 0, activeBank=-1, activeProgram=-1;
     std::vector<Preset> catalog;
     std::string cachePath;
-    std::uint64_t memoryBudget=0,sampleBudget=0;
+    std::uint64_t memoryBudget=0,sampleBudget=0,token=0;
 };
 }

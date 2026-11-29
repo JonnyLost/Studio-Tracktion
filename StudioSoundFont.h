@@ -82,7 +82,7 @@ private:
     std::array<int,256> queue {};
     std::atomic<unsigned> sent {0},received {0};
     std::array<float,512> left {},right {};
-    Engine* rendered=nullptr;
+    std::uint64_t renderedToken=0;
     bool wasPlaying=false;
 };
 juce::ValueTree recentLibrary();

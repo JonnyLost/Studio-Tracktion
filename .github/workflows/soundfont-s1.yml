@@ -51,6 +51,12 @@ jobs:
       - name: macOS regression suite
         if: runner.os == 'macOS'
         run: ctest --test-dir build --output-on-failure --output-junit results.xml
+      - name: Linux native host-graph timing matrix
+        if: runner.os == 'Linux'
+        run: STUDIO_SOUNDFONT_BENCHMARK="$PWD/soundfont-application-bench.csv" xvfb-run -a build/Studio_artefacts/Release/Studio --studio-test-soundfont
+      - name: Intel macOS native host-graph timing matrix
+        if: runner.os == 'macOS'
+        run: STUDIO_SOUNDFONT_BENCHMARK="$PWD/soundfont-application-bench.csv" build/Studio_artefacts/Release/Studio.app/Contents/MacOS/Studio --studio-test-soundfont
       - name: Bundle macOS runtime dependencies
         if: runner.os == 'macOS'
         run: |
@@ -64,6 +70,7 @@ jobs:
         with:
           name: SoundFont-S1-${{ matrix.os }}
           path: |
+            soundfont-application-bench.csv
             soundfont-screenshots/
             build/results.xml
             build/Studio_artefacts/Release/

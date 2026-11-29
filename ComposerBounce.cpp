@@ -29,8 +29,8 @@ Result checkSources (te::Edit& edit)
                 if (zone.problem.isNotEmpty() || ! zone.file.existsAsFile())
                     return Result::fail ("Sampler source unavailable: " + zone.file.getFileName());
         }
-        if (const auto* sf = dynamic_cast<studio::soundfont::Plugin*> (plugin))
-            if (sf->status().isNotEmpty()) return Result::fail(sf->status());
+        // SoundFont snapshots validate their committed bank during explicit
+        // prepareSoundFonts; a failed replacement must not block the working bank.
         if (const auto* synth = dynamic_cast<studio::synth::Plugin*> (plugin))
             if (synth->warning().isNotEmpty())
                 return Result::fail (synth->warning());
