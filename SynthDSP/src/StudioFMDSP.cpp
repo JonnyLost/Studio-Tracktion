@@ -482,3 +482,7 @@ extern "C" uint32_t sfm_active_voices(const SFMSynth* s) {
     return count;
 }
 extern "C" uint64_t sfm_fixed_bytes(void) { return sizeof(SFMSynth); }
+
+extern "C" void sfm_reset_deterministic_stopped(SFMSynth* s) {
+    if(!s)return;sfm_reset_stopped(s);s->counter=0;for(size_t i=0;i<s->smoothed.size();++i)s->smoothed[i]=s->parameters[i].load(std::memory_order_relaxed);
+}

@@ -57,6 +57,13 @@ int main(){
     auto mute=p;mute.definition.nodes[mute.output].gain=0;
     std::fill(held.begin(),held.end(),0);std::fill(heldR.begin(),heldR.end(),0);
     live.render(held.data(),heldR.data(),48000,1,0,&mute);assert(std::abs(held.back())<1e-15f);
+    // Reset must restore Obsidian's native smoothing targets, including after a different Motion value.
+    for(int preset=0;preset<2;++preset){Plan resetPlan;assert(compile(fixture(preset),resetPlan,error));Runtime resetA(resetPlan,48000),resetB(resetPlan,48000);resetB.midi(0x90,48,100);
+      std::vector<float> a(48000),b(48000),ar(48000),br(48000);resetB.render(b.data(),br.data(),48000,1,1);
+      resetA.clear();resetB.clear();resetA.midi(0x90,48,100);resetB.midi(0x90,48,100);
+      std::fill(b.begin(),b.end(),0);std::fill(br.begin(),br.end(),0);
+      resetA.render(a.data(),ar.data(),48000);resetB.render(b.data(),br.data(),48000);assert(a==b&&ar==br);
+    }
     // Informational active callback benchmark: Linux container, not Intel MacBook acceptance.
     for(int preset=0;preset<2;++preset){
         assert(compile(fixture(preset),p,error));Runtime active(p,48000);

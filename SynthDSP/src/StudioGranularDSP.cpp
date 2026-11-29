@@ -432,3 +432,7 @@ extern "C" uint32_t sgr_active_voices(const SGRSynth* s) {
     return count;
 }
 extern "C" uint64_t sgr_fixed_bytes(void) { return sizeof(SGRSynth); }
+
+extern "C" void sgr_reset_deterministic_stopped(SGRSynth* s) {
+    if(!s)return;sgr_reset_stopped(s);s->sequence=0;
+}

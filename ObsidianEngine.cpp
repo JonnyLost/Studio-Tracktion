@@ -54,7 +54,7 @@ bool compile (const Definition& d, Plan& result, std::string& error) {
 }
 Runtime::Runtime (const Plan& p, double sr) : plan(p), rate(sr) {
     Plan checked;std::string error;
-    if(!compile(p.definition,checked,error)||checked.order!=p.order||checked.output!=p.output){good=false;return;}
+    if(!compile(p.definition,checked,error)||checked.order!=p.order||checked.output!=p.output||checked.inputs!=p.inputs||checked.inputCounts!=p.inputCounts){good=false;return;}
     if (!std::isfinite(sr) || sr<8000 || sr>192000) { good=false; return; }
     smoothing=float(1-std::exp(-1/(rate*.01)));
     for(int i:plan.order){gains[i]=plan.definition.nodes[i].enabled?plan.definition.nodes[i].gain:0;pans[i]=plan.definition.nodes[i].pan;cutoffs[i]=plan.definition.nodes[i].cutoff;}
@@ -65,8 +65,8 @@ Runtime::Runtime (const Plan& p, double sr) : plan(p), rate(sr) {
     }
 }
 void Runtime::clear() noexcept {
-    for(auto& s:sources) if(s) s->clear();
-    filterState={}; fade=0; smoothedTrim=0; smoothedMacro=0;clock=0;
+    for(auto& s:sources) if(s) s->clearFixed();
+    filterState={}; fade=0; smoothedTrim=0; smoothedMacro=0;clock=0;resetControls=true;
 }
 void Runtime::midi(int s,int a,int b) noexcept {
     if(s<0x80 || s>=0xf0 || a<0 || a>127 || b<0 || b>127) return;
@@ -85,14 +85,19 @@ std::size_t Runtime::memoryLowerBound() const noexcept {
 void Runtime::render(float* l,float* r,int frames,float trim,float macro,const Plan* controls) noexcept {
     if(!good||!l||frames<=0)return;
     trim=std::isfinite(trim)?std::clamp(trim,0.0f,4.0f):0;
-    macro=std::isfinite(macro)?std::clamp(macro,0.0f,1.0f):0;
+    macro=std::isfinite(macro)?std::clamp(macro,-1.0f,1.0f):0;
     const auto& settings=controls?*controls:plan;
+    if(resetControls){
+        for(int i:plan.order){const auto& node=settings.definition.nodes[i];gains[i]=node.enabled?node.gain:0;pans[i]=node.pan;
+            poles[i]=targetPoles[i]=std::exp(-2.0f*std::numbers::pi_v<float>*std::min(node.cutoff,float(rate*.45))/float(rate));}
+        resetControls=false;
+    }
     while(frames>0){
         const int n=std::min(frames,quantum-clock);
         if(clock==0)for(int i:plan.order){
             const auto& node=settings.definition.nodes[i];
             if(node.kind==Kind::filter){
-                const float cutoff=std::clamp(node.cutoff*std::exp2(node.motionOctaves*smoothedMacro),20.0f,float(rate*.45));
+                const float cutoff=std::clamp(node.cutoff*std::exp2(node.motionOctaves*std::max(0.0f,smoothedMacro)),20.0f,float(rate*.45));
                 targetPoles[i]=std::exp(-2.0f*std::numbers::pi_v<float>*cutoff/float(rate));
             }
         }
@@ -107,7 +112,7 @@ void Runtime::render(float* l,float* r,int frames,float trim,float macro,const P
             float motion=smoothedMacro;
             for(int k=0;k<n;++k){
                 motion+=(macro-motion)*smoothing;
-                const float target=node.enabled?std::clamp(node.gain*(1+node.motionGain*motion),0.0f,1.0f):0;
+                const float target=node.enabled?std::clamp(node.gain*(1+node.motionGain*std::max(0.0f,motion)),0.0f,1.0f):0;
                 gains[i]+=(target-gains[i])*smoothing;pans[i]+=(node.pan-pans[i])*smoothing;
                 if(node.kind==Kind::filter)poles[i]+=(targetPoles[i]-poles[i])*smoothing;
                 const float gl=gains[i]*(1-std::max(0.0f,pans[i])),gr=gains[i]*(1+std::min(0.0f,pans[i]));

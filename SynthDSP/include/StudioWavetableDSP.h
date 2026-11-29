@@ -59,6 +59,9 @@ void sws_render(SWSynth* synth, float* left, float* right, int32_t frames);
 uint32_t sws_active_voices(const SWSynth*);
 uint64_t sws_fixed_bytes(void);
 
+/* Opt-in deterministic reset of free-running clocks/noise and smoothing. Legacy reset is unchanged. */
+void sws_reset_deterministic_stopped(SWSynth*);
+
 #ifdef __cplusplus
 }
 #endif

@@ -43,7 +43,7 @@ private:
     float fade = 0, smoothedTrim = 0;
     std::array<float,maxNodes> gains{}, pans{}, cutoffs{};
     float smoothing=0, smoothedMacro=0;
-    int clock=0;
+    int clock=0;bool resetControls=true;
     std::array<float,maxNodes> poles{}, targetPoles{};
 };
 }

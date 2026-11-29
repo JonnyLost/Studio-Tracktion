@@ -71,7 +71,7 @@ private:
     juce::String problem;
     unsigned revision = 0;
     bool writing = false;
-    std::mutex publicationMutex; // Only graph preparation and the message thread take this lock.
+    mutable std::mutex publicationMutex; // Only graph preparation and the message thread take this lock.
     std::unique_ptr<const Bank> current;
     std::vector<std::unique_ptr<const Bank>> retired;
     std::atomic<const Bank*> published { nullptr }, borrowed { nullptr };

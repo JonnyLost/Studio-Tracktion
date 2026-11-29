@@ -8461,6 +8461,7 @@ int StudioView::runInstrumentWorkspaceReview (const File& output)
             }
         }
     }
+    if(obsidian->selectFactory(1).failed())return fail("Obsidian Organic factory");
     obsidian->preview(48,100);edit->dispatchPendingUpdatesSynchronously();edit->getTransport().ensureContextAllocated(true);
     if(period()<.00001f)return fail("Obsidian track audio");
     instrumentWorkspace.setFloating(true);

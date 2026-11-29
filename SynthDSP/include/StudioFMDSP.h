@@ -83,6 +83,9 @@ void sfm_render(SFMSynth *synth, float *left, float *right, int32_t frames);
 uint32_t sfm_active_voices(const SFMSynth*);
 uint64_t sfm_fixed_bytes(void);
 
+/* Opt-in deterministic reset of free-running clocks/noise and smoothing. Legacy reset is unchanged. */
+void sfm_reset_deterministic_stopped(SFMSynth*);
+
 #ifdef __cplusplus
 }
 #endif

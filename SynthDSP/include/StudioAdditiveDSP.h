@@ -56,6 +56,9 @@ void sadd_render(SADDSynth* synth, float* left, float* right, int32_t frames);
 uint32_t sadd_active_voices(const SADDSynth*);
 uint64_t sadd_fixed_bytes(void);
 
+/* Opt-in deterministic reset of free-running clocks/noise and smoothing. Legacy reset is unchanged. */
+void sadd_reset_deterministic_stopped(SADDSynth*);
+
 #ifdef __cplusplus
 }
 #endif

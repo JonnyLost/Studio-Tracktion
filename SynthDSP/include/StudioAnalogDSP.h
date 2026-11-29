@@ -153,6 +153,9 @@ int32_t sa_load_patch(SASynth *synth, const SARoute *routes, size_t count);
 uint32_t sa_active_voices(const SASynth*);
 uint64_t sa_fixed_bytes(void);
 
+/* Opt-in deterministic reset of free-running clocks/noise and smoothing. Legacy reset is unchanged. */
+void sa_reset_deterministic_stopped(SASynth*);
+
 #ifdef __cplusplus
 }
 #endif

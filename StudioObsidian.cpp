@@ -329,6 +329,7 @@ void Plugin::replayPerformance(Runtime& runtime) noexcept {
     }
 }
 InstrumentDiagnosticSnapshot Plugin::resourceSnapshot() const {
+    const std::lock_guard lock(publicationMutex); // Never taken by render. Protect preparation-thread ownership.
     InstrumentDiagnosticSnapshot stats;stats.attribution=ResourceAttribution::estimated;
     unsigned sources=0,polyphony=0;std::size_t bytes=sizeof(*this);
     // Resource Inspector runs on the message thread, where preparation/publication is serialized.
@@ -336,7 +337,7 @@ InstrumentDiagnosticSnapshot Plugin::resourceSnapshot() const {
         for(const auto& node:current->plan.definition.nodes)if(node.kind==Kind::source&&node.enabled){++sources;polyphony+=node.source.layers[0].voices;}
         if(current->fade)bytes+=sizeof(Fade)+current->fade->engine->memoryLowerBound();
     }
-    stats.memoryBytes=bytes;stats.activeVoices=reportedVoices.load(std::memory_order_relaxed);stats.peakVoices=peakVoices.load(std::memory_order_relaxed);
+    stats.memoryBytes=bytes;stats.activeVoices=current?reportedVoices.load(std::memory_order_relaxed):0;stats.peakVoices=peakVoices.load(std::memory_order_relaxed);
     stats.detail=String(reportedSources.load(std::memory_order_relaxed))+" sounding sources | "+String(sources)+" enabled sources | "+String(polyphony)+" configured voices | Memory lower bound: C++ state + native fixed storage; excludes native dynamic/shared tables, allocator overhead and retired snapshots. Includes retained transition source.";
     return stats;
 }
