@@ -8450,6 +8450,7 @@ int StudioView::runInstrumentWorkspaceReview (const File& output)
         for(int text:{100,130}){
             applyAppearance(100,text,false);
             for(auto dimensions:{Point<int>(1024,640),Point<int>(1280,800)}){
+                if(auto* window=dynamic_cast<DocumentWindow*>(getTopLevelComponent()))window->setContentComponentSize(dimensions.x,dimensions.y);
                 setSize(dimensions.x,dimensions.y);
                 for(auto mode:{DockMode::compact,DockMode::split,DockMode::expanded}){
                     setDockMode(mode);instrumentWorkspace.appearanceChanged();
@@ -9212,7 +9213,8 @@ public:
         }
         if (commandLine == "--studio-instrument-workspace-review")
         {
-            StudioView view;
+            Window reviewWindow;
+            auto& view = *static_cast<StudioView*> (reviewWindow.getContentComponent());
             const auto path = SystemStats::getEnvironmentVariable ("STUDIO_INSTRUMENT_SCREENSHOTS", {});
             setApplicationReturnValue (view.runInstrumentWorkspaceReview (path.isEmpty() ? File() : File (path)));
             quit();
