@@ -102,17 +102,18 @@ int runObsidianIntegrationTest(){
     if(!dynamic_cast<synth::Plugin*>(old.get()))return fail("Studio Synth identity regressed");
     auto editor=plugin->createEditor();
     const auto output=SystemStats::getEnvironmentVariable("STUDIO_OBSIDIAN_SCREENSHOTS",{});
-    const auto originalAppearance=appearance;
+    const auto originalAppearance=appearance;const int originalTheme=activeTheme;
+    for(int theme:{themes::deepBlackIndex,themes::graphiteIndex}){installTheme(theme);
     for(int text:{100,130}) {appearance.set(100,text);
     if(auto* native=dynamic_cast<NativeInstrumentEditor*>(editor.get()))native->appearanceChanged();
     for(auto size: {Point<int>(1024,640),Point<int>(1280,800)}){
         editor->setSize(size.x,size.y);
         if(output.isNotEmpty()){
-            File folder(output);folder.createDirectory();FileOutputStream stream(folder.getChildFile("obsidian-"+String(size.x)+"-text"+String(text)+".png"));
+            File folder(output);folder.createDirectory();FileOutputStream stream(folder.getChildFile("obsidian-"+String(size.x)+"-text"+String(text)+"-theme"+String(theme)+".png"));
             if(!PNGImageFormat().writeImageToStream(editor->createComponentSnapshot(editor->getLocalBounds()),stream))return fail("Screenshot failed");
         }
     }
-    }appearance=originalAppearance;
+    }}appearance=originalAppearance;installTheme(originalTheme);
     std::puts("Obsidian factory render, schema, native identity, preset/project restoration and editor construction passed.");
     return 0;
 }
