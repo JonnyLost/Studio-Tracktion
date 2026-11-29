@@ -16,8 +16,12 @@ bool compile (const Definition& d, Plan& result, std::string& error) {
         if(n.id<1 || std::count_if(d.nodes.begin(),d.nodes.end(),[&](const auto& x){return x.id==n.id;})!=1)return fail("Duplicate or invalid ID");
         if(n.kind==Kind::source){
             if(!n.inputs.empty()||++sourceCount>maxSources||n.source.count!=1)return fail("Invalid source");
+            const auto& patch=n.source;
+            if(patch.routeCount<0||patch.routeCount>synth::maxRoutes||patch.mappingCount<0||patch.mappingCount>synth::maxMappings||patch.receive<0||patch.receive>16||!std::isfinite(patch.gain)||patch.gain<0||patch.gain>1)return fail("Invalid source patch");
             const auto& l=n.source.layers[0];
             if(static_cast<unsigned>(l.family)>=6||l.voices<1||l.voices>8)return fail("Invalid source engine");
+            for(float v:l.values)if(!std::isfinite(v))return fail("Invalid synthesis parameter");
+            for(int j=0;j<patch.routeCount;++j){const auto& r=patch.routes[j];if(r.target.layer!=0||r.target.parameter<0||r.target.parameter>=synth::parameterCounts[int(l.family)]||unsigned(r.source)>unsigned(synth::Source::macro)||!std::isfinite(r.depth)||std::abs(r.depth)>1||!std::isfinite(r.target.minimum)||!std::isfinite(r.target.maximum)||r.target.minimum>=r.target.maximum)return fail("Invalid modulation route");}
         }else if(n.kind==Kind::filter||n.kind==Kind::output){if(n.inputs.size()!=1)return fail("Expected one stereo input");}
         else if(n.kind!=Kind::mixer||n.inputs.empty())return fail("Invalid mixer");
         if(n.kind==Kind::output){++outputCount;p.output=i;}
@@ -48,7 +52,7 @@ bool compile (const Definition& d, Plan& result, std::string& error) {
 Runtime::Runtime (const Plan& p, double sr) : plan(p), rate(sr) {
     if (!std::isfinite(sr) || sr<8000 || sr>192000) { good=false; return; }
     smoothing=float(1-std::exp(-1/(rate*.01)));
-    for(int i:plan.order){gains[i]=plan.definition.nodes[i].gain;pans[i]=plan.definition.nodes[i].pan;cutoffs[i]=plan.definition.nodes[i].cutoff;}
+    for(int i:plan.order){gains[i]=plan.definition.nodes[i].enabled?plan.definition.nodes[i].gain:0;pans[i]=plan.definition.nodes[i].pan;cutoffs[i]=plan.definition.nodes[i].cutoff;}
     for (int i:plan.order) if (plan.definition.nodes[i].kind==Kind::source) {
         sources[i]=std::make_unique<synth::Engine>(plan.definition.nodes[i].source, sr);
         good = good && sources[i]->valid();

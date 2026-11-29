@@ -6,6 +6,8 @@ using namespace juce;
 class Editor final: public NativeInstrumentEditor, private Timer, private MidiKeyboardState::Listener {
     Plugin& plugin;
     StudioLookAndFeel style;
+    ComponentBoundsConstrainer limits;
+    Slider motion; Label motionLabel;
     Label title, status;
     ComboBox presets, source;
     TextButton save{"Save Preset"}, load{"Load Preset"}, audition{"Audition C3"}, panic{"Panic"};
@@ -44,10 +46,14 @@ class Editor final: public NativeInstrumentEditor, private Timer, private MidiKe
             [safe=Component::SafePointer<Editor>(this),writing](const FileChooser& c){if(!safe)return;auto f=c.getResult();if(f==File())return;
                 auto r=writing?safe->plugin.savePreset(f.withFileExtension("obsidian")):safe->plugin.loadPreset(f);if(r.failed())safe->status.setText(r.getErrorMessage(),dontSendNotification);safe->update();});
     }
-    void timerCallback() override {if(revision!=plugin.changeCount())update();}
+    void timerCallback() override {if(revision!=plugin.changeCount())update();if(auto parameter=plugin.getAutomatableParameterByID("obsidianMacroOffset"))motion.setValue(parameter->getCurrentValue(),dontSendNotification);}
 public:
     explicit Editor(Plugin& p):plugin(p){
-        setLookAndFeel(&style);
+        setLookAndFeel(&style);limits.setSizeLimits(620,400,1600,1000);
+        addAndMakeVisible(motion);addAndMakeVisible(motionLabel);motionLabel.setText("Motion",dontSendNotification);
+        motion.setRange(0,1,.01);motion.setSliderStyle(Slider::RotaryHorizontalVerticalDrag);motion.setTextBoxStyle(Slider::TextBoxBelow,false,100,24);
+        motion.setTooltip("Native timbral motion offset. MIDI CC1 and pressure also shape the native sources.");
+        motion.onValueChange=[this]{if(auto parameter=plugin.getAutomatableParameterByID("obsidianMacroOffset"))parameter->setParameter(float(motion.getValue()),sendNotification);};
         for(Component* c:std::array<Component*,11>{&title,&status,&presets,&source,&save,&load,&audition,&panic,&enabled,&keyboard,&labels[0]})addAndMakeVisible(c);
         for(int i=0;i<3;++i){addAndMakeVisible(labels[i]);addAndMakeVisible(sliders[i]);labels[i].setText(i==0?"Source gain":i==1?"Source pan":"Low-pass / Hz",dontSendNotification);
             sliders[i].setSliderStyle(Slider::RotaryHorizontalVerticalDrag);sliders[i].setTextBoxStyle(Slider::TextBoxBelow,false,100,24);
@@ -56,7 +62,12 @@ public:
             sliders[i].onDragEnd=[this,i]{change(i+1);};
             sliders[i].onValueChange=[this,i]{if(!sliders[i].isMouseButtonDown())change(i+1);};}
         presets.addItem("Evolving Dialogue Bed",1);presets.addItem("Organic Resonance",2);
-        presets.onChange=[this]{if(AlertWindow::showOkCancelBox(AlertWindow::QuestionIcon,"Load factory preset?","Replace the current edited sound?"))plugin.selectFactory(presets.getSelectedId()-1);};
+        presets.onChange=[this]{
+            const int choice=presets.getSelectedId()-1;
+            if(!plugin.dirty()){plugin.selectFactory(choice);return;}
+            AlertWindow::showAsync(MessageBoxOptions().withIconType(AlertWindow::QuestionIcon).withTitle("Load factory preset?").withMessage("Replace the current edited sound?").withButton("Load",1).withButton("Cancel",0),
+                [safe=Component::SafePointer<Editor>(this),choice](int result){if(safe&&result==1)safe->plugin.selectFactory(choice);});
+        };
         source.onChange=[this]{update();};enabled.onClick=[this]{change(0);};save.onClick=[this]{file(true);};load.onClick=[this]{file(false);};
         audition.onClick=[this]{held=!held;plugin.preview(48,held?85:0);audition.setButtonText(held?"Release C3":"Audition C3");};
         panic.onClick=[this]{plugin.reset();keys.reset();held=false;audition.setButtonText("Audition C3");};
@@ -64,6 +75,8 @@ public:
         keys.addListener(this);setSize(760,420);update();startTimerHz(15);
     }
     ~Editor()override{if(held)plugin.preview(48,0);keys.removeListener(this);plugin.reset();setLookAndFeel(nullptr);}
+    ComponentBoundsConstrainer* getBoundsConstrainer() override{return &limits;}
+    bool allowWindowResizing() override{return true;}
     void appearanceChanged()override{resized();repaint();}
     int minimumDockHeight()const override{return appearance.px(400);}
     String viewState()const override{return {};}
@@ -76,7 +89,8 @@ public:
         auto sel=a.removeFromTop(row);source.setBounds(sel.removeFromLeft(sel.getWidth()/2).reduced(2));enabled.setBounds(sel);
         keyboard.setBounds(a.removeFromBottom(64));status.setBounds(a.removeFromBottom(row*2));
         auto buttons=a.removeFromBottom(row);audition.setBounds(buttons.removeFromLeft(buttons.getWidth()/2).reduced(2));panic.setBounds(buttons.reduced(2));
-        int width=a.getWidth()/3;for(int i=0;i<3;++i){auto col=a.removeFromLeft(width).reduced(6);labels[i].setBounds(col.removeFromTop(row));sliders[i].setBounds(col);}
+        int width=a.getWidth()/4;for(int i=0;i<3;++i){auto col=a.removeFromLeft(width).reduced(6);labels[i].setBounds(col.removeFromTop(row));sliders[i].setBounds(col);}
+        a=a.reduced(6);motionLabel.setBounds(a.removeFromTop(row));motion.setBounds(a);
     }
 };
 std::unique_ptr<tracktion::Plugin::EditorComponent> Plugin::createEditor(){return std::make_unique<Editor>(*this);}
