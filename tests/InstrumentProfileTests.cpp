@@ -18,6 +18,15 @@ int main()
     p.elements[0].binding={"note",0,36,100};
     p.elements[1].binding={"cc",3,1,90};
     if(auto r=store.save(p);r.failed()){std::cerr<<r.getErrorMessage()<<"\n";return 1;}
+    // Existing exact matches remain valid. A standalone profile can be bound
+    // to the selected host after explicit confirmation without rewriting it.
+    if(profileForHostedInstrument(p,"fixture","1")!=std::optional<Profile>(p))return 45;
+    if(profileForHostedInstrument(p,"fixture","2")||profileForHostedInstrument(p,"other","1"))return 46;
+    auto standalone=p;standalone.pluginId={};standalone.pluginVersion={};
+    auto linked=profileForHostedInstrument(standalone,"fixture","1");
+    if(!linked||*linked!=p||standalone.pluginId.isNotEmpty()||standalone.elements!=p.elements)return 47;
+    auto missingPatch=standalone;missingPatch.patch={};
+    if(profileForHostedInstrument(missingPatch,"fixture","1")||profileForHostedInstrument(standalone,"","1"))return 48;
     auto items=store.list();
     if(items.size()!=1||!(items.front()==p))return 2;
     auto copy=p.duplicate();if(copy.id==p.id||copy.elements!=p.elements)return 3;

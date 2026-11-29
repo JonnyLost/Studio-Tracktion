@@ -2234,7 +2234,12 @@ public:
             case mPluginManager: invoke (plugins); break;
             case mSettings: showStudioSettings(); break;
             case mInstrumentDesigner: showInstrumentDesigner(); break;
-            case mUseInstrumentProfile: chooseUniversalProfile(); break;
+            case mUseInstrumentProfile:
+            {
+                const Component::SafePointer<StudioView> safe(this);
+                MessageManager::callAsync([safe]{if(safe!=nullptr)safe->chooseUniversalProfile();});
+                break;
+            }
             case mUniversalInstrument: showUniversalInstrument(); break;
             case mDetachInstrumentProfile: detachUniversalProfile(); break;
             case mArmPerformanceWrite: togglePerformanceWrite(); break;
@@ -7429,25 +7434,52 @@ private:
         t->state.removeProperty("studioUniversalInstrument",&edit->getUndoManager());
         refreshUniversalInstrument();
     }
+    void profileNotice(const String& detail)
+    {
+        message.setText(detail,dontSendNotification);
+        AlertWindow::showMessageBoxAsync(MessageBoxIconType::InfoIcon,"Saved instruments",detail);
+    }
+    te::ExternalPlugin* profileAttachmentTarget(te::EditItemID trackId,te::EditItemID pluginId,uint64 generation)
+    {
+        // Attaching metadata is not a live MIDI action: no playback context is
+        // needed, but the original stopped track and loaded AU must still match.
+        if(!edit||generation!=projectGeneration||!canEditRegions()||ariaReviewPending||pendingPlugin.has_value()
+            ||performanceWrite||chaseStarting||edit->getTransport().isPlaying()||edit->getTransport().isRecording())return nullptr;
+        auto* track=workflowTrack();
+        if(!track||track->itemID!=trackId||track->isFrozen(te::Track::anyFreeze))return nullptr;
+        auto* hosted=universalHosted(track);
+        return hosted&&hosted->itemID==pluginId&&hosted->isEnabled()&&hosted->getAudioPluginInstance()!=nullptr?hosted:nullptr;
+    }
     void chooseUniversalProfile()
     {
         auto* t=workflowTrack();auto* hosted=universalHosted(t);
-        if(!t||!hosted||!canEditRegions()||t->isFrozen(te::Track::anyFreeze)||edit->getTransport().isPlaying()){message.setText("Select a stopped hosted instrument track first.",dontSendNotification);return;}
+        if(!t||!hosted||!profileAttachmentTarget(t->itemID,hosted->itemID,projectGeneration))
+        {profileNotice("Select a stopped track with one loaded, enabled Audio Unit instrument first.");return;}
         const auto profiles=studio::designer::ProfileStore(studio::designer::ProfileStore::localDirectory()).list();
-        PopupMenu menu;int index=0;
+        if(profiles.empty()){profileNotice("No saved instrument profiles were found. Save a profile in Instrument Designer first.");return;}
+        PopupMenu menu;int index=0,eligible=0;
+        menu.addSectionHeader("Choose a saved instrument");
         for(const auto& p:profiles)
         {
-            ++index;const bool matches=p.pluginId==hosted->desc.createIdentifierString()&&p.pluginVersion==hosted->desc.version&&p.patch.trim().isNotEmpty();
-            menu.addItem(index,p.name+" — "+p.patch,matches);
+            ++index;
+            const bool matches=studio::designer::profileForHostedInstrument(p,hosted->desc.createIdentifierString(),hosted->desc.version).has_value();
+            eligible+=matches?1:0;
+            const String suffix=matches?(p.pluginId.isEmpty()?" (link to current instrument)":""):" (different plug-in or missing patch)";
+            menu.addItem(index,p.name+" - "+p.patch+suffix,matches);
         }
-        if(profiles.empty()){message.setText("Save an instrument profile in Instrument Designer first.",dontSendNotification);return;}
+        if(eligible==0){profileNotice("Saved profiles exist, but none match this plug-in and version or have a patch name. Open Instrument Designer to review the saved profile.");return;}
         const auto trackId=t->itemID,pluginId=hosted->itemID;const auto generation=projectGeneration;
         const Component::SafePointer<StudioView> safe(this);
         menu.showMenuAsync(PopupMenu::Options(),[safe,profiles,trackId,pluginId,generation](int result){
             if(safe==nullptr||result<=0||result>(int)profiles.size())return;
-            const auto p=profiles[(size_t)result-1];
-            if(safe->designerTarget(trackId,pluginId,generation)==nullptr)return;
+            const auto& original=profiles[(size_t)result-1];
+            auto* hosted=safe->profileAttachmentTarget(trackId,pluginId,generation);
+            if(!hosted){safe->profileNotice("The selected instrument changed or is not ready. Stop playback and try again.");return;}
+            auto bound=studio::designer::profileForHostedInstrument(original,hosted->desc.createIdentifierString(),hosted->desc.version);
+            if(!bound){safe->profileNotice("This profile no longer matches the selected instrument.");return;}
+            const auto p=*bound;
             String warning;
+            const String linkNotice=original.pluginId.isEmpty()?"\n\nThis standalone profile will be linked to the current plug-in in this project only. Its saved template will remain unchanged. Verify all assigned keyswitches and controllers.":String();
             if(p.catalogPatchId.isNotEmpty())
             {
                 const auto& patches=safe->ariaCatalog.patches();const auto found=patches.find(p.catalogPatchId);
@@ -7457,11 +7489,12 @@ private:
                     warning="\n\nAn included definition has changed. Re-scan and verify your mappings before use.";
             }
             AlertWindow::showOkCancelBox(MessageBoxIconType::QuestionIcon,"Use instrument profile",
-                "Confirm the original instrument contains "+p.patch+" on MIDI channel "+String(p.channel)+", slot "+String(p.slot)+". Studio will save a project-local copy of the profile. No patch is loaded or changed."+warning,
+                "Confirm the loaded instrument contains "+p.patch+" on MIDI channel "+String(p.channel)+", slot "+String(p.slot)+". Studio will save a project-local copy of the profile. No patch is loaded or changed."+linkNotice+warning,
                 "Use profile","Cancel",safe.getComponent(),ModalCallbackFunction::create([safe,p,trackId,pluginId,generation](int ok){
                     if(!ok||safe==nullptr)return;
-                    auto* hosted=safe->designerTarget(trackId,pluginId,generation);
-                    if(!hosted||p.pluginId!=hosted->desc.createIdentifierString()||p.pluginVersion!=hosted->desc.version)return;
+                    auto* hosted=safe->profileAttachmentTarget(trackId,pluginId,generation);
+                    if(!hosted||p.pluginId!=hosted->desc.createIdentifierString()||p.pluginVersion!=hosted->desc.version)
+                    {safe->profileNotice("The selected instrument changed or is no longer ready. Try again.");return;}
                     auto* target=safe->trackById(trackId);if(!target)return;
                     const auto xml=studio::designer::Attachment{p,pluginId.toString()}.serialise();if(xml.isEmpty())return;
                     if(safe->performanceWrite||safe->chaseStarting)return;
@@ -7474,6 +7507,8 @@ private:
                     safe->releaseUniversalNote();safe->edit->getUndoManager().beginNewTransaction("Use instrument profile");
                     target->state.setProperty("studioUniversalInstrument",xml,&safe->edit->getUndoManager());
                     safe->refreshUniversalInstrument();
+                    safe->message.setText("Instrument profile attached: "+p.name,dontSendNotification);
+                    safe->showUniversalInstrument();
                 }));
         });
     }

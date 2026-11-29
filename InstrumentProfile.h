@@ -3,6 +3,7 @@
 #include <juce_core/juce_core.h>
 #include <vector>
 #include <set>
+#include <optional>
 
 namespace studio::designer
 {
@@ -121,6 +122,19 @@ struct Profile
         out=std::move(p); return juce::Result::ok();
     }
 };
+// Standalone profiles are intentionally permitted, but linking them to a
+// particular hosted instrument requires explicit patch/channel confirmation.
+// Never silently substitute a different plug-in or version.
+inline std::optional<Profile> profileForHostedInstrument(const Profile& p, const String& id, const String& version)
+{
+    if(id.isEmpty() || p.patch.trim().isEmpty() || p.validate().failed()) return {};
+    if(p.pluginId==id && p.pluginVersion==version) return p;
+    if(p.pluginId.isNotEmpty() || p.pluginVersion.isNotEmpty()) return {};
+    auto bound=p;bound.pluginId=id;bound.pluginVersion=version;
+    if(bound.validate().failed()) return {};
+    return bound;
+}
+
 class ProfileStore
 {
 public:
