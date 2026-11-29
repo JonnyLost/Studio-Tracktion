@@ -1,6 +1,16 @@
 cmake_minimum_required(VERSION 3.22)
 project(Studio VERSION 0.2.0 LANGUAGES C CXX)
 find_package(Threads REQUIRED)
+include(cmake/SoundFont.cmake)
+option(STUDIO_SOUNDFONT_ENGINE_ONLY "Build portable SoundFont tests only" OFF)
+if(STUDIO_SOUNDFONT_ENGINE_ONLY)
+    enable_testing()
+    add_executable(StudioSoundFontTests tests/SoundFontTests.cpp)
+    target_link_libraries(StudioSoundFontTests PRIVATE StudioSoundFontEngine)
+    target_compile_options(StudioSoundFontTests PRIVATE -UNDEBUG)
+    add_test(NAME StudioSoundFont COMMAND StudioSoundFontTests "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/soundfont")
+    return()
+endif()
 
 set(TRACKTION_ROOT "" CACHE PATH "Existing Tracktion Engine checkout with JUCE")
 if(NOT EXISTS "${TRACKTION_ROOT}/modules/juce/CMakeLists.txt")
@@ -755,7 +765,7 @@ target_sources(Studio PRIVATE Studio.cpp OstinatoCore.h OstinatoLibrary.h Ostina
     SamplerEngine.cpp StudioSampler.cpp SamplerEditor.cpp
     InstrumentReaders.cpp InstrumentReaders.h SampleSources.h
     InstrumentLibrary.cpp InstrumentLibrary.h InstrumentImportWindow.cpp InstrumentImportWindow.h
-    StudioSynth.cpp SynthEditor.cpp InstrumentWorkspace.cpp InstrumentPerformance.cpp AtelierInstrumentEditor.cpp AtelierInstrumentEditor.h
+    StudioSoundFont.cpp SoundFontEditor.cpp StudioSynth.cpp SynthEditor.cpp InstrumentWorkspace.cpp InstrumentPerformance.cpp AtelierInstrumentEditor.cpp AtelierInstrumentEditor.h
     SpatialStage.cpp SpatialStage.h SpatialPublication.h SpatialModel.h SpatialState.h SpatialReverb.cpp SpatialReverb.h SpatialRouting.cpp SpatialRouting.h
     StudioReverbEffect.cpp StudioReverbEffect.h StudioSpatialEffect.cpp StudioSpatialEffect.h SpatialSource.h SpatialBinaural.h SpatialEarlyReflections.h
     SpatialCanvas.cpp SpatialWorkspace.cpp SpatialWorkspace.h StagePresentation.h
@@ -770,7 +780,7 @@ target_compile_definitions(Studio PRIVATE
     JUCE_STRICT_REFCOUNTEDPOINTER=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0
     TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1)
 target_link_libraries(Studio PRIVATE
-    StudioNativeSynth StudioSynthData StudioEnvironmentsAssets StudioStageAssets Threads::Threads
+    StudioSoundFontEngine StudioNativeSynth StudioSynthData StudioEnvironmentsAssets StudioStageAssets Threads::Threads
     tracktion::tracktion_core tracktion::tracktion_engine tracktion::tracktion_graph
     juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils)
 if(APPLE)
@@ -795,6 +805,10 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(StudioSoundFontTests tests/SoundFontTests.cpp)
+    target_link_libraries(StudioSoundFontTests PRIVATE StudioSoundFontEngine)
+    target_compile_options(StudioSoundFontTests PRIVATE -UNDEBUG)
+    add_test(NAME StudioSoundFont COMMAND StudioSoundFontTests "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/soundfont")
     add_executable(StudioOstinatoCoreTests tests/OstinatoCoreTests.cpp)
     target_compile_features(StudioOstinatoCoreTests PRIVATE cxx_std_20)
     add_test(NAME StudioOstinatoCore COMMAND StudioOstinatoCoreTests)
@@ -983,7 +997,9 @@ if(BUILD_TESTING)
     set_tests_properties(StudioExsParser PROPERTIES TIMEOUT 30)
 
 
-    target_sources(Studio PRIVATE tests/SpatialRoutingTest.cpp tests/SamplerIntegrationTest.cpp tests/SynthIntegrationTest.cpp tests/ComposerTransportTest.cpp tests/ComposerMidiTest.cpp tests/ComposerBounceTest.cpp tests/GarritanLibraryTest.cpp tests/UniversalInstrumentImportTest.cpp)
+    target_sources(Studio PRIVATE tests/SoundFontIntegrationTest.cpp tests/SpatialRoutingTest.cpp tests/SamplerIntegrationTest.cpp tests/SynthIntegrationTest.cpp tests/ComposerTransportTest.cpp tests/ComposerMidiTest.cpp tests/ComposerBounceTest.cpp tests/GarritanLibraryTest.cpp tests/UniversalInstrumentImportTest.cpp)
+    target_compile_definitions(Studio PRIVATE STUDIO_SOUNDFONT_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/soundfont/original.sf2")
+    add_test(NAME StudioSoundFontIntegration COMMAND $<TARGET_FILE:Studio> --studio-test-soundfont)
     add_test(NAME StudioComposerMidi COMMAND $<TARGET_FILE:Studio> --studio-test-composer-midi)
     set_tests_properties(StudioComposerMidi PROPERTIES TIMEOUT 90)
     add_test(NAME StudioComposerBounce COMMAND $<TARGET_FILE:Studio> --studio-test-composer-bounce)

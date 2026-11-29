@@ -1,0 +1,3 @@
+fluidsynth: error: SoundFont file size mismatch
+fluidsynth: error: Failed to load SoundFont "tests/fixtures/soundfont/invalid.sf2"
+SoundFont engine SF2/SF3 tests passed

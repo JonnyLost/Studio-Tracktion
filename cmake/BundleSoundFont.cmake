@@ -1,0 +1,10 @@
+# Run on the finished, unsigned macOS application, before codesigning.
+if(NOT APPLE)
+    message(FATAL_ERROR "BundleSoundFont.cmake requires macOS")
+endif()
+if(NOT EXISTS "${STUDIO_APP}/Contents/MacOS/Studio")
+    message(FATAL_ERROR "Set STUDIO_APP to the built Studio.app")
+endif()
+include(BundleUtilities)
+fixup_bundle("${STUDIO_APP}" "" "${SOUNDFONT_LIBRARY_DIRS}")
+verify_app("${STUDIO_APP}")

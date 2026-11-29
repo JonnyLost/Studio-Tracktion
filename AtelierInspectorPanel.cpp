@@ -7,6 +7,7 @@
 #include "StudioGeneralMidi.h"
 #include "StudioSampler.h"
 #include "StudioSynth.h"
+#include "StudioSoundFont.h"
 #include "StudioLibraryPresentation.h"
 #include "SharedInstrumentControls.h"
 #include <cmath>
@@ -258,7 +259,7 @@ te::Plugin* AtelierInspectorPanel::hosted() const
     if (auto* t = track())
         if (auto* plugin = findInstrument (*t))
             if (dynamic_cast<te::ExternalPlugin*> (plugin) != nullptr || dynamic_cast<sampler::Plugin*> (plugin) != nullptr
-                || dynamic_cast<synth::Plugin*> (plugin) != nullptr)
+                || dynamic_cast<synth::Plugin*> (plugin) != nullptr || dynamic_cast<soundfont::Plugin*> (plugin) != nullptr)
                 return plugin;
     return nullptr;
 }

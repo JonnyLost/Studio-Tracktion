@@ -1,0 +1,89 @@
+{
+  "version": "2.4.4",
+  "rate": 48000,
+  "load_seconds": 0.07687583599999925,
+  "bank_bytes": 40134,
+  "effects": "disabled",
+  "presets": [
+    {
+      "bank": 0,
+      "program": 0,
+      "name": "Mono loop",
+      "peak": 0.050458841025829315,
+      "rms": 0.027651547351743192,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 1,
+      "name": "Stereo linked",
+      "peak": 0.07141563296318054,
+      "rms": 0.03914443625758717,
+      "lr_difference_rms": 0.05540196775735362,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 2,
+      "name": "Velocity layers",
+      "peak": 0.050458088517189026,
+      "rms": 0.02765832165905199,
+      "lr_difference_rms": 0.00011757310793457769,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 3,
+      "name": "Envelope",
+      "peak": 0.05045891925692558,
+      "rms": 0.02526219089429891,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 4,
+      "name": "Filter",
+      "peak": 0.0522235631942749,
+      "rms": 0.023945584910047016,
+      "lr_difference_rms": 7.138961722614548e-05,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 0,
+      "program": 5,
+      "name": "Exclusive",
+      "peak": 0.05045532435178757,
+      "rms": 0.016340098654689297,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 1,
+      "program": 0,
+      "name": "Other bank",
+      "peak": 0.050458088517189026,
+      "rms": 0.027659587106294535,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    },
+    {
+      "bank": 128,
+      "program": 0,
+      "name": "Percussion",
+      "peak": 0.06669193506240845,
+      "rms": 0.027446371520426758,
+      "lr_difference_rms": 0.0,
+      "finite": true,
+      "audible": true
+    }
+  ]
+}
