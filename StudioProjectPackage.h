@@ -8,6 +8,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <stdexcept>
 #include <system_error>
 #include <utility>
 #if defined(__APPLE__)
@@ -170,5 +171,41 @@ inline Result create (const fs::path& target, const std::function<bool(const fs:
         return { editFile (target), {} };
     }
     catch (const std::exception& e) { return fail (e.what()); }
+}
+// A project copy must own its bytes. Never use hard links for editable media.
+inline void copyMediaFile (const fs::path& from, const fs::path& to)
+{
+    if (! ordinaryFile (from)) throw std::runtime_error ("Missing or redirected media: " + from.string());
+    const auto size = fs::file_size (from);
+    const auto stamp = fs::last_write_time (from);
+    fs::create_directories (to.parent_path());
+    if (fs::space (to.parent_path()).available < size)
+        throw std::runtime_error ("Insufficient space for " + from.filename().string());
+    if (! fs::copy_file (from, to, fs::copy_options::none))
+        throw std::runtime_error ("Could not copy media: " + from.string());
+    if (fs::file_size (to) != size || fs::file_size (from) != size || fs::last_write_time (from) != stamp)
+        throw std::runtime_error ("Media changed during copy: " + from.string());
+}
+
+// Fixed package asset directories, excluding the original's save/recovery
+// history. Reject nested links rather than copying arbitrary external trees.
+inline void copyOwnedAssets (const fs::path& from, const fs::path& staged)
+{
+    if (auto checked = inspect (from); ! checked) throw std::runtime_error (checked.error);
+    for (const auto* name : directories)
+    {
+        const std::string_view category (name);
+        if (category == "Project" || category == "Backups") continue;
+        const auto folder = from / name;
+        for (const auto& entry : fs::recursive_directory_iterator (folder))
+        {
+            const auto path = entry.path();
+            if (path == manifestFile (from)) continue;
+            const auto target = staged / name / path.lexically_relative (folder);
+            if (ordinaryDirectory (path)) fs::create_directories (target);
+            else if (ordinaryFile (path)) copyMediaFile (path, target);
+            else throw std::runtime_error ("Unsupported package asset: " + path.string());
+        }
+    }
 }
 } // namespace studio::project

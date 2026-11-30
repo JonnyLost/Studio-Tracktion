@@ -67,5 +67,25 @@ int main()
     require (writer (p::editFile (moved)), "restore fixture");
     fs::create_directory_symlink (moved, root / "Alias.studio");
     require (! p::inspect (root / "Alias.studio"), "redirected package rejected");
+    const auto owned = moved / "Audio" / "take.wav";
+    std::ofstream (owned, std::ios::binary) << "original recording";
+    const auto copied = root / "Copy.studio";
+    auto copy = p::create (copied, [&] (const fs::path& destination)
+    {
+        p::copyOwnedAssets (moved, destination.parent_path().parent_path());
+        return writer (destination);
+    });
+    require (static_cast<bool> (copy), copy.error.c_str());
+    require (fs::file_size (copied / "Audio" / "take.wav") == fs::file_size (owned), "copy recording");
+    std::ofstream (copied / "Audio" / "take.wav", std::ios::trunc) << "changed copy";
+    require (fs::file_size (owned) == 18, "independent media bytes");
+    fs::create_symlink (external, moved / "Audio" / "link.wav");
+    const auto rejected = root / "Rejected.studio";
+    require (! p::create (rejected, [&] (const fs::path& destination)
+    {
+        p::copyOwnedAssets (moved, destination.parent_path().parent_path());
+        return writer (destination);
+    }), "refuse linked asset");
+    require (! fs::exists (rejected), "failed asset copy not published");
     std::cout << "Studio project package checks passed\n";
 }

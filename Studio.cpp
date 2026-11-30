@@ -3,6 +3,7 @@
 #include <array>
 #include <vector>
 #include <functional>
+#include <map>
 #include <limits>
 #include <optional>
 #include <thread>
@@ -75,6 +76,89 @@ File packageEditRoot (const File& internalEdit)
     const auto directory = internalEdit.getParentDirectory();
     const auto root = directory.getParentDirectory();
     return directory.getFileName() == "Project" && root.hasFileExtension ("studio") ? root : File();
+}
+
+
+// Copy the serialized state without rebasing the live Edit. Audio sources and
+// alternate takes are the engine's documented source-bearing nodes. All other
+// serialized values are preserved, not heuristically rewritten.
+projectPackage::Result createProjectCopy (te::Edit& edit, const File& original,
+                                         const File& target, bool collectExternal)
+{
+    const bool packaged = original.hasFileExtension ("studio");
+    if (target == original || target.isAChildOf (original) || target.exists())
+        return projectPackage::fail ("Choose a new destination outside the original project.");
+    for (auto parent = target.getParentDirectory(); parent != parent.getParentDirectory(); parent = parent.getParentDirectory())
+        if (parent.hasFileExtension ("studio"))
+            return projectPackage::fail ("A Studio package cannot contain another project.");
+    if (edit.isSaveInhibited()) return projectPackage::fail ("Finish the active edit operation before copying.");
+    edit.getParameterControlMappings().saveToEdit();
+    edit.flushState();
+    auto snapshot = edit.state.createCopy();
+    return projectPackage::create (projectPath (target), [&] (const auto& destination)
+    {
+        const auto staged = destination.parent_path().parent_path();
+        const auto stageFile = File (String::fromUTF8 (destination.string().c_str()));
+        const auto finalEdit = target.getChildFile ("Project/Session.tracktionedit");
+        if (packaged) projectPackage::copyOwnedAssets (projectPath (original), staged);
+        std::map<String, String> mapped;
+        const auto fail = [] (String detail) { throw std::runtime_error (detail.toStdString()); };
+        const auto rebaseAudio = [&] (const String& source) -> String
+        {
+            if (source.isEmpty()) { fail ("An audio clip or take has no source. Relink it before copying."); return {}; }
+            if (auto existing = mapped.find (source); existing != mapped.end()) return existing->second;
+            const auto media = te::SourceFileReference::findFileFromString (edit, source);
+            if (! media.existsAsFile()) { fail ("Missing audio: " + source + ". Restore or relink it before copying."); return {}; }
+            String newPath;
+            if (packaged && media.isAChildOf (original))
+            {
+                const auto relative = media.getRelativePathFrom (original);
+                const auto stagedMedia = staged / std::filesystem::u8path (relative.toRawUTF8());
+                if (! projectPackage::ordinaryFile (stagedMedia))
+                    fail ("Audio refers to an unsupported internal location: " + media.getFullPathName());
+                newPath = target.getChildFile (relative).getRelativePathFrom (finalEdit);
+            }
+            else if (collectExternal || ! packaged)
+            {
+                const auto name = Uuid().toString() + "-" + media.getFileName();
+                projectPackage::copyMediaFile (projectPath (media), staged / "Audio" / std::filesystem::u8path (name.toRawUTF8()));
+                newPath = target.getChildFile ("Audio").getChildFile (name).getRelativePathFrom (finalEdit);
+            }
+            else newPath = media.getFullPathName();
+            mapped.emplace (source, newPath);
+            // Different stored references to the same file are harmless; they
+            // may be copied twice, never shared by hard link with the original.
+            return newPath;
+        };
+        std::function<void(ValueTree, bool)> visit;
+        visit = [&] (ValueTree node, bool inAudio)
+        {
+            if (node.hasType (te::IDs::EDITCLIP))
+                fail ("Nested edit clips need dependency-aware copying. Flatten or remove them before copying.");
+            const bool audio = node.hasType (te::IDs::AUDIOCLIP);
+            const bool take = inAudio && node.hasType (te::IDs::TAKE);
+            if (audio || (take && node.hasProperty (te::IDs::source)))
+                node.setProperty (te::IDs::source, rebaseAudio (node.getProperty (te::IDs::source).toString()), nullptr);
+            for (int i = 0; i < node.getNumProperties(); ++i)
+            {
+                const auto key = node.getPropertyName (i);
+                if ((audio || take) && key == te::IDs::source) continue;
+                const auto value = node.getProperty (key).toString();
+                // Current sampler/SoundFont/synth and film readers may store
+                // absolute paths in XML/JSON strings. Do not make a copy
+                // that silently depends on its source package.
+                if (packaged && value.contains (original.getFullPathName() + "/"))
+                    fail ("Project-owned asset in unsupported serialized state (" + key.toString() + "). Copy cancelled to protect its reference.");
+                if (key.toString() == "picturePath" && value.isNotEmpty()
+                    && (! File::isAbsolutePath (value) || ! File (value).existsAsFile()))
+                    fail ("Missing or relative scoring video: " + value + ". Relink the picture before copying.");
+            }
+            for (int i = 0; i < node.getNumChildren(); ++i) visit (node.getChild (i), inAudio || audio);
+        };
+        visit (snapshot, false);
+        if (auto xml = snapshot.createXml()) return xml->writeTo (stageFile);
+        return false;
+    });
 }
 
 class StudioRecordingBehaviour final : public te::EngineBehaviour
@@ -4746,64 +4830,73 @@ private:
             }, std::move (onFailure));
     }
 
+    // The original on-disk edit is not saved or replaced by this operation.
+    // A successful copy is opened through the ordinary protected load path.
+    void saveProjectCopy (const File& destination, bool collectExternal)
+    {
+        if (! edit || busy || ! canWriteProject()) return;
+        if (edit->getTransport().isRecording()) toggleRecordKeepingTake();
+        busy = true;
+        writeWhenRecordingFinished (edit.get(), 0, [this, destination, collectExternal]
+        {
+            if (! checkPackageAvailable()) { busy = false; return; }
+            stopOstinato ("Audition stopped for project copy.");
+            edit->getTransport().stop (false, false);
+            const auto original = projectDocument;
+            message.setText ("Preparing independent Studio project copy...", dontSendNotification);
+            const auto copied = createProjectCopy (*edit, original, destination, collectExternal);
+            busy = false;
+            if (! copied)
+            {
+                const auto reason = String::fromUTF8 (copied.error.c_str());
+                message.setText ("Project copy failed: " + reason, dontSendNotification);
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Studio project copy",
+                    reason + "\n\nThe original project was not overwritten.");
+                return;
+            }
+            loadProject (destination, false);
+            if (projectDocument == destination)
+                message.setText ("Opened new copy: " + destination.getFileName(), dontSendNotification);
+            else
+                message.setText ("Copy created; automatic opening failed. Open it manually: " + destination.getFullPathName(), dontSendNotification);
+        }, [] {});
+    }
+
     void chooseSaveAs()
     {
-        if (edit == nullptr || busy || ! canWriteProject())
-            return;
-        if (projectDocument.hasFileExtension ("studio"))
-        {
-            AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Save As",
-                "Independent Studio package copies require media-aware Save As. This operation is not enabled yet. Your original project is unchanged.");
-            return;
-        }
-        auto target = projectFile.getSiblingFile (projectFile.getFileNameWithoutExtension()
-                                                  + " Copy.tracktionedit");
-        chooser = std::make_unique<FileChooser> ("Save a copy of this Studio project", target,
-                                                 "*.tracktionedit");
+        if (! edit || busy || ! canWriteProject()) return;
+        const bool legacy = ! projectDocument.hasFileExtension ("studio");
+        auto target = projectDocument.getSiblingFile (projectDocument.getFileNameWithoutExtension() + " Copy.studio");
+        chooser = std::make_unique<FileChooser> (legacy ? "Convert to Studio project" : "Save as Studio project",
+                                                 target, "*.studio");
         busy = true;
         chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles,
-            [this] (const FileChooser& dialog)
+            [this, legacy] (const FileChooser& dialog)
             {
                 busy = false;
                 auto newFile = dialog.getResult();
-                if (newFile == File())
-                    return;
-                newFile = newFile.withFileExtension (".tracktionedit");
-                if (newFile == projectFile || newFile.exists())
+                if (newFile == File()) return;
+                newFile = newFile.withFileExtension (".studio");
+                if (newFile == projectDocument || newFile.exists())
                 {
-                    message.setText ("Save As needs a different, unused filename. Nothing was overwritten.",
-                                     dontSendNotification);
+                    message.setText ("Choose a new, unused project name. Nothing was overwritten.", dontSendNotification);
                     return;
                 }
-                if (edit == nullptr || ! canWriteProject())
-                    return;
-
-                if (edit->getTransport().isRecording())
-                    toggleRecordKeepingTake();
-                busy = true;
-                writeWhenRecordingFinished (edit.get(), 0,
-                    [this, newFile]
-                    {
-                        te::EditFileOperations (*edit).saveAs (newFile, false,
-                            [this, newFile] (bool ok)
-                            {
-                                busy = false;
-                                if (ok)
-                                {
-                                    rememberInstrumentWorkspace();
-                                    instrumentWorkspace.relocateProject (newFile);
-                                    rememberInstrumentWorkspace();
-                                    projectFile = projectDocument = newFile;
-                                    environmentWelcome.rememberProject (newFile);
-                                    edit->editFileRetriever = [newFile] { return newFile; };
-                                    title.setText ("Studio 0.2  /  " + newFile.getFileNameWithoutExtension(),
-                                                   dontSendNotification);
-                                }
-                                message.setText (ok ? "Saved new copy: " + newFile.getFullPathName()
-                                                    : "Save As failed. Original project is unchanged.",
-                                                 dontSendNotification);
-                            });
-                    }, [this] {});
+                // Legacy conversion collects every referenced arrangement
+                // audio file: there is no trustworthy prior ownership marker.
+                if (legacy) { saveProjectCopy (newFile, true); return; }
+                PopupMenu choices;
+                const SafePointer<StudioView> safe (this);
+                const auto generation = projectGeneration;
+                choices.addItem ("Copy project (keep external audio references)", [safe, newFile, generation]
+                {
+                    if (safe != nullptr && safe->projectGeneration == generation) safe->saveProjectCopy (newFile, false);
+                });
+                choices.addItem ("Copy and collect external arrangement audio", [safe, newFile, generation]
+                {
+                    if (safe != nullptr && safe->projectGeneration == generation) safe->saveProjectCopy (newFile, true);
+                });
+                choices.showMenuAsync (PopupMenu::Options().withTargetComponent (&saveAsProject));
             });
     }
 
