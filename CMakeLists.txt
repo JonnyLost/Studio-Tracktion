@@ -739,8 +739,15 @@ if(APPLE)
         list(APPEND studio_icon_args ICON_BIG "${studio_icon_normalized}")
     endif()
 endif()
+set(studio_document_args)
+if(APPLE)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioDocuments.plist")
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioDocuments.plist" studio_document_plist)
+    list(APPEND studio_document_args PLIST_TO_MERGE "${studio_document_plist}")
+endif()
 juce_add_gui_app(Studio
     ${studio_icon_args}
+    ${studio_document_args}
     COMPANY_NAME "Studio"
     BUNDLE_ID "org.studioproject.tracktion"
     PRODUCT_NAME "Studio"
@@ -790,6 +797,9 @@ target_link_libraries(Studio PRIVATE
     tracktion::tracktion_core tracktion::tracktion_engine tracktion::tracktion_graph
     juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils)
 if(APPLE)
+    enable_language(OBJCXX)
+    target_sources(Studio PRIVATE macos/StudioDocuments.mm assets/StudioDocument.icns)
+    set_source_files_properties(assets/StudioDocument.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     # The Apple DLS bridge calls MusicDeviceMIDIEvent in AudioToolbox.
     target_link_libraries(Studio PRIVATE "-framework AudioToolbox")
     target_compile_options(Studio PRIVATE "$<$<NOT:$<COMPILE_LANGUAGE:Swift>>:-fno-aligned-allocation>")

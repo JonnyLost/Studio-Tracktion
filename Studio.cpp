@@ -45,6 +45,10 @@ using namespace tracktion::literals;
 #include "SpatialState.h"
 #include "StudioEnvironments.h"
 #include "StudioProjectPackage.h"
+#include "StudioDocumentRequests.h"
+#if JUCE_MAC
+extern "C" void studioNoteRecentDocument (const char* path, bool directory);
+#endif
 #include "SamplerEditor.h"
 #include "SamplerReviewCapture.h"
 #include "StudioSynth.h"
@@ -543,7 +547,7 @@ private:
                midi { "MIDI Monitor..." }, appearance { "Reset Appearance" };
 };
 
-class StudioView final : public Component, private Timer
+class StudioView final : public Component, public FileDragAndDropTarget, private Timer
 {
 public:
    #if STUDIO_SPATIAL_TESTS
@@ -559,7 +563,7 @@ public:
    #endif
    #endif
 
-    StudioView()
+    explicit StudioView (bool showWelcome = true)
     {
         setLookAndFeel (&style);
         LookAndFeel::setDefaultLookAndFeel (&style);
@@ -1116,17 +1120,7 @@ public:
         environmentWelcome.onNewProject = [this] (studio::environments::TemplateId id) { chooseProject (true, id); };
         environmentWelcome.onOpenProject = [this] { chooseProject (false); };
         environmentWelcome.onContinue = [this] { grabKeyboardFocus(); };
-        environmentWelcome.onOpenRecent = [this] (const File& file)
-        {
-            if (busy) return;
-            if (edit != nullptr && projectDocument == file) { environmentWelcome.dismiss(); return; }
-            save ([this, file] (bool ok)
-            {
-                if (! ok || ! file.exists()) return;
-                loadProject (file, false);
-                if (edit != nullptr && projectDocument == file) environmentWelcome.dismiss();
-            });
-        };
+        environmentWelcome.onOpenRecent = [this] (const File& file) { queueDocumentOpen (file); };
         setSize (1024, 640);
         applyTheme (prefs.getIntValue ("studio.theme", 0), false);
         applyAppearance (studio::appearance.interfacePercent(), studio::appearance.textPercent(), false);
@@ -1135,7 +1129,7 @@ public:
         ensureStereoOutputGroup();
         timerCallback();
         startTimerHz (24);
-        if (environmentWelcome.showAtLaunch()) environmentWelcome.open (true);
+        if (showWelcome && environmentWelcome.showAtLaunch()) environmentWelcome.open (true);
     }
 
     ~StudioView() override
@@ -1213,9 +1207,50 @@ public:
             environmentWelcome.onWelcomeVisibility (true);
     }
 
+    void showStartupWelcome()
+    {
+        if (! directDocumentRequested && edit == nullptr && pendingDocument == File()
+            && ! externalOpenInProgress && environmentWelcome.showAtLaunch())
+            environmentWelcome.open (true);
+    }
+
+    void queueDocumentOpen (const File& file)
+    {
+        if (! studio::documents::supported (file)) return;
+        directDocumentRequested = true;
+        if (edit && projectDocument == file && ! externalOpenInProgress)
+        {
+            environmentWelcome.dismiss();
+            return;
+        }
+        if (file == pendingDocument || file == openingDocument) return;
+        // A single-edit DAW must not cycle through several Finder selections
+        // or replace the first queued request without the user's knowledge.
+        if (pendingDocument != File() || externalOpenInProgress)
+        {
+            message.setText ("Another project open is pending. Open the additional project again when ready.", dontSendNotification);
+            return;
+        }
+        pendingDocument = file;
+        message.setText ("Open requested: " + file.getFileName(), dontSendNotification);
+    }
+
+    bool isInterestedInFileDrag (const StringArray& files) override
+    {
+        for (const auto& path : files)
+            if (File::isAbsolutePath (path) && studio::documents::supported (File (path))) return true;
+        return false;
+    }
+
+    void filesDropped (const StringArray& files, int, int) override
+    {
+        for (const auto& path : files)
+            if (File::isAbsolutePath (path) && studio::documents::supported (File (path))) queueDocumentOpen (File (path));
+    }
+
     void requestQuit()
     {
-        if (busy)
+        if (busy || externalOpenInProgress)
             return;
         if (ariaReviewPending)
         {
@@ -2607,6 +2642,8 @@ private:
     Viewport timeline;
     std::unique_ptr<FileChooser> chooser;
     File projectFile, projectDocument; // Engine edit path and user-facing document identity.
+    File pendingDocument, openingDocument;
+    bool externalOpenInProgress = false, directDocumentRequested = false;
     Rectangle<int> ruler;
     bool busy = false;
     bool ariaReviewPending = false;
@@ -4285,6 +4322,7 @@ private:
 
     void timerCallback() override
     {
+        processPendingDocument();
         if(ostinatoWindow&&ostinatoWindow->isVisible()&&++ostinatoRefreshTicks>=6){ostinatoRefreshTicks=0;refreshOstinato();}
         // Picking another sound device can recreate Tracktion output groups.
         // Correct a newly selected mono group only while stopped, never in an audio callback.
@@ -4788,6 +4826,77 @@ private:
             });
     }
 
+    void rememberOpenedDocument (const File& file)
+    {
+        environmentWelcome.rememberProject (file);
+       #if JUCE_MAC
+        // Avoid registering headless integration test fixtures as OS recents.
+        if (getPeer() != nullptr)
+            studioNoteRecentDocument (file.getFullPathName().toRawUTF8(), file.isDirectory());
+       #endif
+    }
+
+    void finishDocumentOpen (const File& file, bool saved)
+    {
+        externalOpenInProgress = false;
+        openingDocument = File();
+        if (saved)
+        {
+            loadProject (file, false);
+            if (edit && projectDocument == file)
+            {
+                environmentWelcome.dismiss();
+                return;
+            }
+            AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Open Studio project",
+                "Studio could not open " + file.getFullPathName() + ". The current project has been retained.");
+        }
+        else
+            message.setText ("Open cancelled: current project could not be safely saved.", dontSendNotification);
+        if (! edit)
+        {
+            directDocumentRequested = false;
+            showStartupWelcome();
+        }
+    }
+
+    void processPendingDocument()
+    {
+        if (pendingDocument == File() || externalOpenInProgress || busy
+            || Component::getCurrentlyModalComponent() != nullptr || filmWorkspace.isRendering()
+            || (edit && (edit->getTransport().isRecording() || edit->getTransport().isRecordingStopping()
+                         || edit->getTransport().isStopping() || recentlyStoppedRecording()))) return;
+        const auto file = std::exchange (pendingDocument, File());
+        File internalEdit = file;
+        if (file.hasFileExtension ("studio"))
+        {
+            const auto result = projectPackage::inspect (projectPath (file));
+            if (result) internalEdit = File (String::fromUTF8 (result.edit.string().c_str()));
+            else internalEdit = File();
+        }
+        else if (packageEditRoot (file) != File()) internalEdit = File();
+        auto xml = internalEdit.existsAsFile() ? XmlDocument::parse (internalEdit) : nullptr;
+        if (! xml || ! xml->hasTagName ("EDIT"))
+        {
+            AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Open Studio project",
+                "Cannot read the selected project. Select an intact .studio package or legacy edit:\n" + file.getFullPathName());
+            if (! edit)
+            {
+                directDocumentRequested = false;
+                showStartupWelcome();
+            }
+            return;
+        }
+        if (edit && projectDocument == file) { environmentWelcome.dismiss(); return; }
+        externalOpenInProgress = true;
+        openingDocument = file;
+        const SafePointer<StudioView> safe (this);
+        save ([safe, file] (bool ok)
+        {
+            if (safe != nullptr) safe->finishDocumentOpen (file, ok);
+        });
+    }
+
     void save (std::function<void (bool)> after = {})
     {
         if (edit == nullptr)
@@ -4816,7 +4925,7 @@ private:
                 }
                 // Native save failure must not be interpreted as successful
                 // when Tracktion's optional "Carry on anyway" dialog is accepted.
-                te::EditFileOperations (*edit).save (! projectDocument.hasFileExtension ("studio"), true, false,
+                te::EditFileOperations (*edit).save (false, true, false,
                     [this, after = std::move (after)] (bool ok)
                     {
                         busy = false;
@@ -5137,7 +5246,7 @@ private:
         mixer.setEdit (edit.get());
         projectFile = file;
         projectDocument = document;
-        if (! create) environmentWelcome.rememberProject (document);
+        if (! create) rememberOpenedDocument (document);
         lastRecordingStopRequestedAt = 0;
         ariaReviewPending = false;
         autoAriaRetryPending = false;
@@ -9538,12 +9647,12 @@ class StudioApplication final : public JUCEApplication
     class Window final : public DocumentWindow
     {
     public:
-        Window() : DocumentWindow ("Studio", studio::colours::canvas, DocumentWindow::allButtons)
+        explicit Window (bool showWelcome = true) : DocumentWindow ("Studio", studio::colours::canvas, DocumentWindow::allButtons)
         {
             setUsingNativeTitleBar (true);
             setResizable (true, false);
             setResizeLimits (920, 500, 2600, 1800);
-            setContentOwned (new StudioView(), true);
+            setContentOwned (new StudioView (showWelcome), true);
             if (const auto* display = Desktop::getInstance().getDisplays().getPrimaryDisplay())
             {
                 const auto area = displayClientArea (*this, *display);
@@ -9723,12 +9832,34 @@ public:
        #else
         ignoreUnused (commandLine);
        #endif
-        window = std::make_unique<Window>();
+        window = std::make_unique<Window> (false);
         window->configureWelcome();
+        auto* view = static_cast<StudioView*> (window->getContentComponent());
+        for (const auto& file : startupDocuments) view->queueDocumentOpen (file);
+        startupDocuments.clear();
+        for (const auto& file : studio::documents::parse (commandLine)) view->queueDocumentOpen (file);
+        // Let the initial macOS open-document event arrive before showing artwork.
+        Timer::callAfterDelay (500, [safe = Component::SafePointer<StudioView> (view)]
+        { if (safe != nullptr) safe->showStartupWelcome(); });
        #if JUCE_MAC
         appMenu.target = static_cast<StudioView*> (window->getContentComponent());
         MenuBarModel::setMacMainMenu (&appMenu);
        #endif
+    }
+    void anotherInstanceStarted (const String& commandLine) override
+    {
+        const auto files = studio::documents::parse (commandLine);
+        for (const auto& file : files)
+        {
+            if (window != nullptr)
+                static_cast<StudioView*> (window->getContentComponent())->queueDocumentOpen (file);
+            else startupDocuments.addIfNotAlreadyThere (file);
+        }
+        if (window != nullptr && ! files.isEmpty())
+        {
+            window->setMinimised (false);
+            window->toFront (true);
+        }
     }
     void shutdown() override
     {
@@ -9746,6 +9877,7 @@ public:
 
 private:
     StudioApplicationMenu appMenu;
+    Array<File> startupDocuments;
     std::unique_ptr<Window> window;
 };
 
