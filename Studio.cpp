@@ -1494,7 +1494,16 @@ public:
 
     bool keyPressed (const KeyPress& key) override
     {
-        if (environmentWelcome.isVisible()) return environmentWelcome.keyPressed (key);
+        if (environmentWelcome.isVisible())
+        {
+            const auto modifiers = key.getModifiers();
+            if (modifiers.isCommandDown() && ! modifiers.isShiftDown() && ! modifiers.isAltDown())
+            {
+                if (key.getKeyCode() == 'n' || key.getKeyCode() == 'N') { chooseProject (true); return true; }
+                if (key.getKeyCode() == 'o' || key.getKeyCode() == 'O') { chooseProject (false); return true; }
+            }
+            return environmentWelcome.keyPressed (key);
+        }
         if (handleAppearanceKey (key)
             || ((articulation.isShowing() || articulationStrip.isShowing()) && articulation.keyPressed (key))) return true;
         if (key == KeyPress::spaceKey && (play.isEnabled()||chaseStarting))
@@ -4991,7 +5000,11 @@ private:
 
     void showProjectInfo()
     {
-        if (! edit || busy) return;
+        if (! edit || busy || edit->getTransport().isPlaying() || edit->getTransport().isRecording())
+        {
+            message.setText ("Stop playback and recording before scanning project storage.", dontSendNotification);
+            return;
+        }
         String info = projectDocument.getFullPathName() + "\n\n";
         info += "Audio tracks: " + String (te::getAudioTracks (*edit).size()) + "\n";
         info += "Unsaved changes: " + String (edit->hasChangedSinceSaved() || recoveryInMemory ? "Yes" : "No") + "\n";
@@ -5000,6 +5013,7 @@ private:
             try
             {
                 const auto root = projectPath (projectDocument);
+                if (! projectPackage::inspect (root)) throw std::runtime_error ("Package unavailable");
                 std::uintmax_t total = 0;
                 for (auto category : projectPackage::directories)
                 {
@@ -5032,7 +5046,8 @@ private:
             [this, folder, generation] (const FileChooser& dialog)
             {
                 busy = false;
-                if (! edit || projectGeneration != generation || ! canWriteProject()) return;
+                if (! edit || projectGeneration != generation || ! canWriteProject()
+                    || ! studio::transportSettled (*edit) || edit->getTransport().isPlaying() || edit->getTransport().isRecording()) return;
                 auto file = dialog.getResult();
                 if (file == File()) return;
                 file = file.withFileExtension (".studio");
@@ -5050,7 +5065,7 @@ private:
 
     void createFromCustomTemplate (const File& source)
     {
-        if (source.getParentDirectory() != studio::templates::directory()) return;
+        if (source.getParentDirectory() != studio::templates::directory() || busy || externalOpenInProgress) return;
         confirmProjectTransition ([this, source] (bool ok)
         {
             if (! ok) return;
@@ -5088,7 +5103,8 @@ private:
                         if (safe == nullptr) return;
                         safe->busy = false;
                         const auto selected = dialog.getResult();
-                        if (! selected.existsAsFile() || selected.getSize() > 30 * 1024 * 1024) return;
+                        if (! selected.existsAsFile() || selected.getSize() > 30 * 1024 * 1024
+                            || ! projectPackage::inspect (projectPath (file))) return;
                         auto image = ImageFileFormat::loadFrom (selected);
                         if (! image.isValid()) return;
                         auto thumbnail = studio::templates::thumbnail (file);
@@ -5621,7 +5637,7 @@ private:
             chooser = std::make_unique<FileChooser> (create ? "New Studio project" : "Open Studio project",
                             File::getSpecialLocation (File::userDocumentsDirectory), create ? "*.studio" : "*.studio;*.tracktionedit");
             busy = true;
-            // Until the UTI is registered, .studio packages are directories.
+            // Accept registered packages and ordinary directories before Launch Services refreshes.
             const auto flags = FileBrowserComponent::canSelectFiles
                              | (create ? FileBrowserComponent::saveMode : (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories));
             chooser->launchAsync (flags, [this, create, templateId] (const FileChooser& dialog)
@@ -9648,8 +9664,38 @@ int StudioView::runNativeProjectReview()
     if (! savedRecovery->value_or (false) || recoveryInMemory || recovery.exists()
         || projectFile.loadFileAsString() == savedXml || projectPackage::versions (projectPath (independent)).empty())
         return fail ("explicit recovered save and previous version protection");
+    // Real template snapshot and independent new composition, using only
+    // temporary test directories rather than the user's template library.
+    const auto templatePackage = root.getChildFile ("Personal Template.studio");
+    const auto templateResult = createProjectCopy (*edit, independent, templatePackage, true);
+    if (! templateResult || projectDocument != independent) return fail ("save template without switching");
+    const auto templateEdit = templatePackage.getChildFile ("Project/Session.tracktionedit");
+    const auto templateXml = templateEdit.loadFileAsString();
+    const auto newComposition = root.getChildFile ("New Composition.studio");
+    if (! studio::templates::instantiate (templatePackage, newComposition)
+        || studio::templates::instantiate (templatePackage, newComposition)
+        || templateEdit.loadFileAsString() != templateXml)
+        return fail ("independent template instantiation and no overwrite");
+    loadProject (newComposition, false);
+    if (! edit || projectDocument != newComposition) return fail ("open composition from template");
+    tracks = te::getAudioTracks (*edit);
+    if (tracks.size() != 4 || tracks[0]->getName() != "Recovered first violin" || tracks[1]->getClips().size() != 1)
+        return fail ("template retained arrangement");
+    audio = dynamic_cast<te::WaveAudioClip*> (tracks[1]->getClips()[0]);
+    if (! audio || ! audio->getOriginalFile().isAChildOf (newComposition.getChildFile ("Audio")))
+        return fail ("template audio is independently owned");
+    edit->resetChangedStatus();
+    closeProject();
+    for (int attempt = 0; attempt < 100 && edit; ++attempt)
+        MessageManager::getInstance()->runDispatchLoopUntil (10);
+    if (edit || projectDocument != File() || editor != nullptr || ! environmentWelcome.isVisible()
+        || templateEdit.loadFileAsString() != templateXml)
+        return fail ("close project releases arrangement and retains template");
+    environmentWelcome.dismiss();
+    loadProject (newComposition, false);
+    if (! edit || projectDocument != newComposition) return fail ("reopen after close");
     // The active edit still owns its file; retain fixture until application teardown.
-    std::puts ("Native project lifecycle, recovery and document-request review passed; fixture retained in temporary storage.");
+    std::puts ("Native project lifecycle, recovery, templates and document-request review passed.");
     return 0;
 }
 

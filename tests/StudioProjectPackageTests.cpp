@@ -108,6 +108,8 @@ int main()
     p::pruneVersions (copied);
     require (fs::exists (userFile), "retention excludes unrecognized filenames");
     require (p::versions (copied).size() == p::retainedVersions, "bounded version retention");
+    p::pruneVersions (copied, 5);
+    require (p::versions (copied).size() == 5, "configurable retention");
     require (fs::exists (recovery) && fs::exists (protectedAria), "retention excludes recovery and ARIA");
     std::cout << "Studio project package checks passed\n";
 }

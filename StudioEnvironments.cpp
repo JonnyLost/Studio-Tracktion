@@ -441,7 +441,7 @@ void StudioEnvironmentWelcome::resized()
     auto head = area.removeFromTop (jmin (m.line (30, 6), getHeight() / 7));
     settings.setBounds (head.removeFromRight (jmin (m.span (210), head.getWidth() / 2)));
     auto footer = area.removeFromBottom (jmin (m.control (42, 14), getHeight() / 9));
-    auto buttonWidth = jmin (m.span (190), footer.getWidth() / 3);
+    auto buttonWidth = jmin (m.span (190), jmax (1, (footer.getWidth() - 2 * gap) / 3));
     openProject.setBounds (footer.removeFromLeft (buttonWidth));
     footer.removeFromLeft (gap);
     continueButton.setBounds (footer.removeFromLeft (buttonWidth));
