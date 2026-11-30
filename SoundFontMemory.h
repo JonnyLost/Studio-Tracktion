@@ -7,15 +7,43 @@
 #include <string>
 #include <stdexcept>
 #include <algorithm>
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#elif defined(__linux__)
+#include <unistd.h>
+#endif
 namespace studio::soundfont
 {
 // Non-RT metadata inspection only. Never decodes or extracts audio. The Ogg
 // granule bound is conservative; FluidSynth remains the playback parser.
+constexpr std::uint64_t MiB=1024ull*1024;
+inline std::uint64_t physicalMemoryMiB()
+{
+#if defined(__APPLE__)
+    std::uint64_t bytes=0;std::size_t size=sizeof(bytes);
+    if(sysctlbyname("hw.memsize",&bytes,&size,nullptr,0)==0)return bytes/MiB;
+#elif defined(__linux__)
+    const auto pages=sysconf(_SC_PHYS_PAGES),pageSize=sysconf(_SC_PAGESIZE);
+    if(pages>0 && pageSize>0)return std::uint64_t(pages)*std::uint64_t(pageSize)/MiB;
+#endif
+    return 0;
+}
+// Policy is a per-bank conservative ceiling, NOT a measurement of free RAM.
+inline std::uint64_t effectiveBudgetMiB(int requested,std::uint64_t physical)
+{
+    if(requested<0 || (requested!=0 && requested<128) || requested>4096)
+        throw std::runtime_error("Invalid SoundFont memory budget");
+    const auto ceiling=physical?std::max<std::uint64_t>(128,std::min<std::uint64_t>(4096,physical/2)):512;
+    const auto automatic=physical?std::max<std::uint64_t>(128,std::min<std::uint64_t>(2048,physical/4)):512;
+    return std::min<std::uint64_t>(requested?std::uint64_t(requested):automatic,ceiling);
+}
 struct MemoryEstimate { std::uint64_t samples=0, budget=0; };
-inline MemoryEstimate inspectMemory(const std::string& path,int voices)
+inline MemoryEstimate inspectMemory(const std::string& path,int voices,int requestedMiB=0)
 {
     using U=std::uint64_t;
-    constexpr U sampleLimit=512ull*1024*1024;
+    const U budgetMiB=effectiveBudgetMiB(requestedMiB,physicalMemoryMiB());
+    const U sampleLimit=budgetMiB*MiB;
+    const auto budgetError=[&](const char* what){return std::runtime_error(std::string(what)+" exceeds "+std::to_string(budgetMiB)+" MiB. Increase Memory budget if system RAM allows, then Retry.");};
     const U length=std::filesystem::file_size(path);
     std::ifstream input(path,std::ios::binary);
     const auto read=[&](U offset,void* buffer,std::size_t count)
@@ -86,7 +114,7 @@ inline MemoryEstimate inspectMemory(const std::string& path,int voices)
             serial=stream;firstPage=false;ended=(page[5]&4)!=0;
             const U granule=number(page.data()+6,8);
             if(granule!=~U(0))frames=std::max(frames,granule);
-            if(frames>sampleLimit/2)throw std::runtime_error("SF3 decoded sample budget exceeds 512 MiB");
+            if(frames>sampleLimit/2)throw budgetError("SF3 decoded sample budget");
             std::array<unsigned char,255> lacing{};const U segments=page[26];
             if(segments>finish-pos-27)throw std::runtime_error("Truncated SF3 lacing table");
             read(smpl+pos+27,lacing.data(),std::size_t(segments));
@@ -98,12 +126,12 @@ inline MemoryEstimate inspectMemory(const std::string& path,int voices)
         if(!ended)throw std::runtime_error("SF3 Ogg sample has no end page");
         if(!frames)throw std::runtime_error("SF3 decoded sample length unavailable");
         compressed+=frames*2;
-        if(compressed>sampleLimit)throw std::runtime_error("SF3 decoded bank budget exceeds 512 MiB");
+        if(compressed>sampleLimit)throw budgetError("SF3 decoded bank budget");
     }
     // Charging the complete stored pool as well is intentionally conservative
     // for mixed PCM/Vorbis banks and caches shared between instrument instances.
     const U samples=smplBytes+lowBytes+compressed;
-    if(samples>sampleLimit)throw std::runtime_error("SoundFont resident sample budget exceeds 512 MiB");
+    if(samples>sampleLimit)throw budgetError("SoundFont resident sample budget");
     return {samples,length+compressed+U(voices)*32768+1024*1024};
 }
 }
