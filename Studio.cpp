@@ -4926,6 +4926,11 @@ private:
             }
             file = File (String::fromUTF8 (result.edit.string().c_str()));
         }
+        else if (packageEditRoot (file) != File())
+        {
+            message.setText ("Select the outer .studio package, not its internal edit file.", dontSendNotification);
+            return;
+        }
         else if (! file.hasFileExtension ("tracktionedit") || (! create && ! file.existsAsFile()))
         {
             message.setText ("Choose a .studio package or a legacy .tracktionedit file.", dontSendNotification);
@@ -8727,16 +8732,20 @@ int StudioView::runNativeProjectReview()
     if (File::isAbsolutePath (source)) return fail ("owned audio must be relative");
     for (int i = 0; i < 3; ++i)
     {
-        bool saved = false;
-        save ([&saved] (bool ok) { saved = ok; });
+        auto saved = std::make_shared<std::optional<bool>>();
+        save ([saved] (bool ok) { *saved = ok; });
         // save() posts completion to the message thread; wait only in test code.
-        for (int j = 0; j < 100 && ! saved; ++j)
+        for (int j = 0; j < 100 && ! saved->has_value(); ++j)
             MessageManager::getInstance()->runDispatchLoopUntil (10);
-        if (! saved) return fail ("repeat save");
+        if (! saved->value_or (false)) return fail ("repeat save");
     }
+    midi = nullptr;
+    wave = nullptr;
     loadProject (package, false);
+    if (! edit || projectDocument != package) return fail ("reopen package");
     tracks = te::getAudioTracks (*edit);
-    if (projectDocument != package || tracks.size() != 4) return fail ("reopen package");
+    if (tracks.size() != 4 || tracks[0]->getClips().size() != 1 || tracks[1]->getClips().size() != 1)
+        return fail ("reopen tracks and clips");
     auto notes = dynamic_cast<te::MidiClip*> (tracks[0]->getClips()[0]);
     auto audio = dynamic_cast<te::WaveAudioClip*> (tracks[1]->getClips()[0]);
     if (! notes || notes->getSequence().getNotes().size() != 1 || ! audio || audio->getOriginalFile() != media)
@@ -8749,8 +8758,9 @@ int StudioView::runNativeProjectReview()
     const auto moved = root.getChildFile ("Moved.studio");
     if (! package.moveFileTo (moved)) return fail ("move closed package");
     loadProject (moved, false);
-    if (projectDocument != moved) return fail ("reopen relocated package");
+    if (! edit || projectDocument != moved) return fail ("reopen relocated package");
     tracks = te::getAudioTracks (*edit);
+    if (tracks.size() != 4 || tracks[1]->getClips().size() != 1) return fail ("relocated track and clip");
     audio = dynamic_cast<te::WaveAudioClip*> (tracks[1]->getClips()[0]);
     if (! audio || audio->getOriginalFile() != moved.getChildFile ("Audio").getChildFile (media.getFileName()))
         return fail ("relocated audio resolution");
@@ -8758,6 +8768,8 @@ int StudioView::runNativeProjectReview()
     if (invalid.createDirectory().failed()) return fail ("invalid fixture");
     loadProject (invalid, false);
     if (projectDocument != moved) return fail ("invalid package must not replace current edit");
+    loadProject (moved.getChildFile ("Project/Session.tracktionedit"), false);
+    if (projectDocument != moved) return fail ("internal edit must not open as legacy");
     loadProject (legacy, false);
     if (projectDocument != legacy) return fail ("return to legacy");
     // The active legacy edit still owns its file; do not remove until application teardown.

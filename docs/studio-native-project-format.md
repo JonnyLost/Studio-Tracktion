@@ -1,6 +1,6 @@
 # C9P1 — Native Studio project package foundation
 
-First isolated implementation phase, not an end-user-ready format. Baseline: afffc641fdae4c06bf0b4fbbdcaa369684bc2b58. No changes to live Studio save/open or application association.
+Baseline: afffc641fdae4c06bf0b4fbbdcaa369684bc2b58. C9P1 established the package format; C9P2 connects the live Studio save/open workflow (see below). Native Finder registration remains future work.
 
 ## Existing behavior
 
@@ -47,3 +47,5 @@ The existing interface review now exercises all six real card callbacks without 
 New Project now stages a real factory-template edit and publishes a .studio package before installing the edit. Open accepts .studio directories and legacy .tracktionedit files. The user-facing document path is separate from the internal edit path; titles, recents and export dialog defaults use document identity. Save uses Tracktion's existing serialization inside Project and retains recording finalization and ARIA gating. Native saves reject invalid/missing package paths and use the strict Tracktion failure callback. ARIA backup lives under Backups. The pinned EngineBehaviour recording-file hook directs new takes to Audio with unique names. The engine's source resolver supports edit-relative media; newly imported external audio is explicitly absolute. Existing external instrument/video assets are not copied. Tests exercise real template creation, repeat save, MIDI and generated WAV clip persistence, recording destination selection, legacy open, package relocation and invalid-package rejection. Synthetic audio does not constitute microphone recording verification.
 
 Native Save As is intentionally blocked until C9P3 provides independent media ownership and safe conversion; legacy Save As remains unchanged. Finder registration is not included: select the .studio directory using Open Project until C9P4. Full recovery, media consolidation, disconnect races, custom templates, general plugin portability, save confirmation and performance measurements are still pending. Native path checking occurs before save and recording; it is not a filesystem lock or a guarantee against a drive disappearing during an operation. No automatic media deletion. Retain the package and external references on all errors.
+
+Direct opening of the internal Session.tracktionedit is rejected; users select the package root. This prevents legacy operations accidentally treating a package's private edit as a standalone project.
