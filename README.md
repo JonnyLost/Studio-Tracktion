@@ -70,7 +70,7 @@ Studio Synth and Studio Sampler open in the lower workspace. Open an instrument 
 
 ## Studio Synth
 
-Choose **Add Synth** from the instrument track menu, or choose a family in **Instruments → Synth**. **Browse Presets** opens all 201 original factory sounds, with name search, family and category filters, and a User library for saved sounds. **Sound** holds the main controls and playable keyboard. **Shape**, **Modulation**, and **Advanced** provide detailed editing. Save sounds as `.studiosynth` presets or with the Studio project. [Synth workflow and recovery notes](docs/native-synth.md)
+Choose **Add Synth** from the instrument track menu, or choose a family in **Instruments → Synth**. **Browse Presets** opens all 277 original factory sounds, including 76 cinematic underscore and physical-modeling additions, with name search, family and category filters, and a User library for saved sounds. **Sound** holds the main controls and playable keyboard. **Shape**, **Modulation**, and **Advanced** provide detailed editing. Save sounds as `.studiosynth` presets or with the Studio project. [Synth workflow and recovery notes](docs/native-synth.md)
 
 ## Studio Sampler
 

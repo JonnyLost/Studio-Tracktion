@@ -45,6 +45,9 @@ Result renderFactory()
     const auto& data = catalog();
     std::array<int, 7> counts {};
     StringArray ids;
+    std::array<int, 7> underscoreCounts {};
+    std::array<bool, 8> modelingCoverage {};
+    StringArray underscoreNames;
     bool layersTwo = false, layersThree = false, layersFour = false;
     for (const auto& sound : data.sounds)
     {
@@ -56,6 +59,21 @@ Result renderFactory()
         String warning;
         if (makePlan (patchDocument, {}, patch, warning).failed() || warning.isNotEmpty())
             return Result::fail ("Invalid factory patch: " + sound.id);
+        const bool underscore = sound.id.contains (":underscore-");
+        if (underscore)
+        {
+            ++underscoreCounts[static_cast<int> (sound.family)];
+            if (underscoreNames.contains (sound.name)) return Result::fail ("Duplicate underscore name: " + sound.name);
+            underscoreNames.add (sound.name);
+            if (sound.family == Family::physical)
+            {
+                const int model = static_cast<int> (patch.layers[0].values[0]);
+                if (model < 0 || model >= 8) return Result::fail ("Invalid modeling preset: " + sound.id);
+                modelingCoverage[static_cast<std::size_t> (model)] = true;
+            }
+            for (int i = 0; i < patch.count; ++i)
+                if (patch.layers[i].voices != 4) return Result::fail ("Underscore voice budget differs: " + sound.id);
+        }
         const bool layered = sound.family == Family::hybrid;
         if ((layered && (patch.count < 2 || patch.count > 4))
             || (! layered && (patch.count != 1 || patch.layers[0].family != sound.family)))
@@ -77,24 +95,42 @@ Result renderFactory()
         engine.midi (0x92, 60, 110);
         engine.midi (0x92, 67, 85);
         float peak = 0;
-        for (int b = 0; b < 48; ++b)
+        // The cinematic expansion includes attacks of several seconds.
+        const int heldBlocks = underscore ? 640 : 48;
+        for (int b = 0; b < heldBlocks; ++b)
         {
             if (b == 5) engine.midi (0xb2, 1, 52);
             if (b == 10) engine.midi (0xe2, 0, 70);
             block.clear();
             engine.render (block.getWritePointer (0), block.getWritePointer (1), blockSize);
             const auto signal = level (block);
-            if (! std::isfinite (signal)) return Result::fail ("Invalid audio from " + sound.id);
+            if (! std::isfinite (signal) || (underscore && signal > 1.0f)) return Result::fail ("Invalid audio from " + sound.id);
             peak = jmax (peak, signal);
         }
         if (peak < .00001f) return Result::fail ("Factory sound is silent: " + sound.id);
+        if (underscore)
+        {
+            engine.midi (0x82, 60, 0);
+            engine.midi (0x82, 67, 0);
+            for (int b = 0; b < 192; ++b)
+            {
+                block.clear();
+                engine.render (block.getWritePointer (0), block.getWritePointer (1), blockSize);
+                const auto signal = level (block);
+                if (! std::isfinite (signal) || signal > 1.0f)
+                    return Result::fail ("Invalid underscore release: " + sound.id);
+            }
+        }
         engine.clear();
         block.clear();
         engine.render (block.getWritePointer (0), block.getWritePointer (1), blockSize);
         if (level (block) != 0) return Result::fail ("Reset left audible voices: " + sound.id);
     }
-    if (counts != std::array { 34, 42, 30, 26, 22, 25, 22 } || ! (layersTwo && layersThree && layersFour))
+    if (counts != std::array { 42, 50, 38, 34, 30, 49, 34 } || ! (layersTwo && layersThree && layersFour))
         return Result::fail ("Factory distribution or Hybrid layer coverage differs.");
+    if (underscoreCounts != std::array { 8, 8, 8, 8, 8, 24, 12 }
+        || ! std::all_of (modelingCoverage.begin(), modelingCoverage.end(), [] (bool covered) { return covered; }))
+        return Result::fail ("Cinematic expansion distribution or modeling coverage differs.");
     return Result::ok();
 }
 
@@ -292,7 +328,7 @@ int runSynthIntegrationTest (const juce::File& screenshots)
         std::fprintf (stderr, "%s\n", result.getErrorMessage().toRawUTF8());
         return 1;
     }
-    std::puts ("201 original Synth patches, hosted routing, preset/project restoration and offline bounce passed.");
+    std::puts ("277 original Synth patches, hosted routing, preset/project restoration and offline bounce passed.");
     return 0;
 }
 }
