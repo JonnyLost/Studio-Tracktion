@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StudioEnvironments.h"
+#include "StudioProjectTemplates.h"
 #include "StudioUI.h"
 #include "StudioInstrumentIcons.h"
 #include <StudioEnvironmentData.h>
@@ -154,7 +155,7 @@ StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : pre
         addAndMakeVisible (*tile);
         tiles[i] = std::move (tile);
     }
-    for (auto* button : { &openProject, &continueButton, &settings }) addAndMakeVisible (*button);
+    for (auto* button : { &openProject, &continueButton, &settings, &customTemplates }) addAndMakeVisible (*button);
     for (size_t i = 0; i < recentButtons.size(); ++i)
     {
         auto& button = recentButtons[i];
@@ -170,6 +171,8 @@ StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : pre
     openProject.onClick = [this] { dismiss(); if (onOpenProject) onOpenProject(); };
     continueButton.onClick = [this] { dismiss(); if (onContinue) onContinue(); };
     settings.onClick = [this] { showBackgroundSettings(); };
+    customTemplates.onClick = [this] { showCustomTemplates(); };
+    customTemplates.setTooltip ("Create from your saved project templates");
     selectScene (jlimit (0, environments::sceneCount - 1, preferences.getIntValue (lastKey, 0)), false);
     setVisible (false);
 }
@@ -233,7 +236,7 @@ bool StudioEnvironmentWelcome::essentialControlsFit() const
 {
     const auto inside = [this] (const Component& c)
     { return ! c.getBounds().isEmpty() && getLocalBounds().contains (c.getBounds()); };
-    for (const Component* c : std::array<const Component*, 3> { &openProject, &continueButton, &settings })
+    for (const Component* c : std::array<const Component*, 4> { &openProject, &continueButton, &settings, &customTemplates })
         if (! inside (*c)) return false;
     for (const auto& tile : tiles) if (! inside (*tile)) return false;
     for (const auto& button : recentButtons) if (button.isVisible() && ! inside (button)) return false;
@@ -292,6 +295,27 @@ void StudioEnvironmentWelcome::chooseRotation (int mode)
     updateRotationTimer();
     persistPreferences();
 }
+void StudioEnvironmentWelcome::showCustomTemplates()
+{
+    const auto files = studio::templates::available();
+    PopupMenu menu;
+    for (int i = 0; i < files.size(); ++i)
+    {
+        const auto image = ImageFileFormat::loadFrom (studio::templates::thumbnail (files[i]));
+        menu.addItem (i + 1, files[i].getFileNameWithoutExtension(), true, false, image);
+    }
+    if (files.isEmpty()) menu.addItem (1, "Save a project as a template from the File menu", false);
+    const Component::SafePointer<StudioEnvironmentWelcome> safe (this);
+    menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&customTemplates), [safe, files] (int choice)
+    {
+        if (safe != nullptr && choice > 0 && choice <= files.size() && safe->onCustomTemplate)
+        {
+            safe->dismiss();
+            safe->onCustomTemplate (files[choice - 1]);
+        }
+    });
+}
+
 void StudioEnvironmentWelcome::showBackgroundSettings()
 {
     auto safe = Component::SafePointer<StudioEnvironmentWelcome> (this);
@@ -421,6 +445,8 @@ void StudioEnvironmentWelcome::resized()
     openProject.setBounds (footer.removeFromLeft (buttonWidth));
     footer.removeFromLeft (gap);
     continueButton.setBounds (footer.removeFromLeft (buttonWidth));
+    footer.removeFromLeft (gap);
+    customTemplates.setBounds (footer.removeFromLeft (jmin (buttonWidth, footer.getWidth())));
     sceneCaption = footer.reduced (gap, 0);
     area.removeFromBottom (gap);
     // Leave the upper part of the cinematic artwork exposed on large screens.

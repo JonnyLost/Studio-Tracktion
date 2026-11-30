@@ -239,10 +239,10 @@ inline std::vector<fs::path> versions (const fs::path& root)
     std::sort (files.begin(), files.end(), std::greater<fs::path>());
     return files;
 }
-inline void pruneVersions (const fs::path& root)
+inline void pruneVersions (const fs::path& root, std::size_t keep = retainedVersions)
 {
     auto files = versions (root);
-    for (std::size_t i = retainedVersions; i < files.size(); ++i)
+    for (std::size_t i = std::max (std::size_t (1), keep); i < files.size(); ++i)
     {
         std::error_code ignored;
         fs::remove (files[i], ignored);

@@ -21,7 +21,7 @@ public:
 
     std::function<void(environments::TemplateId)> onNewProject;
     std::function<void()> onOpenProject, onContinue;
-    std::function<void(const juce::File&)> onOpenRecent;
+    std::function<void(const juce::File&)> onOpenRecent, onCustomTemplate;
     std::function<void(bool)> onWelcomeVisibility;
     void rememberProject (const juce::File&);
 
@@ -54,6 +54,7 @@ private:
     void selectScene (int, bool persist);
     void advanceScene();
     void showBackgroundSettings();
+    void showCustomTemplates();
     void refreshRecents();
     void stepScene (int direction);
     void chooseRotation (int mode);
@@ -75,6 +76,6 @@ private:
     int favourites = environments::allScenesMask;
 
     juce::TextButton openProject { "Open Project..." }, continueButton { "Continue to Studio" },
-                     settings { "Background Settings..." };
+                     settings { "Background Settings..." }, customTemplates { "My Templates..." };
 };
 }
