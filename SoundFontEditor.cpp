@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StudioSoundFont.h"
+#include "SoundFontMemory.h"
 #include "InstrumentWorkspace.h"
 #include "StudioAuditionKeyboard.h"
 namespace studio::soundfont
@@ -10,7 +11,7 @@ class Editor final : public NativeInstrumentEditor, private ListBoxModel, privat
 public:
     explicit Editor(Plugin& p):plugin(p),list("SoundFont presets",this),keyboard(keys)
     {
-        for(auto* c:std::initializer_list<Component*>{&open,&previous,&next,&load,&advanced,&panic,&search,&list,&heading,&status,&keyboard,&reverb,&chorus,&quality,&polyphony,&gain,&bend,&attack,&release,&filter,&relink,&outputMeter,&mappingPage,&mappingHint})addAndMakeVisible(c);
+        for(auto* c:std::initializer_list<Component*>{&open,&previous,&next,&load,&advanced,&panic,&search,&list,&heading,&status,&keyboard,&reverb,&chorus,&quality,&polyphony,&gain,&bend,&attack,&release,&filter,&relink,&outputMeter,&mappingPage,&mappingHint,&memory,&details,&retry})addAndMakeVisible(c);
         open.onClick=[this]
         {
             chooser=std::make_unique<FileChooser>("Open or relink SoundFont",File(),"*.sf2;*.sf3");
@@ -24,6 +25,29 @@ public:
             {if(safe && c.getResult()!=File()){auto d=safe->plugin.settings();safe->plugin.openPreset(c.getResult(),int(d.getProperty("bank")),int(d.getProperty("program")),d.getProperty("fingerprint").toString());}});
         };
         load.onClick=[this]{loadRow(list.getSelectedRow());};
+        memory.setTooltip("Per-bank sample ceiling; capped by installed RAM, not a free-memory measurement. Enter a custom MiB value (128–4096) or choose Automatic.");
+        memory.addItem("Automatic",1);memory.addItem("512 MiB",512);memory.addItem("1 GiB",1024);memory.addItem("2 GiB",2048);memory.addItem("4 GiB",4096);
+        memory.setEditableText(true);
+        memory.onChange=[this]
+        {
+            auto value=memory.getText().trim();int n=memory.getSelectedId();
+            if(n==1)n=0;
+            else if(n==0)
+            {
+                if(value.equalsIgnoreCase("Automatic"))n=0;
+                else {if(value.endsWithIgnoreCase(" MiB"))value=value.dropLastCharacters(4).trim();if(value.isEmpty() || !value.containsOnly("0123456789")){syncMemory();return;}n=value.getIntValue();if(n<128 || n>4096){syncMemory();return;}}
+            }
+            plugin.setMemoryPreference(n);syncMemory();
+        };
+        syncMemory();
+        retry.onClick=[this]{plugin.retryFailedLoad();};
+        details.onClick=[this]
+        {
+            const auto message=plugin.status();
+            AlertWindow::showMessageBoxAsync(MessageBoxIconType::InfoIcon,"SoundFont details",
+                message+"\n\nEffective per-bank limit: "+String(int(effectiveBudgetMiB(plugin.memoryPreference(),physicalMemoryMiB())))+
+                " MiB. For a memory rejection, select a larger Memory budget (if RAM permits), then Retry. Other errors may require choosing a valid bank. A failed replacement retains the working sound. This limit is not measured free RAM.");
+        };
         previous.onClick=[this]{step(-1);};next.onClick=[this]{step(1);};
         panic.onClick=[this]{plugin.reset();keys.allNotesOff(1);};
         search.setTextToShowWhenEmpty("Search name, bank or program",colours::secondary);search.onTextChange=[this]{refresh();};
@@ -63,12 +87,12 @@ public:
     }
     void appearanceChanged() override
     {
-        mappingHint.setFont(uiFont(12));for(auto& l:labels)l.setFont(uiFont(12));for(auto& l:advancedLabels)l.second->setFont(uiFont(12));heading.setFont(uiFont(13,Font::bold));status.setFont(uiFont(12));
-        keyboard.refreshTheme();list.setRowHeight(appearance.control(25,12));resized();repaint();
+        mappingHint.setFont(uiFont(13));for(auto& l:labels)l.setFont(uiFont(12));for(auto& l:advancedLabels)l.second->setFont(uiFont(12));heading.setFont(uiFont(15,Font::bold));status.setFont(uiFont(13));
+        keyboard.refreshTheme();list.setRowHeight(appearance.control(28,14));resized();repaint();
     }
     bool allowWindowResizing() override { return true; }
     ComponentBoundsConstrainer* getBoundsConstrainer() override { return nullptr; }
-    int minimumDockHeight() const override { return appearance.px(360); }
+    int minimumDockHeight() const override { return appearance.px(advanced.getToggleState()?360:310); }
     String viewState() const override { return advanced.getToggleState()?(showMappings?"midi":"advanced"):"perform"; }
     void restoreView(const String& s) override {showMappings=s=="midi";advanced.setToggleState(s=="advanced" || showMappings,dontSendNotification);resized();}
     void paint(Graphics& g) override {g.fillAll(colours::panel);}
@@ -76,7 +100,7 @@ public:
     {
         auto a=getLocalBounds().reduced(appearance.px(10));int h=appearance.control(28,12),gap=appearance.px(5);
         auto row=a.removeFromTop(h);open.setBounds(row.removeFromLeft(appearance.span(150)));relink.setBounds(row.removeFromLeft(appearance.span(65)));previous.setBounds(row.removeFromLeft(42));next.setBounds(row.removeFromLeft(42));advanced.setBounds(row.removeFromRight(appearance.span(100)));panic.setBounds(row.removeFromRight(appearance.span(65)));heading.setBounds(row);
-        a.removeFromTop(gap);auto footer=a.removeFromBottom(h);outputMeter.setBounds(footer.removeFromRight(appearance.span(100)));status.setBounds(footer);keyboard.setBounds(a.removeFromBottom(appearance.px(56)));keyboard.setKeyWidth(jmax(10.0f,float(keyboard.getWidth())/36.0f));keyboard.setLowestVisibleKey(36);a.removeFromBottom(gap);
+        a.removeFromTop(gap);auto footer=a.removeFromTop(h);memory.setBounds(footer.removeFromLeft(appearance.span(140)));retry.setBounds(footer.removeFromRight(appearance.span(55)));details.setBounds(footer.removeFromRight(appearance.span(65)));outputMeter.setBounds(footer.removeFromRight(appearance.span(80)));status.setBounds(footer);a.removeFromTop(gap);keyboard.setBounds(a.removeFromBottom(appearance.px(48)));keyboard.setKeyWidth(jmax(10.0f,float(keyboard.getWidth())/36.0f));keyboard.setLowestVisibleKey(36);a.removeFromBottom(gap);
         bool adv=advanced.getToggleState();for(auto* c:std::initializer_list<Component*>{&reverb,&chorus,&quality,&polyphony,&gain,&bend,&attack,&release,&filter})c->setVisible(adv && !showMappings);
         for(auto& l:advancedLabels){const bool mapping=std::any_of(assignments.begin(),assignments.end(),[&](const auto& s){return &s==l.first;});l.second->setVisible(adv && mapping==showMappings);}
         for(auto& s:assignments)s.setVisible(adv && showMappings);mappingPage.setVisible(adv);mappingPage.setButtonText(showMappings?"Sound controls":"MIDI routes");mappingHint.setVisible(adv && showMappings);
@@ -103,11 +127,17 @@ private:
     Plugin& plugin;TextButton open{"Open SoundFont"},previous{"<"},next{">"},load{"Load"},advanced{"Advanced"},panic{"Panic"};
     TextButton mappingPage{"MIDI routes"};Label mappingHint;bool showMappings=false;std::array<Slider,6> assignments;
     double meterLevel=0;ProgressBar outputMeter{meterLevel};
-    TextButton relink{"Relink"};Slider attack,release,filter;
+    TextButton relink{"Relink"},details{"Details"},retry{"Retry"};ComboBox memory;Slider attack,release,filter;
     TextEditor search;ListBox list;Label heading,status;MidiKeyboardState keys;ActivityMidiKeyboard keyboard;
     ToggleButton reverb,chorus;ComboBox quality;Slider polyphony,gain,bend;std::array<Slider,6> sliders;std::array<Label,6> labels;
     std::vector<std::pair<Slider*,std::unique_ptr<Label>>> advancedLabels;
     std::unique_ptr<FileChooser> chooser;std::vector<int> rows;unsigned revision=~0u;
+    void syncMemory()
+    {
+        const int n=plugin.memoryPreference();
+        if(n==0 || n==512 || n==1024 || n==2048 || n==4096)memory.setSelectedId(n?n:1,dontSendNotification);
+        else memory.setText(String(n)+" MiB",dontSendNotification);
+    }
     void refresh()
     {
         rows.clear();const auto query=search.getText();int i=0;
@@ -118,7 +148,7 @@ private:
     void paintListBoxItem(int row,Graphics& g,int w,int h,bool selected) override
     {
         if(!isPositiveAndBelow(row,int(rows.size())) || !isPositiveAndBelow(rows[size_t(row)],int(plugin.presets().size())))return;const auto& p=plugin.presets()[size_t(rows[size_t(row)])];
-        if(selected)g.fillAll(colours::selected);g.setColour(colours::text);g.setFont(uiFont(12));
+        if(selected)g.fillAll(colours::selected);g.setColour(colours::text);g.setFont(uiFont(15));
         const auto d=plugin.settings();bool active=plugin.soundingBank()==p.bank && plugin.soundingProgram()==p.program;
         g.drawFittedText((active?"* ":"  ")+String(p.name)+"   |   "+String(p.bank)+":"+String(p.program)+(p.bank==128?"   Percussion":""),4,0,w-8,h,Justification::centredLeft,1);
     }
@@ -145,7 +175,9 @@ private:
         {
             revision=plugin.revision();refresh();auto d=plugin.settings();String name;
             for(const auto& p:plugin.presets())if(p.bank==plugin.soundingBank() && p.program==plugin.soundingProgram())name=p.name;
-            heading.setText(File(d.getProperty("path").toString()).getFileName()+" | "+name,dontSendNotification);heading.setTooltip(heading.getText());
+            const auto bankFile=File(d.getProperty("path").toString());
+            const auto shortBank=bankFile.getFileNameWithoutExtension().replaceCharacter('_',' ');
+            heading.setText(name.isNotEmpty()?name+" | "+shortBank.substring(0,40):"Choose a SoundFont",dontSendNotification);heading.setTooltip(name+" | "+bankFile.getFullPathName());
             if(plugin.status()!="Loading SoundFont...")
             {
             reverb.setToggleState(bool(d.getProperty("reverb",false)),dontSendNotification);chorus.setToggleState(bool(d.getProperty("chorus",false)),dontSendNotification);
@@ -159,7 +191,8 @@ private:
         }
         for(size_t i=0;i<6;++i)if(!sliders[i].isMouseButtonDown())sliders[i].setValue(plugin.controls[i]->getCurrentValue(),dontSendNotification);
         meterLevel=jlimit(0.0,1.0,double(plugin.peak()));
-        auto detail=plugin.status();if(detail.isEmpty())detail=String(plugin.voiceCount())+" voices | Peak "+String(Decibels::gainToDecibels(plugin.peak(),-100.0f),1)+" dBFS | Est. "+String(double(plugin.resourceSnapshot().memoryBytes.value_or(0))/1000000.0,1)+" MB resident budget";
+        auto detail=plugin.status();const bool failed=plugin.canRetry();retry.setEnabled(failed);details.setEnabled(failed);
+        if(detail.isEmpty())detail=String(plugin.voiceCount())+" voices | "+String(Decibels::gainToDecibels(plugin.peak(),-100.0f),1)+" dBFS | Est. "+String(double(plugin.resourceSnapshot().memoryBytes.value_or(0))/double(MiB),1)+" MiB";
         status.setText(detail,dontSendNotification);status.setTooltip(detail);
     }
 };
