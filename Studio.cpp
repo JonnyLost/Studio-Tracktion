@@ -43,6 +43,7 @@ using namespace tracktion::literals;
 #include "StudioReverbEffect.h"
 #include "SpatialState.h"
 #include "StudioEnvironments.h"
+#include "StudioProjectPackage.h"
 #include "SamplerEditor.h"
 #include "SamplerReviewCapture.h"
 #include "StudioSynth.h"
@@ -58,6 +59,39 @@ using namespace tracktion::literals;
 #include "StudioKeyboardActivity.h"
 #include "Seating/SeatingWorkspace.h"
 #include "FilmScoringWorkspace.h"
+
+namespace
+{
+namespace projectPackage = studio::project;
+
+std::filesystem::path projectPath (const File& file)
+{
+    return std::filesystem::u8path (file.getFullPathName().toRawUTF8());
+}
+
+File packageEditRoot (const File& internalEdit)
+{
+    if (internalEdit.getFileName() != "Session.tracktionedit") return {};
+    const auto directory = internalEdit.getParentDirectory();
+    const auto root = directory.getParentDirectory();
+    return directory.getFileName() == "Project" && root.hasFileExtension ("studio") ? root : File();
+}
+
+class StudioRecordingBehaviour final : public te::EngineBehaviour
+{
+public:
+    File getFileForNewAudioRecording (te::Track& track, const String& extension) override
+    {
+        if (! track.edit.editFileRetriever) return {};
+        const auto root = packageEditRoot (track.edit.editFileRetriever());
+        if (root == File()) return {}; // Preserve legacy engine naming and location.
+        // The transport's start path verifies the package and its directories.
+        // Never silently fall back to a recording outside a recognized package.
+        return root.getChildFile ("Audio").getChildFile ("Take-" + Uuid().toString())
+                   .withFileExtension (extension);
+    }
+};
+}
 
 class StudioPluginWindows final : public ExtendedUIBehaviour
 {
@@ -430,6 +464,7 @@ class StudioView final : public Component, private Timer
 public:
    #if STUDIO_SPATIAL_TESTS
     int runInterfaceReview (const File& output);
+    int runNativeProjectReview();
     int runInstrumentWorkspaceReview (const File& output);
     int runAdaptiveWorkspaceReview (const File& output);
     int runSeatingProjectReview (const File& output);
@@ -1000,12 +1035,12 @@ public:
         environmentWelcome.onOpenRecent = [this] (const File& file)
         {
             if (busy) return;
-            if (edit != nullptr && projectFile == file) { environmentWelcome.dismiss(); return; }
+            if (edit != nullptr && projectDocument == file) { environmentWelcome.dismiss(); return; }
             save ([this, file] (bool ok)
             {
-                if (! ok || ! file.existsAsFile()) return;
+                if (! ok || ! file.exists()) return;
                 loadProject (file, false);
-                if (edit != nullptr && projectFile == file) environmentWelcome.dismiss();
+                if (edit != nullptr && projectDocument == file) environmentWelcome.dismiss();
             });
         };
         setSize (1024, 640);
@@ -2439,7 +2474,7 @@ private:
     bool collapsedDockLinks = false;
     TextButton viewButton { "View..." }, inspectorButton { "Inspector" }, projectMenu { "Project..." },
                trackMenu { "Tracks..." }, dockMenu { "Layout..." };
-    te::Engine engine { "Studio 0.1", std::make_unique<StudioPluginWindows>(), nullptr };
+    te::Engine engine { "Studio 0.1", std::make_unique<StudioPluginWindows>(), std::make_unique<StudioRecordingBehaviour>() };
     studio::StudioEnvironmentWelcome environmentWelcome { engine.getPropertyStorage().getPropertiesFile() };
     ComboBox performanceMode;
     studio::InstrumentPerformance performance;
@@ -2487,7 +2522,7 @@ private:
     te::EditItemID keyboardTarget;
     Viewport timeline;
     std::unique_ptr<FileChooser> chooser;
-    File projectFile;
+    File projectFile, projectDocument; // Engine edit path and user-facing document identity.
     Rectangle<int> ruler;
     bool busy = false;
     bool ariaReviewPending = false;
@@ -4402,8 +4437,9 @@ private:
 
     static File ariaBackupFor (const File& file)
     {
-        return file.getSiblingFile (file.getFileNameWithoutExtension()
-                         + ".pre-aria-restore.tracktionedit");
+        const auto root = packageEditRoot (file);
+        return root != File() ? root.getChildFile ("Backups").getChildFile ("Session.pre-aria-restore.tracktionedit")
+                              : file.getSiblingFile (file.getFileNameWithoutExtension() + ".pre-aria-restore.tracktionedit");
     }
 
     void prepareAriaRecoveryOnLoad (bool backupAvailable)
@@ -4559,7 +4595,7 @@ private:
         }
         else if (transport.looping)
             message.setText ("Disable cycle playback to record a linear take.", dontSendNotification);
-        else if (canEditRegions())
+        else if (canEditRegions() && checkPackageAvailable())
         {
             const auto inputs = edit->getAllInputDevices();
             const bool replaces = std::any_of (inputs.begin(), inputs.end(), [] (const auto* input)
@@ -4580,14 +4616,27 @@ private:
                 ModalCallbackFunction::create ([safe, generation] (int result)
                 {
                     if (result == 1 && safe != nullptr && safe->projectGeneration == generation
-                        && safe->canEditRegions() && ! safe->edit->getTransport().looping)
+                        && safe->canEditRegions() && ! safe->edit->getTransport().looping && safe->checkPackageAvailable())
                         safe->edit->getTransport().record (false);
                 }));
         }
     }
 
+    bool checkPackageAvailable()
+    {
+        if (! projectDocument.hasFileExtension ("studio")) return true;
+        const auto result = projectPackage::inspect (projectPath (projectDocument));
+        if (! result || result.edit != projectPath (projectFile))
+        {
+            message.setText ("Studio project unavailable or damaged. Reconnect storage before saving or recording.", dontSendNotification);
+            return false;
+        }
+        return true;
+    }
+
     bool canWriteProject()
     {
+        if (! checkPackageAvailable()) return false;
         if(performanceWrite&&!performanceWrite->points.empty())
         {
             if(edit&&!edit->getTransport().isPlaying()&&!edit->getTransport().isRecording()&&canEditRegions())finishPerformanceWrite();
@@ -4675,12 +4724,20 @@ private:
         writeWhenRecordingFinished (edit.get(), 0,
             [this, after = std::move (after)] () mutable
             {
-                te::EditFileOperations (*edit).save (true, true, false,
+                if (! checkPackageAvailable())
+                {
+                    busy = false;
+                    if (after) after (false);
+                    return;
+                }
+                // Native save failure must not be interpreted as successful
+                // when Tracktion's optional "Carry on anyway" dialog is accepted.
+                te::EditFileOperations (*edit).save (! projectDocument.hasFileExtension ("studio"), true, false,
                     [this, after = std::move (after)] (bool ok)
                     {
                         busy = false;
-                        if (ok) environmentWelcome.rememberProject (projectFile);
-                        message.setText (ok ? "Saved " + projectFile.getFileName()
+                        if (ok) environmentWelcome.rememberProject (projectDocument);
+                        message.setText (ok ? "Saved " + projectDocument.getFileName()
                                             : "Project save failed. Try Save As with a new filename.",
                                          dontSendNotification);
                         if (after)
@@ -4693,6 +4750,12 @@ private:
     {
         if (edit == nullptr || busy || ! canWriteProject())
             return;
+        if (projectDocument.hasFileExtension ("studio"))
+        {
+            AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Save As",
+                "Independent Studio package copies require media-aware Save As. This operation is not enabled yet. Your original project is unchanged.");
+            return;
+        }
         auto target = projectFile.getSiblingFile (projectFile.getFileNameWithoutExtension()
                                                   + " Copy.tracktionedit");
         chooser = std::make_unique<FileChooser> ("Save a copy of this Studio project", target,
@@ -4730,7 +4793,7 @@ private:
                                     rememberInstrumentWorkspace();
                                     instrumentWorkspace.relocateProject (newFile);
                                     rememberInstrumentWorkspace();
-                                    projectFile = newFile;
+                                    projectFile = projectDocument = newFile;
                                     environmentWelcome.rememberProject (newFile);
                                     edit->editFileRetriever = [newFile] { return newFile; };
                                     title.setText ("Studio 0.2  /  " + newFile.getFileNameWithoutExtension(),
@@ -4751,10 +4814,11 @@ private:
             if (! ok)
                 return;
             chooser = std::make_unique<FileChooser> (create ? "New Studio project" : "Open Studio project",
-                            File::getSpecialLocation (File::userDocumentsDirectory), "*.tracktionedit");
+                            File::getSpecialLocation (File::userDocumentsDirectory), create ? "*.studio" : "*.studio;*.tracktionedit");
             busy = true;
+            // Until the UTI is registered, .studio packages are directories.
             const auto flags = FileBrowserComponent::canSelectFiles
-                             | (create ? FileBrowserComponent::saveMode : FileBrowserComponent::openMode);
+                             | (create ? FileBrowserComponent::saveMode : (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories));
             chooser->launchAsync (flags, [this, create, templateId] (const FileChooser& dialog)
             {
                 busy = false;
@@ -4762,7 +4826,7 @@ private:
                 if (file == File())
                     return;
                 if (create)
-                    file = file.withFileExtension (".tracktionedit");
+                    file = file.withFileExtension (".studio");
                 if (create && file.exists())
                 {
                     message.setText ("Choose a new project filename.", dontSendNotification);
@@ -4825,9 +4889,48 @@ private:
         return true;
     }
 
-    void loadProject (const File& file, bool create, std::optional<studio::environments::TemplateId> templateId = std::nullopt)
+    void loadProject (const File& document, bool create, std::optional<studio::environments::TemplateId> templateId = std::nullopt)
     {
         if(performanceWrite&&!performanceWrite->points.empty()){message.setText("Stop and commit or discard Performance Write before changing projects.",dontSendNotification);return;}
+        File file = document;
+        const bool packaged = document.hasFileExtension ("studio");
+        const bool nativeCreated = packaged && create;
+        if (packaged)
+        {
+            if (create)
+            {
+                // Prepare the initial real edit before publishing any package.
+                // No media or instruments are loaded by factory templates.
+                if (! templateId) templateId = studio::environments::TemplateId::empty;
+                const ScopedValueSetter<bool> loading (busy, true);
+                auto made = projectPackage::create (projectPath (document), [this, templateId] (const auto& destination)
+                {
+                    auto candidate = te::createEmptyEdit (engine, File (String::fromUTF8 (destination.string().c_str())));
+                    if (! candidate || ! prepareEnvironment (*candidate, *templateId)) return false;
+                    candidate->clickTrackEmphasiseBars = true;
+                    candidate->playInStopEnabled = true;
+                    return te::EditFileOperations (*candidate).writeToFile (candidate->editFileRetriever(), false);
+                });
+                if (! made)
+                {
+                    message.setText ("Create Studio project: " + String::fromUTF8 (made.error.c_str()), dontSendNotification);
+                    return;
+                }
+                create = false; // Load the published edit, never the staging path.
+            }
+            const auto result = projectPackage::inspect (projectPath (document));
+            if (! result)
+            {
+                message.setText ("Open Studio project: " + String::fromUTF8 (result.error.c_str()), dontSendNotification);
+                return;
+            }
+            file = File (String::fromUTF8 (result.edit.string().c_str()));
+        }
+        else if (! file.hasFileExtension ("tracktionedit") || (! create && ! file.existsAsFile()))
+        {
+            message.setText ("Choose a .studio package or a legacy .tracktionedit file.", dontSendNotification);
+            return;
+        }
         std::vector<OriginalAriaState> pendingOriginalStates;
         bool backupAvailable = true;
         if (! create)
@@ -4894,7 +4997,7 @@ private:
         piano.setClip (nullptr);
         regionClipboard.clear();
         rememberInstrumentWorkspace();
-        instrumentWorkspace.setProject (file);
+        instrumentWorkspace.setProject (document);
         dockMode = instrumentWorkspace.rememberedLayout();
         showWorkspace (Workspace::closed);
         workspaceScroll = {};
@@ -4935,7 +5038,8 @@ private:
         articulation.setContext (edit.get());
         mixer.setEdit (edit.get());
         projectFile = file;
-        if (! create) environmentWelcome.rememberProject (file);
+        projectDocument = document;
+        if (! create) environmentWelcome.rememberProject (document);
         lastRecordingStopRequestedAt = 0;
         ariaReviewPending = false;
         autoAriaRetryPending = false;
@@ -5015,7 +5119,7 @@ private:
         timeline.setViewedComponent (editor.get(), false);
         zoom.onChange();
         sizeEditor();
-        title.setText ("Studio 0.2  /  " + file.getFileNameWithoutExtension(), dontSendNotification);
+        title.setText ("Studio 0.2  /  " + document.getFileNameWithoutExtension(), dontSendNotification);
         message.setText ("Select an instrument track to play your MIDI keyboard. A only arms recording.", dontSendNotification);
         const auto lastInstrument = instrumentWorkspace.rememberedInstrument();
         if (! create && lastInstrument.isValid())
@@ -5035,7 +5139,7 @@ private:
                     if (restoreFloating) { setDockMode (instrumentWorkspace.rememberedLayout()); instrumentWorkspace.setFloating (true); }
                 }
             }
-        if (create)
+        if (create || nativeCreated)
         {
             if (templateId)
             {
@@ -5137,7 +5241,7 @@ private:
         if (! canTransferMidi()) return;
         const auto generation = projectGeneration;
         const auto destination = workflowTrack() != nullptr ? workflowTrack()->itemID : te::EditItemID();
-        chooser = std::make_unique<FileChooser> ("Import Standard MIDI File", projectFile.getParentDirectory(), "*.mid;*.midi");
+        chooser = std::make_unique<FileChooser> ("Import Standard MIDI File", projectDocument.getParentDirectory(), "*.mid;*.midi");
         const SafePointer<StudioView> safe (this);
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
             [safe, generation, destination] (const FileChooser& dialog)
@@ -5206,7 +5310,7 @@ private:
         Array<te::EditItemID> ids;
         for (const auto* clip : clips) ids.add (clip->itemID);
         const auto generation = projectGeneration;
-        chooser = std::make_unique<FileChooser> ("Export selected MIDI", projectFile.withFileExtension (".mid"), "*.mid");
+        chooser = std::make_unique<FileChooser> ("Export selected MIDI", projectDocument.withFileExtension (".mid"), "*.mid");
         const SafePointer<StudioView> safe (this);
         chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles,
             [safe, generation, ids] (const FileChooser& dialog)
@@ -5255,7 +5359,7 @@ private:
         const auto generation = projectGeneration;
         const SafePointer<StudioView> safe (this);
         chooser = std::make_unique<FileChooser> (options.stems ? "Choose a folder for WAV stems" : "Export WAV mix",
-            options.stems ? projectFile.getParentDirectory() : projectFile.withFileExtension (".wav"),
+            options.stems ? projectDocument.getParentDirectory() : projectDocument.withFileExtension (".wav"),
             options.stems ? "*" : "*.wav");
         const auto flags = options.stems ? FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories
                                          : FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles;
@@ -5312,7 +5416,7 @@ private:
     void chooseAudio()
     {
         chooser = std::make_unique<FileChooser> ("Import audio",
-                           projectFile.getParentDirectory(),
+                           projectDocument.getParentDirectory(),
                            engine.getAudioFileFormatManager().readFormatManager.getWildcardForAllFormats());
         busy = true;
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
@@ -5333,9 +5437,14 @@ private:
                 {
                     auto start = edit->getTransport().getPosition();
                     auto end = start + te::TimeDuration::fromSeconds (media.getLength());
-                    if (track->insertWaveClip (file.getFileNameWithoutExtension(), file, { { start, end }, {} }, false))
+                    if (auto clip = track->insertWaveClip (file.getFileNameWithoutExtension(), file, { { start, end }, {} }, false))
+                    {
+                        // Outside media remains external until explicit consolidation.
+                        if (projectDocument.hasFileExtension ("studio") && ! file.isAChildOf (projectDocument))
+                            clip->getSourceFileReference().setToFile (file, te::SourceFileReference::PathStyle::alwaysAbsolute, false);
                         message.setText ("Imported " + file.getFileName() + " at the playhead. Keep the source file in place.",
                                          dontSendNotification);
+                    }
                     else
                         message.setText ("Could not insert the audio clip.", dontSendNotification);
                 }
@@ -8582,6 +8691,80 @@ int StudioView::runInstrumentWorkspaceReview (const File& output)
     return 0;
 }
 
+int StudioView::runNativeProjectReview()
+{
+    environmentWelcome.dismiss();
+    const auto root = File::getSpecialLocation (File::tempDirectory).getChildFile ("studio-project-" + Uuid().toString());
+    const auto fail = [] (const char* reason) { std::fprintf (stderr, "Native project review: %s\n", reason); return 1; };
+    if (root.createDirectory().failed()) return fail ("create fixture root");
+    // Keep the fixture on failure for diagnosis, remove only after successful close.
+    const auto package = root.getChildFile ("Chamber.studio");
+    loadProject (package, true, studio::environments::TemplateId::chamber);
+    if (! edit || projectDocument != package || projectFile != package.getChildFile ("Project/Session.tracktionedit")
+        || ! projectPackage::inspect (projectPath (package))) return fail ("create actual package");
+    auto tracks = te::getAudioTracks (*edit);
+    if (tracks.size() != 4 || activeActivity != studio::Activity::compose) return fail ("factory template");
+    auto midi = tracks[0]->insertMIDIClip ("Phrase", { 0_tp, 2_tp }, nullptr);
+    if (! midi) return fail ("insert MIDI");
+    midi->getSequence().addNote (60, 0_bp, 1_bd, 100, 0, nullptr);
+    auto& behaviour = engine.getEngineBehaviour();
+    const auto media = behaviour.getFileForNewAudioRecording (*tracks[1], ".wav");
+    const auto second = behaviour.getFileForNewAudioRecording (*tracks[1], ".wav");
+    if (media.getParentDirectory() != package.getChildFile ("Audio") || media == second)
+        return fail ("recording destination");
+    {
+        WavAudioFormat wav;
+        std::unique_ptr<OutputStream> stream = media.createOutputStream();
+        auto writer = wav.createWriterFor (stream, AudioFormatWriterOptions().withSampleRate (48000)
+            .withNumChannels (1).withBitsPerSample (16));
+        AudioBuffer<float> signal (1, 4800);
+        signal.clear();
+        if (! writer || ! writer->writeFromAudioSampleBuffer (signal, 0, signal.getNumSamples())) return fail ("write audio fixture");
+    }
+    auto wave = tracks[1]->insertWaveClip ("Recorded fixture", media, { { 0_tp, 0.1_tp }, {} }, false);
+    if (! wave) return fail ("insert audio");
+    const auto source = wave->state[te::IDs::source].toString();
+    if (File::isAbsolutePath (source)) return fail ("owned audio must be relative");
+    for (int i = 0; i < 3; ++i)
+    {
+        bool saved = false;
+        save ([&saved] (bool ok) { saved = ok; });
+        // save() posts completion to the message thread; wait only in test code.
+        for (int j = 0; j < 100 && ! saved; ++j)
+            MessageManager::getInstance()->runDispatchLoopUntil (10);
+        if (! saved) return fail ("repeat save");
+    }
+    loadProject (package, false);
+    tracks = te::getAudioTracks (*edit);
+    if (projectDocument != package || tracks.size() != 4) return fail ("reopen package");
+    auto notes = dynamic_cast<te::MidiClip*> (tracks[0]->getClips()[0]);
+    auto audio = dynamic_cast<te::WaveAudioClip*> (tracks[1]->getClips()[0]);
+    if (! notes || notes->getSequence().getNotes().size() != 1 || ! audio || audio->getOriginalFile() != media)
+        return fail ("MIDI/audio persisted");
+    const auto legacy = root.getChildFile ("Legacy.tracktionedit");
+    loadProject (legacy, true);
+    if (projectDocument != legacy || ! legacy.existsAsFile()) return fail ("legacy project support");
+    if (behaviour.getFileForNewAudioRecording (*te::getAudioTracks (*edit)[0], ".wav") != File())
+        return fail ("legacy recording behaviour");
+    const auto moved = root.getChildFile ("Moved.studio");
+    if (! package.moveFileTo (moved)) return fail ("move closed package");
+    loadProject (moved, false);
+    if (projectDocument != moved) return fail ("reopen relocated package");
+    tracks = te::getAudioTracks (*edit);
+    audio = dynamic_cast<te::WaveAudioClip*> (tracks[1]->getClips()[0]);
+    if (! audio || audio->getOriginalFile() != moved.getChildFile ("Audio").getChildFile (media.getFileName()))
+        return fail ("relocated audio resolution");
+    const auto invalid = root.getChildFile ("Invalid.studio");
+    if (invalid.createDirectory().failed()) return fail ("invalid fixture");
+    loadProject (invalid, false);
+    if (projectDocument != moved) return fail ("invalid package must not replace current edit");
+    loadProject (legacy, false);
+    if (projectDocument != legacy) return fail ("return to legacy");
+    // The active legacy edit still owns its file; do not remove until application teardown.
+    std::puts ("Native project lifecycle review passed; fixture retained in temporary storage.");
+    return 0;
+}
+
 int StudioView::runInterfaceReview (const File& output)
 {
     // All vector assets must be drawable, including newly introduced variants.
@@ -9318,6 +9501,13 @@ public:
         {
             const auto path = SystemStats::getEnvironmentVariable ("STUDIO_COMPOSER_AUDIO", {});
             setApplicationReturnValue (studio::runComposerBounceTest (path.isEmpty() ? File() : File (path)));
+            quit();
+            return;
+        }
+        if (commandLine == "--studio-test-native-project")
+        {
+            StudioView view;
+            setApplicationReturnValue (view.runNativeProjectReview());
             quit();
             return;
         }

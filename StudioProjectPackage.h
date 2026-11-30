@@ -69,8 +69,9 @@ inline Result inspect (const fs::path& root)
     {
         if (! root.is_absolute() || ! hasExtension (root) || ! ordinaryDirectory (root))
             return fail ("Choose an existing Studio project package.");
-        if (! ordinaryDirectory (root / "Project") || ! ordinaryDirectory (root / "Metadata"))
-            return fail ("Studio project is incomplete or has redirected internal directories.");
+        for (auto dir : directories)
+            if (! ordinaryDirectory (root / dir))
+                return fail ("Studio project is incomplete or has redirected internal directories: " + std::string (dir));
         const auto manifest = manifestFile (root);
         if (! ordinaryFile (manifest))
             return fail ("Studio project manifest is missing or is not a regular file.");
