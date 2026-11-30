@@ -87,5 +87,24 @@ int main()
         return writer (destination);
     }), "refuse linked asset");
     require (! fs::exists (rejected), "failed asset copy not published");
+    const auto recovery = p::recoveryFile (copied);
+    require (static_cast<bool> (p::writeSnapshot (copied, recovery, writer, true)), "initial recovery");
+    require (! p::writeSnapshot (copied, recovery, [] (const fs::path& path)
+    {
+        std::ofstream (path) << "interrupted";
+        return false;
+    }, true), "failed recovery");
+    require (fs::file_size (recovery) == 7, "previous recovery unchanged");
+    for (int i = 0; i < 15; ++i)
+    {
+        const auto path = copied / "Backups" / ("Version-20261130-" + std::to_string (100 + i) + ".tracktionedit");
+        require (static_cast<bool> (p::writeSnapshot (copied, path, writer, false)), "create version");
+        require (! p::writeSnapshot (copied, path, writer, false), "never overwrite version");
+    }
+    const auto protectedAria = copied / "Backups" / "Session.pre-aria-restore.tracktionedit";
+    require (writer (protectedAria), "ARIA fixture");
+    p::pruneVersions (copied);
+    require (p::versions (copied).size() == p::retainedVersions, "bounded version retention");
+    require (fs::exists (recovery) && fs::exists (protectedAria), "retention excludes recovery and ARIA");
     std::cout << "Studio project package checks passed\n";
 }

@@ -9,6 +9,8 @@
 #include <string>
 #include <string_view>
 #include <stdexcept>
+#include <vector>
+#include <algorithm>
 #include <system_error>
 #include <utility>
 #if defined(__APPLE__)
@@ -207,5 +209,68 @@ inline void copyOwnedAssets (const fs::path& from, const fs::path& staged)
             else throw std::runtime_error ("Unsupported package asset: " + path.string());
         }
     }
+}
+
+// Immutable version files only; never prune the ARIA backup or user media.
+// A failed write leaves the previous recovery snapshot intact. Atomic rename
+// protects against interruption before publication, not loss of disk power.
+inline constexpr std::size_t retainedVersions = 10;
+inline fs::path recoveryFile (const fs::path& root) { return root / "Backups" / "Recovery.tracktionedit"; }
+inline bool isVersion (const fs::path& path)
+{
+    const auto name = path.filename().string();
+    return name.starts_with ("Version-") && name.ends_with (".tracktionedit");
+}
+inline std::vector<fs::path> versions (const fs::path& root)
+{
+    std::vector<fs::path> files;
+    if (! ordinaryDirectory (root / "Backups")) return files;
+    for (const auto& entry : fs::directory_iterator (root / "Backups"))
+        if (isVersion (entry.path()) && ordinaryFile (entry.path())) files.push_back (entry.path());
+    std::sort (files.begin(), files.end(), std::greater<fs::path>());
+    return files;
+}
+inline void pruneVersions (const fs::path& root)
+{
+    auto files = versions (root);
+    for (std::size_t i = retainedVersions; i < files.size(); ++i)
+    {
+        std::error_code ignored;
+        fs::remove (files[i], ignored);
+    }
+}
+inline Result writeSnapshot (const fs::path& root, const fs::path& target,
+                             const std::function<bool(const fs::path&)>& writer, bool replace)
+{
+    try
+    {
+        if (auto checked = inspect (root); ! checked) return checked;
+        if (target.parent_path() != root / "Backups"
+            || (replace ? target != recoveryFile (root) : ! isVersion (target)))
+            return fail ("Invalid backup destination.");
+        if (! writer) return fail ("No backup writer.");
+        Staging staging;
+        std::random_device random;
+        for (int i = 0; i < 16; ++i)
+        {
+            auto candidate = root / "Backups" / (".snapshot-" + std::to_string (random()));
+            if (fs::create_directory (candidate)) { staging.root = candidate; break; }
+        }
+        if (staging.root.empty()) return fail ("Could not reserve backup staging directory.");
+        auto temporary = staging.root / "state.tracktionedit";
+        if (! writer (temporary) || ! nonemptyFile (temporary)) return fail ("Backup write failed.");
+        if (replace)
+        {
+            std::error_code ec;
+            const auto status = fs::symlink_status (target, ec);
+            if (status.type() != fs::file_type::not_found && ! ordinaryFile (target))
+                return fail ("Recovery destination is redirected or invalid.");
+            fs::rename (temporary, target); // POSIX atomic replacement, same filesystem.
+        }
+        else if (auto error = publishExclusive (temporary, target))
+            return fail ("Backup could not be published: " + error.message());
+        return { target, {} };
+    }
+    catch (const std::exception& e) { return fail (e.what()); }
 }
 } // namespace studio::project

@@ -1250,7 +1250,7 @@ public:
 
     void requestQuit()
     {
-        if (busy || externalOpenInProgress)
+        if (busy || externalOpenInProgress || recoveryPromptActive)
             return;
         if (ariaReviewPending)
         {
@@ -1266,7 +1266,7 @@ public:
                 }));
             return;
         }
-        save ([] (bool ok) { if (ok) JUCEApplicationBase::quit(); });
+        confirmProjectTransition ([] (bool ok) { if (ok) JUCEApplicationBase::quit(); });
     }
 
     void paint (Graphics& graphics) override
@@ -2206,7 +2206,7 @@ public:
         mTransportMeter, mTransportCapture, mTransportReset, mTransportCompact, mTransportComfortable,
         mTransportLarge, mCompact, mSplit, mExpanded,
         mPerformanceFull, mPerformanceArticulation, mPerformanceNone,
-        mAboutStudio, mKeyboardHelp, mSettings, mAtelier, mOpenSelectedInstrument, mRooms, mVirtualMics, mInstrumentDesigner, mUseInstrumentProfile, mUniversalInstrument, mDetachInstrumentProfile, mArmPerformanceWrite, mCancelPerformanceWrite, mTranslateInstrumentProfile, mOstinato
+        mAboutStudio, mKeyboardHelp, mSettings, mAtelier, mOpenSelectedInstrument, mRooms, mVirtualMics, mInstrumentDesigner, mUseInstrumentProfile, mUniversalInstrument, mDetachInstrumentProfile, mArmPerformanceWrite, mCancelPerformanceWrite, mTranslateInstrumentProfile, mOstinato, mProjectBackups, mRecoverySnapshot
     };
 
     PopupMenu applicationMenu (int index)
@@ -2225,6 +2225,8 @@ public:
                 menu.addSeparator();
                 add (mSave, "Save", saveProject.isEnabled());
                 add (mSaveAs, "Save As...", saveAsProject.isEnabled());
+                add (mProjectBackups, "Project Backups...", project && projectDocument.hasFileExtension ("studio") && ! busy);
+                add (mRecoverySnapshot, "Create Recovery Snapshot", project && projectDocument.hasFileExtension ("studio") && ! busy);
                 menu.addSeparator();
                 add (mMidiImport, "Import MIDI...", importMidi.isEnabled());
                 add (mAudioImport, "Import Audio...", importAudio.isEnabled());
@@ -2402,6 +2404,8 @@ public:
             case mOpen: invoke (openProject); break;
             case mSave: invoke (saveProject); break;
             case mSaveAs: invoke (saveAsProject); break;
+            case mProjectBackups: showProjectBackups(); break;
+            case mRecoverySnapshot: createRecoverySnapshot (true); break;
             case mMidiImport: invoke (importMidi); break;
             case mAudioImport: invoke (importAudio); break;
             case mMidiExport: invoke (exportMidi); break;
@@ -2643,6 +2647,9 @@ private:
     std::unique_ptr<FileChooser> chooser;
     File projectFile, projectDocument; // Engine edit path and user-facing document identity.
     File pendingDocument, openingDocument;
+    uint32 lastRecoveryAttempt = 0;
+    bool recoveryPromptActive = false, recoveryInMemory = false;
+    bool dirtyDisplay = false;
     bool externalOpenInProgress = false, directDocumentRequested = false;
     Rectangle<int> ruler;
     bool busy = false;
@@ -4323,6 +4330,7 @@ private:
     void timerCallback() override
     {
         processPendingDocument();
+        updateProjectRecovery();
         if(ostinatoWindow&&ostinatoWindow->isVisible()&&++ostinatoRefreshTicks>=6){ostinatoRefreshTicks=0;refreshOstinato();}
         // Picking another sound device can recreate Tracktion output groups.
         // Correct a newly selected mono group only while stopped, never in an audio callback.
@@ -4826,6 +4834,232 @@ private:
             });
     }
 
+    bool recoverySafe() const
+    {
+        return edit && projectDocument.hasFileExtension ("studio") && ! busy
+            && ! externalOpenInProgress && ! recoveryPromptActive && ! ariaReviewPending
+            && ! edit->isSaveInhibited() && ! filmWorkspace.isRendering()
+            && ! edit->getTransport().isPlaying() && ! edit->getTransport().isRecording()
+            && ! edit->getTransport().isStopping() && ! edit->getTransport().isRecordingStopping()
+            && ! recentlyStoppedRecording() && ! performanceWrite
+            && Component::getCurrentlyModalComponent() == nullptr;
+    }
+
+    void updateProjectRecovery()
+    {
+        if (! edit) return;
+        const bool dirty = edit->hasChangedSinceSaved() || recoveryInMemory;
+        if (dirty != dirtyDisplay)
+        {
+            dirtyDisplay = dirty;
+            title.setText ("Studio 0.2  /  " + projectDocument.getFileNameWithoutExtension()
+                           + (dirty ? " *" : ""), dontSendNotification);
+        }
+        // Five-minute attempt cadence; never flush hosted plugins or perform
+        // filesystem I/O during playback/recording or from the audio callback.
+        if (dirty && recoverySafe() && Time::getMillisecondCounter() - lastRecoveryAttempt >= 300000u)
+            createRecoverySnapshot (false);
+    }
+
+    void createRecoverySnapshot (bool manual)
+    {
+        if (! recoverySafe())
+        {
+            if (manual) message.setText ("Stop playback/recording and finish pending edits or ARIA verification before creating recovery.", dontSendNotification);
+            return;
+        }
+        lastRecoveryAttempt = Time::getMillisecondCounter();
+        if (! checkPackageAvailable()) return;
+        const ScopedValueSetter<bool> writing (busy, true);
+        const auto root = projectPath (projectDocument);
+        const auto result = projectPackage::writeSnapshot (root, projectPackage::recoveryFile (root),
+            [this] (const auto& path)
+            {
+                edit->getParameterControlMappings().saveToEdit();
+                edit->flushState();
+                auto xml = edit->state.createXml();
+                return xml && xml->writeTo (File (String::fromUTF8 (path.string().c_str())));
+            }, true);
+        if (! result || manual)
+            message.setText (result ? "Recovery snapshot saved. Your last deliberate save is unchanged."
+                                    : "Recovery snapshot failed: " + String::fromUTF8 (result.error.c_str()), dontSendNotification);
+    }
+
+    bool preservePreviousSave()
+    {
+        if (! projectDocument.hasFileExtension ("studio")) return true;
+        const auto root = projectPath (projectDocument);
+        const auto versionName = "Version-" + Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S")
+                               + "-" + Uuid().toString() + ".tracktionedit";
+        const auto result = projectPackage::writeSnapshot (root,
+            root / "Backups" / std::filesystem::u8path (versionName.toRawUTF8()),
+            [this] (const auto& path)
+            {
+                projectPackage::copyMediaFile (projectPath (projectFile), path);
+                return true;
+            }, false);
+        if (! result)
+        {
+            message.setText ("Save cancelled: previous version could not be protected. " + String::fromUTF8 (result.error.c_str()), dontSendNotification);
+            return false;
+        }
+        return true;
+    }
+
+    void clearRecoveryAfterSave()
+    {
+        recoveryInMemory = false;
+        if (! projectDocument.hasFileExtension ("studio")) return;
+        const auto root = projectPath (projectDocument);
+        try
+        {
+            const auto recovery = projectPackage::recoveryFile (root);
+            if (projectPackage::ordinaryFile (recovery)) std::filesystem::remove (recovery);
+            projectPackage::pruneVersions (root);
+        }
+        catch (const std::exception&)
+        {
+            message.setText ("Project saved; recovery retention cleanup could not finish.", dontSendNotification);
+        }
+    }
+
+    void restoreBackup (const File& snapshot)
+    {
+        if (! recoverySafe()) return;
+        const SafePointer<StudioView> safe (this);
+        const auto generation = projectGeneration;
+        AlertWindow::showOkCancelBox (MessageBoxIconType::WarningIcon, "Restore project version",
+            "Open this backup into the arrangement? Unsaved changes will be replaced. The last deliberate save remains on disk until you choose Save.",
+            "Restore", "Cancel", this, ModalCallbackFunction::create ([safe, snapshot, generation] (int result)
+            {
+                if (result != 1 || safe == nullptr || safe->projectGeneration != generation || ! safe->recoverySafe()) return;
+                // Protect unsaved work before replacing the live arrangement.
+                // Recovery itself must not be overwritten when restoring it.
+                if (safe->edit->hasChangedSinceSaved() || safe->recoveryInMemory)
+                {
+                    const auto root = projectPath (safe->projectDocument);
+                    const auto name = "Version-" + Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S")
+                                    + "-" + Uuid().toString() + ".tracktionedit";
+                    auto protectedState = projectPackage::writeSnapshot (root, root / "Backups" / std::filesystem::u8path (name.toRawUTF8()),
+                        [safe] (const auto& path)
+                        {
+                            safe->edit->flushState();
+                            auto xml = safe->edit->state.createXml();
+                            return xml && xml->writeTo (File (String::fromUTF8 (path.string().c_str())));
+                        }, false);
+                    if (! protectedState)
+                    {
+                        safe->message.setText ("Restore cancelled: could not protect the current arrangement.", dontSendNotification);
+                        return;
+                    }
+                }
+                safe->loadProject (safe->projectDocument, false, std::nullopt, snapshot);
+            }));
+    }
+
+    void showProjectBackups()
+    {
+        if (! recoverySafe())
+        {
+            message.setText ("Stop playback and finish pending operations before restoring a backup.", dontSendNotification);
+            return;
+        }
+        PopupMenu menu;
+        const SafePointer<StudioView> safe (this);
+        const auto generation = projectGeneration;
+        auto add = [&] (const File& snapshot, const String& label)
+        {
+            menu.addItem (label, [safe, generation, snapshot]
+            {
+                if (safe != nullptr && safe->projectGeneration == generation) safe->restoreBackup (snapshot);
+            });
+        };
+        try
+        {
+            auto root = projectPath (projectDocument);
+            auto recovery = projectPackage::recoveryFile (root);
+            if (projectPackage::ordinaryFile (recovery))
+                add (File (String::fromUTF8 (recovery.string().c_str())), "Latest automatic recovery");
+            auto previous = projectPackage::versions (root);
+            for (const auto& path : previous)
+            {
+                auto file = File (String::fromUTF8 (path.string().c_str()));
+                add (file, file.getLastModificationTime().formatted ("%Y-%m-%d %H:%M:%S") + " - " + file.getFileNameWithoutExtension().substring (8, 23));
+            }
+            if (menu.getNumItems() == 0) menu.addItem (1, "No recovery versions yet", false);
+        }
+        catch (const std::exception&)
+        {
+            message.setText ("Backup directory could not be read.", dontSendNotification);
+            return;
+        }
+        menu.showMenuAsync (PopupMenu::Options().withTargetComponent (this));
+    }
+
+    void offerRecoveryAfterOpen()
+    {
+        if (! edit || ! projectDocument.hasFileExtension ("studio") || ariaReviewPending || recoveryInMemory) return;
+        const auto root = projectPath (projectDocument);
+        const auto path = projectPackage::recoveryFile (root);
+        if (! projectPackage::ordinaryFile (path)) return;
+        const auto file = File (String::fromUTF8 (path.string().c_str()));
+        if (file.getLastModificationTime() <= projectFile.getLastModificationTime()) return;
+        recoveryPromptActive = true;
+        const SafePointer<StudioView> safe (this);
+        const auto generation = projectGeneration;
+        MessageManager::callAsync ([safe, file, generation]
+        {
+            if (safe == nullptr || safe->projectGeneration != generation) return;
+            AlertWindow::showOkCancelBox (MessageBoxIconType::WarningIcon, "Recover unsaved composition?",
+                "A recovery snapshot is newer than your last deliberate save. Open the recovered arrangement? Keeping the saved version will not delete the recovery file.",
+                "Recover", "Keep saved version", safe.getComponent(), ModalCallbackFunction::create ([safe, file, generation] (int result)
+                {
+                    if (safe == nullptr || safe->projectGeneration != generation) return;
+                    safe->recoveryPromptActive = false;
+                    if (result == 1 && safe->recoverySafe())
+                        safe->loadProject (safe->projectDocument, false, std::nullopt, file);
+                }));
+        });
+    }
+
+    // All user-requested transitions use the same guarded save/discard/cancel
+    // decision. Discard does not delete audio or recovery snapshots.
+    void confirmProjectTransition (std::function<void(bool)> after)
+    {
+        if (! edit) { after (true); return; }
+        if (busy || recoveryPromptActive || Component::getCurrentlyModalComponent() != nullptr
+            || filmWorkspace.isRendering() || edit->getTransport().isRecording()
+            || edit->getTransport().isRecordingStopping() || edit->getTransport().isStopping()
+            || recentlyStoppedRecording() || (performanceWrite && ! performanceWrite->points.empty()))
+        {
+            message.setText ("Finish recording, rendering or pending edits before changing projects.", dontSendNotification);
+            after (false);
+            return;
+        }
+        // Hosted instrument changes may not register in the engine dirty flag
+        // until flush. Preserve the normal save path for apparently clean edits.
+        if (! edit->hasChangedSinceSaved() && ! recoveryInMemory && ! ariaReviewPending)
+        {
+            save (std::move (after));
+            return;
+        }
+        const SafePointer<StudioView> safe (this);
+        const auto generation = projectGeneration;
+        recoveryPromptActive = true;
+        AlertWindow::showYesNoCancelBox (MessageBoxIconType::WarningIcon, "Unsaved project",
+            ariaReviewPending ? "ARIA restoration is unconfirmed. Saving is protected until you confirm the instrument. Leave without saving?"
+                              : "Save changes to " + projectDocument.getFileNameWithoutExtension() + " before leaving?",
+            ariaReviewPending ? "Verify ARIA" : "Save", "Don't Save", "Cancel", this,
+            ModalCallbackFunction::create ([safe, generation, after = std::move (after)] (int result)
+            {
+                if (safe == nullptr || safe->projectGeneration != generation) return;
+                safe->recoveryPromptActive = false;
+                if (result == 1) safe->save (after);
+                else if (result == 2) after (true);
+                else after (false);
+            }));
+    }
+
     void rememberOpenedDocument (const File& file)
     {
         environmentWelcome.rememberProject (file);
@@ -4863,7 +5097,7 @@ private:
 
     void processPendingDocument()
     {
-        if (pendingDocument == File() || externalOpenInProgress || busy
+        if (pendingDocument == File() || externalOpenInProgress || busy || recoveryPromptActive
             || Component::getCurrentlyModalComponent() != nullptr || filmWorkspace.isRendering()
             || (edit && (edit->getTransport().isRecording() || edit->getTransport().isRecordingStopping()
                          || edit->getTransport().isStopping() || recentlyStoppedRecording()))) return;
@@ -4893,7 +5127,7 @@ private:
         openingDocument = file;
         const SafePointer<StudioView> safe (this);
         const auto generation = projectGeneration;
-        save ([safe, file, generation] (bool ok)
+        confirmProjectTransition ([safe, file, generation] (bool ok)
         {
             if (safe != nullptr) safe->finishDocumentOpen (file, ok, generation);
         });
@@ -4925,13 +5159,23 @@ private:
                     if (after) after (false);
                     return;
                 }
+                if ((edit->hasChangedSinceSaved() || recoveryInMemory) && ! preservePreviousSave())
+                {
+                    busy = false;
+                    if (after) after (false);
+                    return;
+                }
                 // A save failure must never authorize changing documents via
                 // Tracktion's optional "Carry on anyway" confirmation.
                 te::EditFileOperations (*edit).save (false, true, false,
                     [this, after = std::move (after)] (bool ok)
                     {
                         busy = false;
-                        if (ok) environmentWelcome.rememberProject (projectDocument);
+                        if (ok)
+                        {
+                            clearRecoveryAfterSave();
+                            environmentWelcome.rememberProject (projectDocument);
+                        }
                         message.setText (ok ? "Saved " + projectDocument.getFileName()
                                             : "Project save failed. Try Save As with a new filename.",
                                          dontSendNotification);
@@ -5013,7 +5257,7 @@ private:
 
     void chooseProject (bool create, std::optional<studio::environments::TemplateId> templateId = std::nullopt)
     {
-        save ([this, create, templateId] (bool ok)
+        confirmProjectTransition ([this, create, templateId] (bool ok)
         {
             if (! ok)
                 return;
@@ -5093,7 +5337,8 @@ private:
         return true;
     }
 
-    void loadProject (const File& document, bool create, std::optional<studio::environments::TemplateId> templateId = std::nullopt)
+    void loadProject (const File& document, bool create, std::optional<studio::environments::TemplateId> templateId = std::nullopt,
+                      const File& snapshot = File())
     {
         if(performanceWrite&&!performanceWrite->points.empty()){message.setText("Stop and commit or discard Performance Write before changing projects.",dontSendNotification);return;}
         File file = document;
@@ -5140,11 +5385,14 @@ private:
             message.setText ("Choose a .studio package or a legacy .tracktionedit file.", dontSendNotification);
             return;
         }
+        const bool recovering = snapshot != File();
+        if (recovering && (! packaged || create || snapshot.getParentDirectory() != document.getChildFile ("Backups")
+            || ! projectPackage::nonemptyFile (projectPath (snapshot)))) return;
         std::vector<OriginalAriaState> pendingOriginalStates;
         bool backupAvailable = true;
         if (! create)
         {
-            auto xml = XmlDocument::parse (file);
+            auto xml = XmlDocument::parse (recovering ? snapshot : file);
             if (xml == nullptr || ! xml->hasTagName ("EDIT"))
             {
                 message.setText ("Could not read this Studio project.", dontSendNotification);
@@ -5157,6 +5405,8 @@ private:
                 // Existing backup is never overwritten; copy BEFORE load or
                 // plugin state flushing has any chance to touch the project.
                 backupAvailable = backup.existsAsFile() || file.copyFileTo (backup);
+                // The recovery source is itself immutable until an explicit save.
+                if (recovering) backupAvailable = backupAvailable && snapshot.existsAsFile();
             }
         }
 
@@ -5165,6 +5415,14 @@ private:
         auto next = [&]
         {
             const ScopedValueSetter<bool> loading (busy, true);
+            if (recovering)
+            {
+                auto id = te::ProjectItemID::createNewID (te::ProjectID {});
+                auto state = te::loadEditFromFile (engine, snapshot, id);
+                if (! state.isValid()) return std::unique_ptr<te::Edit>();
+                return te::Edit::createEdit (te::Edit::Options { engine, state, id, te::Edit::forEditing,
+                    nullptr, te::Edit::getDefaultNumUndoLevels(), [file] { return file; }, {} });
+            }
             return create ? te::createEmptyEdit (engine, file) : te::loadEditFromFile (engine, file);
         }();
         if (next == nullptr)
@@ -5248,6 +5506,10 @@ private:
         mixer.setEdit (edit.get());
         projectFile = file;
         projectDocument = document;
+        recoveryPromptActive = false;
+        recoveryInMemory = recovering;
+        dirtyDisplay = false;
+        lastRecoveryAttempt = Time::getMillisecondCounter();
         if (! create) rememberOpenedDocument (document);
         lastRecordingStopRequestedAt = 0;
         ariaReviewPending = false;
@@ -5369,6 +5631,13 @@ private:
             writeRestoreLog ("Automatic restore queued for " + String (originalAriaStates.size())
                              + " original AU state(s); Save remains locked until user confirmation.");
         }
+        if (recovering)
+        {
+            edit->markAsChanged();
+            if (! ariaReviewPending) message.setText ("Recovered arrangement opened. Save to make it the current version.", dontSendNotification);
+        }
+        else if (! create && ! nativeCreated && getPeer() != nullptr)
+            offerRecoveryAfterOpen();
         resized();
     }
 
