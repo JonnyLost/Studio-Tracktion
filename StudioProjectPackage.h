@@ -219,7 +219,16 @@ inline fs::path recoveryFile (const fs::path& root) { return root / "Backups" / 
 inline bool isVersion (const fs::path& path)
 {
     const auto name = path.filename().string();
-    return name.starts_with ("Version-") && name.ends_with (".tracktionedit");
+    // Only Studio-generated timestamp + UUID names participate in retention.
+    constexpr std::string_view prefix = "Version-", suffix = ".tracktionedit";
+    if (! name.starts_with (prefix) || ! name.ends_with (suffix)
+        || name.size() != prefix.size() + 15 + 1 + 32 + suffix.size()) return false;
+    for (std::size_t i = 8; i < 23; ++i)
+        if (i == 16 ? name[i] != '-' : (name[i] < '0' || name[i] > '9')) return false;
+    if (name[23] != '-') return false;
+    for (std::size_t i = 24; i < 56; ++i)
+        if (! ((name[i] >= '0' && name[i] <= '9') || (name[i] >= 'a' && name[i] <= 'f'))) return false;
+    return true;
 }
 inline std::vector<fs::path> versions (const fs::path& root)
 {

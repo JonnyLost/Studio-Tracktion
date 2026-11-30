@@ -97,13 +97,16 @@ int main()
     require (fs::file_size (recovery) == 7, "previous recovery unchanged");
     for (int i = 0; i < 15; ++i)
     {
-        const auto path = copied / "Backups" / ("Version-20261130-" + std::to_string (100 + i) + ".tracktionedit");
+        const auto path = copied / "Backups" / ("Version-20261130-1200" + std::to_string (10 + i) + "-00000000000000000000000000000000.tracktionedit");
         require (static_cast<bool> (p::writeSnapshot (copied, path, writer, false)), "create version");
         require (! p::writeSnapshot (copied, path, writer, false), "never overwrite version");
     }
     const auto protectedAria = copied / "Backups" / "Session.pre-aria-restore.tracktionedit";
     require (writer (protectedAria), "ARIA fixture");
+    const auto userFile = copied / "Backups" / "Version-personal.tracktionedit";
+    require (writer (userFile), "user backup fixture");
     p::pruneVersions (copied);
+    require (fs::exists (userFile), "retention excludes unrecognized filenames");
     require (p::versions (copied).size() == p::retainedVersions, "bounded version retention");
     require (fs::exists (recovery) && fs::exists (protectedAria), "retention excludes recovery and ARIA");
     std::cout << "Studio project package checks passed\n";

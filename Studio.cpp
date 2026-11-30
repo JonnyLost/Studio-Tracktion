@@ -4914,7 +4914,14 @@ private:
         try
         {
             const auto recovery = projectPackage::recoveryFile (root);
-            if (projectPackage::ordinaryFile (recovery)) std::filesystem::remove (recovery);
+            if (projectPackage::ordinaryFile (recovery))
+            {
+                const auto name = "Version-" + Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S")
+                                + "-" + Uuid().toString() + ".tracktionedit";
+                auto archived = projectPackage::writeSnapshot (root, root / "Backups" / std::filesystem::u8path (name.toRawUTF8()),
+                    [&] (const auto& path) { projectPackage::copyMediaFile (recovery, path); return true; }, false);
+                if (archived) std::filesystem::remove (recovery);
+            }
             projectPackage::pruneVersions (root);
         }
         catch (const std::exception&)
@@ -5087,7 +5094,7 @@ private:
                 "Studio could not open " + file.getFullPathName() + ". The current project has been retained.");
         }
         else
-            message.setText ("Open cancelled: current project could not be safely saved.", dontSendNotification);
+            message.setText ("Open cancelled; current project retained.", dontSendNotification);
         if (! edit)
         {
             directDocumentRequested = false;
@@ -9294,6 +9301,7 @@ int StudioView::runNativeProjectReview()
         return fail ("quoted document requests and duplicate filtering");
     if (! studio::documents::parse ("--studio-interface-review relative.studio https://example.invalid/a.studio").isEmpty())
         return fail ("ignore non-document arguments");
+    edit->resetChangedStatus(); // This queue test exercises the clean-save path, not a modal choice.
     environmentWelcome.open (false);
     {
         const ScopedValueSetter<bool> busyGuard (busy, true);
@@ -9314,8 +9322,36 @@ int StudioView::runNativeProjectReview()
     processPendingDocument();
     if (projectGeneration != openedGeneration || pendingDocument != File())
         return fail ("current document must not reload");
+    // A recovery snapshot is a detached version, not a normal save.
+    if (! edit || projectDocument != independent) return fail ("recovery fixture");
+    const auto savedXml = projectFile.loadFileAsString();
+    tracks = te::getAudioTracks (*edit);
+    if (tracks.size() != 4) return fail ("recovery track fixture");
+    tracks[0]->setName ("Recovered first violin");
+    edit->markAsChanged();
+    createRecoverySnapshot (true);
+    const auto recovery = independent.getChildFile ("Backups/Recovery.tracktionedit");
+    if (! recovery.existsAsFile() || projectFile.loadFileAsString() != savedXml)
+        return fail ("recovery does not overwrite saved project");
+    loadProject (independent, false, std::nullopt, recovery);
+    if (! recoveryInMemory || projectFile.loadFileAsString() != savedXml)
+        return fail ("restore snapshot without overwriting primary");
+    tracks = te::getAudioTracks (*edit);
+    if (tracks.size() != 4 || tracks[0]->getName() != "Recovered first violin"
+        || tracks[0]->getClips().size() != 1 || tracks[1]->getClips().size() != 1)
+        return fail ("recover MIDI and arrangement");
+    audio = dynamic_cast<te::WaveAudioClip*> (tracks[1]->getClips()[0]);
+    if (! audio || audio->getOriginalFile() != independentAudio)
+        return fail ("restored media path uses original edit directory");
+    auto savedRecovery = std::make_shared<std::optional<bool>>();
+    save ([savedRecovery] (bool ok) { *savedRecovery = ok; });
+    for (int attempt = 0; attempt < 100 && ! savedRecovery->has_value(); ++attempt)
+        MessageManager::getInstance()->runDispatchLoopUntil (10);
+    if (! savedRecovery->value_or (false) || recoveryInMemory || recovery.exists()
+        || projectFile.loadFileAsString() == savedXml || projectPackage::versions (projectPath (independent)).empty())
+        return fail ("explicit recovered save and previous version protection");
     // The active edit still owns its file; retain fixture until application teardown.
-    std::puts ("Native project lifecycle and document-request review passed; fixture retained in temporary storage.");
+    std::puts ("Native project lifecycle, recovery and document-request review passed; fixture retained in temporary storage.");
     return 0;
 }
 
