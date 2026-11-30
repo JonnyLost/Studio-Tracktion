@@ -21,6 +21,9 @@ public:
 
     std::function<void(environments::TemplateId)> onNewProject;
     std::function<void()> onOpenProject, onContinue;
+    std::function<void(const juce::File&)> onOpenRecent;
+    std::function<void(bool)> onWelcomeVisibility;
+    void rememberProject (const juce::File&);
 
     bool showAtLaunch() const;
     void open (bool chooseNextArtwork);
@@ -38,35 +41,39 @@ private:
     {
     public:
         SceneTile();
-        void setPreview (juce::Image, juce::String);
+        void setTemplate (environments::TemplateId, juce::String, juce::String);
         void paintButton (juce::Graphics&, bool hovered, bool pressed) override;
 
     private:
-        juce::Image preview;
-        juce::String caption;
+        environments::TemplateId id = environments::TemplateId::empty;
+        juce::String caption, subtitle;
     };
 
     void timerCallback() override;
     void selectScene (int, bool persist);
     void advanceScene();
-    void updateFavouriteToggle();
+    void showBackgroundSettings();
+    void refreshRecents();
+    void stepScene (int direction);
+    void chooseRotation (int mode);
     void updateRotationTimer();
     void persistPreferences();
     juce::Image loadArtwork (int) const;
 
     juce::PropertiesFile& preferences;
-    std::array<std::unique_ptr<SceneTile>, (std::size_t) environments::sceneCount> tiles;
-    juce::Image artwork;
+    std::array<std::unique_ptr<SceneTile>, environments::templates.size()> tiles;
+    juce::RecentlyOpenedFilesList recentProjects;
+    std::array<juce::TextButton, 3> recentButtons;
+    std::array<juce::File, 3> recentFiles;
+    juce::Image artwork, previousArtwork;
+    double fadeStarted = 0, nextRotationAt = 0;
+    bool launchEnabled = true, cycleEnabled = true;
+    int rotationId = 1;
+    juce::Rectangle<int> templateHeading, recentHeading, recentEmpty, sceneCaption;
     int scene = 0;
     int favourites = environments::allScenesMask;
 
-    juce::TextButton newProject { "New Project..." }, openProject { "Open Project" },
-                     continueButton { "Continue to Studio" }, previousButton { "Previous" },
-                     nextButton { "Next" };
-    juce::ToggleButton launchToggle { "Show at startup" },
-                       cycleToggle { "Cycle while open" },
-                       favouriteToggle { "Favorite" };
-    juce::ComboBox rotationMode;
-    juce::Label rotationLabel;
+    juce::TextButton openProject { "Open Project..." }, continueButton { "Continue to Studio" },
+                     settings { "Background Settings..." };
 };
 }

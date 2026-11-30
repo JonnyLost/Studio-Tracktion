@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StudioEnvironments.h"
 #include "StudioUI.h"
+#include "StudioInstrumentIcons.h"
 #include <StudioEnvironmentData.h>
 
 #include <algorithm>
@@ -26,6 +27,8 @@ constexpr auto lastKey = "studio.environments.lastScene";
 constexpr auto rotationKey = "studio.environments.rotation";
 constexpr auto cycleKey = "studio.environments.cycle";
 constexpr auto favouritesKey = "studio.environments.favourites";
+constexpr auto recentKey = "studio.projects.recent";
+constexpr double fadeDuration = 850.0;
 
 Rectangle<float> cropToFill (const Image& image, Rectangle<float> destination)
 {
@@ -49,9 +52,9 @@ void drawCover (Graphics& graphics, const Image& image, Rectangle<float> destina
                         source.getX(), source.getY(), source.getWidth(), source.getHeight());
 }
 
-environments::Rotation currentRotation (const ComboBox& box)
+environments::Rotation currentRotation (int mode)
 {
-    switch (box.getSelectedId())
+    switch (mode)
     {
         case 2: return environments::Rotation::sequential;
         case 3: return environments::Rotation::fixed;
@@ -60,356 +63,363 @@ environments::Rotation currentRotation (const ComboBox& box)
 }
 }
 
-StudioEnvironmentWelcome::SceneTile::SceneTile() : Button ("Studio environment")
+StudioEnvironmentWelcome::SceneTile::SceneTile() : Button ("Project template")
 {
     setWantsKeyboardFocus (true);
     setClickingTogglesState (false);
 }
 
-void StudioEnvironmentWelcome::SceneTile::setPreview (Image image, String title)
+void StudioEnvironmentWelcome::SceneTile::setTemplate (environments::TemplateId templateId, String title, String detail)
 {
-    preview = std::move (image);
+    id = templateId;
     caption = std::move (title);
+    subtitle = std::move (detail);
     setTitle (caption);
-    setDescription ("Show the " + caption + " illustration");
-    repaint();
+    setDescription ("Create a new project from " + caption + ". " + subtitle);
+    setTooltip (getDescription());
 }
 
 void StudioEnvironmentWelcome::SceneTile::paintButton (Graphics& g, bool hovered, bool pressed)
 {
-    auto bounds = getLocalBounds().reduced (1).toFloat();
-    if (bounds.isEmpty()) return;
-    g.setColour (colours::panel);
-    g.fillRoundedRectangle (bounds, 5.0f);
-    if (preview.isValid())
+    using T = environments::TemplateId;
+    auto bounds = getLocalBounds().toFloat().reduced (1.0f);
+    g.setColour (Colour (pressed ? 0xf52c3039 : hovered ? 0xf0272b34 : 0xe51a1e26));
+    g.fillRoundedRectangle (bounds, 7.0f);
+    g.setColour (hovered || hasKeyboardFocus (true) ? Colour (0xffdfc28b) : Colour (0xff64616a));
+    g.drawRoundedRectangle (bounds, 7.0f, hovered || hasKeyboardFocus (true) ? 2.0f : 1.0f);
+    auto content = getLocalBounds().reduced (8);
+    const auto textHeight = jmin (content.getHeight(), appearance.line (14, 1) * 2 + appearance.line (11, 1));
+    auto text = content.removeFromBottom (textHeight);
+    const auto iconArea = content.toFloat().reduced (3.0f);
+    if (! iconArea.isEmpty())
     {
-        Graphics::ScopedSaveState state (g);
-        g.reduceClipRegion (bounds.getSmallestIntegerContainer());
-        drawCover (g, preview, bounds);
+        auto icon = InstrumentIcon::other;
+        switch (id)
+        {
+            case T::empty: icon = InstrumentIcon::piano; break;
+            case T::symphony: icon = InstrumentIcon::symphonyOrchestra; break;
+            case T::film: icon = InstrumentIcon::ensemble; break;
+            case T::jazz: icon = InstrumentIcon::saxophone; break;
+            case T::electronic: icon = InstrumentIcon::analogSynth; break;
+            case T::chamber: icon = InstrumentIcon::stringQuartet; break;
+        }
+        if (id == T::film)
+        {
+            // A small film frame, distinct from the orchestral template.
+            const auto side = jmin (iconArea.getWidth(), iconArea.getHeight());
+            auto r = iconArea.withSizeKeepingCentre (side, side * 0.74f);
+            g.setColour (Colour (0xffdfc28b));
+            g.drawRoundedRectangle (r, 3.0f, 1.5f);
+            for (int i = 0; i < 4; ++i)
+            {
+                const float y = r.getY() + r.getHeight() * (i + 0.3f) / 4.0f;
+                g.fillRect (r.getX() + 3.0f, y, 3.0f, 2.5f);
+                g.fillRect (r.getRight() - 6.0f, y, 3.0f, 2.5f);
+            }
+            drawInstrumentIcon (g, r.reduced (9.0f, 4.0f), icon, Colour (0xffdfc28b));
+        }
+        else drawInstrumentIcon (g, iconArea, icon, Colour (0xffdfc28b));
     }
-    auto title = bounds.removeFromBottom ((float) appearance.control (25, 11));
-    g.setColour (Colour (0xe810141c));
-    g.fillRect (title);
-    g.setColour (colours::text);
-    g.setFont (uiFont (11.0f, Font::bold));
-    g.drawFittedText (caption, title.toNearestInt().reduced (appearance.px (6), 0),
-                      Justification::centredLeft, 1);
-    g.setColour (getToggleState() ? colours::focus : hovered || pressed
-                     ? colours::action : colours::divider.withAlpha (0.65f));
-    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.5f), 5.0f,
-                            getToggleState() ? 2.5f : 1.0f);
+    g.setColour (Colour (0xfff4eee4));
+    g.setFont (uiFont (14.0f, Font::bold));
+    g.drawFittedText (caption, text.removeFromTop (jmin (text.getHeight(), appearance.line (14, 1) * 2)),
+                      Justification::centred, 2, 1.0f);
+    g.setColour (Colour (0xffd2c9bb));
+    g.setFont (uiFont (11.0f));
+    g.drawFittedText (subtitle, text, Justification::centred, 1);
 }
 
 StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : preferences (prefs)
 {
     setWantsKeyboardFocus (true);
-    setTitle ("Studio Environments welcome screen");
-    setDescription ("Choose a project, browse Studio artwork, or continue to the arrangement.");
+    setTitle ("Studio welcome screen");
+    setDescription ("Choose a musical starting point, recent project, or background settings.");
     setOpaque (true);
-    favourites = environments::eligibleMask (preferences.getIntValue (favouritesKey,
-                                                        environments::allScenesMask));
-
-    for (int i = 0; i < environments::sceneCount; ++i)
+    favourites = environments::eligibleMask (preferences.getIntValue (favouritesKey, environments::allScenesMask));
+    launchEnabled = preferences.getBoolValue (showKey, true);
+    cycleEnabled = preferences.getBoolValue (cycleKey, true);
+    rotationId = jlimit (1, 3, preferences.getIntValue (rotationKey, 1));
+    recentProjects.setMaxNumberOfItems (8);
+    recentProjects.restoreFromString (preferences.getValue (recentKey));
+    for (size_t i = 0; i < environments::templates.size(); ++i)
     {
+        const auto& p = environments::templates[i];
         auto tile = std::make_unique<SceneTile>();
-        const auto decoded = loadArtwork (i);
-        Image preview;
-        if (decoded.isValid())
+        tile->setTemplate (p.id, p.name, String (p.count) + (p.count == 1 ? " track" : " tracks"));
+        tile->onClick = [this, id = p.id]
         {
-            preview = Image (Image::RGB, 300, 175, true);
-            Graphics graphics (preview);
-            drawCover (graphics, decoded, preview.getBounds().toFloat());
-        }
-        tile->setPreview (std::move (preview), scenes[(std::size_t) i].title);
-        tile->setTooltip (scenes[(std::size_t) i].title);
-        tile->onClick = [this, i] { selectScene (i, true); };
+            dismiss();
+            if (onNewProject) onNewProject (id);
+        };
         addAndMakeVisible (*tile);
-        tiles[(std::size_t) i] = std::move (tile);
+        tiles[i] = std::move (tile);
     }
-
-    for (auto* button : { &newProject, &openProject, &continueButton, &previousButton, &nextButton })
-        addAndMakeVisible (*button);
-    for (auto* control : { &launchToggle, &cycleToggle, &favouriteToggle })
+    for (auto* button : { &openProject, &continueButton, &settings }) addAndMakeVisible (*button);
+    for (size_t i = 0; i < recentButtons.size(); ++i)
     {
-        addAndMakeVisible (*control);
-        control->setColour (ToggleButton::textColourId, colours::text);
-    }
-
-    newProject.setColour (TextButton::buttonColourId, colours::action);
-    newProject.setColour (TextButton::textColourOffId, colours::canvas);
-    newProject.setTooltip ("Choose a musical project template. Artwork rotation does not select a template.");
-    openProject.setTooltip ("Open an existing Studio project");
-    continueButton.setTooltip ("Close the welcome screen and show the arrangement");
-    previousButton.setTooltip ("Previous Studio environment");
-    nextButton.setTooltip ("Next Studio environment");
-    newProject.onClick = [this]
-    {
-        PopupMenu menu;
-        menu.addSectionHeader ("Choose a musical starting point");
-        auto safe = Component::SafePointer<StudioEnvironmentWelcome> (this);
-        for (const auto& p : environments::templates)
+        auto& button = recentButtons[i];
+        addChildComponent (button);
+        button.onClick = [this, i]
         {
-            String label = String (p.name) + " - " + String (p.count) + (p.count == 1 ? " track" : " tracks");
-            if (p.room >= 0) label += " / " + String (spatial::factoryRooms[(size_t) p.room].name);
-            menu.addItem (label, [safe, id = p.id]
-            {
-                if (safe == nullptr) return;
-                safe->dismiss();
-                if (safe->onNewProject) safe->onNewProject (id);
-            });
-        }
-        menu.addSeparator();
-        menu.addSectionHeader ("Tracks start without loaded instruments");
-        menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&newProject));
-    };
+            if (recentFiles[i].exists() && onOpenRecent) onOpenRecent (recentFiles[i]);
+        };
+    }
+    openProject.setTooltip ("Open an existing Studio project");
+    continueButton.setTooltip ("Return to the arrangement");
+    settings.setTooltip ("Choose background, favourites, rotation and startup behaviour");
     openProject.onClick = [this] { dismiss(); if (onOpenProject) onOpenProject(); };
     continueButton.onClick = [this] { dismiss(); if (onContinue) onContinue(); };
-    previousButton.onClick = [this]
-    {
-        selectScene ((scene + environments::sceneCount - 1) % environments::sceneCount, true);
-    };
-    nextButton.onClick = [this]
-    {
-        selectScene ((scene + 1) % environments::sceneCount, true);
-    };
-
-    addAndMakeVisible (rotationMode);
-    addAndMakeVisible (rotationLabel);
-    rotationMode.addItem ("Shuffle", 1);
-    rotationMode.addItem ("In Order", 2);
-    rotationMode.addItem ("Keep Selected", 3);
-    rotationMode.setTitle ("Environment rotation mode");
-    rotationMode.setSelectedId (jlimit (1, 3, preferences.getIntValue (rotationKey, 1)), dontSendNotification);
-    rotationLabel.setText ("Rotation", dontSendNotification);
-    rotationLabel.setColour (Label::textColourId, colours::text);
-    rotationLabel.setFont (uiFont (12.0f));
-
-    launchToggle.setToggleState (preferences.getBoolValue (showKey, true), dontSendNotification);
-    cycleToggle.setToggleState (preferences.getBoolValue (cycleKey, true), dontSendNotification);
-    launchToggle.onClick = [this] { persistPreferences(); };
-    cycleToggle.onClick = [this] { updateRotationTimer(); persistPreferences(); };
-    rotationMode.onChange = [this] { updateRotationTimer(); persistPreferences(); };
-    favouriteToggle.onClick = [this]
-    {
-        const auto bit = 1 << scene;
-        const auto candidate = favouriteToggle.getToggleState() ? favourites | bit : favourites & ~bit;
-        // Keep at least one illustration in the rotation.
-        favourites = candidate != 0 ? candidate : bit;
-        updateFavouriteToggle();
-        persistPreferences();
-    };
-    selectScene (jlimit (0, environments::sceneCount - 1,
-                         preferences.getIntValue (lastKey, 0)), false);
+    settings.onClick = [this] { showBackgroundSettings(); };
+    selectScene (jlimit (0, environments::sceneCount - 1, preferences.getIntValue (lastKey, 0)), false);
     setVisible (false);
 }
+StudioEnvironmentWelcome::~StudioEnvironmentWelcome() { stopTimer(); }
+bool StudioEnvironmentWelcome::showAtLaunch() const { return launchEnabled; }
 
-StudioEnvironmentWelcome::~StudioEnvironmentWelcome()
+void StudioEnvironmentWelcome::rememberProject (const File& file)
 {
-    stopTimer();
+    if (! file.exists()) return;
+    recentProjects.addFile (file);
+    preferences.setValue (recentKey, recentProjects.toString());
+    preferences.saveIfNeeded();
+    if (isVisible()) { refreshRecents(); resized(); repaint(); }
 }
-
-bool StudioEnvironmentWelcome::showAtLaunch() const
+void StudioEnvironmentWelcome::refreshRecents()
 {
-    return preferences.getBoolValue (showKey, true);
+    int displayed = 0;
+    for (int i = 0; i < recentProjects.getNumFiles() && displayed < (int) recentButtons.size(); ++i)
+    {
+        const auto file = recentProjects.getFile (i);
+        if (! file.exists()) continue;
+        auto& button = recentButtons[(size_t) displayed];
+        recentFiles[(size_t) displayed++] = file;
+        button.setButtonText (file.getFileNameWithoutExtension());
+        button.setTooltip (file.getFullPathName());
+        button.setTitle (file.getFileNameWithoutExtension());
+        button.setVisible (true);
+    }
+    for (int i = displayed; i < (int) recentButtons.size(); ++i)
+    {
+        recentFiles[(size_t) i] = {};
+        recentButtons[(size_t) i].setVisible (false);
+    }
 }
-
 void StudioEnvironmentWelcome::open (bool chooseNextArtwork)
 {
     if (chooseNextArtwork)
         selectScene (environments::nextScene (preferences.getIntValue (lastKey, -1), favourites,
-                      currentRotation (rotationMode), (std::uint32_t) Random::getSystemRandom().nextInt()), false);
+                      currentRotation (rotationId), (std::uint32_t) Random::getSystemRandom().nextInt()), false);
+    refreshRecents();
     setVisible (true);
+    if (onWelcomeVisibility) onWelcomeVisibility (true);
+    resized();
     toFront (false);
     grabKeyboardFocus();
     updateRotationTimer();
     repaint();
 }
-
 void StudioEnvironmentWelcome::dismiss()
 {
+    const bool wasVisible = isVisible();
     stopTimer();
+    previousArtwork = {};
     setVisible (false);
     persistPreferences();
+    if (wasVisible && onWelcomeVisibility) onWelcomeVisibility (false);
 }
-
-void StudioEnvironmentWelcome::selectForReview (int index)
-{
-    selectScene (index, false);
-}
+void StudioEnvironmentWelcome::selectForReview (int index) { selectScene (index, false); }
 
 bool StudioEnvironmentWelcome::essentialControlsFit() const
 {
-    const auto inside = [this] (const Component& component)
-    {
-        return ! component.getBounds().isEmpty()
-            && getLocalBounds().contains (component.getBounds());
-    };
-    for (const Component* control : std::array<const Component*, 9> {
-             &newProject, &openProject, &continueButton, &launchToggle, &cycleToggle,
-             &favouriteToggle, &rotationMode, &previousButton, &nextButton })
-        if (! inside (*control)) return false;
-    for (const auto& tile : tiles)
-        if (! inside (*tile)) return false;
+    const auto inside = [this] (const Component& c)
+    { return ! c.getBounds().isEmpty() && getLocalBounds().contains (c.getBounds()); };
+    for (const Component* c : std::array<const Component*, 3> { &openProject, &continueButton, &settings })
+        if (! inside (*c)) return false;
+    for (const auto& tile : tiles) if (! inside (*tile)) return false;
+    for (const auto& button : recentButtons) if (button.isVisible() && ! inside (button)) return false;
+    for (size_t i = 0; i < tiles.size(); ++i)
+        for (size_t j = i + 1; j < tiles.size(); ++j)
+            if (tiles[i]->getBounds().intersects (tiles[j]->getBounds())) return false;
     return true;
 }
 
 void StudioEnvironmentWelcome::selectScene (int next, bool persist)
 {
     if (! isPositiveAndBelow (next, environments::sceneCount)) return;
-    scene = next;
-    artwork = loadArtwork (scene); // One full-size decoded image at a time.
-    for (int i = 0; i < environments::sceneCount; ++i)
-        tiles[(std::size_t) i]->setToggleState (scene == i, dontSendNotification);
-    updateFavouriteToggle();
-    repaint();
-    if (persist)
+    if (next != scene || ! artwork.isValid())
     {
-        updateRotationTimer();
-        persistPreferences();
+        auto decoded = loadArtwork (next);
+        if (decoded.isValid())
+        {
+            previousArtwork = isVisible() ? artwork : Image();
+            fadeStarted = Time::getMillisecondCounterHiRes();
+            artwork = std::move (decoded);
+            scene = next;
+        }
     }
+    updateRotationTimer();
+    repaint();
+    if (persist) persistPreferences();
 }
-
-void StudioEnvironmentWelcome::updateFavouriteToggle()
+void StudioEnvironmentWelcome::stepScene (int direction)
 {
-    favouriteToggle.setToggleState ((favourites & (1 << scene)) != 0, dontSendNotification);
+    selectScene ((scene + direction + environments::sceneCount) % environments::sceneCount, true);
 }
-
+void StudioEnvironmentWelcome::chooseRotation (int mode)
+{
+    rotationId = jlimit (1, 3, mode);
+    updateRotationTimer();
+    persistPreferences();
+}
+void StudioEnvironmentWelcome::showBackgroundSettings()
+{
+    auto safe = Component::SafePointer<StudioEnvironmentWelcome> (this);
+    PopupMenu menu, backgrounds, rotation, favoriteMenu;
+    for (int i = 0; i < environments::sceneCount; ++i)
+    {
+        backgrounds.addItem (scenes[(size_t) i].title, true, i == scene,
+                             [safe, i] { if (safe != nullptr) safe->selectScene (i, true); });
+        favoriteMenu.addItem (scenes[(size_t) i].title, true, (favourites & (1 << i)) != 0,
+            [safe, i]
+            {
+                if (safe == nullptr) return;
+                auto candidate = safe->favourites ^ (1 << i);
+                if (candidate != 0) safe->favourites = candidate;
+                safe->updateRotationTimer();
+                safe->persistPreferences();
+            });
+    }
+    const char* modes[] { "Shuffle", "In Order", "Keep Selected" };
+    for (int i = 1; i <= 3; ++i)
+        rotation.addItem (modes[i - 1], true, rotationId == i,
+                          [safe, i] { if (safe != nullptr) safe->chooseRotation (i); });
+    menu.addSubMenu ("Choose Background", backgrounds);
+    menu.addSubMenu ("Favorites", favoriteMenu);
+    menu.addSubMenu ("Rotation", rotation);
+    menu.addItem ("Cycle while open", true, cycleEnabled, [safe]
+    { if (safe != nullptr) { safe->cycleEnabled = ! safe->cycleEnabled; safe->updateRotationTimer(); safe->persistPreferences(); } });
+    menu.addItem ("Show at startup", true, launchEnabled, [safe]
+    { if (safe != nullptr) { safe->launchEnabled = ! safe->launchEnabled; safe->persistPreferences(); } });
+    menu.addSeparator();
+    menu.addItem ("Previous background", [safe] { if (safe != nullptr) safe->stepScene (-1); });
+    menu.addItem ("Next background", [safe] { if (safe != nullptr) safe->stepScene (1); });
+    menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&settings));
+}
 void StudioEnvironmentWelcome::persistPreferences()
 {
-    preferences.setValue (showKey, launchToggle.getToggleState());
-    preferences.setValue (cycleKey, cycleToggle.getToggleState());
-    preferences.setValue (rotationKey, rotationMode.getSelectedId());
+    preferences.setValue (showKey, launchEnabled);
+    preferences.setValue (cycleKey, cycleEnabled);
+    preferences.setValue (rotationKey, rotationId);
     preferences.setValue (lastKey, scene);
     preferences.setValue (favouritesKey, favourites);
     preferences.saveIfNeeded();
 }
-
 void StudioEnvironmentWelcome::updateRotationTimer()
 {
     stopTimer();
-    if (isVisible() && cycleToggle.getToggleState()
-        && currentRotation (rotationMode) != environments::Rotation::fixed)
-        startTimer (12000);
+    if (! isVisible()) return;
+    const bool rotate = cycleEnabled && currentRotation (rotationId) != environments::Rotation::fixed;
+    nextRotationAt = rotate ? Time::getMillisecondCounterHiRes() + 12000.0 : 0.0;
+    if (previousArtwork.isValid()) startTimerHz (30);
+    else if (rotate) startTimer (1000);
 }
-
 void StudioEnvironmentWelcome::advanceScene()
 {
-    selectScene (environments::nextScene (scene, favourites, currentRotation (rotationMode),
+    selectScene (environments::nextScene (scene, favourites, currentRotation (rotationId),
                                (std::uint32_t) Random::getSystemRandom().nextInt()), false);
 }
-
 void StudioEnvironmentWelcome::timerCallback()
 {
-    if (isVisible()) advanceScene();
+    if (! isVisible()) { stopTimer(); return; }
+    const auto now = Time::getMillisecondCounterHiRes();
+    if (previousArtwork.isValid())
+    {
+        if (now - fadeStarted >= fadeDuration)
+        {
+            previousArtwork = {};
+            if (nextRotationAt > 0) startTimer (1000); else stopTimer();
+        }
+        repaint();
+    }
+    if (nextRotationAt > 0 && now >= nextRotationAt) advanceScene();
 }
-
 Image StudioEnvironmentWelcome::loadArtwork (int index) const
 {
     if (! isPositiveAndBelow (index, environments::sceneCount)) return {};
     int length = 0;
-    const char* bytes = StudioEnvironmentData::getNamedResource (scenes[(std::size_t) index].resource, length);
+    const char* bytes = StudioEnvironmentData::getNamedResource (scenes[(size_t) index].resource, length);
     if (bytes == nullptr || length <= 0) return {};
-    return ImageFileFormat::loadFrom (bytes, (std::size_t) length);
+    return ImageFileFormat::loadFrom (bytes, (size_t) length);
 }
-
 bool StudioEnvironmentWelcome::keyPressed (const KeyPress& key)
 {
-    if (key == KeyPress::escapeKey || key == KeyPress::returnKey)
-    {
-        continueButton.triggerClick();
-        return true;
-    }
-    if (key == KeyPress::leftKey)
-    {
-        previousButton.triggerClick();
-        return true;
-    }
-    if (key == KeyPress::rightKey)
-    {
-        nextButton.triggerClick();
-        return true;
-    }
+    if (key == KeyPress::escapeKey) { continueButton.triggerClick(); return true; }
+    if (key == KeyPress::leftKey) { stepScene (-1); return true; }
+    if (key == KeyPress::rightKey) { stepScene (1); return true; }
     return false;
 }
-
 void StudioEnvironmentWelcome::paint (Graphics& g)
 {
     const auto bounds = getLocalBounds();
-    g.fillAll (colours::canvas);
-    if (artwork.isValid())
+    g.fillAll (Colour (0xff11151c));
+    if (previousArtwork.isValid())
+    {
+        drawCover (g, previousArtwork, bounds.toFloat());
+        Graphics::ScopedSaveState state (g);
+        const auto t = jlimit (0.0, 1.0, (Time::getMillisecondCounterHiRes() - fadeStarted) / fadeDuration);
+        g.setOpacity ((float) (t * t * (3.0 - 2.0 * t)));
         drawCover (g, artwork, bounds.toFloat());
-
-    // The artwork stays unobstructed toward the right; the left gradient keeps
-    // project actions legible regardless of the selected photograph.
-    g.setGradientFill (ColourGradient (Colour (0xed0b1019), 0.0f, (float) getHeight() / 2,
-                                       Colour (0x000b1019), (float) getWidth() * 0.75f,
-                                       (float) getHeight() / 2, false));
+    }
+    else drawCover (g, artwork, bounds.toFloat());
+    g.setGradientFill (ColourGradient (Colour (0xf011151d), 0.0f, (float) getHeight(),
+                                       Colour (0x3011151d), 0.0f, 0.0f, false));
     g.fillAll();
-    g.setGradientFill (ColourGradient (Colour (0x0010151d), 0.0f, (float) getHeight() * 0.63f,
-                                       Colour (0xf40b1019), 0.0f, (float) getHeight(), false));
-    g.fillAll();
-
-    const auto& m = appearance;
-    const int left = m.px (26);
-    const int top = m.px (27);
-    g.setColour (colours::action);
-    g.setFont (uiFont (11.0f, Font::bold));
-    g.drawText ("WELCOME TO", left, top, m.span (260), m.line (13, 8), Justification::centredLeft);
-    g.setColour (colours::text);
-    g.setFont (uiFont (38.0f, Font::bold));
-    g.drawFittedText ("STUDIO", left, top + m.line (15, 10), jmin (m.span (360), getWidth() * 3 / 5), m.line (43, 8),
-                      Justification::centredLeft, 1);
-    g.setColour (colours::secondary);
-    g.setFont (uiFont (13.0f));
-    const auto subtitleHeight = m.line (14, 8);
-    const auto subtitleTop = jmin (top + m.line (70, 8),
-                                  newProject.getY() - subtitleHeight - m.px (4));
-    String sceneDescription = scenes[(std::size_t) scene].title;
-    if (getWidth() >= m.span (850))
-        sceneDescription += "  |  " + String (scenes[(std::size_t) scene].subtitle);
-    g.drawFittedText (sceneDescription, left, subtitleTop, jmin (getWidth() * 3 / 5, m.span (520)),
-                      m.line (14, 8), Justification::centredLeft, 1);
-
-    g.setColour (colours::secondary.withAlpha (0.65f));
+    g.setColour (Colour (0xfff3eee5));
+    g.setFont (uiFont (28.0f, Font::bold));
+    auto header = bounds.reduced (appearance.px (12)).removeFromTop (jmin (appearance.line (30, 6), getHeight() / 7));
+    header.setRight (settings.getX() - 8);
+    g.drawFittedText ("STUDIO", header, Justification::centredLeft, 1);
+    g.setFont (uiFont (15.0f, Font::bold));
+    g.drawFittedText ("New project", templateHeading, Justification::centredLeft, 1);
+    g.drawFittedText ("Recent projects", recentHeading, Justification::centredLeft, 1);
     g.setFont (uiFont (11.0f));
-    auto galleryCaption = Rectangle<int> (m.px (26), tiles[0]->getY() - m.line (13, 8),
-                                          m.span (230), m.line (13, 8));
-    if (galleryCaption.intersects (continueButton.getBounds()))
-        galleryCaption.setX (continueButton.getRight() + m.px (12));
-    g.drawText ("YOUR ENVIRONMENTS", galleryCaption, Justification::centredLeft);
+    if (! recentButtons.front().isVisible())
+        g.drawFittedText ("Your recent compositions will appear here.", recentEmpty, Justification::centredLeft, 2);
+    g.drawFittedText (scenes[(size_t) scene].title, sceneCaption, Justification::centredRight, 1);
 }
-
 void StudioEnvironmentWelcome::resized()
 {
     const auto& m = appearance;
-    const int margin = m.px (26);
-    const int gap = m.px (8);
-    const int buttonWidth = jmin (m.span (220), jmax (100, getWidth() / 3));
-    const int buttonHeight = jmin (m.control (39), jmax (28, getHeight() / 13));
-    const int tileHeight = jmin (m.px (114), jmax (72, getHeight() / 5));
-    const int tileTop = jmax (0, getHeight() - margin - tileHeight);
-    const int preferredButtonTop = jmax (m.px (158), tileTop - m.px (23) - 3 * buttonHeight - 2 * gap);
-    const int buttonTop = jmin (preferredButtonTop, tileTop - 3 * buttonHeight - 3 * gap);
-    newProject.setBounds (margin, buttonTop, buttonWidth, buttonHeight);
-    openProject.setBounds (margin, buttonTop + buttonHeight + gap, buttonWidth, buttonHeight);
-    continueButton.setBounds (margin, buttonTop + 2 * (buttonHeight + gap), buttonWidth, buttonHeight);
-
-    const int tileWidth = jmax (1, (getWidth() - margin * 2 - 4 * gap) / environments::sceneCount);
-    for (int i = 0; i < environments::sceneCount; ++i)
-        tiles[(std::size_t) i]->setBounds (margin + i * (tileWidth + gap), tileTop, tileWidth, tileHeight);
-
-    const int optionWidth = jmin (m.span (200), jmax (115, getWidth() / 3));
-    const int optionX = jmax (margin, getWidth() - margin - optionWidth);
-    const int optionHeight = m.control (24, 12);
-    launchToggle.setBounds (optionX, margin, optionWidth, optionHeight);
-    cycleToggle.setBounds (optionX, margin + optionHeight, optionWidth, optionHeight);
-    favouriteToggle.setBounds (optionX, margin + 2 * optionHeight, optionWidth, optionHeight);
-    rotationLabel.setBounds (optionX, margin + 3 * optionHeight, optionWidth, optionHeight);
-    rotationMode.setBounds (optionX, margin + 4 * optionHeight, optionWidth, m.control (28));
-    const int arrowWidth = jmin (m.span (85), optionWidth / 2);
-    previousButton.setBounds (optionX, margin + 4 * optionHeight + m.control (28) + gap,
-                              arrowWidth - gap / 2, m.control (27));
-    nextButton.setBounds (optionX + arrowWidth, margin + 4 * optionHeight + m.control (28) + gap,
-                          arrowWidth - gap / 2, m.control (27));
+    const int margin = jmin (m.px (20), jmax (8, getHeight() / 20));
+    const int gap = jmax (5, jmin (m.px (8), getHeight() / 45));
+    auto area = getLocalBounds().reduced (margin);
+    auto head = area.removeFromTop (jmin (m.line (30, 6), getHeight() / 7));
+    settings.setBounds (head.removeFromRight (jmin (m.span (210), head.getWidth() / 2)));
+    auto footer = area.removeFromBottom (jmin (m.control (42, 14), getHeight() / 9));
+    auto buttonWidth = jmin (m.span (190), footer.getWidth() / 3);
+    openProject.setBounds (footer.removeFromLeft (buttonWidth));
+    footer.removeFromLeft (gap);
+    continueButton.setBounds (footer.removeFromLeft (buttonWidth));
+    sceneCaption = footer.reduced (gap, 0);
+    area.removeFromBottom (gap);
+    // Leave the upper part of the cinematic artwork exposed on large screens.
+    area.removeFromTop (jmax (gap, area.getHeight() / 7));
+    auto recent = area.removeFromRight (jmin (m.span (255), area.getWidth() / 3));
+    area.removeFromRight (gap);
+    const int headingHeight = jmin (m.line (15, 6), area.getHeight() / 7);
+    templateHeading = area.removeFromTop (headingHeight);
+    recentHeading = recent.removeFromTop (headingHeight);
+    recentEmpty = recent;
+    auto rowHeight = jmin (m.control (39, 13), recent.getHeight() / 3 - gap);
+    for (auto& button : recentButtons)
+    {
+        button.setBounds (recent.removeFromTop (jmax (1, rowHeight)));
+        recent.removeFromTop (gap);
+    }
+    const int cardWidth = jmax (1, (area.getWidth() - 2 * gap) / 3);
+    const int cardHeight = jmax (1, (area.getHeight() - gap) / 2);
+    for (size_t i = 0; i < tiles.size(); ++i)
+        tiles[i]->setBounds (area.getX() + (int) (i % 3) * (cardWidth + gap),
+                             area.getY() + (int) (i / 3) * (cardHeight + gap), cardWidth, cardHeight);
 }
 }

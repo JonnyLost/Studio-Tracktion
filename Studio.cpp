@@ -997,6 +997,17 @@ public:
         environmentWelcome.onNewProject = [this] (studio::environments::TemplateId id) { chooseProject (true, id); };
         environmentWelcome.onOpenProject = [this] { chooseProject (false); };
         environmentWelcome.onContinue = [this] { grabKeyboardFocus(); };
+        environmentWelcome.onOpenRecent = [this] (const File& file)
+        {
+            if (busy) return;
+            if (edit != nullptr && projectFile == file) { environmentWelcome.dismiss(); return; }
+            save ([this, file] (bool ok)
+            {
+                if (! ok || ! file.existsAsFile()) return;
+                loadProject (file, false);
+                if (edit != nullptr && projectFile == file) environmentWelcome.dismiss();
+            });
+        };
         setSize (1024, 640);
         applyTheme (prefs.getIntValue ("studio.theme", 0), false);
         applyAppearance (studio::appearance.interfacePercent(), studio::appearance.textPercent(), false);
@@ -1074,6 +1085,13 @@ public:
         railViewport.setViewedComponent (nullptr);
         LookAndFeel::setDefaultLookAndFeel (nullptr);
         setLookAndFeel (nullptr);
+    }
+
+    void setWelcomeWindowHandler (std::function<void(bool)> handler)
+    {
+        environmentWelcome.onWelcomeVisibility = std::move (handler);
+        if (environmentWelcome.isVisible() && environmentWelcome.onWelcomeVisibility)
+            environmentWelcome.onWelcomeVisibility (true);
     }
 
     void requestQuit()
@@ -4661,6 +4679,7 @@ private:
                     [this, after = std::move (after)] (bool ok)
                     {
                         busy = false;
+                        if (ok) environmentWelcome.rememberProject (projectFile);
                         message.setText (ok ? "Saved " + projectFile.getFileName()
                                             : "Project save failed. Try Save As with a new filename.",
                                          dontSendNotification);
@@ -4712,6 +4731,7 @@ private:
                                     instrumentWorkspace.relocateProject (newFile);
                                     rememberInstrumentWorkspace();
                                     projectFile = newFile;
+                                    environmentWelcome.rememberProject (newFile);
                                     edit->editFileRetriever = [newFile] { return newFile; };
                                     title.setText ("Studio 0.2  /  " + newFile.getFileNameWithoutExtension(),
                                                    dontSendNotification);
@@ -4915,6 +4935,7 @@ private:
         articulation.setContext (edit.get());
         mixer.setEdit (edit.get());
         projectFile = file;
+        if (! create) environmentWelcome.rememberProject (file);
         lastRecordingStopRequestedAt = 0;
         ariaReviewPending = false;
         autoAriaRetryPending = false;
@@ -9201,7 +9222,34 @@ class StudioApplication final : public JUCEApplication
             setVisible (true);
         }
 
+        void configureWelcome()
+        {
+            static_cast<StudioView*> (getContentComponent())->setWelcomeWindowHandler ([this] (bool showing)
+            {
+                if (isFullScreen() || isMinimised()) return;
+                if (showing && ! beforeWelcome)
+                {
+                    if (const auto* display = Desktop::getInstance().getDisplays().getDisplayForRect (getBounds()))
+                    {
+                        const auto area = displayClientArea (*this, *display);
+                        beforeWelcome = getBounds();
+                        setBounds (area.withSizeKeepingCentre (roundToInt (area.getWidth() * 0.88),
+                                                              roundToInt (area.getHeight() * 0.88)));
+                    }
+                }
+                else if (! showing && beforeWelcome)
+                {
+                    auto previous = *beforeWelcome;
+                    beforeWelcome.reset();
+                    if (const auto* display = Desktop::getInstance().getDisplays().getDisplayForRect (getBounds()))
+                        previous = previous.constrainedWithin (displayClientArea (*this, *display));
+                    setBounds (previous);
+                }
+            });
+        }
         void closeButtonPressed() override { JUCEApplication::getInstance()->systemRequestedQuit(); }
+    private:
+        std::optional<Rectangle<int>> beforeWelcome;
     };
 
 public:
@@ -9335,6 +9383,7 @@ public:
         ignoreUnused (commandLine);
        #endif
         window = std::make_unique<Window>();
+        window->configureWelcome();
        #if JUCE_MAC
         appMenu.target = static_cast<StudioView*> (window->getContentComponent());
         MenuBarModel::setMacMainMenu (&appMenu);
