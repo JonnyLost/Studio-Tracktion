@@ -200,7 +200,7 @@ void StudioEnvironmentWelcome::refreshRecents()
     }
     for (int i = displayed; i < (int) recentButtons.size(); ++i)
     {
-        recentFiles[(size_t) i] = {};
+        recentFiles[(size_t) i] = File();
         recentButtons[(size_t) i].setVisible (false);
     }
 }
@@ -222,7 +222,7 @@ void StudioEnvironmentWelcome::dismiss()
 {
     const bool wasVisible = isVisible();
     stopTimer();
-    previousArtwork = {};
+    previousArtwork = Image();
     setVisible (false);
     persistPreferences();
     if (wasVisible && onWelcomeVisibility) onWelcomeVisibility (false);
@@ -241,6 +241,27 @@ bool StudioEnvironmentWelcome::essentialControlsFit() const
         for (size_t j = i + 1; j < tiles.size(); ++j)
             if (tiles[i]->getBounds().intersects (tiles[j]->getBounds())) return false;
     return true;
+}
+
+// Exercise the same callbacks as the real cards without creating projects.
+bool StudioEnvironmentWelcome::reviewTemplateCards()
+{
+    auto original = std::move (onNewProject);
+    const auto initialScene = scene;
+    bool valid = true;
+    for (size_t i = 0; i < tiles.size(); ++i)
+    {
+        bool called = false;
+        onNewProject = [&] (environments::TemplateId selected)
+        {
+            called = selected == environments::templates[i].id;
+        };
+        open (false);
+        if (tiles[i]->onClick) tiles[i]->onClick();
+        valid = valid && called && scene == initialScene && ! isVisible();
+    }
+    onNewProject = std::move (original);
+    return valid;
 }
 
 void StudioEnvironmentWelcome::selectScene (int next, bool persist)
@@ -336,7 +357,7 @@ void StudioEnvironmentWelcome::timerCallback()
     {
         if (now - fadeStarted >= fadeDuration)
         {
-            previousArtwork = {};
+            previousArtwork = Image();
             if (nextRotationAt > 0) startTimer (1000); else stopTimer();
         }
         repaint();

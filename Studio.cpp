@@ -9040,6 +9040,7 @@ int StudioView::runInterfaceReview (const File& output)
     }
 
     environmentWelcome.selectForReview (1);
+    if (! environmentWelcome.reviewTemplateCards()) return fail ("Welcome template card bindings and background independence");
     environmentWelcome.open (false);
     if (! environmentWelcome.essentialControlsFit()) return fail ("Welcome controls at 1280 x 800");
     if (! capture ("studio-welcome-1280x800.png")) return fail ("write Welcome screenshot");
@@ -9226,7 +9227,11 @@ class StudioApplication final : public JUCEApplication
         {
             static_cast<StudioView*> (getContentComponent())->setWelcomeWindowHandler ([this] (bool showing)
             {
-                if (isFullScreen() || isMinimised()) return;
+                if (isFullScreen() || isMinimised())
+                {
+                    if (! showing) beforeWelcome.reset();
+                    return;
+                }
                 if (showing && ! beforeWelcome)
                 {
                     if (const auto* display = Desktop::getInstance().getDisplays().getDisplayForRect (getBounds()))

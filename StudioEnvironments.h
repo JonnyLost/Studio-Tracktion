@@ -31,6 +31,7 @@ public:
     void selectForReview (int index);
     int selectedScene() const { return scene; }
     bool essentialControlsFit() const;
+    bool reviewTemplateCards();
 
     void paint (juce::Graphics&) override;
     void resized() override;
