@@ -36,6 +36,10 @@ public:
     void select(int bank,int program);
     void configure(const juce::Identifier&,juce::var);
     void preview(int key,int velocity);
+    int memoryPreference();
+    void setMemoryPreference(int);
+    void retryFailedLoad();
+    bool canRetry() const { return failedDoc.isValid(); }
     juce::Result prepareForRender(double);
     juce::Result waitForLoad();
     juce::String status() const { return problem; }
@@ -52,7 +56,7 @@ public:
     std::array<tracktion::AutomatableParameter::Ptr,6> controls;
 private:
     struct Prepared { std::unique_ptr<Engine> engine; std::vector<Preset> availablePresets; juce::ValueTree doc; juce::String error; uint64_t serial=0; bool commit=false; };
-    struct Request { juce::ValueTree doc; double rate; uint64_t serial; bool commit; };
+    struct Request { juce::ValueTree doc; double rate; uint64_t serial; bool commit; int memoryMiB; };
     void request(juce::ValueTree,bool);
     void work();
     void timerCallback() override;
@@ -61,6 +65,8 @@ private:
     void publish(std::unique_ptr<Engine>);
     juce::ValueTree document { "SoundFont" }, desired { "SoundFont" };
     juce::String problem;
+    juce::ValueTree failedDoc;
+    bool failedCommit=false;
     std::vector<Preset> catalog;
     std::array<juce::CachedValue<float>,6> values;
     std::array<float,6> lastControls {};

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SoundFontEngine.h"
+#include "SoundFontMemory.h"
 #include <cassert>
 #include <array>
 #include <cmath>
@@ -11,6 +12,14 @@
 using namespace studio::soundfont;
 int main(int argc,char** argv)
 {
+    assert(effectiveBudgetMiB(0,8192)==2048);
+    assert(effectiveBudgetMiB(512,8192)==512);
+    assert(effectiveBudgetMiB(1024,4096)==1024);
+    assert(effectiveBudgetMiB(4096,4096)==2048);
+    assert(effectiveBudgetMiB(768,8192)==768);
+    assert(effectiveBudgetMiB(0,0)==512);
+    assert(effectiveBudgetMiB(4096,0)==512);
+    bool invalidBudget=false;try{effectiveBudgetMiB(4097,8192);}catch(...){invalidBudget=true;}assert(invalidBudget);
     const std::string directory=argc>1?argv[1]:"soundfont-fixtures";
     for(const auto* ext:{"sf2","sf3"})
     {
@@ -49,6 +58,20 @@ int main(int argc,char** argv)
         std::array<float,8192> l{},r{};e.midi(0x90,60,100);e.render(l.data(),r.data(),8192);
         assert(*std::max_element(l.begin(),l.end())>1e-4f);e.midi(0xb0,2,0);e.render(l.data(),r.data(),8192);e.render(l.data(),r.data(),8192);
         assert(std::all_of(l.begin(),l.end(),[](float v){return std::abs(v)<1e-5f;}));
+    }
+    // Sparse synthetic RIFF: metadata-only exercise of the 512 MiB regression.
+    // Never pass this file to FluidSynth; it contains no playable preset table.
+    const auto sparse=std::filesystem::temp_directory_path()/("studio-sf-large-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".sf2");
+    {
+        constexpr uint32_t pool=700u*1024*1024, sdta=4+8+pool,pdta=4+8+46;
+        std::ofstream file(sparse,std::ios::binary);
+        const auto word=[&](uint32_t n){for(int i=0;i<4;++i)file.put(char((n>>(8*i))&255));};
+        file.write("RIFF",4);word(4+8+sdta+8+pdta);file.write("sfbkLIST",8);word(sdta);file.write("sdtasmpl",8);word(pool);
+        file.seekp(pool,std::ios::cur);file.write("LIST",4);word(pdta);file.write("pdtashdr",8);word(46);std::array<char,46> terminal{};file.write(terminal.data(),46);
+        file.close();assert(file);
+        bool rejected=false;try{inspectMemory(sparse.string(),128,512);}catch(const std::exception& e){rejected=std::string(e.what()).find("512 MiB")!=std::string::npos;}assert(rejected);
+        if(physicalMemoryMiB()>=2048){auto accepted=inspectMemory(sparse.string(),128,1024);assert(accepted.samples==pool);}
+        std::filesystem::remove(sparse);
     }
     const auto temporary=std::filesystem::temp_directory_path()/std::filesystem::path("studio-sf-cache-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".sf2");
     std::filesystem::copy_file(directory+"/original.sf2",temporary);

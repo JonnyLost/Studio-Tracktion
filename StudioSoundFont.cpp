@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StudioSoundFont.h"
+#include "SoundFontMemory.h"
 #include <fluidsynth.h>
 #include <algorithm>
 #include <cmath>
@@ -140,10 +141,25 @@ void Plugin::valueTreePropertyChanged(ValueTree& t,const Identifier& k)
     te::Plugin::valueTreePropertyChanged(t,k);
     if(t==state && k==stateKey && !writing) restore();
 }
+int Plugin::memoryPreference()
+{
+    const auto n=engine.getPropertyStorage().getPropertiesFile().getIntValue("studio.soundFontBudgetMiB",0);
+    return n>=128 && n<=4096?n:0;
+}
+void Plugin::setMemoryPreference(int n)
+{
+    if(n==0 || (n>=128 && n<=4096))
+        engine.getPropertyStorage().getPropertiesFile().setValue("studio.soundFontBudgetMiB",n);
+}
+void Plugin::retryFailedLoad()
+{
+    if(failedDoc.isValid())request(failedDoc.createCopy(),failedCommit);
+}
 void Plugin::request(ValueTree doc,bool commit)
 {
     const auto id=++serial; requestedRate=rate.load(); desired=doc.createCopy();
-    { std::lock_guard lock(mutex); queued=Request{doc,rate.load(),id,commit}; }
+    failedDoc={};const auto memoryMiB=memoryPreference();
+    { std::lock_guard lock(mutex); queued=Request{doc,rate.load(),id,commit,memoryMiB}; }
     problem="Loading SoundFont..."; ++changes; wake.notify_one();
 }
 void Plugin::open(const File& f)
@@ -183,7 +199,7 @@ void Plugin::work()
             const auto expected=r.doc.getProperty("fingerprint").toString();
             if(!r.commit && expected.isEmpty())throw std::runtime_error("Saved SoundFont identity is missing. Open the bank explicitly to accept it.");
             if(expected.isNotEmpty() && expected!=fingerprint) throw std::runtime_error("SoundFont identity changed. Open the bank explicitly to accept it.");
-            Options o; o.rate=r.rate;o.polyphony=int(setting(r.doc,"polyphony",128,1,1024,true));o.interpolation=int(setting(r.doc,"interpolation",4,0,7,true));
+            Options o; o.memoryBudgetMiB=r.memoryMiB;o.rate=r.rate;o.polyphony=int(setting(r.doc,"polyphony",128,1,1024,true));o.interpolation=int(setting(r.doc,"interpolation",4,0,7,true));
             o.attackOffset=float(setting(r.doc,"attackOffset",0,-12000,12000));o.releaseOffset=float(setting(r.doc,"releaseOffset",0,-12000,12000));o.filterOffset=float(setting(r.doc,"filterOffset",0,-12000,12000));
             o.gain=float(setting(r.doc,"gain",.2,0,2));o.bendRange=int(setting(r.doc,"bendRange",2,0,96,true));
             constexpr const char* mappings[]{"ccVolume","ccPan","ccExpression","ccModulation","ccReverb","ccChorus"};
@@ -221,16 +237,30 @@ void Plugin::timerCallback()
     if(p && p->serial==serial)
     {
         problem=p->error;
+        if(!p->engine){failedDoc=p->doc.createCopy();failedCommit=p->commit;}
+        const auto lastAutoName=document.getProperty("autoTrackName").toString();
         if(p->engine)
         {
             document=p->doc;catalog=p->engine->presets();publish(std::move(p->engine));
-            rememberBank(document,catalog,engine.getPropertyStorage().getPropertiesFile());
             if(p->commit)
             {
                 const ScopedValueSetter<bool> guard(writing,true);
                 if(auto* u=getUndoManager())u->beginNewTransaction("Load Studio SoundFont");
+                if(auto* track=getOwnerTrack();track && !getOwnerClip())
+                {
+                    const auto old=track->getName();
+                    if(old=="Studio SoundFont" || (lastAutoName.isNotEmpty() && old==lastAutoName))
+                        for(const auto& preset:catalog)
+                            if(preset.bank==int(document.getProperty("bank")) && preset.program==int(document.getProperty("program")))
+                            {
+                                const auto name=String(preset.name).trim();
+                                if(name.isNotEmpty()){track->setName(name);document.setProperty("autoTrackName",name,nullptr);}
+                                break;
+                            }
+                }
                 state.setProperty(stateKey,document.createXml()->toString(),getUndoManager());
             }
+            rememberBank(document,catalog,engine.getPropertyStorage().getPropertiesFile());
         }
         else if(!p->commit) {publish(nullptr);catalog=std::move(p->availablePresets);}
         desired=document.createCopy();

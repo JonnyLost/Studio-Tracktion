@@ -9,7 +9,7 @@
 namespace studio::soundfont
 {
 struct Preset { int bank = 0, program = 0; std::string name; };
-struct Options { double rate = 44100; int polyphony = 128, interpolation = 4, bendRange = 2; float gain = .2f, attackOffset = 0, releaseOffset = 0, filterOffset = 0; bool reverb = false, chorus = false; std::array<int,6> controllerSources {7,10,11,1,91,93}; };
+struct Options { double rate = 44100; int polyphony = 128, interpolation = 4, bendRange = 2; float gain = .2f, attackOffset = 0, releaseOffset = 0, filterOffset = 0; bool reverb = false, chorus = false; std::array<int,6> controllerSources {7,10,11,1,91,93}; int memoryBudgetMiB=0; };
 // One part, host-owned transport and audio. Construction/destruction are non-RT.
 class Engine
 {
