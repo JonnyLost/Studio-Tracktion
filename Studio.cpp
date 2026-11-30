@@ -46,6 +46,8 @@ using namespace tracktion::literals;
 #include "SamplerEditor.h"
 #include "SamplerReviewCapture.h"
 #include "StudioSynth.h"
+#include "StudioSoundFont.h"
+#include "StudioObsidian.h"
 #include "StudioGeneralMidi.h"
 #include <cstdint>
 #include "InstrumentWorkspace.h"
@@ -445,6 +447,8 @@ public:
         studio::spatial::registerPlugins (engine);
         studio::sampler::registerPlugin (engine);
         studio::synth::registerPlugin (engine);
+        studio::soundfont::registerPlugin (engine);
+        studio::obsidian::registerPlugin(engine);
         auto& prefs = engine.getPropertyStorage().getPropertiesFile();
         studio::appearance.set (prefs.getIntValue ("studio.interfaceScale", 100),
                                 prefs.getIntValue ("studio.textScale", 100));
@@ -2752,7 +2756,12 @@ private:
         // for their own console. The right Inspector remains available.
         const bool dockedAtelier = workspace == Workspace::instrumentEditor
             && instrumentWorkspace.isAtelier() && ! instrumentWorkspace.isFloating();
-        if (workspace == Workspace::mix || workspace == Workspace::filmScoring || dockedAtelier)
+        const bool dockedObsidian = workspace == Workspace::instrumentEditor
+            && dynamic_cast<studio::obsidian::Plugin*>(instrumentWorkspace.getPlugin()) != nullptr
+            && ! instrumentWorkspace.isFloating();
+        // Obsidian already contains Motion, Trim, audition and a keyboard. A second
+        // performance strip takes the vertical space needed to keep that keyboard visible.
+        if (workspace == Workspace::mix || workspace == Workspace::filmScoring || dockedAtelier || dockedObsidian)
         {
             performance.setVisible (false);
             articulationStrip.setVisible (false);
@@ -2808,6 +2817,9 @@ private:
         int requestedHeight = workspaceHeight;
         if (workspace == Workspace::filmScoring)
             requestedHeight = m.px (438);
+        if (workspace == Workspace::instrumentEditor && !instrumentWorkspace.isFloating()
+            && dynamic_cast<studio::obsidian::Plugin*>(instrumentWorkspace.getPlugin()) != nullptr)
+            requestedHeight = jmax(requestedHeight, headerHeight + instrumentWorkspace.minimumContentHeight());
         const auto room = m.dockRoom (available, requestedHeight, dockMode);
         splitLimit = room.splitLimit;
         const int panelHeight = workspace == Workspace::closed ? 0 : room.panelHeight;
@@ -5892,6 +5904,34 @@ private:
         {
             startImportedPreset (file, newTrack);
         };
+        browser.loadSoundFontPreset = [this] (File file,int bank,int program,String fingerprint,bool addNew)
+        {
+            if (! canInsertPlugin()) return;
+            auto* target=workflowTrack();
+            if (!addNew)
+            {
+                if(auto reason=instrumentTrackRestriction(target);reason.isNotEmpty()){pluginStatus(reason);return;}
+                if(target!=nullptr)if(auto* existing=dynamic_cast<studio::soundfont::Plugin*>(studio::findInstrument(*target)))
+                {existing->openPreset(file,bank,program,fingerprint);showNativeInstrument(*existing);return;}
+            }
+            auto plugin=edit->getPluginCache().createNewPlugin(studio::soundfont::Plugin::xmlTypeName,{});
+            if(auto* sf=dynamic_cast<studio::soundfont::Plugin*>(plugin.get()))sf->openPreset(file,bank,program,fingerprint);
+            commitPlugin(plugin,target!=nullptr?target->itemID:te::EditItemID{},addNew,true);
+        };
+        browser.loadSoundFont = [this] (bool addNew)
+        {
+            if (! canInsertPlugin()) return;
+            auto* target = workflowTrack();
+            if (! addNew)
+            {
+                if (auto reason = instrumentTrackRestriction (target); reason.isNotEmpty()) { pluginStatus (reason); return; }
+                if (target != nullptr)
+                    if (auto* existing = dynamic_cast<studio::soundfont::Plugin*> (studio::findInstrument (*target)))
+                    { showNativeInstrument (*existing); return; }
+            }
+            auto plugin = edit->getPluginCache().createNewPlugin (studio::soundfont::Plugin::xmlTypeName, {});
+            commitPlugin (plugin, target != nullptr ? target->itemID : te::EditItemID {}, addNew, true);
+        };
         browser.loadSampler = [this] (bool addNew)
         {
             if (! canInsertPlugin()) return;
@@ -5933,6 +5973,12 @@ private:
                     pluginStatus (reason);
                     return;
                 }
+            if(family == "obsidian") {
+                auto plugin=edit->getPluginCache().createNewPlugin(studio::obsidian::Plugin::xmlTypeName,{});
+                if(!plugin){pluginStatus("Could not create Obsidian");return;}
+                commitPlugin(plugin,target!=nullptr?target->itemID:te::EditItemID{},addNew,true);
+                return;
+            }
             auto plugin = edit->getPluginCache().createNewPlugin (studio::synth::Plugin::xmlTypeName, {});
             auto* synth = dynamic_cast<studio::synth::Plugin*> (plugin.get());
             if (synth == nullptr)
@@ -8477,6 +8523,40 @@ int StudioView::runInstrumentWorkspaceReview (const File& output)
         return fail ("replace instrument without losing track, MIDI or effects");
     replacementClip = nullptr; effect = nullptr;
     setLibraryOpen (false);
+    // Hardware correction coverage through the production Studio dock, not a standalone editor rectangle.
+    edit->getTransport().stop(false,false);
+    browser.loadSynth("obsidian",true);
+    auto* obsidian=dynamic_cast<studio::obsidian::Plugin*>(instrumentWorkspace.getPlugin());
+    if(!obsidian||workspace!=Workspace::instrumentEditor)return fail("Obsidian browser insertion into native workspace");
+    auto* obsidianEditor=instrumentWorkspace.getEditor();
+    for(int theme:{studio::themes::deepBlackIndex,studio::themes::graphiteIndex}){
+        studio::installTheme(theme);
+        for(int text:{100,130}){
+            applyAppearance(100,text,false);
+            for(auto dimensions:{Point<int>(1024,640),Point<int>(1280,800)}){
+                if(auto* window=dynamic_cast<DocumentWindow*>(getTopLevelComponent()))window->setContentComponentSize(dimensions.x,dimensions.y);
+                setSize(dimensions.x,dimensions.y);
+                for(auto mode:{DockMode::compact,DockMode::split,DockMode::expanded}){
+                    setDockMode(mode);instrumentWorkspace.appearanceChanged();
+                    // Compact is Studio's intentional collapsed header, not a small open editor.
+                    if(instrumentWorkspace.getEditor()!=obsidianEditor||instrumentWorkspace.getPlugin()!=obsidian||obsidianEditor->isShowing()!=(mode!=DockMode::compact))return fail("Obsidian dock identity/visibility");
+                    if(mode!=DockMode::compact)for(auto* child:obsidianEditor->getChildren())if(auto* key=dynamic_cast<MidiKeyboardComponent*>(child))
+                        if(!obsidianEditor->getLocalBounds().contains(key->getBounds())||key->getHeight()<40
+                            ||!workspaceViewport.getLocalBounds().contains(workspaceViewport.getLocalArea(key,key->getLocalBounds())))return fail("Obsidian production dock keyboard clipped");
+                    if(!snapshot(*this,"obsidian-studio-"+String(dimensions.x)+"-text"+String(text)+"-theme"+String(theme)+"-dock"+String(int(mode))))return fail("Obsidian Studio layout capture");
+                }
+            }
+        }
+    }
+    if(obsidian->selectFactory(1).failed())return fail("Obsidian Organic factory");
+    obsidian->preview(48,100);edit->dispatchPendingUpdatesSynchronously();edit->getTransport().ensureContextAllocated(true);
+    if(period()<.00001f)return fail("Obsidian track audio");
+    instrumentWorkspace.setFloating(true);
+    if(!instrumentWorkspace.isFloating()||instrumentWorkspace.getEditor()!=obsidianEditor||period()<.00001f)return fail("Obsidian float interrupted audio or identity");
+    if(!snapshot(*obsidianEditor->getTopLevelComponent(),"obsidian-studio-floating"))return fail("Obsidian Studio floating capture");
+    instrumentWorkspace.setFloating(false);obsidian->preview(48,0);
+    if(instrumentWorkspace.isFloating()||instrumentWorkspace.getEditor()!=obsidianEditor)return fail("Obsidian production redock");
+    applyAppearance(100,100,false);
     std::puts ("Native instrument workspace, playback, preset browser, appearance, restoration and replacement passed.");
     return 0;
 }
@@ -9206,6 +9286,11 @@ public:
             quit();
             return;
         }
+        if (commandLine == "--studio-test-soundfont")
+        {
+            setApplicationReturnValue(studio::soundfont::runIntegrationTest());quit();return;
+        }
+        if(commandLine == "--studio-test-obsidian") {setApplicationReturnValue(studio::obsidian::runObsidianIntegrationTest());quit();return;}
         if (commandLine == "--studio-test-synth")
         {
             const auto path = SystemStats::getEnvironmentVariable ("STUDIO_SYNTH_SCREENSHOTS", {});
@@ -9231,7 +9316,8 @@ public:
         }
         if (commandLine == "--studio-instrument-workspace-review")
         {
-            StudioView view;
+            Window reviewWindow;
+            auto& view = *static_cast<StudioView*> (reviewWindow.getContentComponent());
             const auto path = SystemStats::getEnvironmentVariable ("STUDIO_INSTRUMENT_SCREENSHOTS", {});
             setApplicationReturnValue (view.runInstrumentWorkspaceReview (path.isEmpty() ? File() : File (path)));
             quit();

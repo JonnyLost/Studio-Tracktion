@@ -1,0 +1,5 @@
+The generated SoundFont banks in this directory contain only original,
+mathematically synthesized sine waves. Dedicated to the public domain under
+CC0-1.0: https://creativecommons.org/publicdomain/zero/1.0/
+Reproduce with: python3 tools/soundfont/fixtures.py tests/fixtures/soundfont
+The generator requires libsndfile with Vorbis encoding support.

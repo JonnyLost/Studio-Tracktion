@@ -102,6 +102,8 @@ All note changes use Tracktion's undo-aware MIDI sequence APIs on the message th
 
 ## Build and launch on Intel macOS
 
+On the SoundFont S1 development branch, use the [S1 build and launch commands](docs/studio-soundfont-s1.md#copy-and-paste-intel-macos-build-commands), including the pinned shared playback dependency and application bundling. The M11 commands below select that earlier milestone explicitly.
+
 Quit any running Studio instance. Run these commands once on macOS 14 or later with Xcode and CMake installed. The new folder keeps this test build separate from any current Studio checkout.
 
 ```bash
@@ -171,3 +173,9 @@ Intel macOS CI builds Studio with Xcode and runs the appearance, MIDI, articulat
 The Tracktion checkout is read during configuration. Studio writes the adapted example editor into its own build directory. Project files use the existing `.tracktionedit` format and Studio retains the previous audio-device and plugin settings location.
 
 GPL-3.0-or-later. See LICENSE.
+
+## Studio Obsidian foundation
+
+The separate native cinematic graph instrument is available on `feature/studio-obsidian-foundation-z1` for Z1 acceptance. [Play, build and test Obsidian](docs/obsidian.md) · [Architecture audit](docs/obsidian-z0-audit.md).
+
+[Obsidian Z0–Z1 development report and acceptance status](docs/obsidian-z1-report.md).

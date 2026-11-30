@@ -149,6 +149,13 @@ int32_t sa_submit_patch(SASynth *synth, const SARoute *routes, size_t count);
  * contract was unsafe during rendering and is no longer used. */
 int32_t sa_load_patch(SASynth *synth, const SARoute *routes, size_t count);
 
+/* Audio-owner diagnostics; no allocation, locks or voice mutation. Fixed bytes exclude dynamic storage. */
+uint32_t sa_active_voices(const SASynth*);
+uint64_t sa_fixed_bytes(void);
+
+/* Opt-in deterministic reset of free-running clocks/noise and smoothing. Legacy reset is unchanged. */
+void sa_reset_deterministic_stopped(SASynth*);
+
 #ifdef __cplusplus
 }
 #endif

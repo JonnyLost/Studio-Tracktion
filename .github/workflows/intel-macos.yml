@@ -6,6 +6,7 @@ on:
     branches:
       - integration/studio-0.2-complete-stage-instruments
       - feature/studio-stage-designer-usability
+      - integration/studio-unified
       - integration/studio-0.2-m44-consolidated
       - feature/studio-ostinato-matrix-o3
       - feature/studio-ostinato-routing-o4
@@ -70,6 +71,7 @@ on:
     branches:
       - integration/studio-0.2-complete-stage-instruments
       - feature/studio-stage-designer-usability
+      - integration/studio-unified
       - feature/studio-complete-algorithmic-stage
       - feature/studio-stage-interface-s2
       - feature/studio-ostinato-polyrhythm-o2
@@ -165,7 +167,7 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 55
     env:
-      STUDIO_CONFIG: ${{ (github.ref == 'refs/heads/integration/studio-0.2-m44-consolidated' || (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability')) && 'Release' || 'Debug' }}
+      STUDIO_CONFIG: ${{ (github.ref == 'refs/heads/integration/studio-0.2-m44-consolidated' || (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability' || github.ref == 'refs/heads/integration/studio-unified')) && 'Release' || 'Debug' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -214,15 +216,26 @@ jobs:
       - name: Configure and build Studio
         id: studio-build
         run: |
+          brew install cmake pkg-config glib libsndfile
+          tools/soundfont/build-dependency.sh "$RUNNER_TEMP/soundfont" -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
           cmake -S . -B build -G Xcode \
             -DTRACKTION_ROOT="$RUNNER_TEMP/tracktion-engine" \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/soundfont/install" \
             -DCMAKE_OSX_ARCHITECTURES=x86_64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
-          cmake --build build --config "$STUDIO_CONFIG" --target Studio StudioUniversalInstrumentCatalogTests StudioInstrumentProfileTests StudioOstinatoCoreTests StudioAriaCatalogTests StudioEnvironmentTests StudioMidiFocusPolicyTests StudioKeyboardNoteStateTests StudioKeyboardPerformanceStateTests StudioGeneralMidiBankTests StudioMilestoneTests StudioSpatialTests StudioAcousticComparison StudioSamplerEngineTests StudioSamplerStreamingTests StudioSamplerPerformanceTests StudioSfzParserTests StudioSfzPlaybackTests StudioSoundBankTests StudioExsParserTests StudioSamplerArticulationTests StudioSamplerMappingTests StudioSynthValidation StudioSeatingModelTests StudioFilmScoringTests StudioFilmCueSheetTests StudioFilmPictureSyncTests StudioFilmCueDeliveryTests StudioFilmStemDeliveryTests --parallel 4
+          cmake --build build --config "$STUDIO_CONFIG" --target Studio StudioSoundFontTests StudioUniversalInstrumentCatalogTests StudioInstrumentProfileTests StudioOstinatoCoreTests StudioAriaCatalogTests StudioEnvironmentTests StudioMidiFocusPolicyTests StudioKeyboardNoteStateTests StudioKeyboardPerformanceStateTests StudioGeneralMidiBankTests StudioMilestoneTests StudioSpatialTests StudioAcousticComparison StudioSamplerEngineTests StudioSamplerStreamingTests StudioSamplerPerformanceTests StudioSfzParserTests StudioSfzPlaybackTests StudioSoundBankTests StudioExsParserTests StudioSamplerArticulationTests StudioSamplerMappingTests StudioSynthValidation StudioObsidianTests StudioObsidianMotion StudioObsidianBench StudioSeatingModelTests StudioFilmScoringTests StudioFilmCueSheetTests StudioFilmPictureSyncTests StudioFilmCueDeliveryTests StudioFilmStemDeliveryTests --parallel 4
           test "$(lipo -archs build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/MacOS/Studio)" = x86_64
+      - name: Bundle native SoundFont playback dependency
+        run: |
+          cmake -DSTUDIO_APP="$PWD/build/Studio_artefacts/$STUDIO_CONFIG/Studio.app" -DSOUNDFONT_LIBRARY_DIRS="$RUNNER_TEMP/soundfont/install/lib" -P cmake/BundleSoundFont.cmake
+          mkdir -p build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/Resources/Licenses
+          cp cmake/FluidSynth-LICENSE.txt build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/Resources/Licenses/
+          codesign --force --deep --sign - build/Studio_artefacts/$STUDIO_CONFIG/Studio.app
       - name: Test Studio and render interface review
         env:
           STUDIO_INSTRUMENT_SCREENSHOTS: ${{ runner.temp }}/studio-instrument-workspace
+          STUDIO_OBSIDIAN_SCREENSHOTS: ${{ runner.temp }}/studio-instrument-workspace/obsidian
+          STUDIO_OBSIDIAN_AUDIO: ${{ runner.temp }}/studio-instrument-workspace/obsidian/audio
           STUDIO_SEATING_SCREENSHOTS: ${{ runner.temp }}/studio-seating-review
           STUDIO_UNIFIED_STAGE_SCREENSHOTS: ${{ runner.temp }}/studio-unified-stage
           STUDIO_SYNTH_SCREENSHOTS: ${{ runner.temp }}/studio-synth-review
@@ -232,6 +245,10 @@ jobs:
           STUDIO_M9_SCREENSHOTS: ${{ runner.temp }}/studio-m9-review
           STUDIO_INTERFACE_SCREENSHOTS: ${{ runner.temp }}/studio-interface-review
         run: ctest --test-dir build -C "$STUDIO_CONFIG" --verbose --output-on-failure --no-tests=error --output-junit "$RUNNER_TEMP/ctest-intel-macos.xml"
+      - name: Measure Obsidian Z1.1 equivalent-patch DSP costs
+        run: |
+          mkdir -p "$RUNNER_TEMP/studio-instrument-workspace/obsidian"
+          build/$STUDIO_CONFIG/StudioObsidianBench > "$RUNNER_TEMP/studio-instrument-workspace/obsidian/bench.csv"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -334,11 +351,12 @@ jobs:
           if-no-files-found: error
       - name: Package complete Stage and Instrument Designer Intel Release
         id: complete-studio-package
-        if: (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability')
+        if: (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability' || github.ref == 'refs/heads/integration/studio-unified')
         shell: bash
         run: |
           archive=Studio-0.2-Complete-Intel
           if [[ "$GITHUB_REF" == 'refs/heads/feature/studio-stage-designer-usability' ]]; then archive=Studio-0.2-Stage-Designer-Intel; fi
+          if [[ "$GITHUB_REF" == 'refs/heads/integration/studio-unified' ]]; then archive=Studio-Unified-Intel; fi
           test -s assets/Studio.png
           test -s build/StudioIcon/Studio.png
           export STUDIO_ICON_FILE="$PWD/build/StudioIcon/Studio.png"
@@ -354,10 +372,10 @@ jobs:
             ${{ runner.temp }}/${{ steps.complete-studio-package.outputs.archive }}.sha256
           if-no-files-found: error
       - name: Package Intel Studio application
-        if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability'
+        if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability' && github.ref != 'refs/heads/integration/studio-unified'
         run: ditto -c -k --sequesterRsrc --keepParent build/Studio_artefacts/$STUDIO_CONFIG/Studio.app "$RUNNER_TEMP/Studio-M13-Intel.zip"
       - uses: actions/upload-artifact@v4
-        if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability'
+        if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability' && github.ref != 'refs/heads/integration/studio-unified'
         with:
           name: Studio-M13-Intel-app
           path: ${{ runner.temp }}/Studio-M13-Intel.zip

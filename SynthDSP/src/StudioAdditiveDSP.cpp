@@ -474,3 +474,15 @@ void sadd_render(SADDSynth* synth,float* left,float* right,int32_t frames) {
     synth->pendingCount-=cursor;
 }
 }
+
+extern "C" uint32_t sadd_active_voices(const SADDSynth* s) {
+    if (!s) return 0; uint32_t count=0;
+    for(int i=0;i<s->voices;++i) if(s->voice[i].active) ++count;
+    return count;
+}
+extern "C" uint64_t sadd_fixed_bytes(void) { return sizeof(SADDSynth); }
+
+extern "C" void sadd_reset_deterministic_stopped(SADDSynth* s) {
+    if(!s)return;sadd_reset_stopped(s);s->sequence=0;const float tilt=s->parameters[SADD_PARAM_TILT].load(std::memory_order_relaxed),evolve=s->parameters[SADD_PARAM_EVOLVE].load(std::memory_order_relaxed);
+    for(int h=0;h<SADD_PARTIAL_COUNT;++h){const float level=s->parameters[SADD_PARAM_PARTIAL_BASE+h].load(std::memory_order_relaxed);s->smoothEnding[h]=level*std::pow(float(h+1),tilt);s->smoothBeginning[h]=level*std::pow(float(h+1),tilt+evolve);}
+}

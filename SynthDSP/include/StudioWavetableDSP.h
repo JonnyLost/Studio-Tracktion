@@ -55,6 +55,13 @@ void sws_reset_stopped(SWSynth* synth);
  */
 void sws_render(SWSynth* synth, float* left, float* right, int32_t frames);
 
+/* Audio-owner diagnostics; no allocation, locks or voice mutation. Fixed bytes exclude dynamic storage. */
+uint32_t sws_active_voices(const SWSynth*);
+uint64_t sws_fixed_bytes(void);
+
+/* Opt-in deterministic reset of free-running clocks/noise and smoothing. Legacy reset is unchanged. */
+void sws_reset_deterministic_stopped(SWSynth*);
+
 #ifdef __cplusplus
 }
 #endif

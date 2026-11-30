@@ -732,3 +732,14 @@ int32_t sa_load_patch(SASynth *synth, const SARoute *routes, size_t count) {
     return sa_submit_patch(synth, routes, count);
 }
 } // extern "C"
+
+extern "C" uint32_t sa_active_voices(const SASynth* s) {
+    if (!s) return 0; uint32_t count=0;
+    for(int i=0;i<s->voiceCount;++i) if(s->voices[i].active) ++count;
+    return count;
+}
+extern "C" uint64_t sa_fixed_bytes(void) { return sizeof(SASynth); }
+
+extern "C" void sa_reset_deterministic_stopped(SASynth* s) {
+    if(!s)return;sa_reset_midi_stopped(s);s->counter=0;for(size_t i=0;i<s->voices.size();++i)s->voices[i].noise=0x9e3779b9u+uint32_t(0x85ebca6bu*i);
+}

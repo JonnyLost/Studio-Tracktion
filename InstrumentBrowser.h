@@ -21,7 +21,8 @@ public:
 
     std::function<void()> openPluginManager;
     std::function<void(sampler::Instrument,library::Presentation)> loadLibraryInstrument;
-    std::function<void(bool newTrack)> loadSampler;
+    std::function<void(bool newTrack)> loadSampler, loadSoundFont;
+    std::function<void(juce::File,int,int,juce::String,bool)> loadSoundFontPreset;
     std::function<void(juce::String family, bool newTrack)> loadSynth;
     std::function<void(const juce::File&, bool newTrack)> loadImportedSampler;
     std::function<void()> openSampler, openSynth;
@@ -66,6 +67,8 @@ private:
         juce::File preset;
         const aria::Patch* patch = nullptr;
         juce::String patchStatus {};
+        int sfBank=-1,sfProgram=-1;
+        juce::String sfFingerprint;
     };
 
     struct Rows final : juce::ListBoxModel

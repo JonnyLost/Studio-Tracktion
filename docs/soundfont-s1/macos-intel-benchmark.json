@@ -1,0 +1,13 @@
+{
+  "cases": 75,
+  "deadline_misses": 0,
+  "worst_block_us": 4025.61,
+  "max_rss_kib": 139084,
+  "max_voices": 512,
+  "max_p99_us": 3741.53,
+  "max_peak_load_fraction": 0.568997,
+  "max_output_peak": 5.67547,
+  "context": "Native hosted processBlock, synchronous virtual callbacks; Intel i7-8700B CI host, macOS 15.7.9, 4 physical CPU cores reported, 14 GiB RAM; not physical MacBook audio-device acceptance",
+  "timed_blocks": 19200,
+  "source_commit": "028f61a81f72ef2f3ae804f54d1c822593d9a312"
+}

@@ -52,6 +52,13 @@ int32_t sadd_all_notes_off(SADDSynth* synth);
 void sadd_reset_stopped(SADDSynth* synth);
 void sadd_render(SADDSynth* synth, float* left, float* right, int32_t frames);
 
+/* Audio-owner diagnostics; no allocation, locks or voice mutation. Fixed bytes exclude dynamic storage. */
+uint32_t sadd_active_voices(const SADDSynth*);
+uint64_t sadd_fixed_bytes(void);
+
+/* Opt-in deterministic reset of free-running clocks/noise and smoothing. Legacy reset is unchanged. */
+void sadd_reset_deterministic_stopped(SADDSynth*);
+
 #ifdef __cplusplus
 }
 #endif

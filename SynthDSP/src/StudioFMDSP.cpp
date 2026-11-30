@@ -475,3 +475,14 @@ void sfm_render(SFMSynth* synth,float* left,float* right,int32_t frames) {
     synth->pendingCount-=cursor;
 }
 }
+
+extern "C" uint32_t sfm_active_voices(const SFMSynth* s) {
+    if (!s) return 0; uint32_t count=0;
+    for(int i=0;i<s->voices;++i) if(s->voice[i].active) ++count;
+    return count;
+}
+extern "C" uint64_t sfm_fixed_bytes(void) { return sizeof(SFMSynth); }
+
+extern "C" void sfm_reset_deterministic_stopped(SFMSynth* s) {
+    if(!s)return;sfm_reset_stopped(s);s->counter=0;for(size_t i=0;i<s->smoothed.size();++i)s->smoothed[i]=s->parameters[i].load(std::memory_order_relaxed);
+}

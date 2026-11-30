@@ -5,6 +5,7 @@
 
 namespace studio::bounce
 {
+juce::Result prepareSoundFonts(tracktion::Edit&,double sampleRate);
 std::unique_ptr<tracktion::Edit> createRenderSnapshot (tracktion::Edit&);
 juce::Result verifySamplerSources (tracktion::Edit&, bool checkOfflineErrors);
 

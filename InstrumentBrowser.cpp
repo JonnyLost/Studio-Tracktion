@@ -2,6 +2,7 @@
 #include "InstrumentBrowser.h"
 #include "InstrumentImportWindow.h"
 #include "StudioSynth.h"
+#include "StudioSoundFont.h"
 #include "StudioGeneralMidi.h"
 #include "StudioUI.h"
 #include "StudioInstrumentIcons.h"
@@ -165,6 +166,7 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
     };
     appearanceChanged();
     known.addChangeListener (this);
+    soundfont::libraryChanges().addChangeListener(this);
     rebuildCatalog();
 }
 
@@ -172,6 +174,7 @@ InstrumentBrowser::~InstrumentBrowser()
 {
     if(libraryWindow)libraryWindow->exitModalState(0);
     known.removeChangeListener (this);
+    soundfont::libraryChanges().removeChangeListener(this);
     for (auto* list : { &familyList, &typeList, &resultList })
         list->setModel (nullptr);
 }
@@ -275,6 +278,7 @@ void InstrumentBrowser::rebuildCatalog()
                 description + " | " + patch.health + " | " + patch.source.getFullPathName(),
                 unit, available, false, false, -1, {}, &patch, patchStatus });
         }
+    entries.push_back({"studio-synth-obsidian", "Studio Obsidian", "Synth", "Obsidian", "Studio | Native instrument", "Cinematic dual-source graph instrument. Open Perform to play and edit.", {}, true});
     for (int i = 0; i < 7; ++i)
     {
         const auto engine = static_cast<synth::Family> (i);
@@ -286,6 +290,18 @@ void InstrumentBrowser::rebuildCatalog()
         entries.push_back ({ "studio-preset-" + sound.id, sound.name, "Synth Sounds",
                              synth::familyName (sound.family), "Studio Synth | " + sound.category,
                              sound.summary, {}, true });
+    for(const auto& bank : soundfont::recentLibrary())
+        for(const auto& p : bank)
+        {
+            Entry e;
+            e.sfBank=int(p.getProperty("bank"));e.sfProgram=int(p.getProperty("program"));e.sfFingerprint=bank.getProperty("fingerprint").toString();
+            e.key="sf:"+e.sfFingerprint+":"+String(e.sfBank)+":"+String(e.sfProgram);
+            e.name=p.getProperty("name").toString();e.family="SoundFonts";e.type=e.sfBank==128?"Percussion":"SoundFont";
+            e.vendor="Studio SoundFont";e.preset=File(bank.getProperty("path").toString());
+            e.description=e.preset.getFileName()+" | Bank "+String(e.sfBank)+" Program "+String(e.sfProgram);e.available=true;
+            entries.push_back(std::move(e));
+        }
+    entries.push_back ({ "studio-soundfont", "Studio SoundFont", "Studio", "SoundFont", "Studio | Native instrument", "Play SF2 and SF3 banks directly with FluidSynth. Open a bank in the instrument editor.", {}, true });
     entries.push_back ({ "studio-sampler", "Studio Sampler", "Studio", "Sampler", "Studio | Native instrument",
                          "Play WAV and AIFF samples, edit the sound, and build multisample instruments.", {}, true });
     if (importedDirectory.isDirectory())
@@ -455,9 +471,13 @@ void InstrumentBrowser::loadSelected (bool newTrack)
     const auto* entry = selected();
     if (entry == nullptr || ! entry->available) return;
     if (! newTrack && ! entry->effect && (! canCreate || targetRestriction.isNotEmpty())) return;
-    if (entry->preset != File())
+    if (entry->preset != File() && entry->sfBank < 0)
     {
         if (loadImportedSampler) loadImportedSampler (entry->preset, newTrack);
+    }
+    else if (entry->sfBank >= 0)
+    {
+        if(loadSoundFontPreset)loadSoundFontPreset(entry->preset,entry->sfBank,entry->sfProgram,entry->sfFingerprint,newTrack);
     }
     else if (entry->gmProgram >= 0)
     {
@@ -471,6 +491,10 @@ void InstrumentBrowser::loadSelected (bool newTrack)
     else if (! newTrack && entry->apple && entry->plugin.createIdentifierString() == hostedAppleIdentifier)
     {
         if (openLoadedAppleEditor) openLoadedAppleEditor (entry->plugin);
+    }
+    else if (entry->key == "studio-soundfont")
+    {
+        if (loadSoundFont) loadSoundFont (newTrack);
     }
     else if (entry->key == "studio-sampler")
     {

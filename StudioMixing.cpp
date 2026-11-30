@@ -2,6 +2,7 @@
 #include "StudioMixing.h"
 #include "StudioSampler.h"
 #include "StudioSynth.h"
+#include "StudioSoundFont.h"
 #include "AtelierInspectorPanel.h"
 #include "StudioInstrumentIcons.h"
 #include "SpatialRouting.h"
@@ -617,7 +618,7 @@ void InspectorDrawer::refresh (te::AudioTrack* track, bool ready, bool canRoute,
     selectedTrackId = nextTrack;
     auto* instrument = track != nullptr ? findInstrument (*track) : nullptr;
     const bool eligible = dynamic_cast<te::ExternalPlugin*> (instrument) != nullptr
-        || dynamic_cast<sampler::Plugin*> (instrument) != nullptr || dynamic_cast<synth::Plugin*> (instrument) != nullptr;
+        || dynamic_cast<sampler::Plugin*> (instrument) != nullptr || dynamic_cast<synth::Plugin*> (instrument) != nullptr || dynamic_cast<soundfont::Plugin*> (instrument) != nullptr;
     const bool eligibilityChanged = atelierEligible != eligible;
     atelierEligible = eligible;
     const bool needsAtelier = atelierEligible && ! preferTrackSettings;

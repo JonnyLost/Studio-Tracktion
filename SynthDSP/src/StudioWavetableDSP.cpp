@@ -539,3 +539,14 @@ void sws_render(SWSynth* s,float* left,float* right,int32_t frames) {
     s->pendingCount-=cursor;
 }
 }
+
+extern "C" uint32_t sws_active_voices(const SWSynth* s) {
+    if (!s) return 0; uint32_t count=0;
+    for(int i=0;i<s->voices;++i) if(s->voice[i].active) ++count;
+    return count;
+}
+extern "C" uint64_t sws_fixed_bytes(void) { return sizeof(SWSynth); }
+
+extern "C" void sws_reset_deterministic_stopped(SWSynth* s) {
+    if(!s)return;sws_reset_stopped(s);s->counter=0;s->lfoPhase=0;for(size_t i=0;i<s->smoothed.size();++i)s->smoothed[i]=s->parameters[i].load(std::memory_order_relaxed);
+}

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="Linux-c++"
+	tests="1"
+	failures="0"
+	disabled="0"
+	skipped="0"
+	hostname="754db48bdf87"
+	time="3"
+	timestamp="2026-11-29T14:20:46"
+	>
+	<testcase name="StudioSoundFontIntegration" classname="StudioSoundFontIntegration" time="3.09595" status="run">
+		<properties/>
+		<system-out>Settings file: /tmp/studio-soundfont8/Settings.xml
+ALSA lib seq_hw.c:540:(snd_seq_hw_open) open /dev/snd/seq failed: No such file or directory
+Creating Default Controllers...
+Audio block size: 256  Rate: 48000.000000
+Rebuilding Wave Device List...
+Wave Out: Output 1 + 2 (enabled): 0 (L), 1 (R)
+Default Wave Out: Output 1 + 2
+Default MIDI Out: 
+Default Wave In: 
+Default MIDI In: 
+Cleaning up temp files..
+SoundFont integration: PASS
+</system-out>
+	</testcase>
+</testsuite>

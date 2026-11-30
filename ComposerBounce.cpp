@@ -5,6 +5,8 @@
 #include "SpatialRouting.h"
 #include "StudioSampler.h"
 #include "StudioSynth.h"
+#include "StudioSoundFont.h"
+#include "StudioObsidian.h"
 
 namespace studio::bounce
 {
@@ -28,6 +30,10 @@ Result checkSources (te::Edit& edit)
                 if (zone.problem.isNotEmpty() || ! zone.file.existsAsFile())
                     return Result::fail ("Sampler source unavailable: " + zone.file.getFileName());
         }
+        // SoundFont snapshots validate their committed bank during explicit
+        // prepareSoundFonts; a failed replacement must not block the working bank.
+        if(const auto* obsidian=dynamic_cast<studio::obsidian::Plugin*>(plugin))
+            if(obsidian->warning().isNotEmpty()) return Result::fail(obsidian->warning());
         if (const auto* synth = dynamic_cast<studio::synth::Plugin*> (plugin))
             if (synth->warning().isNotEmpty())
                 return Result::fail (synth->warning());
@@ -54,6 +60,14 @@ Result verifySamplerSources (te::Edit& edit, bool checkOfflineErrors)
             if (sampler->stateError().isNotEmpty()) return Result::fail (sampler->stateError());
             if (auto result = sampler->verifyStreamSources (checkOfflineErrors); result.failed()) return result;
         }
+    return Result::ok();
+}
+
+Result prepareSoundFonts(te::Edit& edit,double sampleRate)
+{
+    for(auto* p:te::getAllPlugins(edit,true))
+        if(auto* sf=dynamic_cast<studio::soundfont::Plugin*>(p))
+            if(auto result=sf->prepareForRender(sampleRate);result.failed())return result;
     return Result::ok();
 }
 
@@ -97,6 +111,7 @@ Result Job::create (te::Edit& source, const Options& options, std::unique_ptr<Jo
     if (next->snapshot == nullptr)
         return Result::fail ("Could not create the offline render graph.");
     auto& edit = *next->snapshot;
+    if(auto result=prepareSoundFonts(edit,options.sampleRate);result.failed())return result;
     if (auto streaming = verifySamplerSources (edit, false); streaming.failed()) return streaming;
 
     // End the source at the requested boundary on the render copy. Keep the

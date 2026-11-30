@@ -1,6 +1,20 @@
 cmake_minimum_required(VERSION 3.22)
 project(Studio VERSION 0.2.0 LANGUAGES C CXX)
 find_package(Threads REQUIRED)
+include(cmake/SoundFont.cmake)
+add_executable(StudioSoundFontReference tools/soundfont/reference.cpp)
+target_link_libraries(StudioSoundFontReference PRIVATE StudioSoundFontEngine)
+add_executable(StudioSoundFontBench tools/soundfont/benchmark.cpp)
+target_link_libraries(StudioSoundFontBench PRIVATE StudioSoundFontEngine)
+option(STUDIO_SOUNDFONT_ENGINE_ONLY "Build portable SoundFont tests only" OFF)
+if(STUDIO_SOUNDFONT_ENGINE_ONLY)
+    enable_testing()
+    add_executable(StudioSoundFontTests tests/SoundFontTests.cpp)
+    target_link_libraries(StudioSoundFontTests PRIVATE StudioSoundFontEngine)
+    target_compile_options(StudioSoundFontTests PRIVATE -UNDEBUG)
+    add_test(NAME StudioSoundFont COMMAND StudioSoundFontTests "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/soundfont")
+    return()
+endif()
 
 set(TRACKTION_ROOT "" CACHE PATH "Existing Tracktion Engine checkout with JUCE")
 if(NOT EXISTS "${TRACKTION_ROOT}/modules/juce/CMakeLists.txt")
@@ -690,7 +704,7 @@ string(REPLACE "${studio_room_role_anchor}" [=[void EditComponent::valueTreeProp
 file(CONFIGURE OUTPUT generated/Components.cpp CONTENT "${editor}" @ONLY)
 
 set(studio_synth_families Analog FM Wavetable Additive Granular Physical)
-add_library(StudioNativeSynth STATIC SynthEngine.cpp SynthDSP/src/StudioSharedPCM.cpp)
+add_library(StudioNativeSynth STATIC ObsidianEngine.cpp SynthEngine.cpp SynthDSP/src/StudioSharedPCM.cpp)
 foreach(family IN LISTS studio_synth_families)
     target_sources(StudioNativeSynth PRIVATE "SynthDSP/src/Studio${family}DSP.cpp")
 endforeach()
@@ -699,6 +713,8 @@ target_compile_features(StudioNativeSynth PUBLIC cxx_std_20)
 juce_add_binary_data(StudioSynthData
     HEADER_NAME StudioSynthData.h NAMESPACE StudioSynthData
     SOURCES SynthDSP/data/StudioSynthFactory.json)
+
+juce_add_binary_data(ObsidianData HEADER_NAME ObsidianData.h NAMESPACE ObsidianData SOURCES ObsidianFactory.json)
 
 set(STUDIO_ICON_FILE "" CACHE FILEPATH "Approved Studio icon PNG (normalized to 1024 x 1024)")
 set(studio_icon_args)
@@ -755,7 +771,7 @@ target_sources(Studio PRIVATE Studio.cpp OstinatoCore.h OstinatoLibrary.h Ostina
     SamplerEngine.cpp StudioSampler.cpp SamplerEditor.cpp
     InstrumentReaders.cpp InstrumentReaders.h SampleSources.h
     InstrumentLibrary.cpp InstrumentLibrary.h InstrumentImportWindow.cpp InstrumentImportWindow.h
-    StudioSynth.cpp SynthEditor.cpp InstrumentWorkspace.cpp InstrumentPerformance.cpp AtelierInstrumentEditor.cpp AtelierInstrumentEditor.h
+    StudioSoundFont.cpp SoundFontEditor.cpp StudioObsidian.cpp ObsidianEditor.cpp StudioSynth.cpp SynthEditor.cpp InstrumentWorkspace.cpp InstrumentPerformance.cpp AtelierInstrumentEditor.cpp AtelierInstrumentEditor.h
     SpatialStage.cpp SpatialStage.h SpatialPublication.h SpatialModel.h SpatialState.h SpatialReverb.cpp SpatialReverb.h SpatialRouting.cpp SpatialRouting.h
     StudioReverbEffect.cpp StudioReverbEffect.h StudioSpatialEffect.cpp StudioSpatialEffect.h SpatialSource.h SpatialBinaural.h SpatialEarlyReflections.h
     SpatialCanvas.cpp SpatialWorkspace.cpp SpatialWorkspace.h StagePresentation.h
@@ -770,7 +786,7 @@ target_compile_definitions(Studio PRIVATE
     JUCE_STRICT_REFCOUNTEDPOINTER=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0
     TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1)
 target_link_libraries(Studio PRIVATE
-    StudioNativeSynth StudioSynthData StudioEnvironmentsAssets StudioStageAssets Threads::Threads
+    StudioSoundFontEngine StudioNativeSynth ObsidianData StudioSynthData StudioEnvironmentsAssets StudioStageAssets Threads::Threads
     tracktion::tracktion_core tracktion::tracktion_engine tracktion::tracktion_graph
     juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils)
 if(APPLE)
@@ -795,6 +811,10 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(StudioSoundFontTests tests/SoundFontTests.cpp)
+    target_link_libraries(StudioSoundFontTests PRIVATE StudioSoundFontEngine)
+    target_compile_options(StudioSoundFontTests PRIVATE -UNDEBUG)
+    add_test(NAME StudioSoundFont COMMAND StudioSoundFontTests "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/soundfont")
     add_executable(StudioOstinatoCoreTests tests/OstinatoCoreTests.cpp)
     target_compile_features(StudioOstinatoCoreTests PRIVATE cxx_std_20)
     add_test(NAME StudioOstinatoCore COMMAND StudioOstinatoCoreTests)
@@ -983,13 +1003,26 @@ if(BUILD_TESTING)
     set_tests_properties(StudioExsParser PROPERTIES TIMEOUT 30)
 
 
-    target_sources(Studio PRIVATE tests/SpatialRoutingTest.cpp tests/SamplerIntegrationTest.cpp tests/SynthIntegrationTest.cpp tests/ComposerTransportTest.cpp tests/ComposerMidiTest.cpp tests/ComposerBounceTest.cpp tests/GarritanLibraryTest.cpp tests/UniversalInstrumentImportTest.cpp)
+    target_sources(Studio PRIVATE tests/SoundFontIntegrationTest.cpp tests/SpatialRoutingTest.cpp tests/SamplerIntegrationTest.cpp tests/SynthIntegrationTest.cpp tests/ComposerTransportTest.cpp tests/ComposerMidiTest.cpp tests/ComposerBounceTest.cpp tests/GarritanLibraryTest.cpp tests/UniversalInstrumentImportTest.cpp)
+    set_source_files_properties(tests/SoundFontIntegrationTest.cpp PROPERTIES COMPILE_DEFINITIONS STUDIO_SOUNDFONT_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/soundfont/original.sf2")
+    add_test(NAME StudioSoundFontIntegration COMMAND $<TARGET_FILE:Studio> --studio-test-soundfont)
+    set_tests_properties(StudioSoundFontIntegration PROPERTIES TIMEOUT 180)
     add_test(NAME StudioComposerMidi COMMAND $<TARGET_FILE:Studio> --studio-test-composer-midi)
     set_tests_properties(StudioComposerMidi PROPERTIES TIMEOUT 90)
     add_test(NAME StudioComposerBounce COMMAND $<TARGET_FILE:Studio> --studio-test-composer-bounce)
     set_tests_properties(StudioComposerBounce PROPERTIES TIMEOUT 120)
     add_test(NAME StudioComposerTransport COMMAND $<TARGET_FILE:Studio> --studio-test-composer-transport)
     set_tests_properties(StudioComposerTransport PROPERTIES TIMEOUT 90)
+    target_sources(Studio PRIVATE tests/ObsidianIntegrationTest.cpp)
+    add_executable(StudioObsidianBench tests/ObsidianBench.cpp)
+    target_link_libraries(StudioObsidianBench PRIVATE StudioNativeSynth)
+    add_executable(StudioObsidianMotion tests/ObsidianMotionTests.cpp)
+    target_link_libraries(StudioObsidianMotion PRIVATE StudioNativeSynth)
+    add_test(NAME StudioObsidianMotion COMMAND StudioObsidianMotion)
+    add_executable(StudioObsidianTests tests/ObsidianEngineTests.cpp)
+    target_link_libraries(StudioObsidianTests PRIVATE StudioNativeSynth)
+    add_test(NAME StudioObsidianDSP COMMAND StudioObsidianTests)
+    add_test(NAME StudioObsidianIntegration COMMAND $<TARGET_FILE:Studio> --studio-test-obsidian)
     add_test(NAME StudioSynthIntegration COMMAND $<TARGET_FILE:Studio> --studio-test-synth)
     set_tests_properties(StudioSynthIntegration PROPERTIES TIMEOUT 120)
     add_test(NAME StudioGarritanLibrary COMMAND $<TARGET_FILE:Studio> --studio-test-garritan-library)

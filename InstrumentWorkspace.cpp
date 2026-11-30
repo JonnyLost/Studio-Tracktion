@@ -3,6 +3,8 @@
 #include "AtelierInstrumentEditor.h"
 #include "StudioSampler.h"
 #include "StudioSynth.h"
+#include "StudioSoundFont.h"
+#include "StudioObsidian.h"
 
 namespace studio
 {
@@ -15,7 +17,7 @@ Identifier viewKey (te::EditItemID id) { return Identifier ("view" + String (sta
 
 bool isNativeInstrument (te::Plugin& plugin)
 {
-    return dynamic_cast<sampler::Plugin*> (&plugin) != nullptr || dynamic_cast<synth::Plugin*> (&plugin) != nullptr;
+    return dynamic_cast<obsidian::Plugin*>(&plugin) != nullptr || dynamic_cast<soundfont::Plugin*> (&plugin) != nullptr || dynamic_cast<sampler::Plugin*> (&plugin) != nullptr || dynamic_cast<synth::Plugin*> (&plugin) != nullptr;
 }
 
 class InstrumentWorkspace::Window final : public DocumentWindow

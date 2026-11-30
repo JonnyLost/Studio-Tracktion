@@ -1,0 +1,22 @@
+Settings file: /workspace/soundfont-native-acceptance/Settings.xml
+ALSA lib seq_hw.c:540:(snd_seq_hw_open) open /dev/snd/seq failed: No such file or directory
+Creating Default Controllers...
+Audio block size: 256  Rate: 48000.000000
+Rebuilding Wave Device List...
+Wave Out: Output 1 + 2 (enabled): 0 (L), 1 (R)
+Default Wave Out: Output 1 + 2
+Default MIDI Out: 
+Default Wave In: 
+Default MIDI In: 
+Cleaning up temp files..
+Settings file: /workspace/soundfont-native-acceptance/Settings.xml
+Creating Default Controllers...
+Audio block size: 256  Rate: 48000.000000
+Rebuilding Wave Device List...
+Wave Out: Output 1 + 2 (enabled): 0 (L), 1 (R)
+Default Wave Out: Output 1 + 2
+Default MIDI Out: 
+Default Wave In: 
+Default MIDI In: 
+Cleaning up temp files..
+SoundFont integration: PASS

@@ -18,36 +18,42 @@ class Native
 public:
     virtual ~Native() = default;
     virtual bool ready() const = 0;
+    virtual unsigned active() const noexcept = 0;
+    virtual std::size_t fixedBytes() const noexcept = 0;
     virtual bool set (int id, float value) noexcept = 0;
     virtual bool midi (int status, int a, int b) noexcept = 0;
     virtual void reset() noexcept = 0;
+    virtual void resetDeterministic() noexcept = 0;
     virtual void render (float*, float*, int) noexcept = 0;
 };
 
 namespace
 {
-template <auto Create, auto Destroy, auto Set, auto Midi, auto Reset, auto Render>
+template <auto Create, auto Destroy, auto Set, auto Midi, auto Reset, auto Render, auto Active, auto Bytes, auto FullReset>
 class VoiceEngine final : public Native
 {
 public:
     VoiceEngine (double rate, int voices) : handle (Create (rate, voices)) {}
     ~VoiceEngine() override { Destroy (handle); }
     bool ready() const override { return handle != nullptr; }
+    unsigned active() const noexcept override { return Active(handle); }
+    std::size_t fixedBytes() const noexcept override { return sizeof(*this)+Bytes(); }
     bool set (int id, float value) noexcept override { return Set (handle, id, value) != 0; }
     bool midi (int status, int a, int b) noexcept override
     {
         return Midi (handle, static_cast<uint8_t> (status), static_cast<uint8_t> (a), static_cast<uint8_t> (b), 0) != 0;
     }
     void reset() noexcept override { Reset (handle); }
+    void resetDeterministic() noexcept override { FullReset(handle); }
     void render (float* l, float* r, int n) noexcept override { Render (handle, l, r, n); }
     decltype (Create (1.0, 1)) handle;
 };
-using Analog = VoiceEngine<sa_create, sa_destroy, sa_set_parameter, sa_midi_event, sa_reset_midi_stopped, sa_render>;
-using FM = VoiceEngine<sfm_create, sfm_destroy, sfm_set_parameter, sfm_midi_event, sfm_reset_stopped, sfm_render>;
-using Table = VoiceEngine<sws_create, sws_destroy, sws_set_parameter, sws_midi_event, sws_reset_stopped, sws_render>;
-using Additive = VoiceEngine<sadd_create, sadd_destroy, sadd_set_parameter, sadd_midi_event, sadd_reset_stopped, sadd_render>;
-using Granular = VoiceEngine<sgr_create, sgr_destroy, sgr_set_parameter, sgr_midi_event, sgr_reset_stopped, sgr_render>;
-using Physical = VoiceEngine<spm_create, spm_destroy, spm_set_parameter, spm_midi_event, spm_reset_stopped, spm_render>;
+using Analog = VoiceEngine<sa_create, sa_destroy, sa_set_parameter, sa_midi_event, sa_reset_midi_stopped, sa_render, sa_active_voices, sa_fixed_bytes, sa_reset_deterministic_stopped>;
+using FM = VoiceEngine<sfm_create, sfm_destroy, sfm_set_parameter, sfm_midi_event, sfm_reset_stopped, sfm_render, sfm_active_voices, sfm_fixed_bytes, sfm_reset_deterministic_stopped>;
+using Table = VoiceEngine<sws_create, sws_destroy, sws_set_parameter, sws_midi_event, sws_reset_stopped, sws_render, sws_active_voices, sws_fixed_bytes, sws_reset_deterministic_stopped>;
+using Additive = VoiceEngine<sadd_create, sadd_destroy, sadd_set_parameter, sadd_midi_event, sadd_reset_stopped, sadd_render, sadd_active_voices, sadd_fixed_bytes, sadd_reset_deterministic_stopped>;
+using Granular = VoiceEngine<sgr_create, sgr_destroy, sgr_set_parameter, sgr_midi_event, sgr_reset_stopped, sgr_render, sgr_active_voices, sgr_fixed_bytes, sgr_reset_deterministic_stopped>;
+using Physical = VoiceEngine<spm_create, spm_destroy, spm_set_parameter, spm_midi_event, spm_reset_stopped, spm_render, spm_active_voices, spm_fixed_bytes, spm_reset_stopped>;
 
 std::unique_ptr<Native> prepare (const Layer& layer, double rate)
 {
@@ -129,6 +135,7 @@ void Engine::settings (const Patch& next) noexcept { patch = &next; }
 
 void Engine::clear() noexcept
 {
+    controlRemaining=0;controlsDirty=true;
     for (auto& s : slots) if (s) s->reset();
     keys = {};
     held = {};
@@ -158,6 +165,7 @@ void Engine::updateGate() noexcept
 
 void Engine::midi (int status, int a, int b) noexcept
 {
+    controlsDirty=true;
     const auto channel = status & 15;
     if (patch->receive != 0 && patch->receive != channel + 1) return;
     auto type = status & 240;
@@ -278,14 +286,14 @@ void Engine::updateControls (int frames, float macroOffset, double bpm) noexcept
                     last[i][id] = values[i][id];
 }
 
-void Engine::render (float* left, float* right, int frames, float level, float macroOffset, double bpm) noexcept
-{
-    constexpr int block = 256;
-    std::array<float, block> dryL, dryR;
-    while (frames > 0)
-    {
-        const int n = std::min (frames, block);
-        updateControls (n, macroOffset, bpm);
+unsigned Engine::activeVoices() const noexcept {
+    unsigned n=0;for(const auto& s:slots)if(s)n+=s->active();return n;
+}
+std::size_t Engine::fixedMemoryBytes() const noexcept {
+    std::size_t n=sizeof(*this);for(const auto& s:slots)if(s)n+=s->fixedBytes();return n;
+}
+void Engine::renderAudio(float* left,float* right,int n,float level) noexcept {
+    std::array<float,256> dryL,dryR;
         float channelExpression = 1;
         if (patch->receive > 0)
             channelExpression = expression[patch->receive - 1];
@@ -321,9 +329,23 @@ void Engine::render (float* left, float* right, int frames, float level, float m
                     else
                         left[j] += 0.5f * (l * dryL[j] + r * dryR[j]);
             }
-        frames -= n;
-        left += n;
-        if (right != nullptr) right += n;
+}
+void Engine::render(float* left,float* right,int frames,float level,float macroOffset,double bpm) noexcept {
+    while(frames>0){int n=std::min(frames,256);updateControls(n,macroOffset,bpm);
+        renderAudio(left,right,n,level);frames-=n;left+=n;if(right)right+=n;}
+}
+void Engine::clearFixed() noexcept {
+    clear();updateControls(0,0,120);
+    // Restore base targets before resetting native smoothing/history. Legacy clear() is unchanged.
+    for(auto& slot:slots)if(slot)slot->resetDeterministic();
+}
+void Engine::renderFixed(float* left,float* right,int frames,float level,float macro,double bpm) noexcept {
+    while(frames>0){
+        if(controlRemaining==0){updateControls(64,macro,bpm);controlRemaining=64;controlsDirty=false;}
+        else if(controlsDirty){updateControls(0,macro,bpm);controlsDirty=false;}
+        const int n=std::min(frames,controlRemaining);
+        renderAudio(left,right,n,level);
+        controlRemaining-=n;frames-=n;left+=n;if(right)right+=n;
     }
 }
 }
