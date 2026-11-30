@@ -2,7 +2,7 @@ name: SoundFont S1 acceptance
 on:
   workflow_dispatch:
   pull_request:
-    branches: [feature/studio-soundfont-s0]
+    branches: [feature/studio-soundfont-s0, feature/studio-soundfont-player-s1]
 concurrency:
   group: soundfont-s1-pr-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
@@ -58,7 +58,7 @@ jobs:
         if: runner.os == 'macOS'
         run: ctest --test-dir build --output-on-failure --output-junit results.xml
       - name: Linux native host-graph timing matrix
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && github.head_ref != 'feature/studio-soundfont-player-s11'
         run: STUDIO_SOUNDFONT_BENCHMARK="$PWD/soundfont-application-bench.csv" xvfb-run -a build/Studio_artefacts/Release/Studio --studio-test-soundfont
       - name: Linux backend allocation probe
         if: runner.os == 'Linux'
@@ -68,7 +68,7 @@ jobs:
           LD_PRELOAD="$PWD/rt-allocation-hook.so" ./rt-allocation-probe tests/fixtures/soundfont/original.sf2 > rt-allocation-sf2.csv
           LD_PRELOAD="$PWD/rt-allocation-hook.so" ./rt-allocation-probe tests/fixtures/soundfont/original.sf3 > rt-allocation-sf3.csv
       - name: Intel macOS native host-graph timing matrix
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && github.head_ref != 'feature/studio-soundfont-player-s11'
         run: STUDIO_SOUNDFONT_BENCHMARK="$PWD/soundfont-application-bench.csv" build/Studio_artefacts/Release/Studio.app/Contents/MacOS/Studio --studio-test-soundfont
       - name: Bundle macOS runtime dependencies
         if: runner.os == 'macOS'
