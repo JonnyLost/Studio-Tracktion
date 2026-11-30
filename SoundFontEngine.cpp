@@ -59,7 +59,7 @@ Engine::Engine (const std::string& path, Options o) : options (o)
     try
     {
         cachePath=acquireCache(path);
-        const auto memory=inspectMemory(path,o.polyphony);sampleBudget=memory.samples;memoryBudget=memory.budget;
+        const auto memory=inspectMemory(path,o.polyphony,o.memoryBudgetMiB);sampleBudget=memory.samples;memoryBudget=memory.budget;
         fluid_settings_setnum(settings,"synth.sample-rate",o.rate);
         fluid_settings_setnum(settings,"synth.gain",o.gain);
         fluid_settings_setint(settings,"synth.polyphony",o.polyphony);
