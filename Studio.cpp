@@ -4836,11 +4836,12 @@ private:
        #endif
     }
 
-    void finishDocumentOpen (const File& file, bool saved)
+    void finishDocumentOpen (const File& file, bool saved, std::uint64_t generation)
     {
         externalOpenInProgress = false;
         openingDocument = File();
-        if (saved)
+        if (saved && generation == projectGeneration && ! busy
+            && (! edit || (! edit->getTransport().isRecording() && ! edit->getTransport().isRecordingStopping())))
         {
             loadProject (file, false);
             if (edit && projectDocument == file)
@@ -4891,9 +4892,10 @@ private:
         externalOpenInProgress = true;
         openingDocument = file;
         const SafePointer<StudioView> safe (this);
-        save ([safe, file] (bool ok)
+        const auto generation = projectGeneration;
+        save ([safe, file, generation] (bool ok)
         {
-            if (safe != nullptr) safe->finishDocumentOpen (file, ok);
+            if (safe != nullptr) safe->finishDocumentOpen (file, ok, generation);
         });
     }
 
@@ -4923,8 +4925,8 @@ private:
                     if (after) after (false);
                     return;
                 }
-                // Native save failure must not be interpreted as successful
-                // when Tracktion's optional "Carry on anyway" dialog is accepted.
+                // A save failure must never authorize changing documents via
+                // Tracktion's optional "Carry on anyway" confirmation.
                 te::EditFileOperations (*edit).save (false, true, false,
                     [this, after = std::move (after)] (bool ok)
                     {
@@ -8905,7 +8907,7 @@ int StudioView::runNativeProjectReview()
     const auto fail = [] (const char* reason) { std::fprintf (stderr, "Native project review: %s\n", reason); return 1; };
     if (root.createDirectory().failed()) return fail ("create fixture root");
     // Keep the fixture on failure for diagnosis, remove only after successful close.
-    const auto package = root.getChildFile ("Chamber.studio");
+    const auto package = root.getChildFile ("Chamber Project.studio");
     loadProject (package, true, studio::environments::TemplateId::chamber);
     if (! edit || projectDocument != package || projectFile != package.getChildFile ("Project/Session.tracktionedit")
         || ! projectPackage::inspect (projectPath (package))) return fail ("create actual package");
@@ -9015,8 +9017,36 @@ int StudioView::runNativeProjectReview()
     audio = dynamic_cast<te::WaveAudioClip*> (tracks[0]->getClips()[0]);
     if (! audio || ! audio->getOriginalFile().isAChildOf (converted.getChildFile ("Audio"))
         || ! audio->getOriginalFile().existsAsFile()) return fail ("collected legacy audio");
+    // Exercise the actual parser and single-edit request queue without Finder.
+    const auto quoted = package.getFullPathName().quoted() + " " + independent.getFullPathName().quoted()
+                        + " " + independent.getFullPathName().quoted() + " --studio-test-native-project";
+    const auto parsed = studio::documents::parse (quoted);
+    if (parsed.size() != 2 || parsed[0] != package || parsed[1] != independent)
+        return fail ("quoted document requests and duplicate filtering");
+    if (! studio::documents::parse ("--studio-interface-review relative.studio https://example.invalid/a.studio").isEmpty())
+        return fail ("ignore non-document arguments");
+    environmentWelcome.open (false);
+    {
+        const ScopedValueSetter<bool> busyGuard (busy, true);
+        queueDocumentOpen (independent);
+        queueDocumentOpen (independent);
+        queueDocumentOpen (moved); // Do not replace first outstanding request.
+        processPendingDocument();
+        if (pendingDocument != independent || projectDocument != converted)
+            return fail ("busy document queue preserves first request");
+    }
+    processPendingDocument();
+    for (int attempt = 0; attempt < 100 && (externalOpenInProgress || projectDocument != independent); ++attempt)
+        MessageManager::getInstance()->runDispatchLoopUntil (10);
+    if (projectDocument != independent || environmentWelcome.isVisible() || externalOpenInProgress)
+        return fail ("protected document opening bypasses welcome");
+    const auto openedGeneration = projectGeneration;
+    queueDocumentOpen (independent);
+    processPendingDocument();
+    if (projectGeneration != openedGeneration || pendingDocument != File())
+        return fail ("current document must not reload");
     // The active edit still owns its file; retain fixture until application teardown.
-    std::puts ("Native project lifecycle review passed; fixture retained in temporary storage.");
+    std::puts ("Native project lifecycle and document-request review passed; fixture retained in temporary storage.");
     return 0;
 }
 
