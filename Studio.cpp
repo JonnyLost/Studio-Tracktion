@@ -99,7 +99,7 @@ projectPackage::Result createProjectCopy (te::Edit& edit, const File& original,
     {
         const auto staged = destination.parent_path().parent_path();
         const auto stageFile = File (String::fromUTF8 (destination.string().c_str()));
-        const auto finalEdit = target.getChildFile ("Project/Session.tracktionedit");
+        const auto finalEditDirectory = target.getChildFile ("Project"); // Explicit directory: final edit does not exist yet.
         if (packaged) projectPackage::copyOwnedAssets (projectPath (original), staged);
         std::map<String, String> mapped;
         const auto fail = [] (String detail) { throw std::runtime_error (detail.toStdString()); };
@@ -116,13 +116,13 @@ projectPackage::Result createProjectCopy (te::Edit& edit, const File& original,
                 const auto stagedMedia = staged / std::filesystem::u8path (relative.toRawUTF8());
                 if (! projectPackage::ordinaryFile (stagedMedia))
                     fail ("Audio refers to an unsupported internal location: " + media.getFullPathName());
-                newPath = target.getChildFile (relative).getRelativePathFrom (finalEdit);
+                newPath = target.getChildFile (relative).getRelativePathFrom (finalEditDirectory);
             }
             else if (collectExternal || ! packaged)
             {
                 const auto name = Uuid().toString() + "-" + media.getFileName();
                 projectPackage::copyMediaFile (projectPath (media), staged / "Audio" / std::filesystem::u8path (name.toRawUTF8()));
-                newPath = target.getChildFile ("Audio").getChildFile (name).getRelativePathFrom (finalEdit);
+                newPath = target.getChildFile ("Audio").getChildFile (name).getRelativePathFrom (finalEditDirectory);
             }
             else newPath = media.getFullPathName();
             mapped.emplace (source, newPath);
@@ -4896,7 +4896,7 @@ private:
                 {
                     if (safe != nullptr && safe->projectGeneration == generation) safe->saveProjectCopy (newFile, true);
                 });
-                choices.showMenuAsync (PopupMenu::Options().withTargetComponent (&saveAsProject));
+                choices.showMenuAsync (PopupMenu::Options().withTargetComponent (this));
             });
     }
 
@@ -8857,6 +8857,32 @@ int StudioView::runNativeProjectReview()
     audio = dynamic_cast<te::WaveAudioClip*> (tracks[1]->getClips()[0]);
     if (! audio || audio->getOriginalFile() != moved.getChildFile ("Audio").getChildFile (media.getFileName()))
         return fail ("relocated audio resolution");
+    const auto originalBytes = projectFile.loadFileAsString();
+    const auto independent = root.getChildFile ("Independent.studio");
+    const auto owned = moved.getChildFile ("Audio").getChildFile (media.getFileName());
+    const auto copyResult = createProjectCopy (*edit, moved, independent, false);
+    if (! copyResult || projectFile.loadFileAsString() != originalBytes || projectDocument != moved)
+        return fail ("Save As must preserve original edit and identity");
+    const auto independentAudio = independent.getChildFile ("Audio").getChildFile (media.getFileName());
+    if (! independentAudio.existsAsFile() || independentAudio.getSize() != owned.getSize())
+        return fail ("independent copy must include owned audio");
+    if (createProjectCopy (*edit, moved, independent, false))
+        return fail ("existing copy must not be overwritten");
+    loadProject (independent, false);
+    if (! edit || projectDocument != independent) return fail ("open independent copy");
+    tracks = te::getAudioTracks (*edit);
+    if (tracks.size() != 4 || tracks[1]->getClips().size() != 1) return fail ("copy track and clip");
+    audio = dynamic_cast<te::WaveAudioClip*> (tracks[1]->getClips()[0]);
+    if (! audio || audio->getOriginalFile() != independentAudio) return fail ("copy media resolves independently");
+    // Test missing audio without deleting the original project.
+    const auto parked = independentAudio.getSiblingFile ("parked.wav");
+    if (! independentAudio.moveFileTo (parked)) return fail ("park copied fixture");
+    const auto rejected = root.getChildFile ("Missing.studio");
+    const auto missingResult = createProjectCopy (*edit, independent, rejected, false);
+    if (! parked.moveFileTo (independentAudio)) return fail ("restore copied fixture");
+    if (missingResult || rejected.exists()) return fail ("missing source must not publish copy");
+    loadProject (moved, false);
+    if (projectDocument != moved) return fail ("return to original");
     const auto invalid = root.getChildFile ("Invalid.studio");
     if (invalid.createDirectory().failed()) return fail ("invalid fixture");
     loadProject (invalid, false);
@@ -8864,8 +8890,23 @@ int StudioView::runNativeProjectReview()
     loadProject (moved.getChildFile ("Project/Session.tracktionedit"), false);
     if (projectDocument != moved) return fail ("internal edit must not open as legacy");
     loadProject (legacy, false);
-    if (projectDocument != legacy) return fail ("return to legacy");
-    // The active legacy edit still owns its file; do not remove until application teardown.
+    if (! edit || projectDocument != legacy) return fail ("return to legacy");
+    const auto legacyTrack = te::getAudioTracks (*edit)[0];
+    auto legacyWave = legacyTrack->insertWaveClip ("Legacy audio", owned, { { 0_tp, 0.1_tp }, {} }, false);
+    if (! legacyWave) return fail ("legacy audio fixture");
+    legacyWave = nullptr;
+    const auto legacyBytes = legacy.loadFileAsString();
+    const auto converted = root.getChildFile ("Converted.studio");
+    if (! createProjectCopy (*edit, legacy, converted, true) || legacy.loadFileAsString() != legacyBytes || ! owned.existsAsFile())
+        return fail ("legacy conversion preserves original");
+    loadProject (converted, false);
+    if (! edit || projectDocument != converted) return fail ("open converted project");
+    tracks = te::getAudioTracks (*edit);
+    if (tracks.isEmpty() || tracks[0]->getClips().size() != 1) return fail ("converted arrangement");
+    audio = dynamic_cast<te::WaveAudioClip*> (tracks[0]->getClips()[0]);
+    if (! audio || ! audio->getOriginalFile().isAChildOf (converted.getChildFile ("Audio"))
+        || ! audio->getOriginalFile().existsAsFile()) return fail ("collected legacy audio");
+    // The active edit still owns its file; retain fixture until application teardown.
     std::puts ("Native project lifecycle review passed; fixture retained in temporary storage.");
     return 0;
 }
