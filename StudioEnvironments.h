@@ -8,6 +8,7 @@
 
 #include "EnvironmentSelection.h"
 #include "EnvironmentTemplates.h"
+#include "DailyPreludeWeather.h"
 
 namespace studio
 {
@@ -57,6 +58,8 @@ private:
     void showCustomTemplates();
     void refreshRecents();
     void refreshPrelude();
+    void tickWeather();
+    void chooseWeatherCity();
     void paintIdentity (juce::Graphics&);
     void paintPrelude (juce::Graphics&);
     void stepScene (int direction);
@@ -66,6 +69,7 @@ private:
     juce::Image loadArtwork (int) const;
 
     juce::PropertiesFile& preferences;
+    PreludeWeather weather;
     std::array<std::unique_ptr<SceneTile>, environments::templates.size()> tiles;
     juce::RecentlyOpenedFilesList recentProjects;
     std::array<juce::TextButton, 3> recentButtons;
@@ -74,6 +78,7 @@ private:
     double fadeStarted = 0, nextRotationAt = 0, nextPreludeAt = 0;
     bool launchEnabled = true, cycleEnabled = true, preludeEnabled = true;
     juce::String preludeDate, preludeTime, historyTitle, historyDetail, historySource;
+    juce::String weatherSummary, weatherAttribution;
     std::array<juce::String, 3> calendarLines;
     int rotationId = 1;
     juce::Rectangle<int> templateHeading, recentHeading, recentEmpty, sceneCaption, recentPanel, identityPanel, preludePanel;

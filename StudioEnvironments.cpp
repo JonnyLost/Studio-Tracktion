@@ -172,7 +172,7 @@ void StudioEnvironmentWelcome::SceneTile::paintButton (Graphics& g, bool hovered
     g.drawFittedText (subtitle, text, Justification::centred, 1);
 }
 
-StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : preferences (prefs)
+StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : preferences (prefs), weather (prefs)
 {
     setWantsKeyboardFocus (true);
     setTitle ("Studio welcome screen");
@@ -259,6 +259,7 @@ void StudioEnvironmentWelcome::open (bool chooseNextArtwork)
     refreshRecents();
     refreshPrelude();
     setVisible (true);
+    if (preludeEnabled && getPeer() != nullptr) weather.start();
     if (onWelcomeVisibility) onWelcomeVisibility (true);
     resized();
     toFront (false);
@@ -270,6 +271,7 @@ void StudioEnvironmentWelcome::dismiss()
 {
     const bool wasVisible = isVisible();
     stopTimer();
+    weather.stop();
     previousArtwork = Image();
     previousSoftenedArtwork = Image();
     setVisible (false);
@@ -419,12 +421,44 @@ void StudioEnvironmentWelcome::showBackgroundSettings()
     {
         if (safe == nullptr) return;
         safe->preludeEnabled = ! safe->preludeEnabled;
+        if (safe->preludeEnabled && safe->getPeer() != nullptr) safe->weather.start(); else safe->weather.stop();
         safe->refreshPrelude();
         safe->resized();
         safe->updateRotationTimer();
         safe->persistPreferences();
         safe->repaint();
     });
+   #if JUCE_MAC
+    PopupMenu weatherMenu;
+    using Mode = PreludeWeather::Mode;
+    weatherMenu.addItem ("Off", true, weather.selectedMode() == Mode::off, [safe]
+    { if (safe != nullptr) { safe->weather.turnOff(); safe->tickWeather(); } });
+    weatherMenu.addItem ("Use Current Location...", true, weather.selectedMode() == Mode::current, [safe]
+    {
+        if (safe == nullptr || ! safe->preludeEnabled || ! safe->isShowing()) return;
+        AlertWindow::showOkCancelBox (MessageBoxIconType::InfoIcon, "Local weather",
+            "Use macOS Location Services? Studio sends only approximate coordinates to Open-Meteo for weather while Welcome is open. No location history is stored.",
+            "Use Current Location", "Cancel", safe.getComponent(), ModalCallbackFunction::create ([safe] (int result)
+            {
+                if (result != 1 || safe == nullptr || ! safe->preludeEnabled || ! safe->isShowing()) return;
+                safe->weather.start();
+                safe->weather.currentLocation();
+                safe->tickWeather();
+            }));
+    });
+    weatherMenu.addItem ("Choose City...", true, weather.selectedMode() == Mode::city,
+        [safe] { if (safe != nullptr) safe->chooseWeatherCity(); });
+    weatherMenu.addItem ("Refresh Weather", weather.selectedMode() != Mode::off, false,
+        [safe] { if (safe != nullptr && safe->isShowing()) { safe->weather.refresh(); safe->tickWeather(); } });
+    weatherMenu.addSeparator();
+    weatherMenu.addItem ("Fahrenheit", true, weather.usesFahrenheit(),
+        [safe] { if (safe != nullptr) { safe->weather.setFahrenheit (true); safe->tickWeather(); } });
+    weatherMenu.addItem ("Celsius", true, ! weather.usesFahrenheit(),
+        [safe] { if (safe != nullptr) { safe->weather.setFahrenheit (false); safe->tickWeather(); } });
+    weatherMenu.addItem ("Weather data: Open-Meteo", []
+        { URL ("https://open-meteo.com/").launchInDefaultBrowser(); });
+    menu.addSubMenu ("Local Weather", weatherMenu, preludeEnabled);
+   #endif
     if (preludeEnabled && historySource.isNotEmpty())
         menu.addItem ("Read today's history source...", [safe]
         {
@@ -462,9 +496,9 @@ void StudioEnvironmentWelcome::advanceScene()
 }
 void StudioEnvironmentWelcome::timerCallback()
 {
-    if (! isVisible()) { stopTimer(); return; }
+    if (! isVisible()) { stopTimer(); weather.stop(); return; }
     const auto now = Time::getMillisecondCounterHiRes();
-    if (preludeEnabled && now >= nextPreludeAt) refreshPrelude();
+    if (preludeEnabled && now >= nextPreludeAt) { refreshPrelude(); tickWeather(); }
     if (previousArtwork.isValid())
     {
         if (now - fadeStarted >= fadeDuration)
@@ -492,6 +526,56 @@ bool StudioEnvironmentWelcome::keyPressed (const KeyPress& key)
     if (key == KeyPress::rightKey) { stepScene (1); return true; }
     return false;
 }
+void StudioEnvironmentWelcome::chooseWeatherCity()
+{
+    if (! preludeEnabled || ! isShowing() || getPeer() == nullptr) return;
+    auto* window = new AlertWindow ("Choose weather city",
+        "Search for a city or town. The name you enter is sent to Open-Meteo's geocoding service; no location permission is required.",
+        MessageBoxIconType::NoIcon, this);
+    window->addTextEditor ("city", {}, "City / region");
+    window->addButton ("Search", 1, KeyPress (KeyPress::returnKey));
+    window->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
+    const SafePointer<StudioEnvironmentWelcome> safe (this);
+    window->enterModalState (true, ModalCallbackFunction::create ([safe, window] (int result)
+    {
+        if (result != 1 || safe == nullptr || ! safe->preludeEnabled || ! safe->isShowing()) return;
+        const auto query = window->getTextEditorContents ("city").trim();
+        if (query.length() < 2) return;
+        safe->weather.start();
+        safe->weather.searchCity (query);
+        safe->tickWeather();
+    }), true);
+}
+
+void StudioEnvironmentWelcome::tickWeather()
+{
+    if (! preludeEnabled || ! isVisible() || getPeer() == nullptr) return;
+    weather.tick();
+    auto summary = weather.summary(), attribution = weather.attribution();
+    if (summary != weatherSummary || attribution != weatherAttribution)
+    {
+        weatherSummary = std::move (summary);
+        weatherAttribution = std::move (attribution);
+        repaint (preludePanel);
+    }
+    Array<PreludeWeather::City> choices;
+    if (weather.takeCityChoices (choices))
+    {
+        PopupMenu cities;
+        const SafePointer<StudioEnvironmentWelcome> safe (this);
+        for (const auto& city : choices)
+            cities.addItem (city.name, [safe, city]
+            {
+                if (safe != nullptr && safe->preludeEnabled && safe->isShowing())
+                {
+                    safe->weather.selectCity (city);
+                    safe->tickWeather();
+                }
+            });
+        cities.showMenuAsync (PopupMenu::Options().withTargetComponent (&settings));
+    }
+}
+
 void StudioEnvironmentWelcome::refreshPrelude()
 {
     nextPreludeAt = Time::getMillisecondCounterHiRes() + 1000.0;
@@ -532,6 +616,7 @@ void StudioEnvironmentWelcome::refreshPrelude()
                        + ". " + historyTitle + ". " + historyDetail;
     for (const auto& line : calendarLines)
         if (line.isNotEmpty()) description += ". " + line;
+    description += ". " + weather.summary() + ". " + weather.attribution();
     setDescription (description);
     if (isVisible() && ! preludePanel.isEmpty()) repaint (preludePanel);
 }
@@ -589,18 +674,21 @@ void StudioEnvironmentWelcome::paintPrelude (Graphics& g)
     auto date = take (0.071f);
     fitted (g, preludeDate, date, jmin (appearance.fontSize (14.0f), (float) date.getHeight() * 0.9f),
             cream, 1, false, Font::plain, centered);
-    auto time = take (0.145f);
+    auto time = take (0.129f);
     fitted (g, preludeTime, time, jmin (appearance.fontSize (43.0f), (float) time.getHeight() * 0.95f),
             cream, 1, true, Font::plain, centered);
-    auto weather = take (0.065f);
-    fitted (g, "Local weather  /  Not configured", weather, jmin (appearance.fontSize (12.0f), (float) weather.getHeight() * 0.86f),
-            muted, 1, false, Font::plain, centered);
+    auto weatherRow = take (0.105f);
+    auto conditions = weatherRow.removeFromTop (weatherRow.getHeight() * 56 / 100);
+    fitted (g, weatherSummary.isEmpty() ? weather.summary() : weatherSummary, conditions,
+            jmin (appearance.fontSize (13.0f), (float) conditions.getHeight() * 0.89f), cream, 1, false, Font::plain, centered);
+    fitted (g, weatherAttribution, weatherRow,
+            jmin (appearance.fontSize (10.0f), (float) weatherRow.getHeight() * 0.85f), muted, 1, false, Font::plain, centered);
     separator();
     section ("ON THIS DAY IN MUSIC", 0.072f, 13.0f);
     auto event = take (0.080f);
     fitted (g, historyTitle, event, jmin (appearance.fontSize (14.0f), (float) event.getHeight() * 0.9f),
             cream, 1, false, Font::bold, Justification::centredLeft);
-    auto detail = take (0.176f);
+    auto detail = take (0.152f);
     fitted (g, historyDetail, detail, jmin (appearance.fontSize (13.0f), (float) detail.getHeight() / 3.25f),
             cream, 4);
     separator();

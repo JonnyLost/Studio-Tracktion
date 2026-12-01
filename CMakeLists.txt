@@ -782,7 +782,7 @@ target_sources(Studio PRIVATE Studio.cpp OstinatoCore.h OstinatoLibrary.h Ostina
     SpatialStage.cpp SpatialStage.h SpatialPublication.h SpatialModel.h SpatialState.h SpatialReverb.cpp SpatialReverb.h SpatialRouting.cpp SpatialRouting.h
     StudioReverbEffect.cpp StudioReverbEffect.h StudioSpatialEffect.cpp StudioSpatialEffect.h SpatialSource.h SpatialBinaural.h SpatialEarlyReflections.h
     SpatialCanvas.cpp SpatialWorkspace.cpp SpatialWorkspace.h StagePresentation.h
-    StudioEnvironments.cpp StudioEnvironments.h EnvironmentSelection.h DailyPreludeCatalog.h
+    StudioEnvironments.cpp StudioEnvironments.h EnvironmentSelection.h DailyPreludeCatalog.h DailyPreludeWeather.h DailyPreludeWeatherModel.h
     FilmScoringWorkspace.h FilmScoringCore.h FilmScoringState.h
     FilmPictureSync.h FilmScoringCueSheet.h FilmCueDelivery.h FilmCueRender.h
     FilmStemDelivery.h FilmStemState.h)
@@ -798,7 +798,9 @@ target_link_libraries(Studio PRIVATE
     juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils)
 if(APPLE)
     enable_language(OBJCXX)
-    target_sources(Studio PRIVATE macos/StudioDocuments.mm assets/StudioDocument.icns)
+    target_sources(Studio PRIVATE macos/StudioDocuments.mm macos/StudioWeather.mm assets/StudioDocument.icns)
+    set_source_files_properties(macos/StudioWeather.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    target_link_libraries(Studio PRIVATE "-framework CoreLocation" "-framework Foundation")
     set_source_files_properties(assets/StudioDocument.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     # The Apple DLS bridge calls MusicDeviceMIDIEvent in AudioToolbox.
     target_link_libraries(Studio PRIVATE "-framework AudioToolbox")

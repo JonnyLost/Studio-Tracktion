@@ -2,6 +2,8 @@
 #include "../EnvironmentSelection.h"
 #include "../EnvironmentTemplates.h"
 #include "../DailyPreludeCatalog.h"
+#include "../DailyPreludeWeatherModel.h"
+#include <limits>
 
 #include <cassert>
 #include <iostream>
@@ -61,5 +63,18 @@ int main()
     static_assert (december[0].date.day == 5 && december[1].date.day == 11 && december[2].date.day == 17);
     static_assert (upcoming ({ 2026, 11, 30 })[0].date.month == 12);
     static_assert (upcoming ({ 2026, 6, 1 })[0].entry == nullptr);
-    std::cout << "Studio Environments rotation, templates and Daily Prelude calendar passed.\n";
+    using namespace studio::weather;
+    static_assert (conditions (0) == "Clear");
+    static_assert (conditions (95) == "Thunderstorm");
+    static_assert (conditions (999) == "Conditions unavailable");
+    if (! Coordinates { 32.75, -97.33 }.valid()
+        || Coordinates { 91.0, 0.0 }.valid()
+        || Coordinates { std::numeric_limits<double>::quiet_NaN(), 0 }.valid()) return 1;
+    auto approximate = Coordinates { 32.734, -97.326 }.approximate();
+    if (std::abs (approximate.latitude - 32.7) > 0.00001
+        || std::abs (approximate.longitude + 97.3) > 0.00001
+        || displayTemperature (0, true) != 32 || displayTemperature (20, true) != 68
+        || displayTemperature (-5, false) != -5 || usableTemperature (999)
+        || refreshMillis != 1800000.0) return 1;
+    std::cout << "Studio Environments rotation, templates, Daily Prelude calendar and weather model passed.\n";
 }

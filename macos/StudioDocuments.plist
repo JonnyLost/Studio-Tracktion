@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSLocationUsageDescription</key><string>Studio uses your approximate location only to show optional Welcome Screen weather.</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>Studio uses your approximate location only to show optional Welcome Screen weather.</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
