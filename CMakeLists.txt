@@ -739,8 +739,15 @@ if(APPLE)
         list(APPEND studio_icon_args ICON_BIG "${studio_icon_normalized}")
     endif()
 endif()
+set(studio_document_args)
+if(APPLE)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioDocuments.plist")
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioDocuments.plist" studio_document_plist)
+    list(APPEND studio_document_args PLIST_TO_MERGE "${studio_document_plist}")
+endif()
 juce_add_gui_app(Studio
     ${studio_icon_args}
+    ${studio_document_args}
     COMPANY_NAME "Studio"
     BUNDLE_ID "org.studioproject.tracktion"
     PRODUCT_NAME "Studio"
@@ -775,7 +782,7 @@ target_sources(Studio PRIVATE Studio.cpp OstinatoCore.h OstinatoLibrary.h Ostina
     SpatialStage.cpp SpatialStage.h SpatialPublication.h SpatialModel.h SpatialState.h SpatialReverb.cpp SpatialReverb.h SpatialRouting.cpp SpatialRouting.h
     StudioReverbEffect.cpp StudioReverbEffect.h StudioSpatialEffect.cpp StudioSpatialEffect.h SpatialSource.h SpatialBinaural.h SpatialEarlyReflections.h
     SpatialCanvas.cpp SpatialWorkspace.cpp SpatialWorkspace.h StagePresentation.h
-    StudioEnvironments.cpp StudioEnvironments.h EnvironmentSelection.h
+    StudioEnvironments.cpp StudioEnvironments.h EnvironmentSelection.h DailyPreludeCatalog.h DailyPreludeWeather.h DailyPreludeWeatherModel.h
     FilmScoringWorkspace.h FilmScoringCore.h FilmScoringState.h
     FilmPictureSync.h FilmScoringCueSheet.h FilmCueDelivery.h FilmCueRender.h
     FilmStemDelivery.h FilmStemState.h)
@@ -790,6 +797,11 @@ target_link_libraries(Studio PRIVATE
     tracktion::tracktion_core tracktion::tracktion_engine tracktion::tracktion_graph
     juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils)
 if(APPLE)
+    enable_language(OBJCXX)
+    target_sources(Studio PRIVATE macos/StudioDocuments.mm macos/StudioWeather.mm assets/StudioDocument.icns)
+    set_source_files_properties(macos/StudioWeather.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc -std=c++17")
+    target_link_libraries(Studio PRIVATE "-framework CoreLocation" "-framework Foundation")
+    set_source_files_properties(assets/StudioDocument.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     # The Apple DLS bridge calls MusicDeviceMIDIEvent in AudioToolbox.
     target_link_libraries(Studio PRIVATE "-framework AudioToolbox")
     target_compile_options(Studio PRIVATE "$<$<NOT:$<COMPILE_LANGUAGE:Swift>>:-fno-aligned-allocation>")
@@ -811,6 +823,10 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(StudioProjectPackageTests tests/StudioProjectPackageTests.cpp)
+    target_include_directories(StudioProjectPackageTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_features(StudioProjectPackageTests PRIVATE cxx_std_20)
+    add_test(NAME StudioProjectPackage COMMAND StudioProjectPackageTests)
     add_executable(StudioSoundFontTests tests/SoundFontTests.cpp)
     target_link_libraries(StudioSoundFontTests PRIVATE StudioSoundFontEngine)
     target_compile_options(StudioSoundFontTests PRIVATE -UNDEBUG)
@@ -1007,6 +1023,8 @@ if(BUILD_TESTING)
     set_source_files_properties(tests/SoundFontIntegrationTest.cpp PROPERTIES COMPILE_DEFINITIONS STUDIO_SOUNDFONT_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/soundfont/original.sf2")
     add_test(NAME StudioSoundFontIntegration COMMAND $<TARGET_FILE:Studio> --studio-test-soundfont)
     set_tests_properties(StudioSoundFontIntegration PROPERTIES TIMEOUT 180)
+    add_test(NAME StudioNativeProjectLifecycle COMMAND $<TARGET_FILE:Studio> --studio-test-native-project)
+    set_tests_properties(StudioNativeProjectLifecycle PROPERTIES TIMEOUT 90)
     add_test(NAME StudioComposerMidi COMMAND $<TARGET_FILE:Studio> --studio-test-composer-midi)
     set_tests_properties(StudioComposerMidi PROPERTIES TIMEOUT 90)
     add_test(NAME StudioComposerBounce COMMAND $<TARGET_FILE:Studio> --studio-test-composer-bounce)

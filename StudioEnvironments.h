@@ -8,6 +8,7 @@
 
 #include "EnvironmentSelection.h"
 #include "EnvironmentTemplates.h"
+#include "DailyPreludeWeather.h"
 
 namespace studio
 {
@@ -21,6 +22,9 @@ public:
 
     std::function<void(environments::TemplateId)> onNewProject;
     std::function<void()> onOpenProject, onContinue;
+    std::function<void(const juce::File&)> onOpenRecent, onCustomTemplate;
+    std::function<void(bool)> onWelcomeVisibility;
+    void rememberProject (const juce::File&);
 
     bool showAtLaunch() const;
     void open (bool chooseNextArtwork);
@@ -28,6 +32,7 @@ public:
     void selectForReview (int index);
     int selectedScene() const { return scene; }
     bool essentialControlsFit() const;
+    bool reviewTemplateCards();
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -38,35 +43,49 @@ private:
     {
     public:
         SceneTile();
-        void setPreview (juce::Image, juce::String);
+        void setTemplate (environments::TemplateId, juce::String, juce::String);
         void paintButton (juce::Graphics&, bool hovered, bool pressed) override;
 
     private:
-        juce::Image preview;
-        juce::String caption;
+        environments::TemplateId id = environments::TemplateId::empty;
+        juce::String caption, subtitle;
     };
 
     void timerCallback() override;
     void selectScene (int, bool persist);
     void advanceScene();
-    void updateFavouriteToggle();
+    void showBackgroundSettings();
+    void showCustomTemplates();
+    void refreshRecents();
+    void refreshPrelude();
+    void tickWeather();
+    void chooseWeatherCity();
+    void paintIdentity (juce::Graphics&);
+    void paintPrelude (juce::Graphics&);
+    void stepScene (int direction);
+    void chooseRotation (int mode);
     void updateRotationTimer();
     void persistPreferences();
     juce::Image loadArtwork (int) const;
 
     juce::PropertiesFile& preferences;
-    std::array<std::unique_ptr<SceneTile>, (std::size_t) environments::sceneCount> tiles;
-    juce::Image artwork;
+    PreludeWeather weather;
+    std::array<std::unique_ptr<SceneTile>, environments::templates.size()> tiles;
+    juce::RecentlyOpenedFilesList recentProjects;
+    std::array<juce::TextButton, 3> recentButtons;
+    std::array<juce::File, 3> recentFiles;
+    juce::Image artwork, previousArtwork, softenedArtwork, previousSoftenedArtwork;
+    double fadeStarted = 0, nextRotationAt = 0, nextPreludeAt = 0;
+    bool launchEnabled = true, cycleEnabled = true, preludeEnabled = true;
+    juce::String preludeDate, preludeTime, historyTitle, historyDetail, historySource;
+    juce::String weatherSummary, weatherAttribution;
+    std::array<juce::String, 3> calendarLines;
+    int rotationId = 1;
+    juce::Rectangle<int> templateHeading, recentHeading, recentEmpty, sceneCaption, recentPanel, identityPanel, preludePanel;
     int scene = 0;
     int favourites = environments::allScenesMask;
 
-    juce::TextButton newProject { "New Project..." }, openProject { "Open Project" },
-                     continueButton { "Continue to Studio" }, previousButton { "Previous" },
-                     nextButton { "Next" };
-    juce::ToggleButton launchToggle { "Show at startup" },
-                       cycleToggle { "Cycle while open" },
-                       favouriteToggle { "Favorite" };
-    juce::ComboBox rotationMode;
-    juce::Label rotationLabel;
+    juce::TextButton openProject { "Open Project..." }, continueButton { "Continue to Studio" },
+                     settings { "Settings..." }, customTemplates { "My Templates..." };
 };
 }
