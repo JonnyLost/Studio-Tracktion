@@ -2683,7 +2683,7 @@ private:
     File pendingDocument, openingDocument;
     uint32 lastRecoveryAttempt = 0;
     int recoveryMinutes = 5, recoveryRetention = 10;
-    bool recoveryPromptActive = false, recoveryInMemory = false;
+    bool recoveryPromptActive = false, recoveryInMemory = false, keepPreviousRecovery = false;
     bool dirtyDisplay = false;
     bool externalOpenInProgress = false, directDocumentRequested = false;
     Rectangle<int> ruler;
@@ -5222,13 +5222,18 @@ private:
         }
         // Five-minute attempt cadence; never flush hosted plugins or perform
         // filesystem I/O during playback/recording or from the audio callback.
-        if (dirty && recoveryMinutes > 0 && recoverySafe()
+        if (dirty && ! keepPreviousRecovery && recoveryMinutes > 0 && recoverySafe()
             && Time::getMillisecondCounter() - lastRecoveryAttempt >= static_cast<uint32> (recoveryMinutes * 60000))
             createRecoverySnapshot (false);
     }
 
     void createRecoverySnapshot (bool manual)
     {
+        if (keepPreviousRecovery)
+        {
+            if (manual) message.setText ("Previous recovery is preserved. Save or restore it before replacing the recovery snapshot.", dontSendNotification);
+            return;
+        }
         if (! recoverySafe())
         {
             if (manual) message.setText ("Stop playback/recording and finish pending edits or ARIA verification before creating recovery.", dontSendNotification);
@@ -5255,6 +5260,13 @@ private:
     {
         if (! projectDocument.hasFileExtension ("studio")) return true;
         const auto root = projectPath (projectDocument);
+        try
+        {
+            const auto history = projectPackage::versions (root);
+            if (! history.empty() && projectPackage::identicalFiles (history.front(), projectPath (projectFile)))
+                return true;
+        }
+        catch (const std::exception&) { /* Try to create a protected copy below. */ }
         const auto versionName = "Version-" + Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S")
                                + "-" + Uuid().toString() + ".tracktionedit";
         const auto result = projectPackage::writeSnapshot (root,
@@ -5286,8 +5298,10 @@ private:
                                 + "-" + Uuid().toString() + ".tracktionedit";
                 auto archived = projectPackage::writeSnapshot (root, root / "Backups" / std::filesystem::u8path (name.toRawUTF8()),
                     [&] (const auto& path) { projectPackage::copyMediaFile (recovery, path); return true; }, false);
-                if (archived) std::filesystem::remove (recovery);
+                if (archived) { std::filesystem::remove (recovery); keepPreviousRecovery = false; }
+                else keepPreviousRecovery = true;
             }
+            else keepPreviousRecovery = false;
             projectPackage::pruneVersions (root, static_cast<std::size_t> (recoveryRetention));
         }
         catch (const std::exception&)
@@ -5391,6 +5405,8 @@ private:
                     safe->recoveryPromptActive = false;
                     if (result == 1 && safe->recoverySafe())
                         safe->loadProject (safe->projectDocument, false, std::nullopt, file);
+                    else
+                        safe->keepPreviousRecovery = true;
                 }));
         });
     }
@@ -5532,7 +5548,10 @@ private:
                     if (after) after (false);
                     return;
                 }
-                if ((edit->hasChangedSinceSaved() || recoveryInMemory) && ! preservePreviousSave())
+                // Opaque hosted state may change without setting the engine
+                // dirty flag. Protect the prior disk bytes before every native
+                // save; identical history entries are deduplicated.
+                if (edit->isSaveInhibited() || ! preservePreviousSave())
                 {
                     busy = false;
                     if (after) after (false);
@@ -5829,6 +5848,7 @@ private:
         projectDocument = document;
         recoveryPromptActive = false;
         recoveryInMemory = recovering;
+        keepPreviousRecovery = false;
         dirtyDisplay = false;
         lastRecoveryAttempt = Time::getMillisecondCounter();
         if (! create) rememberOpenedDocument (document);
@@ -5957,8 +5977,12 @@ private:
             edit->markAsChanged();
             if (! ariaReviewPending) message.setText ("Recovered arrangement opened. Save to make it the current version.", dontSendNotification);
         }
-        else if (promptRecovery && ! create && ! nativeCreated && getPeer() != nullptr)
-            offerRecoveryAfterOpen();
+        else if (! create && ! nativeCreated && getPeer() != nullptr)
+        {
+            if (promptRecovery) offerRecoveryAfterOpen();
+            else if (packaged && projectPackage::ordinaryFile (projectPackage::recoveryFile (projectPath (document))))
+                keepPreviousRecovery = true;
+        }
         resized();
     }
 

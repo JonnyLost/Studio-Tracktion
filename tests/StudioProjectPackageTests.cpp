@@ -28,6 +28,11 @@ int main()
     require (static_cast<bool> (p::inspect (target)), "valid package");
     for (auto dir : p::directories) require (fs::is_directory (target / dir), "package directory");
     require (! p::create (target, writer), "existing package must not be overwritten");
+    const auto nested = target / "Audio" / "Nested.studio";
+    require (! p::create (nested, writer) && ! fs::exists (nested), "reject nested package");
+    const auto alias = root / "redirected-parent";
+    fs::create_directory_symlink (target / "Audio", alias);
+    require (! p::create (alias / "Nested.studio", writer), "reject nested package via directory alias");
     const auto occupied = root / "Occupied.studio";
     fs::create_directory (occupied);
     require (! p::create (occupied, writer), "existing empty directory must not be overwritten");
@@ -79,6 +84,9 @@ int main()
     require (fs::file_size (copied / "Audio" / "take.wav") == fs::file_size (owned), "copy recording");
     std::ofstream (copied / "Audio" / "take.wav", std::ios::trunc) << "changed copy";
     require (fs::file_size (owned) == 18, "independent media bytes");
+    require (p::identicalFiles (p::editFile (moved), p::editFile (copied)), "identical edit snapshot");
+    require (! p::identicalFiles (owned, copied / "Audio" / "take.wav"), "detect different copied bytes");
+    require (! p::identicalFiles (owned, root / "missing.wav"), "missing file is not identical");
     fs::create_symlink (external, moved / "Audio" / "link.wav");
     const auto rejected = root / "Rejected.studio";
     require (! p::create (rejected, [&] (const fs::path& destination)

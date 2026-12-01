@@ -231,6 +231,8 @@ jobs:
           mkdir -p build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/Resources/Licenses
           cp cmake/FluidSynth-LICENSE.txt build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/Resources/Licenses/
           codesign --force --deep --sign - build/Studio_artefacts/$STUDIO_CONFIG/Studio.app
+      - name: Verify Studio native document bundle
+        run: tools/verify-intel-studio.sh "build/Studio_artefacts/$STUDIO_CONFIG/Studio.app"
       - name: Test Studio and render interface review
         env:
           STUDIO_INSTRUMENT_SCREENSHOTS: ${{ runner.temp }}/studio-instrument-workspace

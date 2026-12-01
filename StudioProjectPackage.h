@@ -134,6 +134,14 @@ inline Result create (const fs::path& target, const std::function<bool(const fs:
         if (! target.is_absolute() || ! hasExtension (target) || ! writer
             || ! fs::is_directory (target.parent_path()))
             return fail ("Choose a new .studio package in an existing folder.");
+        // Resolve existing parent aliases, including a symlink into a
+        // package. Never stage a new project inside an existing project.
+        for (auto parent = fs::canonical (target.parent_path()); ; parent = parent.parent_path())
+        {
+            if (hasExtension (parent))
+                return fail ("A Studio package cannot contain another project.");
+            if (parent == parent.parent_path()) break;
+        }
         std::error_code ec;
         auto existing = fs::symlink_status (target, ec);
         if (existing.type() != fs::file_type::not_found)
@@ -239,6 +247,31 @@ inline std::vector<fs::path> versions (const fs::path& root)
     std::sort (files.begin(), files.end(), std::greater<fs::path>());
     return files;
 }
+// Avoid consuming history slots for identical saved states. Stream comparison
+// is bounded-memory and fails closed on read errors.
+inline bool identicalFiles (const fs::path& a, const fs::path& b)
+{
+    if (! ordinaryFile (a) || ! ordinaryFile (b)) return false;
+    std::error_code ec;
+    const auto size = fs::file_size (a, ec);
+    if (ec) return false;
+    const auto otherSize = fs::file_size (b, ec);
+    if (ec || size != otherSize) return false;
+    std::ifstream left (a, std::ios::binary), right (b, std::ios::binary);
+    if (! left || ! right) return false;
+    std::array<char, 16384> x {}, y {};
+    std::uintmax_t compared = 0;
+    while (compared < size)
+    {
+        const auto count = static_cast<std::streamsize> (std::min<std::uintmax_t> (x.size(), size - compared));
+        if (! left.read (x.data(), count) || ! right.read (y.data(), count)
+            || ! std::equal (x.begin(), x.begin() + count, y.begin())) return false;
+        compared += static_cast<std::uintmax_t> (count);
+    }
+    return left.peek() == std::char_traits<char>::eof() && right.peek() == std::char_traits<char>::eof()
+        && ! left.bad() && ! right.bad();
+}
+
 inline void pruneVersions (const fs::path& root, std::size_t keep = retainedVersions)
 {
     auto files = versions (root);
