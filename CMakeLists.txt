@@ -782,7 +782,7 @@ target_sources(Studio PRIVATE Studio.cpp OstinatoCore.h OstinatoLibrary.h Ostina
     SpatialStage.cpp SpatialStage.h SpatialPublication.h SpatialModel.h SpatialState.h SpatialReverb.cpp SpatialReverb.h SpatialRouting.cpp SpatialRouting.h
     StudioReverbEffect.cpp StudioReverbEffect.h StudioSpatialEffect.cpp StudioSpatialEffect.h SpatialSource.h SpatialBinaural.h SpatialEarlyReflections.h
     SpatialCanvas.cpp SpatialWorkspace.cpp SpatialWorkspace.h StagePresentation.h
-    StudioEnvironments.cpp StudioEnvironments.h EnvironmentSelection.h
+    StudioEnvironments.cpp StudioEnvironments.h EnvironmentSelection.h DailyPreludeCatalog.h
     FilmScoringWorkspace.h FilmScoringCore.h FilmScoringState.h
     FilmPictureSync.h FilmScoringCueSheet.h FilmCueDelivery.h FilmCueRender.h
     FilmStemDelivery.h FilmStemState.h)

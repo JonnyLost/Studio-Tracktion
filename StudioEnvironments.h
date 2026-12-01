@@ -56,6 +56,9 @@ private:
     void showBackgroundSettings();
     void showCustomTemplates();
     void refreshRecents();
+    void refreshPrelude();
+    void paintIdentity (juce::Graphics&);
+    void paintPrelude (juce::Graphics&);
     void stepScene (int direction);
     void chooseRotation (int mode);
     void updateRotationTimer();
@@ -67,15 +70,17 @@ private:
     juce::RecentlyOpenedFilesList recentProjects;
     std::array<juce::TextButton, 3> recentButtons;
     std::array<juce::File, 3> recentFiles;
-    juce::Image artwork, previousArtwork;
-    double fadeStarted = 0, nextRotationAt = 0;
-    bool launchEnabled = true, cycleEnabled = true;
+    juce::Image artwork, previousArtwork, softenedArtwork, previousSoftenedArtwork;
+    double fadeStarted = 0, nextRotationAt = 0, nextPreludeAt = 0;
+    bool launchEnabled = true, cycleEnabled = true, preludeEnabled = true;
+    juce::String preludeDate, preludeTime, historyTitle, historyDetail, historySource;
+    std::array<juce::String, 3> calendarLines;
     int rotationId = 1;
-    juce::Rectangle<int> templateHeading, recentHeading, recentEmpty, sceneCaption, recentPanel;
+    juce::Rectangle<int> templateHeading, recentHeading, recentEmpty, sceneCaption, recentPanel, identityPanel, preludePanel;
     int scene = 0;
     int favourites = environments::allScenesMask;
 
     juce::TextButton openProject { "Open Project..." }, continueButton { "Continue to Studio" },
-                     settings { "Background Settings..." }, customTemplates { "My Templates..." };
+                     settings { "Settings..." }, customTemplates { "My Templates..." };
 };
 }

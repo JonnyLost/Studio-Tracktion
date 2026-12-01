@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../EnvironmentSelection.h"
 #include "../EnvironmentTemplates.h"
+#include "../DailyPreludeCatalog.h"
 
 #include <cassert>
 #include <iostream>
@@ -47,5 +48,18 @@ int main()
     }
     if (templates.size() != 6 || plan (TemplateId::film).activity != studio::Activity::score
         || plan (TemplateId::empty).count != 1 || plan (TemplateId::chamber).count != 4) return 1;
-    std::cout << "Studio Environments rotation and templates passed.\n";
+    using namespace studio::prelude;
+    static_assert (catalogValid());
+    static_assert (today ({ 2026, 12, 1 })->year == 1957);
+    static_assert (today ({ 1956, 12, 1 }) == nullptr);
+    static_assert (today ({ 2026, 12, 2 }) == nullptr);
+    static_assert (today ({ 2026, 2, 29 }) == nullptr);
+    static_assert (Date { 2028, 2, 28 }.next().day == 29);
+    static_assert (Date { 2028, 2, 29 }.next().month == 3);
+    static_assert (Date { 2026, 12, 31 }.next().year == 2027);
+    constexpr auto december = upcoming ({ 2026, 12, 1 });
+    static_assert (december[0].date.day == 5 && december[1].date.day == 11 && december[2].date.day == 17);
+    static_assert (upcoming ({ 2026, 11, 30 })[0].date.month == 12);
+    static_assert (upcoming ({ 2026, 6, 1 })[0].entry == nullptr);
+    std::cout << "Studio Environments rotation, templates and Daily Prelude calendar passed.\n";
 }

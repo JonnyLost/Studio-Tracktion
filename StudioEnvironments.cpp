@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StudioEnvironments.h"
 #include "StudioProjectTemplates.h"
+#include "DailyPreludeCatalog.h"
 #include "StudioUI.h"
 #include "StudioInstrumentIcons.h"
 #include <StudioEnvironmentData.h>
@@ -29,6 +30,7 @@ constexpr auto rotationKey = "studio.environments.rotation";
 constexpr auto cycleKey = "studio.environments.cycle";
 constexpr auto favouritesKey = "studio.environments.favourites";
 constexpr auto recentKey = "studio.projects.recent";
+constexpr auto preludeKey = "studio.environments.dailyPrelude";
 constexpr double fadeDuration = 850.0;
 
 Rectangle<float> cropToFill (const Image& image, Rectangle<float> destination)
@@ -51,6 +53,44 @@ void drawCover (Graphics& graphics, const Image& image, Rectangle<float> destina
     const auto source = cropToFill (image, destination).getSmallestIntegerContainer();
     graphics.drawImage (image, target.getX(), target.getY(), target.getWidth(), target.getHeight(),
                         source.getX(), source.getY(), source.getWidth(), source.getHeight());
+}
+
+// A low-resolution resample acts as a soft-focus filter. Cache once per
+// decoded scene, never generate blur per frame or alter the original image.
+// Render using the same full-window crop so artwork remains spatially aligned.
+Image soften (const Image& image)
+{
+    if (! image.isValid()) return {};
+    const int longest = jmax (image.getWidth(), image.getHeight());
+    const float scale = jmin (1.0f, 180.0f / (float) longest);
+    return image.rescaled (jmax (1, roundToInt (image.getWidth() * scale)),
+                           jmax (1, roundToInt (image.getHeight() * scale)),
+                           Graphics::highResamplingQuality);
+}
+
+String fromText (std::string_view text)
+{
+    return String::fromUTF8 (text.data(), static_cast<int> (text.size()));
+}
+
+void drawPanel (Graphics& g, Rectangle<int> panel)
+{
+    if (panel.isEmpty()) return;
+    g.setColour (Colour (0xc2191719));
+    g.fillRoundedRectangle (panel.toFloat(), 8.0f);
+    g.setColour (Colour (0x706e563c));
+    g.drawRoundedRectangle (panel.toFloat().reduced (0.5f), 8.0f, 1.0f);
+}
+
+void fitted (Graphics& g, const String& text, Rectangle<int> area, float height,
+             Colour colour, int lines = 1, bool serif = false, int style = Font::plain,
+             Justification alignment = Justification::centredLeft)
+{
+    if (area.isEmpty() || text.isEmpty()) return;
+    g.setColour (colour);
+    g.setFont (serif ? FontOptions ("Georgia", jmax (1.0f, height), style)
+                     : FontOptions (jmax (1.0f, height), style));
+    g.drawFittedText (text, area, alignment, lines, 0.82f);
 }
 
 environments::Rotation currentRotation (int mode)
@@ -141,6 +181,7 @@ StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : pre
     favourites = environments::eligibleMask (preferences.getIntValue (favouritesKey, environments::allScenesMask));
     launchEnabled = preferences.getBoolValue (showKey, true);
     cycleEnabled = preferences.getBoolValue (cycleKey, true);
+    preludeEnabled = preferences.getBoolValue (preludeKey, true);
     rotationId = jlimit (1, 3, preferences.getIntValue (rotationKey, 1));
     recentProjects.setMaxNumberOfItems (8);
     recentProjects.restoreFromString (preferences.getValue (recentKey));
@@ -169,7 +210,8 @@ StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : pre
     }
     openProject.setTooltip ("Open an existing Studio project");
     continueButton.setTooltip ("Return to the arrangement");
-    settings.setTooltip ("Choose background, favourites, rotation and startup behaviour");
+    settings.setTitle ("Welcome settings");
+    settings.setTooltip ("Choose background, favourites, rotation, Daily Prelude and startup behaviour");
     openProject.onClick = [this] { dismiss(); if (onOpenProject) onOpenProject(); };
     continueButton.onClick = [this] { dismiss(); if (onContinue) onContinue(); };
     settings.onClick = [this] { showBackgroundSettings(); };
@@ -215,6 +257,7 @@ void StudioEnvironmentWelcome::open (bool chooseNextArtwork)
         selectScene (environments::nextScene (preferences.getIntValue (lastKey, -1), favourites,
                       currentRotation (rotationId), (std::uint32_t) Random::getSystemRandom().nextInt()), false);
     refreshRecents();
+    refreshPrelude();
     setVisible (true);
     if (onWelcomeVisibility) onWelcomeVisibility (true);
     resized();
@@ -228,6 +271,7 @@ void StudioEnvironmentWelcome::dismiss()
     const bool wasVisible = isVisible();
     stopTimer();
     previousArtwork = Image();
+    previousSoftenedArtwork = Image();
     setVisible (false);
     persistPreferences();
     if (wasVisible && onWelcomeVisibility) onWelcomeVisibility (false);
@@ -256,6 +300,17 @@ bool StudioEnvironmentWelcome::essentialControlsFit() const
             if (card.intersects (tiles[j]->getBounds())) return false;
     }
     if (templateHeading.getBottom() > first.getY() || recentPanel.intersects (settings.getBounds())) return false;
+    if (identityPanel.isEmpty() || ! getLocalBounds().contains (identityPanel)
+        || identityPanel.intersects (recentPanel) || identityPanel.getBottom() > templateHeading.getY()
+        || recentPanel.getBottom() > templateHeading.getY()
+        || settings.getBounds().intersects (openProject.getBounds())
+        || settings.getBounds().intersects (continueButton.getBounds())
+        || settings.getBounds().intersects (customTemplates.getBounds())) return false;
+    if (preludeEnabled && (preludePanel.isEmpty() || ! getLocalBounds().contains (preludePanel)
+        || preludePanel.intersects (identityPanel) || preludePanel.intersects (recentPanel)
+        || preludePanel.getBottom() > templateHeading.getY())) return false;
+    for (const auto& button : recentButtons)
+        if (button.isVisible() && ! recentPanel.contains (button.getBounds())) return false;
     return true;
 }
 
@@ -289,7 +344,9 @@ void StudioEnvironmentWelcome::selectScene (int next, bool persist)
         if (decoded.isValid())
         {
             previousArtwork = isVisible() ? artwork : Image();
+            previousSoftenedArtwork = isVisible() ? softenedArtwork : Image();
             fadeStarted = Time::getMillisecondCounterHiRes();
+            softenedArtwork = soften (decoded);
             artwork = std::move (decoded);
             scene = next;
         }
@@ -358,6 +415,22 @@ void StudioEnvironmentWelcome::showBackgroundSettings()
     { if (safe != nullptr) { safe->cycleEnabled = ! safe->cycleEnabled; safe->updateRotationTimer(); safe->persistPreferences(); } });
     menu.addItem ("Show at startup", true, launchEnabled, [safe]
     { if (safe != nullptr) { safe->launchEnabled = ! safe->launchEnabled; safe->persistPreferences(); } });
+    menu.addItem ("Show Daily Prelude", true, preludeEnabled, [safe]
+    {
+        if (safe == nullptr) return;
+        safe->preludeEnabled = ! safe->preludeEnabled;
+        safe->refreshPrelude();
+        safe->resized();
+        safe->updateRotationTimer();
+        safe->persistPreferences();
+        safe->repaint();
+    });
+    if (preludeEnabled && historySource.isNotEmpty())
+        menu.addItem ("Read today's history source...", [safe]
+        {
+            if (safe != nullptr && safe->historySource.startsWith ("https://"))
+                URL (safe->historySource).launchInDefaultBrowser();
+        });
     menu.addSeparator();
     menu.addItem ("Previous background", [safe] { if (safe != nullptr) safe->stepScene (-1); });
     menu.addItem ("Next background", [safe] { if (safe != nullptr) safe->stepScene (1); });
@@ -367,6 +440,7 @@ void StudioEnvironmentWelcome::persistPreferences()
 {
     preferences.setValue (showKey, launchEnabled);
     preferences.setValue (cycleKey, cycleEnabled);
+    preferences.setValue (preludeKey, preludeEnabled);
     preferences.setValue (rotationKey, rotationId);
     preferences.setValue (lastKey, scene);
     preferences.setValue (favouritesKey, favourites);
@@ -379,7 +453,7 @@ void StudioEnvironmentWelcome::updateRotationTimer()
     const bool rotate = cycleEnabled && currentRotation (rotationId) != environments::Rotation::fixed;
     nextRotationAt = rotate ? Time::getMillisecondCounterHiRes() + 12000.0 : 0.0;
     if (previousArtwork.isValid()) startTimerHz (30);
-    else if (rotate) startTimer (1000);
+    else if (rotate || preludeEnabled) startTimer (1000);
 }
 void StudioEnvironmentWelcome::advanceScene()
 {
@@ -390,12 +464,14 @@ void StudioEnvironmentWelcome::timerCallback()
 {
     if (! isVisible()) { stopTimer(); return; }
     const auto now = Time::getMillisecondCounterHiRes();
+    if (preludeEnabled && now >= nextPreludeAt) refreshPrelude();
     if (previousArtwork.isValid())
     {
         if (now - fadeStarted >= fadeDuration)
         {
             previousArtwork = Image();
-            if (nextRotationAt > 0) startTimer (1000); else stopTimer();
+            previousSoftenedArtwork = Image();
+            if (nextRotationAt > 0 || preludeEnabled) startTimer (1000); else stopTimer();
         }
         repaint();
     }
@@ -416,36 +492,169 @@ bool StudioEnvironmentWelcome::keyPressed (const KeyPress& key)
     if (key == KeyPress::rightKey) { stepScene (1); return true; }
     return false;
 }
+void StudioEnvironmentWelcome::refreshPrelude()
+{
+    nextPreludeAt = Time::getMillisecondCounterHiRes() + 1000.0;
+    if (! preludeEnabled) return;
+    const auto now = Time::getCurrentTime();
+    const auto date = now.formatted ("%A, %B %d, %Y");
+    const auto clock = now.formatted ("%I:%M %p").trimCharactersAtStart ("0");
+    if (date == preludeDate && clock == preludeTime) return;
+    if (date != preludeDate)
+    {
+        const prelude::Date civil { now.getYear(), now.getMonth() + 1, now.getDayOfMonth() };
+        if (auto* item = prelude::today (civil))
+        {
+            historyTitle = String (item->year) + "  /  " + fromText (item->title);
+            historyDetail = fromText (item->detail);
+            historySource = fromText (item->sourceUrl);
+        }
+        else
+        {
+            historyTitle = "The musical almanac";
+            historyDetail = "No verified entry for this date yet.";
+            historySource.clear();
+        }
+        constexpr const char* months[] { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+        auto dates = prelude::upcoming (civil);
+        for (std::size_t i = 0; i < dates.size(); ++i)
+        {
+            const auto& row = dates[i];
+            calendarLines[i] = row.entry == nullptr ? String()
+                : String (months[row.date.month - 1]) + " " + String (row.date.day)
+                  + "  /  " + fromText (row.entry->title) + " (" + String (row.entry->year) + ")";
+        }
+    }
+    preludeDate = date;
+    preludeTime = clock;
+    String description = "Choose a project or background. Daily Prelude: " + date + ", " + clock
+                       + ". " + historyTitle + ". " + historyDetail;
+    for (const auto& line : calendarLines)
+        if (line.isNotEmpty()) description += ". " + line;
+    setDescription (description);
+    if (isVisible() && ! preludePanel.isEmpty()) repaint (preludePanel);
+}
+
+void StudioEnvironmentWelcome::paintIdentity (Graphics& g)
+{
+    if (identityPanel.isEmpty()) return;
+    drawPanel (g, identityPanel);
+    auto area = identityPanel.reduced (jmin (appearance.px (14), 15));
+    const auto height = (float) area.getHeight();
+    const auto width = (float) area.getWidth();
+    const auto gold = Colour (0xffdfc28b), cream = Colour (0xfff5eee0);
+    const auto centered = Justification::centred;
+    auto top = area.removeFromTop (roundToInt (height * 0.17f));
+    auto main = area.removeFromTop (roundToInt (height * 0.32f));
+    fitted (g, "THE COMPOSER'S", top, jmin (appearance.fontSize (21.0f), width / 13.0f, (float) top.getHeight() * 0.88f),
+            gold, 1, true, Font::plain, centered);
+    fitted (g, "STUDIO", main, jmin (appearance.fontSize (57.0f), width / 4.6f, (float) main.getHeight() * 0.98f),
+            cream, 1, true, Font::plain, centered);
+    g.setColour (Colour (0xffaa8a56));
+    g.fillRect (area.getX() + area.getWidth() / 8, area.getY(), area.getWidth() * 3 / 4, 1);
+    area.removeFromTop (2);
+    auto motto = area.removeFromTop (roundToInt (height * 0.17f));
+    fitted (g, "Where imagination becomes music.", motto, jmin (appearance.fontSize (15.0f),
+            (float) motto.getHeight() * 0.85f, width / 17.0f), gold, 1, true, Font::italic, centered);
+    fitted (g, "A private space for composition, orchestration, recording and musical discovery. Bring your music to life, from first idea to finished performance.",
+            area, jmin (appearance.fontSize (14.0f), (float) area.getHeight() / 3.3f),
+            cream, 4, false, Font::plain, centered);
+}
+
+void StudioEnvironmentWelcome::paintPrelude (Graphics& g)
+{
+    if (! preludeEnabled || preludePanel.isEmpty()) return;
+    drawPanel (g, preludePanel);
+    auto area = preludePanel.reduced (jmin (appearance.px (12), 14));
+    const auto height = (float) area.getHeight();
+    const auto width = (float) area.getWidth();
+    const auto gold = Colour (0xffdfc28b), cream = Colour (0xfff5eee0), muted = Colour (0xffd2c9bb);
+    const auto centered = Justification::centred;
+    auto take = [&] (float proportion) { return area.removeFromTop (roundToInt (height * proportion)); };
+    auto section = [&] (const String& text, float proportion, float font)
+    {
+        auto row = take (proportion);
+        fitted (g, text, row, jmin (appearance.fontSize (font), (float) row.getHeight() * 0.88f), gold, 1, false, Font::bold, centered);
+    };
+    auto separator = [&]
+    {
+        auto row = take (0.021f);
+        g.setColour (Colour (0x9eaa8a56));
+        g.fillRect (row.getX(), row.getCentreY(), row.getWidth(), 1);
+    };
+    auto name = take (0.083f);
+    fitted (g, "THE DAILY PRELUDE", name, jmin (appearance.fontSize (18.0f), width / 12.0f, (float) name.getHeight() * 0.93f),
+            gold, 1, true, Font::plain, centered);
+    auto date = take (0.071f);
+    fitted (g, preludeDate, date, jmin (appearance.fontSize (14.0f), (float) date.getHeight() * 0.9f),
+            cream, 1, false, Font::plain, centered);
+    auto time = take (0.145f);
+    fitted (g, preludeTime, time, jmin (appearance.fontSize (43.0f), (float) time.getHeight() * 0.95f),
+            cream, 1, true, Font::plain, centered);
+    auto weather = take (0.065f);
+    fitted (g, "Local weather  /  Not configured", weather, jmin (appearance.fontSize (12.0f), (float) weather.getHeight() * 0.86f),
+            muted, 1, false, Font::plain, centered);
+    separator();
+    section ("ON THIS DAY IN MUSIC", 0.072f, 13.0f);
+    auto event = take (0.080f);
+    fitted (g, historyTitle, event, jmin (appearance.fontSize (14.0f), (float) event.getHeight() * 0.9f),
+            cream, 1, false, Font::bold, Justification::centredLeft);
+    auto detail = take (0.176f);
+    fitted (g, historyDetail, detail, jmin (appearance.fontSize (13.0f), (float) detail.getHeight() / 3.25f),
+            cream, 4);
+    separator();
+    section ("COMPOSER'S CALENDAR", 0.07f, 13.0f);
+    const int count = (int) std::count_if (calendarLines.begin(), calendarLines.end(),
+                                         [] (const auto& line) { return line.isNotEmpty(); });
+    if (count == 0)
+        fitted (g, "No upcoming entries in the current catalog.", area,
+                jmin (appearance.fontSize (12.0f), (float) area.getHeight() / 2.3f), muted, 2);
+    else
+        for (const auto& line : calendarLines)
+            if (line.isNotEmpty())
+            {
+                auto row = area.removeFromTop (jmin (area.getHeight(), roundToInt (height * 0.066f)));
+                fitted (g, line, row, jmin (appearance.fontSize (12.0f), (float) row.getHeight() * 0.94f),
+                        cream, 1);
+            }
+}
+
 void StudioEnvironmentWelcome::paint (Graphics& g)
 {
     const auto bounds = getLocalBounds();
     g.fillAll (Colour (0xff11151c));
-    if (previousArtwork.isValid())
+    const auto fade = previousArtwork.isValid()
+        ? jlimit (0.0, 1.0, (Time::getMillisecondCounterHiRes() - fadeStarted) / fadeDuration) : 1.0;
+    const auto alpha = (float) (fade * fade * (3.0 - 2.0 * fade));
+    auto drawScene = [&] (const Image& current, const Image& previous)
     {
-        drawCover (g, previousArtwork, bounds.toFloat());
+        if (previous.isValid()) drawCover (g, previous, bounds.toFloat());
         Graphics::ScopedSaveState state (g);
-        const auto t = jlimit (0.0, 1.0, (Time::getMillisecondCounterHiRes() - fadeStarted) / fadeDuration);
-        g.setOpacity ((float) (t * t * (3.0 - 2.0 * t)));
-        drawCover (g, artwork, bounds.toFloat());
+        g.setOpacity (previous.isValid() ? alpha : 1.0f);
+        drawCover (g, current, bounds.toFloat());
+    };
+    drawScene (artwork, previousArtwork);
+    for (auto panel : { identityPanel, recentPanel, preludePanel })
+    {
+        if (panel.isEmpty() || ! softenedArtwork.isValid()) continue;
+        Graphics::ScopedSaveState state (g);
+        Path clip;
+        clip.addRoundedRectangle (panel.toFloat(), 8.0f);
+        g.reduceClipRegion (clip);
+        g.setImageResamplingQuality (Graphics::highResamplingQuality);
+        drawScene (softenedArtwork, previousSoftenedArtwork);
     }
-    else drawCover (g, artwork, bounds.toFloat());
     // Keep the middle of the cinematic image unobstructed. Scrims are
     // localized to the title, recent-project panel and lower template shelf.
     const float shelfTop = (float) jmax (0, templateHeading.getY() - appearance.px (26));
     g.setGradientFill (ColourGradient (Colour (0xee11151d), 0.0f, (float) getHeight(),
                                        Colour (0x0011151d), 0.0f, shelfTop, false));
     g.fillRect (Rectangle<float> (0.0f, shelfTop, (float) getWidth(), (float) getHeight() - shelfTop));
-    const float headerHeight = (float) jmax (1, settings.getBottom() + appearance.px (16));
-    g.setGradientFill (ColourGradient (Colour (0x9011151d), 0.0f, 0.0f,
-                                       Colour (0x0011151d), 0.0f, headerHeight, false));
-    g.fillRect (Rectangle<float> (0.0f, 0.0f, (float) getWidth(), headerHeight));
-    g.setColour (Colour (0xc411151d));
-    g.fillRoundedRectangle (recentPanel.toFloat(), 7.0f);
+    paintIdentity (g);
+    paintPrelude (g);
+    drawPanel (g, recentPanel);
     g.setColour (Colour (0xfff3eee5));
-    g.setFont (uiFont (28.0f, Font::bold));
-    auto header = bounds.reduced (appearance.px (12)).removeFromTop (jmin (appearance.line (30, 6), getHeight() / 7));
-    header.setRight (settings.getX() - 8);
-    g.drawFittedText ("STUDIO", header, Justification::centredLeft, 1);
     g.setFont (uiFont (15.0f, Font::bold));
     g.drawFittedText ("New project", templateHeading, Justification::centredLeft, 1);
     g.drawFittedText ("Recent projects", recentHeading, Justification::centredLeft, 1);
@@ -460,9 +669,9 @@ void StudioEnvironmentWelcome::resized()
     const int margin = jmin (m.px (20), jmax (8, getHeight() / 20));
     const int gap = jmax (5, jmin (m.px (8), getHeight() / 45));
     auto area = getLocalBounds().reduced (margin);
-    auto head = area.removeFromTop (jmin (m.line (30, 6), getHeight() / 7));
-    settings.setBounds (head.removeFromRight (jmin (m.span (210), head.getWidth() / 2)));
     auto footer = area.removeFromBottom (jmin (m.control (42, 14), getHeight() / 9));
+    settings.setBounds (footer.removeFromRight (jmin (m.span (112), footer.getWidth() / 5)));
+    footer.removeFromRight (gap);
     auto buttonWidth = jmin (m.span (190), jmax (1, (footer.getWidth() - 2 * gap) / 3));
     openProject.setBounds (footer.removeFromLeft (buttonWidth));
     footer.removeFromLeft (gap);
@@ -488,27 +697,36 @@ void StudioEnvironmentWelcome::resized()
         tiles[i]->setBounds (shelf.getX() + left + (int) i * tileGap, shelf.getY(),
                              jmax (1, right - left), cardHeight);
     }
-    // Small upper-right recent list below Background Settings, rather than
-    // a full-height sidebar. Reserve room only for visible documents.
-    area.removeFromTop (gap);
-    auto recent = area.removeFromRight (jmin (m.span (255), area.getWidth() / 3));
+    // Two independent side columns over a full-window image. About four
+    // inches in nominal desktop points, with room for the center artwork.
+    const int sideWidth = jmax (1, jmin (m.span (376), area.getWidth() * 35 / 100));
+    auto left = area.removeFromLeft (sideWidth);
+    auto right = area.removeFromRight (sideWidth);
+    const int identityHeight = jmax (1, jmin (m.px (230), left.getHeight() * 57 / 100));
+    identityPanel = left.removeFromTop (identityHeight);
+    left.removeFromTop (gap);
+    auto recent = left;
+    preludePanel = preludeEnabled
+        ? right.removeFromTop (jmin (m.px (424), right.getHeight())) : Rectangle<int>();
     const int count = (int) std::count_if (recentButtons.begin(), recentButtons.end(),
                                          [] (const auto& button) { return button.isVisible(); });
-    const int pad = jmax (4, gap);
+    const int pad = jmin (jmax (4, gap), jmax (1, recent.getHeight() / 12));
     const int rows = jmax (1, count);
+    const int recentTitleHeight = jmax (1, jmin (headingHeight, recent.getHeight() / 4));
+    const int rowGap = jmin (gap, jmax (1, recent.getHeight() / 16));
     const int rowHeight = jmax (1, jmin (m.control (34, 10),
-                                      (recent.getHeight() - headingHeight - 2 * pad - rows * gap) / rows));
-    const int panelHeight = jmin (recent.getHeight(), headingHeight + 2 * pad
-                                  + rows * (rowHeight + gap));
+                                      (recent.getHeight() - recentTitleHeight - 2 * pad - rows * rowGap) / rows));
+    const int panelHeight = jmin (recent.getHeight(), recentTitleHeight + 2 * pad
+                                  + rows * (rowHeight + rowGap));
     recentPanel = recent.removeFromTop (panelHeight);
     recent = recentPanel.reduced (pad);
-    recentHeading = recent.removeFromTop (headingHeight);
+    recentHeading = recent.removeFromTop (recentTitleHeight);
     recentEmpty = recent;
     for (auto& button : recentButtons)
     {
         if (button.isVisible())
         {
-            recent.removeFromTop (gap);
+            recent.removeFromTop (rowGap);
             button.setBounds (recent.removeFromTop (rowHeight));
         }
         else button.setBounds (Rectangle<int>());
