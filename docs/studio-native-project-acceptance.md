@@ -37,3 +37,7 @@ Target: Intel macOS 14+, pinned Tracktion/JUCE, feature/studio-native-project-fo
 ## Known gates not closed by initial implementation
 
 Full sample/video consolidation, historical media versions, preview-based non-destructive cleanup, outside-package recovery, recovery when primary session is corrupt, asynchronous copy/scan progress, general third-party plugin portability, storage interruption/power-loss durability, and actual Finder/ARIA/hardware performance testing. No claim of final acceptance until verified. The current package system is an experimental feature branch.
+
+## Physical MacBook acceptance — initial C9V build
+
+User reported successful tests on the prebuilt Intel application for commit `a6fd36155b7df285a39fb7475b04a2446c8c0c60`: create/save/close/reopen native projects, Finder double-click, direct document open bypassing Welcome, and arrangement-change persistence. Screenshot shows the Welcome screen launched and test4.studio presented as a single Finder document with a document preview. Specific MIDI versus audio recording coverage, hot-open/queue behavior, external media, recovery, custom templates and remaining checks are not yet individually confirmed. User requested a smaller one-row template shelf; follow-up is an isolated Welcome layout refinement on the same feature branch. It does not change the approved document workflow. Re-run cumulative CI and Welcome layout review before distributing the refinement.

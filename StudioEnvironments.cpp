@@ -91,7 +91,9 @@ void StudioEnvironmentWelcome::SceneTile::paintButton (Graphics& g, bool hovered
     auto content = getLocalBounds().reduced (8);
     const auto textHeight = jmin (content.getHeight(), appearance.line (14, 1) * 2 + appearance.line (11, 1));
     auto text = content.removeFromBottom (textHeight);
-    const auto iconArea = content.toFloat().reduced (3.0f);
+    const auto iconBounds = content.toFloat().reduced (3.0f);
+    const auto iconArea = iconBounds.withSizeKeepingCentre (jmin (iconBounds.getWidth(), 76.0f),
+                                                            jmin (iconBounds.getHeight(), 58.0f));
     if (! iconArea.isEmpty())
     {
         auto icon = InstrumentIcon::other;
@@ -240,9 +242,20 @@ bool StudioEnvironmentWelcome::essentialControlsFit() const
         if (! inside (*c)) return false;
     for (const auto& tile : tiles) if (! inside (*tile)) return false;
     for (const auto& button : recentButtons) if (button.isVisible() && ! inside (button)) return false;
+    // All six factory cards must stay on one bottom shelf, including at
+    // the largest interface and text settings used by the review.
+    const auto first = tiles.front()->getBounds();
+    const auto footerY = openProject.getY();
     for (size_t i = 0; i < tiles.size(); ++i)
+    {
+        const auto card = tiles[i]->getBounds();
+        if (card.getY() != first.getY() || card.getHeight() != first.getHeight()
+            || card.getBottom() > footerY || card.getHeight() > getHeight() / 3
+            || card.getY() < getHeight() / 2 || card.intersects (recentPanel)) return false;
         for (size_t j = i + 1; j < tiles.size(); ++j)
-            if (tiles[i]->getBounds().intersects (tiles[j]->getBounds())) return false;
+            if (card.intersects (tiles[j]->getBounds())) return false;
+    }
+    if (templateHeading.getBottom() > first.getY() || recentPanel.intersects (settings.getBounds())) return false;
     return true;
 }
 
@@ -416,9 +429,18 @@ void StudioEnvironmentWelcome::paint (Graphics& g)
         drawCover (g, artwork, bounds.toFloat());
     }
     else drawCover (g, artwork, bounds.toFloat());
-    g.setGradientFill (ColourGradient (Colour (0xf011151d), 0.0f, (float) getHeight(),
-                                       Colour (0x3011151d), 0.0f, 0.0f, false));
-    g.fillAll();
+    // Keep the middle of the cinematic image unobstructed. Scrims are
+    // localized to the title, recent-project panel and lower template shelf.
+    const float shelfTop = (float) jmax (0, templateHeading.getY() - appearance.px (26));
+    g.setGradientFill (ColourGradient (Colour (0xee11151d), 0.0f, (float) getHeight(),
+                                       Colour (0x0011151d), 0.0f, shelfTop, false));
+    g.fillRect (Rectangle<float> (0.0f, shelfTop, (float) getWidth(), (float) getHeight() - shelfTop));
+    const float headerHeight = (float) jmax (1, settings.getBottom() + appearance.px (16));
+    g.setGradientFill (ColourGradient (Colour (0x9011151d), 0.0f, 0.0f,
+                                       Colour (0x0011151d), 0.0f, headerHeight, false));
+    g.fillRect (Rectangle<float> (0.0f, 0.0f, (float) getWidth(), headerHeight));
+    g.setColour (Colour (0xc411151d));
+    g.fillRoundedRectangle (recentPanel.toFloat(), 7.0f);
     g.setColour (Colour (0xfff3eee5));
     g.setFont (uiFont (28.0f, Font::bold));
     auto header = bounds.reduced (appearance.px (12)).removeFromTop (jmin (appearance.line (30, 6), getHeight() / 7));
@@ -449,24 +471,47 @@ void StudioEnvironmentWelcome::resized()
     customTemplates.setBounds (footer.removeFromLeft (jmin (buttonWidth, footer.getWidth())));
     sceneCaption = footer.reduced (gap, 0);
     area.removeFromBottom (gap);
-    // Leave the upper part of the cinematic artwork exposed on large screens.
-    area.removeFromTop (jmax (gap, area.getHeight() / 7));
+    // One compact six-card shelf across the full width, leaving the
+    // central artwork clear. Bound its height even with enlarged text.
+    const int headingHeight = jmin (m.line (15, 6), jmax (1, area.getHeight() / 10));
+    const int cardHeight = jmax (1, jmin (m.control (112, 35), getHeight() / 4,
+                                        jmax (1, area.getHeight() / 2 - headingHeight - gap)));
+    auto shelf = area.removeFromBottom (cardHeight);
+    templateHeading = area.removeFromBottom (headingHeight);
+    area.removeFromBottom (gap);
+    const int tileGap = jmin (gap, jmax (0, (shelf.getWidth() - (int) tiles.size()) / ((int) tiles.size() - 1)));
+    const int widthForCards = shelf.getWidth() - tileGap * ((int) tiles.size() - 1);
+    for (size_t i = 0; i < tiles.size(); ++i)
+    {
+        const int left = (int) i * widthForCards / (int) tiles.size();
+        const int right = ((int) i + 1) * widthForCards / (int) tiles.size();
+        tiles[i]->setBounds (shelf.getX() + left + (int) i * tileGap, shelf.getY(),
+                             jmax (1, right - left), cardHeight);
+    }
+    // Small upper-right recent list below Background Settings, rather than
+    // a full-height sidebar. Reserve room only for visible documents.
+    area.removeFromTop (gap);
     auto recent = area.removeFromRight (jmin (m.span (255), area.getWidth() / 3));
-    area.removeFromRight (gap);
-    const int headingHeight = jmin (m.line (15, 6), area.getHeight() / 7);
-    templateHeading = area.removeFromTop (headingHeight);
+    const int count = (int) std::count_if (recentButtons.begin(), recentButtons.end(),
+                                         [] (const auto& button) { return button.isVisible(); });
+    const int pad = jmax (4, gap);
+    const int rows = jmax (1, count);
+    const int rowHeight = jmax (1, jmin (m.control (34, 10),
+                                      (recent.getHeight() - headingHeight - 2 * pad - rows * gap) / rows));
+    const int panelHeight = jmin (recent.getHeight(), headingHeight + 2 * pad
+                                  + rows * (rowHeight + gap));
+    recentPanel = recent.removeFromTop (panelHeight);
+    recent = recentPanel.reduced (pad);
     recentHeading = recent.removeFromTop (headingHeight);
     recentEmpty = recent;
-    auto rowHeight = jmin (m.control (39, 13), recent.getHeight() / 3 - gap);
     for (auto& button : recentButtons)
     {
-        button.setBounds (recent.removeFromTop (jmax (1, rowHeight)));
-        recent.removeFromTop (gap);
+        if (button.isVisible())
+        {
+            recent.removeFromTop (gap);
+            button.setBounds (recent.removeFromTop (rowHeight));
+        }
+        else button.setBounds (Rectangle<int>());
     }
-    const int cardWidth = jmax (1, (area.getWidth() - 2 * gap) / 3);
-    const int cardHeight = jmax (1, (area.getHeight() - gap) / 2);
-    for (size_t i = 0; i < tiles.size(); ++i)
-        tiles[i]->setBounds (area.getX() + (int) (i % 3) * (cardWidth + gap),
-                             area.getY() + (int) (i / 3) * (cardHeight + gap), cardWidth, cardHeight);
 }
 }

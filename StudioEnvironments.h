@@ -71,7 +71,7 @@ private:
     double fadeStarted = 0, nextRotationAt = 0;
     bool launchEnabled = true, cycleEnabled = true;
     int rotationId = 1;
-    juce::Rectangle<int> templateHeading, recentHeading, recentEmpty, sceneCaption;
+    juce::Rectangle<int> templateHeading, recentHeading, recentEmpty, sceneCaption, recentPanel;
     int scene = 0;
     int favourites = environments::allScenesMask;
 
