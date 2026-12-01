@@ -52,9 +52,11 @@ public:
     void setFahrenheit (bool value) { fahrenheit = value; prefs.setValue ("studio.weather.fahrenheit", value); prefs.saveIfNeeded(); }
     void start()
     {
+        if (active) return;
         active = true;
         due = 0;
         status.clear();
+        freshForThisSession = false;
     }
     void stop()
     {
@@ -77,6 +79,7 @@ public:
     void currentLocation()
     {
         if (! active) return;
+        abandonSearch();
         cancel();
         mode = Mode::current;
         city = {};
@@ -87,6 +90,7 @@ public:
     void selectCity (City selected)
     {
         if (! active || selected.name.isEmpty() || ! selected.coordinates.valid()) return;
+        abandonSearch();
         cancel();
         mode = Mode::city;
         city = std::move (selected);
@@ -123,6 +127,7 @@ public:
     void refresh()
     {
         if (! active || mode == Mode::off) return;
+        abandonSearch();
         cancel();
         request (mode == Mode::current);
     }
@@ -182,8 +187,17 @@ public:
     {
         if (mode == Mode::off || ! hasCache()) return {};
         const auto stamp = juce::Time (updated).formatted ("%b %d, %I:%M %p");
-        return label() + " | " + (status.isNotEmpty() || pending ? "Cached " : "Updated ")
+        const bool cached = ! freshForThisSession || status.isNotEmpty() || pending
+            || juce::Time::currentTimeMillis() - updated > static_cast<juce::int64> (weather::refreshMillis);
+        const auto displayLabel = mode == Mode::current && cached ? String ("Last known area") : label();
+        return displayLabel + " | " + (cached ? "Cached " : "Updated ")
             + stamp + " | Open-Meteo";
+    }
+    void cancelCitySelection()
+    {
+        if (status != "Choose a matching city") return;
+        status.clear();
+        due = 0;
     }
     juce::String failure() const { return status; }
 
@@ -195,6 +209,7 @@ private:
     City city;
     juce::Array<City> cities;
     bool fahrenheit = true, active = false, pending = false, searching = false, choicesReady = false;
+    bool freshForThisSession = false;
     double due = 0, deadline = 0, temperature = 0, high = 0, low = 0;
     int code = -1;
     juce::int64 updated = 0;
@@ -239,8 +254,14 @@ private:
         status = "Weather is available on macOS";
        #endif
     }
+    void abandonSearch()
+    {
+        searching = choicesReady = false;
+        cities.clear();
+    }
     void clearCache()
     {
+        freshForThisSession = false;
         updated = 0;
         status.clear();
         prefs.removeValue ("studio.weather.cache");
@@ -297,10 +318,11 @@ private:
         }
         if (! weather::usableTemperature (temp) || ! weather::usableTemperature (max)
             || ! weather::usableTemperature (min) || max < min || ! std::isfinite (weatherCode)
-            || weatherCode < 0 || weatherCode > 99 || stamp <= 0) return false;
+            || weatherCode < 0 || weatherCode > 99 || std::floor (weatherCode) != weatherCode || stamp <= 0) return false;
         temperature = temp; high = max; low = min; code = (int) weatherCode; updated = stamp;
         if (fromNetwork)
         {
+            freshForThisSession = true;
             auto* snapshot = new juce::DynamicObject();
             snapshot->setProperty ("label", label());
             snapshot->setProperty ("temperature", temperature);

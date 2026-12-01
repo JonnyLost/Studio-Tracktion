@@ -563,16 +563,15 @@ void StudioEnvironmentWelcome::tickWeather()
     {
         PopupMenu cities;
         const SafePointer<StudioEnvironmentWelcome> safe (this);
-        for (const auto& city : choices)
-            cities.addItem (city.name, [safe, city]
-            {
-                if (safe != nullptr && safe->preludeEnabled && safe->isShowing())
-                {
-                    safe->weather.selectCity (city);
-                    safe->tickWeather();
-                }
-            });
-        cities.showMenuAsync (PopupMenu::Options().withTargetComponent (&settings));
+        for (int i = 0; i < choices.size(); ++i)
+            cities.addItem (i + 1, choices[i].name);
+        cities.showMenuAsync (PopupMenu::Options().withTargetComponent (&settings), [safe, choices] (int result)
+        {
+            if (safe == nullptr || ! safe->preludeEnabled || ! safe->isShowing()) return;
+            if (result > 0 && result <= choices.size()) safe->weather.selectCity (choices[result - 1]);
+            else safe->weather.cancelCitySelection();
+            safe->tickWeather();
+        });
     }
 }
 

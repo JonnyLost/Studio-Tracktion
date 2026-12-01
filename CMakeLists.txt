@@ -799,7 +799,7 @@ target_link_libraries(Studio PRIVATE
 if(APPLE)
     enable_language(OBJCXX)
     target_sources(Studio PRIVATE macos/StudioDocuments.mm macos/StudioWeather.mm assets/StudioDocument.icns)
-    set_source_files_properties(macos/StudioWeather.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    set_source_files_properties(macos/StudioWeather.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc -std=c++17")
     target_link_libraries(Studio PRIVATE "-framework CoreLocation" "-framework Foundation")
     set_source_files_properties(assets/StudioDocument.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     # The Apple DLS bridge calls MusicDeviceMIDIEvent in AudioToolbox.

@@ -4,6 +4,8 @@
 #import <Foundation/Foundation.h>
 #import <CoreLocation/CoreLocation.h>
 #include <cmath>
+#include <dispatch/dispatch.h>
+#include "../DailyPreludeWeatherModel.h"
 
 @interface StudioWeatherService : NSObject <CLLocationManagerDelegate>
 @property(nonatomic,strong) CLLocationManager* manager;
@@ -23,7 +25,7 @@
 @implementation StudioWeatherService
 - (void)publish:(NSDictionary*)value
 {
-    NSData* data = [NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
+    NSData* data = [NSJSONSerialization dataWithJSONObject:value options:0 error:nullptr];
     self.result = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]
                        : @"{\"error\":\"Weather response unavailable\"}";
 }
@@ -101,10 +103,9 @@
         return;
     }
     // Never transmit the raw fix, and never persist current coordinates.
-    const double lat = std::round(fix.coordinate.latitude * 10.0) / 10.0;
-    const double lon = std::round(fix.coordinate.longitude * 10.0) / 10.0;
+    const auto approximate = studio::weather::Coordinates { fix.coordinate.latitude, fix.coordinate.longitude }.approximate();
     [self stopLocation];
-    [self forecastLat:lat lon:lon];
+    [self forecastLat:approximate.latitude lon:approximate.longitude];
 }
 - (void)locationManager:(CLLocationManager*)manager didFailWithError:(NSError*)error
 {
@@ -135,7 +136,7 @@
         NSDictionary* payload = nil;
         if (error == nil && status == 200 && data.length > 0 && data.length <= 262144)
         {
-            id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nullptr];
             if ([parsed isKindOfClass:NSDictionary.class]) payload = parsed;
         }
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -154,11 +155,13 @@
 }
 - (void)forecastLat:(double)lat lon:(double)lon
 {
-    if (!std::isfinite(lat) || !std::isfinite(lon) || fabs(lat) > 90 || fabs(lon) > 180)
+    const studio::weather::Coordinates raw { lat, lon };
+    if (!raw.valid())
     { [self cancel]; [self fail:@"Invalid location"]; return; }
     // NSNumber.stringValue is locale-independent. Limit to a 0.1-degree grid.
-    NSNumber* latitude = @(std::round(lat * 10.0) / 10.0);
-    NSNumber* longitude = @(std::round(lon * 10.0) / 10.0);
+    const auto coarse = raw.approximate();
+    NSNumber* latitude = @(coarse.latitude);
+    NSNumber* longitude = @(coarse.longitude);
     [self fetch:@"https://api.open-meteo.com/v1/forecast" query:@[
         [NSURLQueryItem queryItemWithName:@"latitude" value:latitude.stringValue],
         [NSURLQueryItem queryItemWithName:@"longitude" value:longitude.stringValue],
