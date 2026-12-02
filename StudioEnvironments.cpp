@@ -207,9 +207,11 @@ StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : pre
     addChildComponent (journal);
     addChildComponent (listeningRoom);
     addChildComponent (journal.editorComponent());
-    listeningMini.onBrowse = [this] { if (listeningEnabled) { journal.closeEditor(); listeningRoom.open(); } };
+    listeningMini.onBrowse = [this] { if (listeningEnabled && journal.closeEditor()) listeningRoom.open(); };
+    journal.onOpen = [this] { listeningRoom.hideBrowser(); };
     listeningButton.onClick = listeningMini.onBrowse;
     listeningRoom.onPlayerUpdated = [this] { listeningMini.refresh(); };
+    listeningRoom.onCatalogChanged = [this] { listeningMini.refresh (true); };
     listeningRoom.onPlayingChanged = [this] (bool active)
     { listeningButton.setButtonText (active ? "Listening Room (On)" : "Listening Room..."); };
     for (size_t i = 0; i < recentButtons.size(); ++i)
@@ -238,6 +240,7 @@ StudioEnvironmentWelcome::~StudioEnvironmentWelcome()
     stopTimer();
     listeningRoom.onPlayingChanged = nullptr;
     listeningRoom.onPlayerUpdated = nullptr;
+    listeningRoom.onCatalogChanged = nullptr;
     listeningRoom.leaveWelcome();
     journal.leaveWelcome();
 }
@@ -280,7 +283,7 @@ void StudioEnvironmentWelcome::open (bool chooseNextArtwork)
     refreshPrelude();
     setVisible (true);
     listeningRoom.setWelcomeActive (listeningEnabled);
-    listeningMini.refresh();
+    listeningMini.refresh (true);
     if (journalEnabled) journal.refresh();
     if (preludeEnabled && getPeer() != nullptr) weather.start();
     if (onWelcomeVisibility) onWelcomeVisibility (true);
@@ -878,13 +881,19 @@ void StudioEnvironmentWelcome::resized()
     const int rows = jmax (1, count);
     const int recentTitleHeight = jmax (1, jmin (headingHeight, recent.getHeight() / 4));
     const int rowGap = jmin (gap, jmax (1, recent.getHeight() / 16));
+    // At ordinary laptop sizes reserve space for the mini-player, reducing
+    // recent-project rows only when they can still be at least 20 points tall.
+    const int minimumMini = 190;
+    const int recentBudget = recent.getHeight() - minimumMini - gap;
+    const int minimumRecent = recentTitleHeight + 2 * pad + rows * (20 + rowGap);
+    const int availableRecent = listeningEnabled && recentBudget >= minimumRecent ? recentBudget : recent.getHeight();
     const int rowHeight = jmax (1, jmin (m.control (34, 10),
-                                      (recent.getHeight() - recentTitleHeight - 2 * pad - rows * rowGap) / rows));
-    const int panelHeight = jmin (recent.getHeight(), recentTitleHeight + 2 * pad
+                                      (availableRecent - recentTitleHeight - 2 * pad - rows * rowGap) / rows));
+    const int panelHeight = jmin (availableRecent, recentTitleHeight + 2 * pad
                                   + rows * (rowHeight + rowGap));
     recentPanel = recent.removeFromTop (panelHeight);
     recent.removeFromTop (gap);
-    const bool showMini = listeningEnabled && recent.getHeight() >= 215;
+    const bool showMini = listeningEnabled && recent.getHeight() >= minimumMini;
     listeningMini.setBounds (showMini ? recent.removeFromTop (jmin (m.px (350), recent.getHeight())) : Rectangle<int>());
     listeningMini.setVisible (showMini);
     recent = recentPanel.reduced (pad);

@@ -30,7 +30,8 @@ public:
     void miniStep (int);
     void miniVolume (double value) { volume.setValue (value, juce::sendNotificationSync); }
     void miniSeek (double);
-    std::function<void()> onPlayerUpdated;
+    std::function<void()> onPlayerUpdated, onCatalogChanged;
+    void hideBrowser() { closePanel(); }
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;

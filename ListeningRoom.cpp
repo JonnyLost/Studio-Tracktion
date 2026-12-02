@@ -406,6 +406,7 @@ void ListeningRoom::timerCallback()
    #if JUCE_MAC
     const int state = studioListeningState (native);
     const auto now = Time::getMillisecondCounterHiRes();
+    if (paused) { if (onPlayerUpdated) onPlayerUpdated(); return; }
     if (state == -1 || state == 3) { advanceEndpoint(); return; }
     if (state == 2)
     {
@@ -414,7 +415,6 @@ void ListeningRoom::timerCallback()
         else advanceEndpoint();
         return;
     }
-    if (paused) { if (onPlayerUpdated) onPlayerUpdated(); return; }
     if (const char* raw = studioListeningMetadata (native))
     {
         const auto meta = JSON::parse (String::fromUTF8 (raw));
@@ -467,7 +467,7 @@ void ListeningRoom::toggleFavorite()
     writeArray (prefs, favoritesKey, favourites);
     if (favoritesOnly.getToggleState()) rebuildRows();
     else { selectionChanged(); list.repaint(); }
-    if (onPlayerUpdated) onPlayerUpdated();
+    if (onCatalogChanged) onCatalogChanged();
 }
 ListeningRoom::NowPlaying ListeningRoom::nowPlaying() const
 {
@@ -492,7 +492,10 @@ std::vector<ListeningRoom::Preset> ListeningRoom::quickPresets() const
             result.push_back ({ station.id, station.name });
     };
     for (const auto& id : favourites)
+    {
+        if (result.size() >= 4) break;
         for (const auto& station : stations) if (station.id == id) { add (station); break; }
+    }
     for (const auto* name : { "CINEMIX", "John Williams", "Beethoven", "Jazz24" })
         for (const auto& station : stations)
             if (station.name.containsIgnoreCase (name)) { add (station); break; }
@@ -575,6 +578,7 @@ void ListeningRoom::chooseFiles (Choose kind)
                 safe->prefs.setValue (catalogKey, json);
                 safe->prefs.saveIfNeeded();
                 safe->rebuildGenres(); safe->rebuildRows();
+                if (safe->onCatalogChanged) safe->onCatalogChanged();
                 safe->updateStatus ("Imported " + String ((int) safe->stations.size()) + " radio stations.");
             }
             else

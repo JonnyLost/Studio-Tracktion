@@ -103,9 +103,21 @@
     if (output != self.metadataOutput) return;
     for (AVTimedMetadataGroup* group in groups)
     {
-        // A timed group describes a new event: do not retain stale artist/album.
-        [self.tags removeAllObjects];
-        self.metadataJSON = nil;
+        // Ignore unrelated metadata (e.g. advertisements and timestamps).
+        // A changed song title invalidates the previous artist and album.
+        // Collect the title first because groups need not order tags.
+        for (AVMetadataItem* item in group.items)
+        {
+            if (![item.commonKey isEqualToString:AVMetadataCommonKeyTitle]
+                && ![item.identifier.lowercaseString containsString:@"streamtitle"]) continue;
+            NSString* title = [item.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if (title.length && ![self.tags[@"title"] isEqualToString:title])
+            {
+                [self.tags removeAllObjects];
+                self.metadataJSON = nil;
+            }
+            [self acceptMetadata:item];
+        }
         for (AVMetadataItem* item in group.items) [self acceptMetadata:item];
     }
 }

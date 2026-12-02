@@ -27,10 +27,10 @@ public:
         progress.setTitle ("Local audio position"); progress.setSliderStyle (Slider::LinearHorizontal);
         progress.setTextBoxStyle (Slider::NoTextBox, false, 0, 0); progress.setRange (0, 1, 0.001);
         progress.onValueChange = [this] { player.miniSeek (progress.getValue()); };
-        refresh();
+        refresh (true);
     }
     std::function<void()> onBrowse;
-    void refresh()
+    void refresh (bool refreshPresets = false)
     {
         using namespace juce;
         const auto nextState = player.nowPlaying();
@@ -43,9 +43,9 @@ public:
         stop.setEnabled (state.active);
         if (! volume.isMouseButtonDown()) volume.setValue (state.volume, dontSendNotification);
         if (! progress.isMouseButtonDown()) progress.setValue (state.progress, dontSendNotification);
-        const auto choices = player.quickPresets();
+        const auto choices = refreshPresets ? player.quickPresets() : std::vector<ListeningRoom::Preset>();
         bool presetsChanged = false;
-        for (std::size_t i = 0; i < presets.size(); ++i)
+        for (std::size_t i = 0; refreshPresets && i < presets.size(); ++i)
         {
             const auto id = i < choices.size() ? choices[i].id : String();
             const auto name = i < choices.size() ? choices[i].name : String();
@@ -76,11 +76,21 @@ public:
         };
         draw ("THE LISTENING ROOM", heading, 16, gold, true);
         auto text = info;
-        const int row = jmax (1, text.getHeight() / 4);
+        const bool compact = text.getHeight() < 76;
+        const int row = jmax (1, text.getHeight() / (compact ? 3 : 4));
         draw (state.title, text.removeFromTop (row), 16, cream);
-        draw (state.artist.isNotEmpty() ? state.artist : (state.active ? state.source : "JWC Radio"), text.removeFromTop (row), 13, gold);
-        draw (state.album.isNotEmpty() ? state.album : (state.active && state.artist.isNotEmpty() ? state.source : String()), text.removeFromTop (row), 12, muted);
-        draw (state.active && state.local ? state.elapsed : state.status, text, 11, muted);
+        const auto artist = state.artist.isNotEmpty() ? state.artist : (state.active ? state.source : "JWC Radio");
+        if (compact)
+        {
+            draw (artist + (state.album.isNotEmpty() ? " / " + state.album : String()), text.removeFromTop (row), 12, gold);
+            draw (state.active && state.local ? state.elapsed : state.status, text, 11, muted);
+        }
+        else
+        {
+            draw (artist, text.removeFromTop (row), 13, gold);
+            draw (state.album.isNotEmpty() ? state.album : (state.active && state.artist.isNotEmpty() ? state.source : String()), text.removeFromTop (row), 12, muted);
+            draw (state.active && state.local ? state.elapsed : state.status, text, 11, muted);
+        }
         draw ("QUICK TUNE", presetHeading, 11, gold);
     }
     void resized() override
@@ -88,7 +98,7 @@ public:
         using namespace juce;
         auto area = getLocalBounds().reduced (8);
         const int h = area.getHeight();
-        const int row = jmax (18, jmin (29, h / 7));
+        const int row = jmax (18, jmin (29, h / 10));
         heading = area.removeFromTop (row);
         auto actions = area.removeFromBottom (row);
         browse.setBounds (actions);

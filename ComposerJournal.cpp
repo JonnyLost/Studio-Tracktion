@@ -94,9 +94,11 @@ JournalStore::Entry JournalStore::draft (const String& name) const
     if (name != "quick" && name != "editor") return {};
     return read (root.getChildFile (name + ".draft"));
 }
-void JournalStore::clearDraft (const String& name) const
+bool JournalStore::clearDraft (const String& name) const
 {
-    if (name == "quick" || name == "editor") root.getChildFile (name + ".draft").deleteFile();
+    if (name != "quick" && name != "editor") return false;
+    const auto file = root.getChildFile (name + ".draft");
+    return ! file.exists() || file.deleteFile();
 }
 bool JournalStore::review()
 {
@@ -107,14 +109,15 @@ bool JournalStore::review()
     const auto first = e;
     ok = ok && store.entries().size() == 1 && store.entries().front().body == e.body;
     e.body = "Cellos and clarinets";
-    ok = ok && store.save (e) && store.entries().front().body == e.body;
+    ok = ok && store.save (e);
+    const auto edited = store.entries();
+    ok = ok && edited.size() == 1 && edited.front().body == e.body;
     auto stale = first; stale.body = "Stale edit";
     ok = ok && ! store.save (stale);
     Entry draft { {}, "Draft", "Unfinished idea", 0, 0 };
     ok = ok && store.saveDraft (draft, "editor") && store.draft ("editor").body == draft.body
         && store.entries().size() == 1;
-    store.clearDraft ("editor");
-    ok = ok && store.draft ("editor").body.isEmpty();
+    ok = ok && store.clearDraft ("editor") && store.draft ("editor").body.isEmpty();
     fixture.deleteRecursively();
     return ok;
 }
@@ -125,7 +128,7 @@ ComposerJournal::ComposerJournal (PropertiesFile& prefs)
     setTitle ("The Composer's Journal");
     setDescription ("Private local notes and musical ideas");
     for (Component* c : std::array<Component*, 4> { &quick, &quickSave, &newNote, &browse }) addAndMakeVisible (*c);
-    for (Component* c : std::array<Component*, 10> { &search, &entryTitle, &body, &add, &save, &close, &folder, &status, &editorHeading, &list })
+    for (Component* c : std::array<Component*, 11> { &search, &entryTitle, &body, &add, &save, &close, &folder, &status, &editorHeading, &list, &discard })
         editor.addAndMakeVisible (*c);
     editor.setOpaque (true); editor.setTitle ("Composer's Journal editor"); editor.setWantsKeyboardFocus (true);
     editor.layout = [this] { layoutEditor(); };
@@ -159,6 +162,7 @@ ComposerJournal::ComposerJournal (PropertiesFile& prefs)
     list.setColour (ListBox::backgroundColourId, Colour (0xff17191e));
     add.onClick = [this] { beginNew(); };
     save.onClick = [this] { saveCurrent(); };
+    discard.onClick = [this] { discardDraft(); };
     close.onClick = [this] { closeEditor(); };
     folder.onClick = [this] { if (store.directory().createDirectory().wasOk()) store.directory().revealToUser(); };
     const auto draft = store.draft ("quick");
@@ -186,7 +190,7 @@ void ComposerJournal::refresh()
 }
 String ComposerJournal::inferredTitle (const String& content)
 {
-    return content.upToFirstOccurrenceOf ("\n", false, false).trim().substring (0, 100);
+    return content.trim().upToFirstOccurrenceOf ("\n", false, false).trim().substring (0, 100);
 }
 void ComposerJournal::changed()
 {
@@ -197,16 +201,17 @@ void ComposerJournal::timerCallback()
     stopTimer();
     persistDrafts();
 }
-void ComposerJournal::persistDrafts()
+bool ComposerJournal::persistDrafts()
 {
+    bool ok = true;
     if (quickDirty)
     {
-        if (quick.getText().trim().isEmpty()) { store.clearDraft ("quick"); quickDirty = false; }
+        if (quick.getText().trim().isEmpty()) { quickDirty = ! store.clearDraft ("quick"); ok = ! quickDirty; }
         else
         {
             JournalStore::Entry draft { {}, inferredTitle (quick.getText()), quick.getText(), 0, 0 };
             if (store.saveDraft (draft, "quick")) quickDirty = false;
-            else status.setText ("Quick note draft could not be saved.", dontSendNotification);
+            else { ok = false; quickSave.setButtonText ("Retry save"); status.setText ("Quick note draft could not be saved.", dontSendNotification); }
         }
     }
     if (dirty)
@@ -214,8 +219,12 @@ void ComposerJournal::persistDrafts()
         auto draft = current;
         draft.title = entryTitle.getText(); draft.body = body.getText();
         if (! store.saveDraft (draft, "editor"))
+        {
+            ok = false;
             status.setText ("Draft could not be saved. Keep the editor open and retry.", dontSendNotification);
+        }
     }
+    return ok;
 }
 void ComposerJournal::leaveWelcome()
 {
@@ -223,13 +232,14 @@ void ComposerJournal::leaveWelcome()
 }
 bool ComposerJournal::closeEditor()
 {
-    persistDrafts();
+    if (! persistDrafts()) return false;
     editor.setVisible (false);
     return true;
 }
 void ComposerJournal::open (bool newEntry)
 {
     if (editor.getParentComponent() == nullptr || ! editor.getParentComponent()->isShowing()) return;
+    if (onOpen) onOpen();
     if (newEntry && ! dirty) beginNew();
     if (! dirty && current.id.isEmpty() && body.getText().isEmpty() && ! saved.empty() && ! newEntry) loadEntry (saved.front());
     if (dirty) status.setText ("Unfinished entry restored. Save entry to keep it in your journal.", dontSendNotification);
@@ -258,8 +268,31 @@ void ComposerJournal::saveCurrent()
         status.setText ("Entry not saved. Enter text, or check storage / external changes.", dontSendNotification);
         persistDrafts(); return;
     }
-    loadEntry (entry); store.clearDraft ("editor"); refresh();
-    status.setText ("Saved locally  /  " + Time (entry.updated).formatted ("%b %d, %I:%M %p"), dontSendNotification);
+    loadEntry (entry); const bool cleared = store.clearDraft ("editor"); refresh();
+    status.setText (cleared ? "Saved locally  /  " + Time (entry.updated).formatted ("%b %d, %I:%M %p")
+                            : "Entry saved, but old draft could not be removed.", dontSendNotification);
+}
+void ComposerJournal::discardDraft()
+{
+    if (! dirty) { status.setText ("No unfinished editor draft.", dontSendNotification); return; }
+    const SafePointer<ComposerJournal> safe (this);
+    const auto expectedTitle = entryTitle.getText(), expectedBody = body.getText(), expectedId = current.id;
+    AlertWindow::showOkCancelBox (MessageBoxIconType::WarningIcon, "Discard unfinished journal draft?",
+        "This discards only the unsaved editor changes. Previously saved journal entries remain unchanged.",
+        "Discard draft", "Cancel", &editor, ModalCallbackFunction::create ([safe, expectedTitle, expectedBody, expectedId] (int result)
+        {
+            if (result != 1 || safe == nullptr || ! safe->editor.isShowing() || ! safe->dirty
+                || safe->entryTitle.getText() != expectedTitle || safe->body.getText() != expectedBody
+                || safe->current.id != expectedId) return;
+            if (! safe->store.clearDraft ("editor"))
+            {
+                safe->status.setText ("Draft could not be removed.", dontSendNotification);
+                return;
+            }
+            safe->loadEntry ({});
+            safe->refresh();
+            safe->status.setText ("Draft discarded. Saved entries are unchanged.", dontSendNotification);
+        }));
 }
 void ComposerJournal::saveQuick()
 {
@@ -271,8 +304,8 @@ void ComposerJournal::saveQuick()
         quick.setTooltip ("Note not saved. Check available storage.");
         quickSave.setButtonText ("Retry save"); persistDrafts(); return;
     }
-    quick.setText ({}, false); quickDirty = false; store.clearDraft ("quick");
-    quickSave.setButtonText ("Save note"); quick.setTooltip ("Quick journal note"); refresh();
+    quick.setText ({}, false); quickDirty = ! store.clearDraft ("quick");
+    quickSave.setButtonText ("Save note"); quick.setTooltip (quickDirty ? "Note saved, but old draft could not be removed." : "Quick journal note"); refresh();
 }
 void ComposerJournal::rebuildList()
 {
@@ -329,7 +362,7 @@ void ComposerJournal::resized()
     quickSave.setBounds (buttons.removeFromLeft (buttons.getWidth() / 3).reduced (1));
     newNote.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2).reduced (1));
     browse.setBounds (buttons.reduced (1));
-    recentArea = area.getHeight() >= 70 ? area.removeFromBottom (jmin (44, area.getHeight() / 3)) : Rectangle<int>();
+    recentArea = area.getHeight() >= 45 ? area.removeFromBottom (jmin (44, area.getHeight() / 3)) : Rectangle<int>();
     quick.setBounds (area.reduced (1));
 }
 void ComposerJournal::layoutEditor()
@@ -345,7 +378,8 @@ void ComposerJournal::layoutEditor()
     area.removeFromBottom (6);
     auto left = area.removeFromLeft (jmin (245, area.getWidth() / 3));
     area.removeFromLeft (10);
-    search.setBounds (left.removeFromTop (row)); add.setBounds (left.removeFromBottom (row));
+    search.setBounds (left.removeFromTop (row));
+    discard.setBounds (left.removeFromBottom (row)); add.setBounds (left.removeFromBottom (row));
     list.setBounds (left.reduced (0, 4));
     entryTitle.setBounds (area.removeFromTop (row)); area.removeFromTop (6); body.setBounds (area);
 }

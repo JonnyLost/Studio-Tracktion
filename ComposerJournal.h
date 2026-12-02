@@ -15,7 +15,7 @@ public:
     bool save (Entry&) const;
     bool saveDraft (const Entry&, const juce::String& name) const;
     Entry draft (const juce::String& name) const;
-    void clearDraft (const juce::String& name) const;
+    bool clearDraft (const juce::String& name) const;
     juce::File directory() const { return root; }
     static bool review();
 private:
@@ -32,6 +32,7 @@ public:
     ~ComposerJournal() override;
     juce::Component& editorComponent() { return editor; }
     void open (bool newEntry);
+    std::function<void()> onOpen;
     void leaveWelcome();
     void refresh();
     bool editorVisible() const { return editor.isVisible(); }
@@ -60,8 +61,9 @@ private:
     void loadEntry (JournalStore::Entry);
     void beginNew();
     void saveCurrent();
+    void discardDraft();
     void saveQuick();
-    void persistDrafts();
+    bool persistDrafts();
     void layoutEditor();
     void changed();
     static juce::String inferredTitle (const juce::String&);
@@ -75,7 +77,7 @@ private:
     EditorPanel editor;
     juce::TextEditor quick, search, entryTitle, body;
     juce::TextButton quickSave { "Save note" }, newNote { "New entry" }, browse { "Open journal..." },
-        add { "New entry" }, save { "Save entry" }, close { "Close" }, folder { "Journal files..." };
+        add { "New entry" }, save { "Save entry" }, close { "Close" }, folder { "Journal files..." }, discard { "Discard draft" };
     juce::Label status, editorHeading;
     juce::ListBox list { "Journal entries", nullptr };
 };
