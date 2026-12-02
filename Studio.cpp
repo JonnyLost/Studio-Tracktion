@@ -196,9 +196,10 @@ public:
     bool shouldOpenAudioInputByDefault() override
     {
        #if JUCE_MAC
-        // No first-launch input activation. A previously authorized saved
-        // input configuration can still restore normally.
-        return false;
+        // Never activate a protected input without an existing OS grant.
+        // An authorized configuration retains Tracktion's normal default
+        // channel counts, including legacy XML with implicit input masks.
+        return studio::audioStartup::inputAuthorized();
        #else
         return true;
        #endif
@@ -8674,6 +8675,7 @@ private:
                 return;
             auto& devices = safe->engine.getDeviceManager().deviceManager;
             auto setup = devices.getAudioDeviceSetup();
+            const auto previousSetup = setup;
             if (setup.inputChannels.isZero())
             {
                 if (auto* type = devices.getCurrentDeviceTypeObject())
@@ -8702,7 +8704,7 @@ private:
                         {
                             // Restore the previously working output-only setup
                             // if an unavailable or incompatible input fails.
-                            auto output = setup;
+                            auto output = previousSetup;
                             output.inputDeviceName.clear();
                             output.inputChannels.clear();
                             output.useDefaultInputChannels = false;
