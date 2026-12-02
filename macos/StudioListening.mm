@@ -3,12 +3,17 @@
 #import <Foundation/Foundation.h>
 #import <AVFoundation/AVFoundation.h>
 #include <cmath>
+#include <dispatch/dispatch.h>
 
-@interface StudioListeningPlayer : NSObject
+@interface StudioListeningPlayer : NSObject <AVPlayerItemMetadataOutputPushDelegate>
 @property(nonatomic,strong) AVPlayer* player;
 @property(nonatomic,strong) id endObserver;
 @property(nonatomic) BOOL ended;
+@property(nonatomic,strong) AVPlayerItemMetadataOutput* metadataOutput;
+@property(nonatomic,strong) NSMutableDictionary<NSString*, NSString*>* tags;
+@property(nonatomic,copy) NSString* metadataJSON;
 - (void)stop;
+- (void)acceptMetadata:(AVMetadataItem*)item;
 - (bool)play:(NSURL*)url volume:(float)volume;
 @end
 @implementation StudioListeningPlayer
@@ -17,6 +22,10 @@
     if (self.endObserver)
         [[NSNotificationCenter defaultCenter] removeObserver:self.endObserver];
     self.endObserver = nil;
+    if (self.metadataOutput) { [self.metadataOutput setDelegate:nil queue:nullptr]; [self.player.currentItem removeOutput:self.metadataOutput]; }
+    self.metadataOutput = nil;
+    self.tags = nil;
+    self.metadataJSON = nil;
     [self.player pause];
     [self.player.currentItem cancelPendingSeeks];
     [self.player.currentItem.asset cancelLoading];
@@ -33,7 +42,32 @@
     self.player = [AVPlayer playerWithPlayerItem:item];
     if (!self.player) return false;
     self.player.volume = volume;
+    self.tags = [NSMutableDictionary dictionary];
+    self.metadataOutput = [[AVPlayerItemMetadataOutput alloc] initWithIdentifiers:nil];
+    [self.metadataOutput setDelegate:self queue:dispatch_get_main_queue()];
+    [item addOutput:self.metadataOutput];
     __weak StudioListeningPlayer* weakSelf = self;
+    // Tags for local recordings are loaded asynchronously. No synchronous
+    // asset-property reads of remote streams, or separate network metadata API.
+    if (url.isFileURL)
+    {
+        AVAsset* asset = item.asset;
+        __weak AVPlayerItem* weakItem = item;
+        [asset loadValuesAsynchronouslyForKeys:@[@"commonMetadata"] completionHandler:^{
+            if ([asset statusOfValueForKey:@"commonMetadata" error:nullptr] != AVKeyValueStatusLoaded) return;
+            for (AVMetadataItem* tag in asset.commonMetadata)
+            {
+                [tag loadValuesAsynchronouslyForKeys:@[@"value"] completionHandler:^{
+                    if ([tag statusOfValueForKey:@"value" error:nullptr] != AVKeyValueStatusLoaded) return;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        StudioListeningPlayer* strong = weakSelf;
+                        AVPlayerItem* current = weakItem;
+                        if (strong && current && strong.player.currentItem == current) [strong acceptMetadata:tag];
+                    });
+                }];
+            }
+        }];
+    }
     self.endObserver = [[NSNotificationCenter defaultCenter]
         addObserverForName:AVPlayerItemDidPlayToEndTimeNotification object:item
         queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification* notification)
@@ -43,6 +77,37 @@
         }];
     [self.player play];
     return true;
+}
+- (void)acceptMetadata:(AVMetadataItem*)item
+{
+    NSString* key = item.commonKey;
+    NSString* identifier = item.identifier.lowercaseString;
+    NSString* destination = nil;
+    if ([key isEqualToString:AVMetadataCommonKeyTitle] || [identifier containsString:@"streamtitle"])
+        destination = @"title";
+    else if ([key isEqualToString:AVMetadataCommonKeyArtist]) destination = @"artist";
+    else if ([key isEqualToString:AVMetadataCommonKeyAlbumName]) destination = @"album";
+    if (!destination) return;
+    NSString* value = [item.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!value.length) return;
+    if (value.length > 512) value = [value substringToIndex:512];
+    if ([self.tags[destination] isEqualToString:value]) return;
+    self.tags[destination] = value;
+    NSData* json = [NSJSONSerialization dataWithJSONObject:self.tags options:0 error:nullptr];
+    if (json) self.metadataJSON = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+}
+- (void)metadataOutput:(AVPlayerItemMetadataOutput*)output
+    didOutputTimedMetadataGroups:(NSArray<AVTimedMetadataGroup*>*)groups
+    fromPlayerItemTrack:(AVPlayerItemTrack*)track
+{
+    if (output != self.metadataOutput) return;
+    for (AVTimedMetadataGroup* group in groups)
+    {
+        // A timed group describes a new event: do not retain stale artist/album.
+        [self.tags removeAllObjects];
+        self.metadataJSON = nil;
+        for (AVMetadataItem* item in group.items) [self acceptMetadata:item];
+    }
 }
 @end
 extern "C" void* studioListeningCreate()
@@ -96,3 +161,11 @@ extern "C" void studioListeningSeek(void* opaque, double seconds)
     if (player && std::isfinite(seconds) && seconds >= 0)
         [player seekToTime:CMTimeMakeWithSeconds(seconds, 600)];
 }
+
+extern "C" void studioListeningPause(void* opaque, bool paused)
+{
+    AVPlayer* player = ((__bridge StudioListeningPlayer*)opaque).player;
+    if (paused) [player pause]; else [player play];
+}
+extern "C" const char* studioListeningMetadata(void* opaque)
+{ return ((__bridge StudioListeningPlayer*)opaque).metadataJSON.UTF8String; }

@@ -16,6 +16,8 @@ extern "C" int studioListeningState (void*);
 extern "C" double studioListeningPosition (void*);
 extern "C" double studioListeningDuration (void*);
 extern "C" void studioListeningSeek (void*, double);
+extern "C" void studioListeningPause (void*, bool);
+extern "C" const char* studioListeningMetadata (void*);
 #endif
 
 namespace studio
@@ -93,6 +95,7 @@ ListeningRoom::ListeningRoom (PropertiesFile& properties) : prefs (properties)
         if (native) studioListeningVolume (native, (float) volume.getValue());
        #endif
         prefs.setValue (volumeKey, volume.getValue());
+        if (onPlayerUpdated) onPlayerUpdated();
     };
     seek.setRange (0.0, 1.0, 0.001);
     seek.setSliderStyle (Slider::LinearHorizontal);
@@ -109,7 +112,7 @@ ListeningRoom::ListeningRoom (PropertiesFile& properties) : prefs (properties)
        #endif
     };
     close.onClick = [this] { closePanel(); };
-    play.onClick = [this] { playSelected(); };
+    play.onClick = [this] { if (paused) miniToggle(); else playSelected(); };
     stopButton.onClick = [this] { stop(); };
     previous.onClick = [this] { step (-1); };
     next.onClick = [this] { step (1); };
@@ -334,8 +337,10 @@ void ListeningRoom::selectionChanged()
 void ListeningRoom::playSelected() { playRow (list.getSelectedRow()); }
 void ListeningRoom::playRow (int row)
 {
-    if (! welcomeActive || ! isShowing() || ! isPositiveAndBelow (row, (int) rows.size())) return;
+    if (! welcomeActive || getParentComponent() == nullptr || ! getParentComponent()->isShowing()
+        || ! isPositiveAndBelow (row, (int) rows.size())) return;
     stop();
+    playingView = view;
     playingLocal = view != View::radio;
     playingTitle = selectedTitle (row);
     const auto index = rows[(std::size_t) row];
@@ -364,6 +369,8 @@ bool ListeningRoom::startEndpoint()
     if (! native) native = studioListeningCreate();
     if (! native) return false;
     everPlayed = false;
+    paused = false;
+    metadataTitle.clear(); metadataArtist.clear(); metadataAlbum.clear();
     deadline = Time::getMillisecondCounterHiRes() + listening::connectTimeoutMs;
     updateStatus ("Connecting: " + playingTitle + (failover.index == 0 ? String() : " (alternate stream)"));
     return studioListeningPlay (native, endpoints[(int) failover.index].toRawUTF8(), playingLocal, (float) volume.getValue());
@@ -384,7 +391,8 @@ void ListeningRoom::stop (const String& message)
     if (native) studioListeningStop (native);
    #endif
     const bool wasPlaying = playing;
-    playing = playingLocal = everPlayed = false;
+    playing = playingLocal = everPlayed = paused = false;
+    metadataTitle.clear(); metadataArtist.clear(); metadataAlbum.clear();
     endpoints.clear(); playingId.clear(); playingTitle.clear(); playingPath.clear();
     seek.setValue (0.0, dontSendNotification); seek.setEnabled (false);
     time.setText ({}, dontSendNotification);
@@ -406,6 +414,15 @@ void ListeningRoom::timerCallback()
         else advanceEndpoint();
         return;
     }
+    if (paused) { if (onPlayerUpdated) onPlayerUpdated(); return; }
+    if (const char* raw = studioListeningMetadata (native))
+    {
+        const auto meta = JSON::parse (String::fromUTF8 (raw));
+        metadataTitle = meta.getProperty ("title", {}).toString();
+        metadataArtist = meta.getProperty ("artist", {}).toString();
+        metadataAlbum = meta.getProperty ("album", {}).toString();
+    }
+    else { metadataTitle.clear(); metadataArtist.clear(); metadataAlbum.clear(); }
     if (state == 1)
     {
         everPlayed = true; deadline = now + listening::connectTimeoutMs;
@@ -425,6 +442,7 @@ void ListeningRoom::timerCallback()
         time.setText (clockText (position) + (duration > 0 ? " / " + clockText (duration) : String()), dontSendNotification);
     }
     else time.setText ("LIVE", dontSendNotification);
+    if (onPlayerUpdated) onPlayerUpdated();
    #endif
 }
 String ListeningRoom::clockText (double seconds)
@@ -449,6 +467,86 @@ void ListeningRoom::toggleFavorite()
     writeArray (prefs, favoritesKey, favourites);
     if (favoritesOnly.getToggleState()) rebuildRows();
     else { selectionChanged(); list.repaint(); }
+    if (onPlayerUpdated) onPlayerUpdated();
+}
+ListeningRoom::NowPlaying ListeningRoom::nowPlaying() const
+{
+    NowPlaying state;
+    state.active = playing; state.paused = paused; state.local = playingLocal;
+    state.title = playing ? (metadataTitle.isNotEmpty() ? metadataTitle : playingTitle) : "Nothing playing";
+    state.artist = metadataArtist;
+    state.album = metadataAlbum;
+    state.source = playing ? (playingLocal ? (playingView == View::works ? "My Works" : "Music Library") : playingTitle)
+                           : "Choose a station or open your music library";
+    state.status = status.getText(); state.elapsed = time.getText();
+    state.progress = seek.getValue(); state.volume = volume.getValue();
+    return state;
+}
+std::vector<ListeningRoom::Preset> ListeningRoom::quickPresets() const
+{
+    std::vector<Preset> result;
+    auto add = [&] (const Station& station)
+    {
+        if (result.size() >= 4) return;
+        if (std::none_of (result.begin(), result.end(), [&] (const auto& p) { return p.id == station.id; }))
+            result.push_back ({ station.id, station.name });
+    };
+    for (const auto& id : favourites)
+        for (const auto& station : stations) if (station.id == id) { add (station); break; }
+    for (const auto* name : { "CINEMIX", "John Williams", "Beethoven", "Jazz24" })
+        for (const auto& station : stations)
+            if (station.name.containsIgnoreCase (name)) { add (station); break; }
+    for (const auto& station : stations) { if (result.size() >= 4) break; add (station); }
+    return result;
+}
+void ListeningRoom::playPreset (const String& id)
+{
+    if (! welcomeActive) return;
+    mode.setSelectedId (1, dontSendNotification);
+    favoritesOnly.setToggleState (false, dontSendNotification);
+    setView (View::radio);
+    for (int i = 0; i < (int) rows.size(); ++i)
+        if (stations[(std::size_t) rows[(std::size_t) i]].id == id)
+        { list.selectRow (i); playRow (i); return; }
+}
+void ListeningRoom::miniToggle()
+{
+    if (! welcomeActive || getParentComponent() == nullptr || ! getParentComponent()->isShowing()) return;
+    if (! playing) { playSelected(); return; }
+   #if JUCE_MAC
+    if (! native) return;
+    paused = ! paused;
+    studioListeningPause (native, paused);
+    deadline = Time::getMillisecondCounterHiRes() + listening::connectTimeoutMs;
+    updateStatus (String (paused ? "Paused: " : "Resuming: ") + playingTitle);
+   #endif
+}
+void ListeningRoom::miniStep (int delta)
+{
+    if (! welcomeActive) return;
+    if (playing)
+    {
+        const auto sourceId = playingId, sourcePath = playingPath;
+        mode.setSelectedId ((int) playingView + 1, dontSendNotification);
+        favoritesOnly.setToggleState (false, dontSendNotification);
+        setView (playingView);
+        for (int i = 0; i < (int) rows.size(); ++i)
+        {
+            const int index = rows[(std::size_t) i];
+            if (view == View::radio ? stations[(std::size_t) index].id == sourceId : paths (view)[index] == sourcePath)
+            { list.selectRow (i); break; }
+        }
+    }
+    step (delta);
+}
+void ListeningRoom::miniSeek (double fraction)
+{
+   #if JUCE_MAC
+    if (native && playing && playingLocal)
+        studioListeningSeek (native, jlimit (0.0, 1.0, fraction) * studioListeningDuration (native));
+   #else
+    (void) fraction;
+   #endif
 }
 void ListeningRoom::chooseFiles (Choose kind)
 {
@@ -494,6 +592,7 @@ void ListeningRoom::updateStatus (const String& message)
 {
     if (status.getText() != message) status.setText (message, dontSendNotification);
     stopButton.setEnabled (playing);
+    if (onPlayerUpdated) onPlayerUpdated();
 }
 void ListeningRoom::paint (Graphics& g)
 {

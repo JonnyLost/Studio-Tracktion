@@ -787,7 +787,7 @@ target_sources(Studio PRIVATE Studio.cpp OstinatoCore.h OstinatoLibrary.h Ostina
     StudioReverbEffect.cpp StudioReverbEffect.h StudioSpatialEffect.cpp StudioSpatialEffect.h SpatialSource.h SpatialBinaural.h SpatialEarlyReflections.h
     SpatialCanvas.cpp SpatialWorkspace.cpp SpatialWorkspace.h StagePresentation.h
     StudioEnvironments.cpp StudioEnvironments.h EnvironmentSelection.h DailyPreludeCatalog.h DailyPreludeWeather.h DailyPreludeWeatherModel.h
-    ListeningRoom.cpp ListeningRoom.h ListeningRoomModel.h
+    ListeningRoom.cpp ListeningRoom.h ListeningRoomModel.h ListeningRoomMini.h ComposerJournal.cpp ComposerJournal.h
     FilmScoringWorkspace.h FilmScoringCore.h FilmScoringState.h
     FilmPictureSync.h FilmScoringCueSheet.h FilmCueDelivery.h FilmCueRender.h
     FilmStemDelivery.h FilmStemState.h)

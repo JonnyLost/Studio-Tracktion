@@ -15,6 +15,22 @@ public:
     void leaveWelcome();
     void setWelcomeActive (bool);
     bool reviewCatalog() const;
+    struct NowPlaying
+    {
+        juce::String title, artist, album, source, status, elapsed;
+        bool active = false, paused = false, local = false;
+        double progress = 0, volume = 0;
+    };
+    struct Preset { juce::String id, name; };
+    NowPlaying nowPlaying() const;
+    std::vector<Preset> quickPresets() const;
+    void playPreset (const juce::String&);
+    void miniToggle();
+    void miniStop() { stop(); }
+    void miniStep (int);
+    void miniVolume (double value) { volume.setValue (value, juce::sendNotificationSync); }
+    void miniSeek (double);
+    std::function<void()> onPlayerUpdated;
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
@@ -56,11 +72,11 @@ private:
     std::vector<Station> stations;
     std::vector<int> rows;
     juce::StringArray favourites, library, works;
-    View view = View::radio;
-    juce::String playingId, playingTitle, playingPath;
+    View view = View::radio, playingView = View::radio;
+    juce::String playingId, playingTitle, playingPath, metadataTitle, metadataArtist, metadataAlbum;
     juce::StringArray endpoints;
     listening::Failover failover;
-    bool welcomeActive = false, playing = false, playingLocal = false, everPlayed = false, adjustingSeek = false;
+    bool welcomeActive = false, playing = false, playingLocal = false, everPlayed = false, adjustingSeek = false, paused = false;
     double deadline = 0;
     void* native = nullptr;
     std::unique_ptr<juce::FileChooser> chooser;

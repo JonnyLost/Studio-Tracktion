@@ -172,7 +172,7 @@ void StudioEnvironmentWelcome::SceneTile::paintButton (Graphics& g, bool hovered
     g.drawFittedText (subtitle, text, Justification::centred, 1);
 }
 
-StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : preferences (prefs), weather (prefs), listeningRoom (prefs)
+StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : preferences (prefs), weather (prefs), listeningRoom (prefs), listeningMini (listeningRoom), journal (prefs)
 {
     setWantsKeyboardFocus (true);
     setTitle ("Studio welcome screen");
@@ -183,6 +183,7 @@ StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : pre
     cycleEnabled = preferences.getBoolValue (cycleKey, true);
     preludeEnabled = preferences.getBoolValue (preludeKey, true);
     listeningEnabled = preferences.getBoolValue ("studio.listening.enabled", true);
+    journalEnabled = preferences.getBoolValue ("studio.journal.enabled", true);
     rotationId = jlimit (1, 3, preferences.getIntValue (rotationKey, 1));
     recentProjects.setMaxNumberOfItems (8);
     recentProjects.restoreFromString (preferences.getValue (recentKey));
@@ -202,8 +203,13 @@ StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : pre
     for (auto* button : { &openProject, &continueButton, &settings, &customTemplates, &listeningButton }) addAndMakeVisible (*button);
     listeningButton.setVisible (listeningEnabled);
     listeningButton.setTooltip ("Open JWC Radio and your local audio collections");
+    addChildComponent (listeningMini);
+    addChildComponent (journal);
     addChildComponent (listeningRoom);
-    listeningButton.onClick = [this] { if (listeningEnabled) listeningRoom.open(); };
+    addChildComponent (journal.editorComponent());
+    listeningMini.onBrowse = [this] { if (listeningEnabled) { journal.closeEditor(); listeningRoom.open(); } };
+    listeningButton.onClick = listeningMini.onBrowse;
+    listeningRoom.onPlayerUpdated = [this] { listeningMini.refresh(); };
     listeningRoom.onPlayingChanged = [this] (bool active)
     { listeningButton.setButtonText (active ? "Listening Room (On)" : "Listening Room..."); };
     for (size_t i = 0; i < recentButtons.size(); ++i)
@@ -231,7 +237,9 @@ StudioEnvironmentWelcome::~StudioEnvironmentWelcome()
 {
     stopTimer();
     listeningRoom.onPlayingChanged = nullptr;
+    listeningRoom.onPlayerUpdated = nullptr;
     listeningRoom.leaveWelcome();
+    journal.leaveWelcome();
 }
 bool StudioEnvironmentWelcome::showAtLaunch() const { return launchEnabled; }
 
@@ -272,6 +280,8 @@ void StudioEnvironmentWelcome::open (bool chooseNextArtwork)
     refreshPrelude();
     setVisible (true);
     listeningRoom.setWelcomeActive (listeningEnabled);
+    listeningMini.refresh();
+    if (journalEnabled) journal.refresh();
     if (preludeEnabled && getPeer() != nullptr) weather.start();
     if (onWelcomeVisibility) onWelcomeVisibility (true);
     resized();
@@ -286,6 +296,7 @@ void StudioEnvironmentWelcome::dismiss()
     stopTimer();
     weather.stop();
     listeningRoom.leaveWelcome();
+    journal.leaveWelcome();
     previousArtwork = Image();
     previousSoftenedArtwork = Image();
     setVisible (false);
@@ -331,6 +342,14 @@ bool StudioEnvironmentWelcome::essentialControlsFit() const
         || preludePanel.getBottom() > templateHeading.getY())) return false;
     for (const auto& button : recentButtons)
         if (button.isVisible() && ! recentPanel.contains (button.getBounds())) return false;
+    for (const Component* panel : std::array<const Component*, 2> { &listeningMini, &journal })
+        if (panel->isVisible())
+        {
+            const auto r = panel->getBounds();
+            if (! inside (*panel) || r.getBottom() > templateHeading.getY() || r.intersects (identityPanel)
+                || r.intersects (recentPanel) || r.intersects (preludePanel)) return false;
+        }
+    if (listeningMini.isVisible() && journal.isVisible() && listeningMini.getBounds().intersects (journal.getBounds())) return false;
     return true;
 }
 
@@ -339,7 +358,7 @@ bool StudioEnvironmentWelcome::reviewTemplateCards()
 {
     auto original = std::move (onNewProject);
     const auto initialScene = scene;
-    bool valid = listeningRoom.reviewCatalog();
+    bool valid = listeningRoom.reviewCatalog() && JournalStore::review();
     for (size_t i = 0; i < tiles.size(); ++i)
     {
         bool called = false;
@@ -446,6 +465,18 @@ void StudioEnvironmentWelcome::showBackgroundSettings()
         safe->resized();
         safe->repaint();
     });
+    menu.addItem ("Open Composer's Journal...", journalEnabled, false, [safe]
+    { if (safe != nullptr && safe->isShowing() && safe->journalEnabled) safe->journal.open (false); });
+    menu.addItem ("Show Composer's Journal", true, journalEnabled, [safe]
+    {
+        if (safe == nullptr) return;
+        safe->journalEnabled = ! safe->journalEnabled;
+        if (! safe->journalEnabled) safe->journal.leaveWelcome();
+        else safe->journal.refresh();
+        safe->preferences.setValue ("studio.journal.enabled", safe->journalEnabled);
+        safe->preferences.saveIfNeeded();
+        safe->resized(); safe->repaint();
+    });
     menu.addItem ("Show Daily Prelude", true, preludeEnabled, [safe]
     {
         if (safe == nullptr) return;
@@ -525,7 +556,7 @@ void StudioEnvironmentWelcome::advanceScene()
 }
 void StudioEnvironmentWelcome::timerCallback()
 {
-    if (! isVisible()) { stopTimer(); weather.stop(); listeningRoom.leaveWelcome(); return; }
+    if (! isVisible()) { stopTimer(); weather.stop(); listeningRoom.leaveWelcome(); journal.leaveWelcome(); return; }
     const auto now = Time::getMillisecondCounterHiRes();
     if (preludeEnabled && now >= nextPreludeAt) { refreshPrelude(); tickWeather(); }
     if (previousArtwork.isValid())
@@ -550,6 +581,7 @@ Image StudioEnvironmentWelcome::loadArtwork (int index) const
 }
 bool StudioEnvironmentWelcome::keyPressed (const KeyPress& key)
 {
+    if (journal.editorVisible() && key == KeyPress::escapeKey) return journal.closeEditor();
     if (listeningRoom.isVisible() && key == KeyPress::escapeKey) return listeningRoom.keyPressed (key);
     if (key == KeyPress::escapeKey) { continueButton.triggerClick(); return true; }
     if (key == KeyPress::leftKey) { stepScene (-1); return true; }
@@ -752,7 +784,7 @@ void StudioEnvironmentWelcome::paint (Graphics& g)
         drawCover (g, current, bounds.toFloat());
     };
     drawScene (artwork, previousArtwork);
-    for (auto panel : { identityPanel, recentPanel, preludePanel })
+    for (auto panel : { identityPanel, recentPanel, preludePanel, listeningMini.getBounds(), journal.getBounds() })
     {
         if (panel.isEmpty() || ! softenedArtwork.isValid()) continue;
         Graphics::ScopedSaveState state (g);
@@ -804,6 +836,7 @@ void StudioEnvironmentWelcome::resized()
     sceneCaption = footer.reduced (gap, 0);
     listeningRoom.setBounds (getLocalBounds().withSizeKeepingCentre (jmin (getWidth() - 2 * margin, 920),
         jmin (getHeight() - 2 * margin, 570)));
+    journal.editorComponent().setBounds (listeningRoom.getBounds());
     area.removeFromBottom (gap);
     // One compact six-card shelf across the full width, leaving the
     // central artwork clear. Bound its height even with enlarged text.
@@ -831,8 +864,14 @@ void StudioEnvironmentWelcome::resized()
     identityPanel = left.removeFromTop (identityHeight);
     left.removeFromTop (gap);
     auto recent = left;
+    const bool roomForJournal = journalEnabled && right.getHeight() >= 450;
+    const int preludeLimit = roomForJournal ? jmin (m.px (424), right.getHeight() - 122 - gap) : right.getHeight();
     preludePanel = preludeEnabled
-        ? right.removeFromTop (jmin (m.px (424), right.getHeight())) : Rectangle<int>();
+        ? right.removeFromTop (jmin (m.px (424), preludeLimit)) : Rectangle<int>();
+    if (preludeEnabled) right.removeFromTop (gap);
+    const bool showJournal = journalEnabled && right.getHeight() >= 122;
+    journal.setBounds (showJournal ? right.removeFromTop (jmin (m.px (260), right.getHeight())) : Rectangle<int>());
+    journal.setVisible (showJournal);
     const int count = (int) std::count_if (recentButtons.begin(), recentButtons.end(),
                                          [] (const auto& button) { return button.isVisible(); });
     const int pad = jmin (jmax (4, gap), jmax (1, recent.getHeight() / 12));
@@ -844,6 +883,10 @@ void StudioEnvironmentWelcome::resized()
     const int panelHeight = jmin (recent.getHeight(), recentTitleHeight + 2 * pad
                                   + rows * (rowHeight + rowGap));
     recentPanel = recent.removeFromTop (panelHeight);
+    recent.removeFromTop (gap);
+    const bool showMini = listeningEnabled && recent.getHeight() >= 215;
+    listeningMini.setBounds (showMini ? recent.removeFromTop (jmin (m.px (350), recent.getHeight())) : Rectangle<int>());
+    listeningMini.setVisible (showMini);
     recent = recentPanel.reduced (pad);
     recentHeading = recent.removeFromTop (recentTitleHeight);
     recentEmpty = recent;

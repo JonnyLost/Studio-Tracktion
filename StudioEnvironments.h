@@ -10,6 +10,8 @@
 #include "EnvironmentTemplates.h"
 #include "DailyPreludeWeather.h"
 #include "ListeningRoom.h"
+#include "ListeningRoomMini.h"
+#include "ComposerJournal.h"
 
 namespace studio
 {
@@ -72,7 +74,9 @@ private:
     juce::PropertiesFile& preferences;
     PreludeWeather weather;
     ListeningRoom listeningRoom;
-    bool listeningEnabled = true;
+    ListeningRoomMini listeningMini;
+    ComposerJournal journal;
+    bool listeningEnabled = true, journalEnabled = true;
     std::array<std::unique_ptr<SceneTile>, environments::templates.size()> tiles;
     juce::RecentlyOpenedFilesList recentProjects;
     std::array<juce::TextButton, 3> recentButtons;
