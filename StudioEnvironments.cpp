@@ -172,7 +172,7 @@ void StudioEnvironmentWelcome::SceneTile::paintButton (Graphics& g, bool hovered
     g.drawFittedText (subtitle, text, Justification::centred, 1);
 }
 
-StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : preferences (prefs), weather (prefs)
+StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : preferences (prefs), weather (prefs), listeningRoom (prefs)
 {
     setWantsKeyboardFocus (true);
     setTitle ("Studio welcome screen");
@@ -182,6 +182,7 @@ StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : pre
     launchEnabled = preferences.getBoolValue (showKey, true);
     cycleEnabled = preferences.getBoolValue (cycleKey, true);
     preludeEnabled = preferences.getBoolValue (preludeKey, true);
+    listeningEnabled = preferences.getBoolValue ("studio.listening.enabled", true);
     rotationId = jlimit (1, 3, preferences.getIntValue (rotationKey, 1));
     recentProjects.setMaxNumberOfItems (8);
     recentProjects.restoreFromString (preferences.getValue (recentKey));
@@ -198,7 +199,13 @@ StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : pre
         addAndMakeVisible (*tile);
         tiles[i] = std::move (tile);
     }
-    for (auto* button : { &openProject, &continueButton, &settings, &customTemplates }) addAndMakeVisible (*button);
+    for (auto* button : { &openProject, &continueButton, &settings, &customTemplates, &listeningButton }) addAndMakeVisible (*button);
+    listeningButton.setVisible (listeningEnabled);
+    listeningButton.setTooltip ("Open JWC Radio and your local audio collections");
+    addChildComponent (listeningRoom);
+    listeningButton.onClick = [this] { if (listeningEnabled) listeningRoom.open(); };
+    listeningRoom.onPlayingChanged = [this] (bool active)
+    { listeningButton.setButtonText (active ? "Listening Room (On)" : "Listening Room..."); };
     for (size_t i = 0; i < recentButtons.size(); ++i)
     {
         auto& button = recentButtons[i];
@@ -259,6 +266,7 @@ void StudioEnvironmentWelcome::open (bool chooseNextArtwork)
     refreshRecents();
     refreshPrelude();
     setVisible (true);
+    listeningRoom.setWelcomeActive (listeningEnabled);
     if (preludeEnabled && getPeer() != nullptr) weather.start();
     if (onWelcomeVisibility) onWelcomeVisibility (true);
     resized();
@@ -272,6 +280,7 @@ void StudioEnvironmentWelcome::dismiss()
     const bool wasVisible = isVisible();
     stopTimer();
     weather.stop();
+    listeningRoom.leaveWelcome();
     previousArtwork = Image();
     previousSoftenedArtwork = Image();
     setVisible (false);
@@ -286,6 +295,10 @@ bool StudioEnvironmentWelcome::essentialControlsFit() const
     { return ! c.getBounds().isEmpty() && getLocalBounds().contains (c.getBounds()); };
     for (const Component* c : std::array<const Component*, 4> { &openProject, &continueButton, &settings, &customTemplates })
         if (! inside (*c)) return false;
+    if (listeningEnabled && (! inside (listeningButton) || listeningButton.getBounds().intersects (settings.getBounds())
+        || listeningButton.getBounds().intersects (openProject.getBounds())
+        || listeningButton.getBounds().intersects (continueButton.getBounds())
+        || listeningButton.getBounds().intersects (customTemplates.getBounds()))) return false;
     for (const auto& tile : tiles) if (! inside (*tile)) return false;
     for (const auto& button : recentButtons) if (button.isVisible() && ! inside (button)) return false;
     // All six factory cards must stay on one bottom shelf, including at
@@ -417,6 +430,17 @@ void StudioEnvironmentWelcome::showBackgroundSettings()
     { if (safe != nullptr) { safe->cycleEnabled = ! safe->cycleEnabled; safe->updateRotationTimer(); safe->persistPreferences(); } });
     menu.addItem ("Show at startup", true, launchEnabled, [safe]
     { if (safe != nullptr) { safe->launchEnabled = ! safe->launchEnabled; safe->persistPreferences(); } });
+    menu.addItem ("Show Listening Room", true, listeningEnabled, [safe]
+    {
+        if (safe == nullptr) return;
+        safe->listeningEnabled = ! safe->listeningEnabled;
+        safe->listeningButton.setVisible (safe->listeningEnabled);
+        safe->listeningRoom.setWelcomeActive (safe->listeningEnabled && safe->isVisible());
+        safe->preferences.setValue ("studio.listening.enabled", safe->listeningEnabled);
+        safe->preferences.saveIfNeeded();
+        safe->resized();
+        safe->repaint();
+    });
     menu.addItem ("Show Daily Prelude", true, preludeEnabled, [safe]
     {
         if (safe == nullptr) return;
@@ -496,7 +520,7 @@ void StudioEnvironmentWelcome::advanceScene()
 }
 void StudioEnvironmentWelcome::timerCallback()
 {
-    if (! isVisible()) { stopTimer(); weather.stop(); return; }
+    if (! isVisible()) { stopTimer(); weather.stop(); listeningRoom.leaveWelcome(); return; }
     const auto now = Time::getMillisecondCounterHiRes();
     if (preludeEnabled && now >= nextPreludeAt) { refreshPrelude(); tickWeather(); }
     if (previousArtwork.isValid())
@@ -521,6 +545,7 @@ Image StudioEnvironmentWelcome::loadArtwork (int index) const
 }
 bool StudioEnvironmentWelcome::keyPressed (const KeyPress& key)
 {
+    if (listeningRoom.isVisible() && key == KeyPress::escapeKey) return listeningRoom.keyPressed (key);
     if (key == KeyPress::escapeKey) { continueButton.triggerClick(); return true; }
     if (key == KeyPress::leftKey) { stepScene (-1); return true; }
     if (key == KeyPress::rightKey) { stepScene (1); return true; }
@@ -759,6 +784,12 @@ void StudioEnvironmentWelcome::resized()
     auto footer = area.removeFromBottom (jmin (m.control (42, 14), getHeight() / 9));
     settings.setBounds (footer.removeFromRight (jmin (m.span (112), footer.getWidth() / 5)));
     footer.removeFromRight (gap);
+    if (listeningEnabled)
+    {
+        listeningButton.setBounds (footer.removeFromRight (jmin (m.span (160), footer.getWidth() / 4)));
+        footer.removeFromRight (gap);
+    }
+    else listeningButton.setBounds ({});
     auto buttonWidth = jmin (m.span (190), jmax (1, (footer.getWidth() - 2 * gap) / 3));
     openProject.setBounds (footer.removeFromLeft (buttonWidth));
     footer.removeFromLeft (gap);
@@ -766,6 +797,8 @@ void StudioEnvironmentWelcome::resized()
     footer.removeFromLeft (gap);
     customTemplates.setBounds (footer.removeFromLeft (jmin (buttonWidth, footer.getWidth())));
     sceneCaption = footer.reduced (gap, 0);
+    listeningRoom.setBounds (getLocalBounds().withSizeKeepingCentre (jmin (getWidth() - 2 * margin, 920),
+        jmin (getHeight() - 2 * margin, 570)));
     area.removeFromBottom (gap);
     // One compact six-card shelf across the full width, leaving the
     // central artwork clear. Bound its height even with enlarged text.

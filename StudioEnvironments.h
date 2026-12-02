@@ -9,6 +9,7 @@
 #include "EnvironmentSelection.h"
 #include "EnvironmentTemplates.h"
 #include "DailyPreludeWeather.h"
+#include "ListeningRoom.h"
 
 namespace studio
 {
@@ -70,6 +71,8 @@ private:
 
     juce::PropertiesFile& preferences;
     PreludeWeather weather;
+    ListeningRoom listeningRoom;
+    bool listeningEnabled = true;
     std::array<std::unique_ptr<SceneTile>, environments::templates.size()> tiles;
     juce::RecentlyOpenedFilesList recentProjects;
     std::array<juce::TextButton, 3> recentButtons;
@@ -86,6 +89,6 @@ private:
     int favourites = environments::allScenesMask;
 
     juce::TextButton openProject { "Open Project..." }, continueButton { "Continue to Studio" },
-                     settings { "Settings..." }, customTemplates { "My Templates..." };
+                     settings { "Settings..." }, customTemplates { "My Templates..." }, listeningButton { "Listening Room..." };
 };
 }

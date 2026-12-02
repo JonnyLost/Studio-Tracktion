@@ -765,6 +765,10 @@ juce_add_binary_data(StudioEnvironmentsAssets
     assets/environments/OrchestralStage.jpg
     assets/environments/ComposerDesk.jpg
     assets/environments/ModernStudio.jpg)
+juce_add_binary_data(StudioListeningAssets
+    NAMESPACE StudioListeningData HEADER_NAME StudioListeningData.h
+    SOURCES assets/listening/JwcRadioStarter.json)
+target_link_libraries(Studio PRIVATE StudioListeningAssets)
 juce_add_binary_data(StudioStageAssets
     NAMESPACE StudioStageData HEADER_NAME StudioStageData.h
     SOURCES assets/seating/Studio_Atlas_Master_I-XL.json)
@@ -783,6 +787,7 @@ target_sources(Studio PRIVATE Studio.cpp OstinatoCore.h OstinatoLibrary.h Ostina
     StudioReverbEffect.cpp StudioReverbEffect.h StudioSpatialEffect.cpp StudioSpatialEffect.h SpatialSource.h SpatialBinaural.h SpatialEarlyReflections.h
     SpatialCanvas.cpp SpatialWorkspace.cpp SpatialWorkspace.h StagePresentation.h
     StudioEnvironments.cpp StudioEnvironments.h EnvironmentSelection.h DailyPreludeCatalog.h DailyPreludeWeather.h DailyPreludeWeatherModel.h
+    ListeningRoom.cpp ListeningRoom.h ListeningRoomModel.h
     FilmScoringWorkspace.h FilmScoringCore.h FilmScoringState.h
     FilmPictureSync.h FilmScoringCueSheet.h FilmCueDelivery.h FilmCueRender.h
     FilmStemDelivery.h FilmStemState.h)
@@ -798,9 +803,9 @@ target_link_libraries(Studio PRIVATE
     juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils)
 if(APPLE)
     enable_language(OBJCXX)
-    target_sources(Studio PRIVATE macos/StudioDocuments.mm macos/StudioWeather.mm assets/StudioDocument.icns)
-    set_source_files_properties(macos/StudioWeather.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc -std=c++17")
-    target_link_libraries(Studio PRIVATE "-framework CoreLocation" "-framework Foundation")
+    target_sources(Studio PRIVATE macos/StudioDocuments.mm macos/StudioWeather.mm macos/StudioListening.mm assets/StudioDocument.icns)
+    set_source_files_properties(macos/StudioWeather.mm macos/StudioListening.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc -std=c++17")
+    target_link_libraries(Studio PRIVATE "-framework CoreLocation" "-framework Foundation" "-framework AVFoundation" "-framework CoreMedia")
     set_source_files_properties(assets/StudioDocument.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     # The Apple DLS bridge calls MusicDeviceMIDIEvent in AudioToolbox.
     target_link_libraries(Studio PRIVATE "-framework AudioToolbox")
