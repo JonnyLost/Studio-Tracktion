@@ -175,8 +175,8 @@ void StudioEnvironmentWelcome::SceneTile::paintButton (Graphics& g, bool hovered
 StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : preferences (prefs), weather (prefs), listeningRoom (prefs), listeningMini (listeningRoom), journal (prefs)
 {
     setWantsKeyboardFocus (true);
-    setTitle ("Studio welcome screen");
-    setDescription ("Choose a musical starting point, recent project, or background settings.");
+    setTitle ("The Composer's Desk");
+    setDescription ("The Composer's Desk: project templates, recent projects, Listening Room, Daily Prelude and journal.");
     setOpaque (true);
     favourites = environments::eligibleMask (preferences.getIntValue (favouritesKey, environments::allScenesMask));
     launchEnabled = preferences.getBoolValue (showKey, true);
@@ -225,7 +225,7 @@ StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : pre
     }
     openProject.setTooltip ("Open an existing Studio project");
     continueButton.setTooltip ("Return to the arrangement");
-    settings.setTitle ("Welcome settings");
+    settings.setTitle ("Composer's Desk settings");
     settings.setTooltip ("Choose background, favourites, rotation, Daily Prelude and startup behaviour");
     openProject.onClick = [this] { dismiss(); if (onOpenProject) onOpenProject(); };
     continueButton.onClick = [this] { dismiss(); if (onContinue) onContinue(); };
@@ -276,6 +276,12 @@ void StudioEnvironmentWelcome::refreshRecents()
 }
 void StudioEnvironmentWelcome::open (bool chooseNextArtwork)
 {
+    auto& editor = journal.editorComponent();
+    if (editor.getParentComponent() != this)
+    {
+        if (editor.isVisible() && ! journal.closeEditor()) return;
+        addChildComponent (editor);
+    }
     if (chooseNextArtwork)
         selectScene (environments::nextScene (preferences.getIntValue (lastKey, -1), favourites,
                       currentRotation (rotationId), (std::uint32_t) Random::getSystemRandom().nextInt()), false);
@@ -305,6 +311,33 @@ void StudioEnvironmentWelcome::dismiss()
     setVisible (false);
     persistPreferences();
     if (wasVisible && onWelcomeVisibility) onWelcomeVisibility (false);
+}
+// The same journal instance (including its live draft) serves both views.
+void StudioEnvironmentWelcome::openJournalInStudio (Component& host)
+{
+    if (isVisible() || ! host.isShowing()) return;
+    auto& editor = journal.editorComponent();
+    if (editor.getParentComponent() != &host) host.addChildComponent (editor);
+    journal.refresh();
+    layoutJournalInStudio (host);
+    journal.open (false);
+}
+void StudioEnvironmentWelcome::layoutJournalInStudio (Component& host)
+{
+    auto& editor = journal.editorComponent();
+    if (editor.getParentComponent() != &host) return;
+    auto area = host.getLocalBounds().reduced (20);
+    editor.setBounds (area.withSizeKeepingCentre (jmin (area.getWidth(), 920), jmin (area.getHeight(), 570)));
+    if (editor.isVisible()) editor.toFront (false);
+}
+bool StudioEnvironmentWelcome::journalOpenInStudio()
+{
+    auto& editor = journal.editorComponent();
+    return editor.getParentComponent() != this && editor.isVisible();
+}
+bool StudioEnvironmentWelcome::closeStudioJournal()
+{
+    return ! journalOpenInStudio() || journal.closeEditor();
 }
 void StudioEnvironmentWelcome::selectForReview (int index) { selectScene (index, false); }
 
@@ -468,9 +501,9 @@ void StudioEnvironmentWelcome::showBackgroundSettings()
         safe->resized();
         safe->repaint();
     });
-    menu.addItem ("Open Composer's Journal...", journalEnabled, false, [safe]
-    { if (safe != nullptr && safe->isShowing() && safe->journalEnabled) safe->journal.open (false); });
-    menu.addItem ("Show Composer's Journal", true, journalEnabled, [safe]
+    menu.addItem ("Open Composer's Journal...", true, false, [safe]
+    { if (safe != nullptr && safe->isShowing()) safe->journal.open (false); });
+    menu.addItem ("Show journal on the Desk", true, journalEnabled, [safe]
     {
         if (safe == nullptr) return;
         safe->journalEnabled = ! safe->journalEnabled;
@@ -500,7 +533,7 @@ void StudioEnvironmentWelcome::showBackgroundSettings()
     {
         if (safe == nullptr || ! safe->preludeEnabled || ! safe->isShowing()) return;
         AlertWindow::showOkCancelBox (MessageBoxIconType::InfoIcon, "Local weather",
-            "Use macOS Location Services? Studio sends only approximate coordinates to Open-Meteo for weather while Welcome is open. No location history is stored.",
+            "Use macOS Location Services? Studio sends only approximate coordinates to Open-Meteo for weather while the Composer's Desk is open. No location history is stored.",
             "Use Current Location", "Cancel", safe.getComponent(), ModalCallbackFunction::create ([safe] (int result)
             {
                 if (result != 1 || safe == nullptr || ! safe->preludeEnabled || ! safe->isShowing()) return;
@@ -698,7 +731,7 @@ void StudioEnvironmentWelcome::paintIdentity (Graphics& g)
     auto main = area.removeFromTop (roundToInt (height * 0.32f));
     fitted (g, "THE COMPOSER'S", top, jmin (appearance.fontSize (21.0f), width / 13.0f, (float) top.getHeight() * 0.88f),
             gold, 1, true, Font::plain, centered);
-    fitted (g, "STUDIO", main, jmin (appearance.fontSize (57.0f), width / 4.6f, (float) main.getHeight() * 0.98f),
+    fitted (g, "DESK", main, jmin (appearance.fontSize (57.0f), width / 4.6f, (float) main.getHeight() * 0.98f),
             cream, 1, true, Font::plain, centered);
     g.setColour (Colour (0xffaa8a56));
     g.fillRect (area.getX() + area.getWidth() / 8, area.getY(), area.getWidth() * 3 / 4, 1);
@@ -839,7 +872,8 @@ void StudioEnvironmentWelcome::resized()
     sceneCaption = footer.reduced (gap, 0);
     listeningRoom.setBounds (getLocalBounds().withSizeKeepingCentre (jmin (getWidth() - 2 * margin, 920),
         jmin (getHeight() - 2 * margin, 570)));
-    journal.editorComponent().setBounds (listeningRoom.getBounds());
+    if (journal.editorComponent().getParentComponent() == this)
+        journal.editorComponent().setBounds (listeningRoom.getBounds());
     area.removeFromBottom (gap);
     // One compact six-card shelf across the full width, leaving the
     // central artwork clear. Bound its height even with enlarged text.

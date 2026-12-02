@@ -609,7 +609,7 @@ private:
     const bool canEdit;
 };
 
-enum class RailIcon { instruments, channel, stage, picture, articulations, piano, mixer, more };
+enum class RailIcon { instruments, channel, stage, picture, articulations, piano, mixer, more, desk, journal };
 
 class RailButton final : public juce::TextButton
 {
@@ -697,6 +697,17 @@ private:
                     g.fillRect (2, y, 14, 1);
                     g.fillRoundedRectangle ((float) (y == 9 ? 10 : 5), (float) y - 1.5f, 3.0f, 4.0f, 0.8f);
                 }
+                break;
+            case RailIcon::desk:
+                g.drawLine (2.0f, 8.0f, 9.0f, 2.0f, 1.3f);
+                g.drawLine (9.0f, 2.0f, 16.0f, 8.0f, 1.3f);
+                g.drawRect (4, 8, 10, 8, 1);
+                g.drawRect (8, 11, 3, 5, 1);
+                break;
+            case RailIcon::journal:
+                g.drawRoundedRectangle (3.0f, 2.0f, 12.0f, 14.0f, 1.5f, 1.2f);
+                g.drawVerticalLine (6, 3.0f, 15.0f);
+                for (int y : { 6, 9, 12 }) g.drawHorizontalLine (y, 8.0f, 13.0f);
                 break;
             case RailIcon::more:
                 for (int x : { 3, 8, 13 })

@@ -906,9 +906,13 @@ public:
                 toggleWorkspace (Workspace::articulations);
             }
         };
-        // The rail contains real composer destinations only. Stage subviews
-        // live in its workspace header; diagnostics live under View.
-        // Reserve the remaining rail space for actual future composing tools.
+        // Personal navigation is separate from production workspaces.
+        railContent.addAndMakeVisible (deskButton);
+        railContent.addAndMakeVisible (journalButton);
+        deskButton.setTooltip ("Return to the Composer's Desk without closing your project");
+        journalButton.setTooltip ("Open the Composer's Journal without leaving your project");
+        deskButton.onClick = [this] { openComposerDesk(); };
+        journalButton.onClick = [this] { openComposerJournal(); };
         stageButton.setTooltip ("Orchestral Stage | Rooms, Virtual Microphones and Arrangement Reference");
         instrumentsButton.setTooltip ("Instrument browser | Open the selected instrument from its own editor");
         addAndMakeVisible (closeWorkspace);
@@ -1247,6 +1251,19 @@ public:
             environmentWelcome.onWelcomeVisibility (true);
     }
 
+    void openComposerDesk()
+    {
+        if (busy || (edit && edit->getTransport().isRecording())) return;
+        if (! environmentWelcome.closeStudioJournal()) return;
+        environmentWelcome.open (false);
+    }
+
+    void openComposerJournal()
+    {
+        if (busy || (edit && edit->getTransport().isRecording())) return;
+        environmentWelcome.openJournalInStudio (*this);
+    }
+
     void showStartupWelcome()
     {
         if (! directDocumentRequested && edit == nullptr && pendingDocument == File()
@@ -1540,6 +1557,11 @@ public:
             }
             return environmentWelcome.keyPressed (key);
         }
+        if (environmentWelcome.journalOpenInStudio())
+        {
+            if (key == KeyPress::escapeKey) { environmentWelcome.closeStudioJournal(); return true; }
+            return false; // Do not route journal typing to arrangement shortcuts.
+        }
         if (handleAppearanceKey (key)
             || ((articulation.isShowing() || articulationStrip.isShowing()) && articulation.keyPressed (key))) return true;
         if (key == KeyPress::spaceKey && (play.isEnabled()||chaseStarting))
@@ -1772,13 +1794,15 @@ public:
         railViewport.setBounds (railBounds);
         const int tileHeight = m.px (50) + m.line (11, 1) - m.px (14);
         railContent.setSize (railViewport.getMaximumVisibleWidth(),
-                             tileHeight * (int) railItems().size() + m.px (8));
+                             tileHeight * ((int) railItems().size() + 2) + m.px (8));
         // Reserve the scrollbar only when the complete rail needs it.
         if (railContent.getHeight() > railBounds.getHeight())
             railContent.setSize (jmax (1, railBounds.getWidth() - railViewport.getScrollBarThickness()), railContent.getHeight());
         auto destinations = railContent.getLocalBounds().reduced (m.px (3), m.px (4));
+        deskButton.setBounds (destinations.removeFromTop (tileHeight).reduced (0, m.px (1)));
         for (const auto& item : railItems())
             item.button->setBounds (destinations.removeFromTop (tileHeight).reduced (0, m.px (1)));
+        journalButton.setBounds (destinations.removeFromTop (tileHeight).reduced (0, m.px (1)));
 
         // The right Inspector owns an actual column, never an overlay. Both
         // arrangement and lower production workspace receive the same
@@ -1874,6 +1898,7 @@ public:
         if (inspectorOpen) inspectorDrawer.toFront (false);
         environmentWelcome.setBounds (getLocalBounds());
         if (environmentWelcome.isVisible()) environmentWelcome.toFront (false);
+        else environmentWelcome.layoutJournalInStudio (*this);
         repaint();
     }
 
@@ -2181,10 +2206,11 @@ public:
         }
         PopupMenu menu;
         menu.addItem ("Ostinato Engine...", edit!=nullptr, false, [safe]{if(safe!=nullptr)safe->showOstinato();});
-        menu.addItem ("Studio Environments...", [safe]
+        menu.addItem ("Composer's Desk...", [safe]
         {
-            if (safe != nullptr) safe->environmentWelcome.open (false);
+            if (safe != nullptr) safe->openComposerDesk();
         });
+        menu.addItem ("Composer's Journal...", [safe] { if (safe != nullptr) safe->openComposerJournal(); });
         menu.addSeparator();
         menu.addItem ("Show Selected Track Inspector", true, inspectorOpen, [safe]
         {
@@ -2251,7 +2277,7 @@ public:
         mMidiExport, mAudioExport, mAudioSettings, mPluginManager, mUndo, mRedo,
         mAddInstrument, mAddSynth, mAddSampler, mAddAudio, mAddMidiClip, mNewGroup, mGroupSelected,
         mRegionActions, mRewind, mRecord, mFlashback, mCycle, mClick,
-        mBrowser, mPiano, mStage, mMixer, mInspector, mEnvironments,
+        mBrowser, mPiano, mStage, mMixer, mInspector, mEnvironments, mComposerJournal,
         mMidiMonitor, mResources, mAuditionKeyboard, mDockAuditionKeyboard, mFloatAuditionKeyboard,
         mHideAuditionKeyboard, mRoomReturnArrangement, mScaleUp, mScaleDown, mScaleReset,
         mTransportCycle, mTransportClick, mTransportElapsed, mTransportTempo,
@@ -2355,7 +2381,8 @@ public:
             case 6: // View
                 add (mInspector, "Selected Track Inspector", project, inspectorOpen);
                 add (mRoomReturnArrangement, "Show Stage Reverb Return in Arrangement", project, showRoomReturnTrack);
-                add (mEnvironments, "Studio Environments...");
+                add (mEnvironments, "Composer's Desk...");
+                add (mComposerJournal, "Composer's Journal...");
                 add (mSettings, "Studio Settings...");
                 add (mAtelier, "Cinematic Atelier Instrument...", project && workflowTrack() != nullptr);
                 add (mAuditionKeyboard, "Show On-Screen MIDI Keyboard  Shift-Command-K",
@@ -2456,7 +2483,7 @@ public:
             case C::keyboard: toggleAuditionKeyboard(); break;
             case C::resources: if (resources.onOpen) resources.onOpen(); break;
             case C::settings: showStudioSettings(); break;
-            case C::environments: environmentWelcome.open (false); break;
+            case C::environments: openComposerDesk(); break;
         }
     }
 
@@ -2535,7 +2562,8 @@ public:
             case mMixer: showWorkspace (Workspace::mix); break;
             case mInspector: setInspectorOpen (! inspectorOpen); break;
             case mRoomReturnArrangement: setRoomReturnTrackVisible (! showRoomReturnTrack); break;
-            case mEnvironments: environmentWelcome.open (false); break;
+            case mEnvironments: openComposerDesk(); break;
+            case mComposerJournal: openComposerJournal(); break;
             case mAuditionKeyboard: toggleAuditionKeyboard(); break;
             case mDockAuditionKeyboard: setKeyboardDocked (true); break;
             case mFloatAuditionKeyboard: setKeyboardDocked (false); break;
@@ -2800,7 +2828,9 @@ private:
                        pianoButton { "Piano Roll", studio::RailIcon::piano },
                        articulationsButton { "Articulations", studio::RailIcon::articulations },
                        stageButton { "Stage", studio::RailIcon::stage },
-                       mixButton { "Mixer", studio::RailIcon::mixer };
+                       mixButton { "Mixer", studio::RailIcon::mixer },
+                       deskButton { "Desk", studio::RailIcon::desk },
+                       journalButton { "Journal", studio::RailIcon::journal };
     TextButton compactButton { "Compact" }, splitButton { "Split" },
                expandedButton { "Expanded" }, closeWorkspace { "Hide" };
     std::array<TextButton, 2> workspaceLinks;
@@ -5101,7 +5131,7 @@ private:
                 }
                 const ScopedValueSetter<bool> writing (busy, true);
                 const auto result = createProjectCopy (*edit, projectDocument, file, true);
-                message.setText (result ? "Template saved. Find it under My Templates on the Welcome Screen."
+                message.setText (result ? "Template saved. Find it under My Templates on the Composer's Desk."
                     : "Template not saved: " + String::fromUTF8 (result.error.c_str()), dontSendNotification);
             });
     }
@@ -9965,8 +9995,24 @@ int StudioView::runInterfaceReview (const File& output)
     // A compact composer rail must expose only distinct destinations.
     // Stage sub-pages, instrument detail, and diagnostics remain reachable
     // through their owning workspace or View, never a duplicate More menu.
-    if (railContent.getNumChildComponents() != (int) railItems().size())
-        return fail ("composer navigation contains redundant rail destinations");
+    if (railContent.getNumChildComponents() != (int) railItems().size() + 2
+        || deskButton.getBounds().isEmpty() || journalButton.getBounds().isEmpty())
+        return fail ("composer navigation destinations missing or redundant");
+    // Desk and journal actions must keep the current edit and workspace alive.
+    auto* navigationEdit = edit.get();
+    const auto navigationWorkspace = workspace;
+    deskButton.onClick();
+    if (! environmentWelcome.isVisible() || edit.get() != navigationEdit || workspace != navigationWorkspace)
+        return fail ("Desk navigation changed the current edit");
+    environmentWelcome.dismiss();
+    if (isShowing())
+    {
+        journalButton.onClick();
+        if (! environmentWelcome.journalOpenInStudio() || environmentWelcome.isVisible()
+            || edit.get() != navigationEdit || workspace != navigationWorkspace)
+            return fail ("Journal navigation changed the current edit");
+        if (! environmentWelcome.closeStudioJournal()) return fail ("close shared journal");
+    }
     setDockMode (DockMode::split);
     showWorkspace (Workspace::stage);
     const int expectedStageHeight = jmax (studio::appearance.defaultWorkspaceHeight (getHeight()), getHeight() * 55 / 100);

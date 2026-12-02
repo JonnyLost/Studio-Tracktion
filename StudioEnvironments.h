@@ -32,6 +32,10 @@ public:
     bool showAtLaunch() const;
     void open (bool chooseNextArtwork);
     void dismiss();
+    void openJournalInStudio (juce::Component& host);
+    void layoutJournalInStudio (juce::Component& host);
+    bool journalOpenInStudio();
+    bool closeStudioJournal();
     void selectForReview (int index);
     int selectedScene() const { return scene; }
     bool essentialControlsFit() const;
