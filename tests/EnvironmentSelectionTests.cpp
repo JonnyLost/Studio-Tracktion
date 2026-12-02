@@ -3,6 +3,7 @@
 #include "../EnvironmentTemplates.h"
 #include "../DailyPreludeCatalog.h"
 #include "../DailyPreludeWeatherModel.h"
+#include "../ListeningRoomModel.h"
 #include <limits>
 
 #include <cassert>
@@ -76,5 +77,17 @@ int main()
         || displayTemperature (0, true) != 32 || displayTemperature (20, true) != 68
         || displayTemperature (-5, false) != -5 || usableTemperature (999)
         || refreshMillis != 1800000.0) return 1;
-    std::cout << "Studio Environments rotation, templates, Daily Prelude calendar and weather model passed.\n";
+    using namespace studio::listening;
+    static_assert (httpsStream ("https://stream.wqxr.org/wqxr-web"));
+    static_assert (! httpsStream ("http://example.com/stream"));
+    static_assert (! httpsStream ("file:///tmp/music.wav"));
+    static_assert (! httpsStream ("https://user@host/stream"));
+    static_assert (! httpsStream ("https:///stream"));
+    Failover endpoints;
+    endpoints.reset (3);
+    if (! endpoints.advance() || endpoints.index != 1 || ! endpoints.advance() || endpoints.index != 2
+        || endpoints.advance()) return 1;
+    endpoints.reset (1);
+    if (endpoints.advance()) return 1;
+    std::cout << "Studio Environments, Daily Prelude and Listening Room model passed.\n";
 }

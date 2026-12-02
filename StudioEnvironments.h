@@ -9,6 +9,9 @@
 #include "EnvironmentSelection.h"
 #include "EnvironmentTemplates.h"
 #include "DailyPreludeWeather.h"
+#include "ListeningRoom.h"
+#include "ListeningRoomMini.h"
+#include "ComposerJournal.h"
 
 namespace studio
 {
@@ -29,6 +32,10 @@ public:
     bool showAtLaunch() const;
     void open (bool chooseNextArtwork);
     void dismiss();
+    void openJournalInStudio (juce::Component& host);
+    void layoutJournalInStudio (juce::Component& host);
+    bool journalOpenInStudio();
+    bool closeStudioJournal();
     void selectForReview (int index);
     int selectedScene() const { return scene; }
     bool essentialControlsFit() const;
@@ -70,6 +77,10 @@ private:
 
     juce::PropertiesFile& preferences;
     PreludeWeather weather;
+    ListeningRoom listeningRoom;
+    ListeningRoomMini listeningMini;
+    ComposerJournal journal;
+    bool listeningEnabled = true, journalEnabled = true;
     std::array<std::unique_ptr<SceneTile>, environments::templates.size()> tiles;
     juce::RecentlyOpenedFilesList recentProjects;
     std::array<juce::TextButton, 3> recentButtons;
@@ -86,6 +97,6 @@ private:
     int favourites = environments::allScenesMask;
 
     juce::TextButton openProject { "Open Project..." }, continueButton { "Continue to Studio" },
-                     settings { "Settings..." }, customTemplates { "My Templates..." };
+                     settings { "Settings..." }, customTemplates { "My Templates..." }, listeningButton { "Listening Room..." };
 };
 }
