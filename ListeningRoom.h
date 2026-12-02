@@ -14,6 +14,7 @@ public:
     void open();
     void leaveWelcome();
     void setWelcomeActive (bool);
+    bool reviewCatalog() const;
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
@@ -65,7 +66,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     juce::ComboBox mode, genre;
     juce::TextEditor search;
-    juce::ListBox list { "Listening Room catalog", this };
+    juce::ListBox list { "Listening Room catalog", nullptr };
     juce::Label title, detail, status, time, volumeLabel;
     juce::Slider volume, seek;
     juce::TextButton close { "Close" }, play { "Play" }, stopButton { "Stop" },

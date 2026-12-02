@@ -227,7 +227,12 @@ StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : pre
     selectScene (jlimit (0, environments::sceneCount - 1, preferences.getIntValue (lastKey, 0)), false);
     setVisible (false);
 }
-StudioEnvironmentWelcome::~StudioEnvironmentWelcome() { stopTimer(); }
+StudioEnvironmentWelcome::~StudioEnvironmentWelcome()
+{
+    stopTimer();
+    listeningRoom.onPlayingChanged = nullptr;
+    listeningRoom.leaveWelcome();
+}
 bool StudioEnvironmentWelcome::showAtLaunch() const { return launchEnabled; }
 
 void StudioEnvironmentWelcome::rememberProject (const File& file)
@@ -334,7 +339,7 @@ bool StudioEnvironmentWelcome::reviewTemplateCards()
 {
     auto original = std::move (onNewProject);
     const auto initialScene = scene;
-    bool valid = true;
+    bool valid = listeningRoom.reviewCatalog();
     for (size_t i = 0; i < tiles.size(); ++i)
     {
         bool called = false;
@@ -789,7 +794,7 @@ void StudioEnvironmentWelcome::resized()
         listeningButton.setBounds (footer.removeFromRight (jmin (m.span (160), footer.getWidth() / 4)));
         footer.removeFromRight (gap);
     }
-    else listeningButton.setBounds ({});
+    else listeningButton.setBounds (Rectangle<int>());
     auto buttonWidth = jmin (m.span (190), jmax (1, (footer.getWidth() - 2 * gap) / 3));
     openProject.setBounds (footer.removeFromLeft (buttonWidth));
     footer.removeFromLeft (gap);

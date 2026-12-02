@@ -18,6 +18,7 @@
         [[NSNotificationCenter defaultCenter] removeObserver:self.endObserver];
     self.endObserver = nil;
     [self.player pause];
+    [self.player.currentItem cancelPendingSeeks];
     [self.player.currentItem.asset cancelLoading];
     [self.player replaceCurrentItemWithPlayerItem:nil];
     self.player = nil;

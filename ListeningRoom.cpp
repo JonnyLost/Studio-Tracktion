@@ -78,6 +78,7 @@ ListeningRoom::ListeningRoom (PropertiesFile& properties) : prefs (properties)
     search.setTextToShowWhenEmpty ("Search stations, composers or recordings", Colour (0xffb7b1a7));
     search.setTitle ("Search listening library");
     search.onTextChange = [this] { rebuildRows(); };
+    list.setModel (this);
     list.setRowHeight (34);
     list.setColour (ListBox::backgroundColourId, Colour (0xff17191e));
     list.setMultipleSelectionEnabled (false);
@@ -97,6 +98,7 @@ ListeningRoom::ListeningRoom (PropertiesFile& properties) : prefs (properties)
     seek.setSliderStyle (Slider::LinearHorizontal);
     seek.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
     seek.setTitle ("Local audio playback position");
+    seek.setEnabled (false);
     seek.onDragStart = [this] { adjustingSeek = true; };
     seek.onDragEnd = [this] { adjustingSeek = false; };
     seek.onValueChange = [this]
@@ -171,8 +173,9 @@ bool ListeningRoom::readCatalog (const String& json, std::vector<Station>& resul
 {
     if (json.isEmpty() || json.getNumBytesAsUTF8() > catalogLimit) return false;
     const auto doc = JSON::parse (json);
+    const auto version = doc.getProperty ("version", {});
     if (! doc.isObject() || doc.getProperty ("format", {}).toString() != "studio.radio.catalog"
-        || (int) doc.getProperty ("version", 0) != 1) return false;
+        || ! version.isInt() || (int) version != 1) return false;
     const auto value = doc.getProperty ("stations", {});
     const auto* list = value.getArray();
     if (list == nullptr || list->isEmpty() || list->size() > (int) listening::maximumStations) return false;
@@ -205,6 +208,20 @@ bool ListeningRoom::readCatalog (const String& json, std::vector<Station>& resul
     }
     result = std::move (parsed);
     return true;
+}
+bool ListeningRoom::reviewCatalog() const
+{
+    std::vector<Station> fixture;
+    const auto* bytes = StudioListeningData::JwcRadioStarter_json;
+    const auto size = StudioListeningData::JwcRadioStarter_jsonSize;
+    if (! readCatalog (String::fromUTF8 (bytes, size), fixture) || fixture.size() != 49) return false;
+    if (readCatalog ("{\"format\":\"studio.radio.catalog\",\"version\":1,\"stations\":[]}", fixture)
+        || fixture.size() != 49) return false;
+    if (readCatalog ("{\"format\":\"studio.radio.catalog\",\"version\":1,\"stations\":[{\"id\":\"bad\",\"name\":\"Bad\",\"genre\":\"Test\",\"streams\":[\"file:///tmp/audio.wav\"]}]}", fixture)
+        || fixture.size() != 49) return false;
+    const auto found = std::find_if (fixture.begin(), fixture.end(), [] (const Station& station)
+        { return station.id == "broadcast-wqxr"; });
+    return found != fixture.end() && found->streams.size() == 2 && native == nullptr && ! playing;
 }
 void ListeningRoom::loadPreferences()
 {
@@ -376,7 +393,8 @@ void ListeningRoom::stop (const String& message)
 }
 void ListeningRoom::timerCallback()
 {
-    if (! welcomeActive || ! playing) { stop(); return; }
+    if (! welcomeActive || ! playing || getParentComponent() == nullptr || ! getParentComponent()->isShowing())
+    { stop(); return; }
    #if JUCE_MAC
     const int state = studioListeningState (native);
     const auto now = Time::getMillisecondCounterHiRes();
