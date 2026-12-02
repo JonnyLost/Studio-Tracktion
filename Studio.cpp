@@ -47,6 +47,7 @@ using namespace tracktion::literals;
 #include "StudioProjectPackage.h"
 #include "StudioProjectTemplates.h"
 #include "StudioDocumentRequests.h"
+#include "StudioAudioStartup.h"
 #if JUCE_MAC
 extern "C" void studioNoteRecentDocument (const char* path, bool directory);
 #endif
@@ -166,9 +167,43 @@ projectPackage::Result createProjectCopy (te::Edit& edit, const File& original,
     });
 }
 
+// Tracktion normally opens audio inputs during engine construction. Its
+// saved JUCE device XML can override the default input-channel count, so
+// both the default and restored state must respect macOS authorization.
+class StudioPropertyStorage final : public te::PropertyStorage
+{
+public:
+    explicit StudioPropertyStorage (const String& appName) : te::PropertyStorage (appName) {}
+    std::unique_ptr<XmlElement> getXmlProperty (te::SettingID setting) override
+    {
+        auto xml = te::PropertyStorage::getXmlProperty (setting);
+       #if JUCE_MAC
+        if (setting == te::SettingID::audio_device_setup && xml != nullptr
+            && xml->hasTagName ("DEVICESETUP") && ! studio::audioStartup::inputAuthorized())
+        {
+            if (studio::audioStartup::hasInput (*xml))
+                getPropertiesFile().setValue (studio::audioStartup::rememberedInputKey, xml->toString());
+            studio::audioStartup::suppressInput (*xml);
+        }
+       #endif
+        return xml;
+    }
+};
+
 class StudioRecordingBehaviour final : public te::EngineBehaviour
 {
 public:
+    bool shouldOpenAudioInputByDefault() override
+    {
+       #if JUCE_MAC
+        // No first-launch input activation. A previously authorized saved
+        // input configuration can still restore normally.
+        return false;
+       #else
+        return true;
+       #endif
+    }
+
     File getFileForNewAudioRecording (te::Track& track, const String& extension) override
     {
         if (! track.edit.editFileRetriever) return {};
@@ -347,8 +382,8 @@ private:
 class AudioSettingsView final : public Viewport
 {
 public:
-    explicit AudioSettingsView (AudioDeviceManager& manager)
-        : selector (manager, 0, 512, 2, 512, false, false, true, true)
+    explicit AudioSettingsView (AudioDeviceManager& manager, bool allowInputs = true)
+        : selector (manager, 0, allowInputs ? 512 : 0, 2, 512, false, false, true, true)
     {
         selector.setItemHeight (studio::appearance.control (24));
         setScrollBarThickness (studio::appearance.scrollbar());
@@ -2223,7 +2258,7 @@ public:
         mTransportLarge, mCompact, mSplit, mExpanded,
         mPerformanceFull, mPerformanceArticulation, mPerformanceNone,
         mAboutStudio, mKeyboardHelp, mSettings, mAtelier, mOpenSelectedInstrument, mRooms, mVirtualMics, mInstrumentDesigner, mUseInstrumentProfile, mUniversalInstrument, mDetachInstrumentProfile, mArmPerformanceWrite, mCancelPerformanceWrite, mTranslateInstrumentProfile, mOstinato, mProjectBackups, mRecoverySnapshot, mCloseProject, mRevertProject, mProjectInfo,
-        mRecoverySettings, mSaveTemplate, mTemplateArtwork, mCollectAudio, mMissingAudio
+        mRecoverySettings, mSaveTemplate, mTemplateArtwork, mCollectAudio, mMissingAudio, mEnableAudioInput
     };
 
     PopupMenu applicationMenu (int index)
@@ -2260,6 +2295,9 @@ public:
                 add (mAudioExport, "Export Audio...", exportWav.isEnabled());
                 menu.addSeparator();
                 add (mAudioSettings, "Audio Settings...");
+               #if JUCE_MAC
+                add (mEnableAudioInput, "Enable Audio Input...", ! busy && (! edit || (! edit->getTransport().isPlaying() && ! edit->getTransport().isRecording())));
+               #endif
                 add (mSettings, "Studio Settings...");
                 break;
             case 1: // Edit
@@ -2309,6 +2347,9 @@ public:
                 menu.addSeparator();
                 add (mPluginManager, "Plug-in Manager...");
                 add (mAudioSettings, "Audio Settings...");
+               #if JUCE_MAC
+                add (mEnableAudioInput, "Enable Audio Input...", ! busy && (! edit || (! edit->getTransport().isPlaying() && ! edit->getTransport().isRecording())));
+               #endif
                 break;
             case 6: // View
                 add (mInspector, "Selected Track Inspector", project, inspectorOpen);
@@ -2445,6 +2486,7 @@ public:
             case mMidiExport: invoke (exportMidi); break;
             case mAudioExport: invoke (exportWav); break;
             case mAudioSettings: invoke (audioSettings); break;
+            case mEnableAudioInput: enableAudioInput(); break;
             case mPluginManager: invoke (plugins); break;
             case mSettings: showStudioSettings(); break;
             case mInstrumentDesigner: showInstrumentDesigner(); break;
@@ -2631,7 +2673,7 @@ private:
     bool collapsedDockLinks = false;
     TextButton viewButton { "View..." }, inspectorButton { "Inspector" }, projectMenu { "Project..." },
                trackMenu { "Tracks..." }, dockMenu { "Layout..." };
-    te::Engine engine { "Studio 0.1", std::make_unique<StudioPluginWindows>(), std::make_unique<StudioRecordingBehaviour>() };
+    te::Engine engine { std::make_unique<StudioPropertyStorage> ("Studio 0.1"), std::make_unique<StudioPluginWindows>(), std::make_unique<StudioRecordingBehaviour>() };
     studio::StudioEnvironmentWelcome environmentWelcome { engine.getPropertyStorage().getPropertiesFile() };
     ComboBox performanceMode;
     studio::InstrumentPerformance performance;
@@ -8613,6 +8655,76 @@ private:
         options.launchAsync();
     }
 
+    void enableAudioInput()
+    {
+       #if JUCE_MAC
+        if (busy || (edit && (edit->getTransport().isPlaying() || edit->getTransport().isRecording()))) return;
+        const Component::SafePointer<StudioView> safe (this);
+        studioRequestAudioInputPermission ([safe] (bool granted)
+        {
+            if (safe == nullptr) return;
+            if (! granted)
+            {
+                safe->message.setText ("Audio input not enabled. Allow Studio in System Settings > Privacy & Security > Microphone, then choose Enable Audio Input.", dontSendNotification);
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Audio input unavailable",
+                    "macOS has not granted Studio microphone access. You can continue composing and using MIDI normally. To record audio, allow Studio in System Settings > Privacy & Security > Microphone, then use File > Enable Audio Input.");
+                return;
+            }
+            if (safe->busy || (safe->edit && (safe->edit->getTransport().isPlaying() || safe->edit->getTransport().isRecording())))
+                return;
+            auto& devices = safe->engine.getDeviceManager().deviceManager;
+            auto setup = devices.getAudioDeviceSetup();
+            if (setup.inputChannels.isZero())
+            {
+                if (auto* type = devices.getCurrentDeviceTypeObject())
+                {
+                    const auto names = type->getDeviceNames (true);
+                    auto& prefs = safe->engine.getPropertyStorage().getPropertiesFile();
+                    const auto remembered = parseXML (prefs.getValue (studio::audioStartup::rememberedInputKey));
+                    const bool restore = remembered != nullptr
+                        && remembered->getStringAttribute ("deviceType") == devices.getCurrentAudioDeviceType()
+                        && names.contains (studio::audioStartup::inputName (*remembered));
+                    if (restore)
+                    {
+                        setup.inputDeviceName = studio::audioStartup::inputName (*remembered);
+                        setup.inputChannels.parseString (remembered->getStringAttribute ("audioDeviceInChans", "11"), 2);
+                    }
+                    else if (isPositiveAndBelow (type->getDefaultDeviceIndex (true), names.size()))
+                    {
+                        setup.inputDeviceName = names[type->getDefaultDeviceIndex (true)];
+                        setup.inputChannels.setRange (0, 2, true);
+                    }
+                    if (setup.inputDeviceName.isNotEmpty() && ! setup.inputChannels.isZero())
+                    {
+                        setup.useDefaultInputChannels = false;
+                        const auto error = devices.setAudioDeviceSetup (setup, true);
+                        if (error.isNotEmpty())
+                        {
+                            // Restore the previously working output-only setup
+                            // if an unavailable or incompatible input fails.
+                            auto output = setup;
+                            output.inputDeviceName.clear();
+                            output.inputChannels.clear();
+                            output.useDefaultInputChannels = false;
+                            devices.setAudioDeviceSetup (output, true);
+                            safe->message.setText ("Audio input could not be opened: " + error, dontSendNotification);
+                        }
+                        else
+                        {
+                            prefs.removeValue (studio::audioStartup::rememberedInputKey);
+                            safe->engine.getDeviceManager().saveSettings();
+                            prefs.saveIfNeeded();
+                        }
+                    }
+                }
+            }
+            safe->showAudioSettings();
+        });
+       #else
+        showAudioSettings();
+       #endif
+    }
+
     void showAudioSettings()
     {
         DialogWindow::LaunchOptions options;
@@ -8621,7 +8733,7 @@ private:
         options.escapeKeyTriggersCloseButton = true;
         options.useNativeTitleBar = true;
         options.resizable = true;
-        options.content.setOwned (new AudioSettingsView (engine.getDeviceManager().deviceManager));
+        options.content.setOwned (new AudioSettingsView (engine.getDeviceManager().deviceManager, studio::audioStartup::inputAuthorized()));
         options.content->setSize (jmin (getWidth() - 32, studio::appearance.span (420)),
                                   jmin (getHeight() - 60, studio::appearance.px (580)));
         options.launchAsync();
@@ -9725,6 +9837,8 @@ int StudioView::runNativeProjectReview()
 
 int StudioView::runInterfaceReview (const File& output)
 {
+    if (! studio::audioStartup::review())
+        { std::fprintf (stderr, "Audio startup XML privacy review failed\n"); return 1; }
     // All vector assets must be drawable, including newly introduced variants.
     for (int i=0;i<(int)studio::InstrumentIcon::count;++i)
     {
@@ -10364,38 +10478,14 @@ class StudioApplication final : public JUCEApplication
             setVisible (true);
         }
 
-        void configureWelcome()
+        void enterStartupFullScreen()
         {
-            static_cast<StudioView*> (getContentComponent())->setWelcomeWindowHandler ([this] (bool showing)
-            {
-                if (isFullScreen() || isMinimised())
-                {
-                    if (! showing) beforeWelcome.reset();
-                    return;
-                }
-                if (showing && ! beforeWelcome)
-                {
-                    if (const auto* display = Desktop::getInstance().getDisplays().getDisplayForRect (getBounds()))
-                    {
-                        const auto area = displayClientArea (*this, *display);
-                        beforeWelcome = getBounds();
-                        setBounds (area.withSizeKeepingCentre (roundToInt (area.getWidth() * 0.88),
-                                                              roundToInt (area.getHeight() * 0.88)));
-                    }
-                }
-                else if (! showing && beforeWelcome)
-                {
-                    auto previous = *beforeWelcome;
-                    beforeWelcome.reset();
-                    if (const auto* display = Desktop::getInstance().getDisplays().getDisplayForRect (getBounds()))
-                        previous = previous.constrainedWithin (displayClientArea (*this, *display));
-                    setBounds (previous);
-                }
-            });
+            // Native full-screen applies to the single main window: neither
+            // Welcome nor project transitions resize it. The macOS green
+            // button remains available to return to the normal window.
+            setFullScreen (true);
         }
         void closeButtonPressed() override { JUCEApplication::getInstance()->systemRequestedQuit(); }
-    private:
-        std::optional<Rectangle<int>> beforeWelcome;
     };
 
 public:
@@ -10536,7 +10626,7 @@ public:
         ignoreUnused (commandLine);
        #endif
         window = std::make_unique<Window> (false);
-        window->configureWelcome();
+        window->enterStartupFullScreen();
         auto* view = static_cast<StudioView*> (window->getContentComponent());
         for (const auto& file : startupDocuments) view->queueDocumentOpen (file);
         startupDocuments.clear();

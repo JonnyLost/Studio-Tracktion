@@ -752,7 +752,7 @@ juce_add_gui_app(Studio
     BUNDLE_ID "org.studioproject.tracktion"
     PRODUCT_NAME "Studio"
     MICROPHONE_PERMISSION_ENABLED TRUE
-    MICROPHONE_PERMISSION_TEXT "Studio uses the selected audio input to record audio tracks."
+    MICROPHONE_PERMISSION_TEXT "Studio uses the audio input you enable to record audio tracks. MIDI and playback do not require microphone access."
     NEEDS_CURL FALSE
     NEEDS_WEB_BROWSER FALSE
     PLUGINHOST_AU TRUE)
@@ -787,7 +787,7 @@ target_sources(Studio PRIVATE Studio.cpp OstinatoCore.h OstinatoLibrary.h Ostina
     StudioReverbEffect.cpp StudioReverbEffect.h StudioSpatialEffect.cpp StudioSpatialEffect.h SpatialSource.h SpatialBinaural.h SpatialEarlyReflections.h
     SpatialCanvas.cpp SpatialWorkspace.cpp SpatialWorkspace.h StagePresentation.h
     StudioEnvironments.cpp StudioEnvironments.h EnvironmentSelection.h DailyPreludeCatalog.h DailyPreludeWeather.h DailyPreludeWeatherModel.h
-    ListeningRoom.cpp ListeningRoom.h ListeningRoomModel.h ListeningRoomMini.h ComposerJournal.cpp ComposerJournal.h
+    ListeningRoom.cpp ListeningRoom.h ListeningRoomModel.h ListeningRoomMini.h ComposerJournal.cpp ComposerJournal.h StudioAudioStartup.h
     FilmScoringWorkspace.h FilmScoringCore.h FilmScoringState.h
     FilmPictureSync.h FilmScoringCueSheet.h FilmCueDelivery.h FilmCueRender.h
     FilmStemDelivery.h FilmStemState.h)
@@ -803,8 +803,8 @@ target_link_libraries(Studio PRIVATE
     juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils)
 if(APPLE)
     enable_language(OBJCXX)
-    target_sources(Studio PRIVATE macos/StudioDocuments.mm macos/StudioWeather.mm macos/StudioListening.mm assets/StudioDocument.icns)
-    set_source_files_properties(macos/StudioWeather.mm macos/StudioListening.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc -std=c++17")
+    target_sources(Studio PRIVATE macos/StudioDocuments.mm macos/StudioWeather.mm macos/StudioListening.mm macos/StudioAudioPermission.mm assets/StudioDocument.icns)
+    set_source_files_properties(macos/StudioWeather.mm macos/StudioListening.mm macos/StudioAudioPermission.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc -std=c++17")
     target_link_libraries(Studio PRIVATE "-framework CoreLocation" "-framework Foundation" "-framework AVFoundation" "-framework CoreMedia")
     set_source_files_properties(assets/StudioDocument.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     # The Apple DLS bridge calls MusicDeviceMIDIEvent in AudioToolbox.
