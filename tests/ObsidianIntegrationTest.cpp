@@ -68,16 +68,31 @@ int runObsidianIntegrationTest(){
     running=false;audioThread.join();
     if(!finite||!validEdits||blocks==0)return fail("Concurrent graph publication failed");
     plugin->selectFactory(1);plugin->reset();
-    const auto expected=JSON::toString(plugin->getPatch(),true);
+    const auto legacyExpected=JSON::toString(plugin->getPatch(),true);
     const auto preset=dir.getChildFile("Organic.obsidian");
     if(plugin->savePreset(preset).failed()||plugin->selectFactory(0).failed()||plugin->loadPreset(preset).failed()
-        ||JSON::toString(plugin->getPatch(),true)!=expected)return fail("Preset round trip failed");
+        ||JSON::toString(plugin->getPatch(),true)!=legacyExpected)return fail("Preset round trip failed");
+    // A synchronized Z2 sound must persist the six macro base values in a
+    // portable preset and the graph/automation in a complete project.
+    if(plugin->selectFactory(7).failed()||!bool(plugin->getPatch()["evolution"]["sync"]))return fail("Select synchronized Z2 recipe");
+    const auto expected=JSON::toString(plugin->getPatch(),true);
+    std::array<float,6> macroValues{.31f,.72f,.19f,.65f,.37f,.54f};
+    std::array<const char*,6> macroIDs{"obsidianMacroOffset",evolutionParameterIDs[0],evolutionParameterIDs[1],evolutionParameterIDs[2],evolutionParameterIDs[3],evolutionParameterIDs[4]};
+    for(int i=0;i<6;++i){auto p=plugin->getAutomatableParameterByID(macroIDs[i]);if(!p)return fail("Missing Z2 macro parameter");p->setParameter(macroValues[i],sendNotification);}
+    const auto z2Preset=dir.getChildFile("Evolution.obsidian");
+    if(plugin->savePreset(z2Preset).failed()||plugin->selectFactory(0).failed())return fail("Save Z2 preset");
+    for(auto id:macroIDs)plugin->getAutomatableParameterByID(id)->setParameter(0,sendNotification);
+    if(plugin->loadPreset(z2Preset).failed()||JSON::toString(plugin->getPatch(),true)!=expected)return fail("Z2 preset graph round trip");
+    for(int i=0;i<6;++i)if(std::abs(plugin->getAutomatableParameterByID(macroIDs[i])->getCurrentValue()-macroValues[i])>.011f)return fail("Z2 macro round trip");
     auto clip=tracks[0]->insertMIDIClip("Obsidian notes",{0_tp,5_tp},nullptr);
     if(!clip)return fail("Create MIDI clip");
     clip->getSequence().addNote(48,0_bp,6_bd,96,0,nullptr);
     clip->getSequence().addNote(55,0_bp,6_bd,80,0,nullptr);
     auto trim=plugin->getAutomatableParameterByID("obsidianTrim");
     if(!trim)return fail("Missing automation");trim->getCurve().addPoint(te::EditPosition(0_tp),-3,0,nullptr);
+    auto evolution=plugin->getAutomatableParameterByID(evolutionParameterIDs[0]);if(!evolution)return fail("Missing Evolution automation");
+    evolution->getCurve().addPoint(te::EditPosition(0_tp),.3f,0,nullptr);
+    evolution->getCurve().addPoint(te::EditPosition(4_tp),.9f,0,nullptr);
     auto project=dir.getChildFile("Obsidian.tracktionedit");
     if(!te::EditFileOperations(*edit).writeToFile(project,false))return fail("Write project");
     auto state=edit->state.createCopy();
@@ -86,7 +101,7 @@ int runObsidianIntegrationTest(){
     for(auto* inst:te::getAllPlugins(*reopened,true))if(auto* o=dynamic_cast<Plugin*>(inst))restored=JSON::toString(o->getPatch(),true)==expected;
     if(!restored)return fail("Project state did not restore");
     auto disk=te::loadEditFromFile(engine,project);if(!disk)return fail("Reopen saved project");
-    bool diskRestored=false;for(auto* inst:te::getAllPlugins(*disk,true))if(auto* o=dynamic_cast<Plugin*>(inst))diskRestored=JSON::toString(o->getPatch(),true)==expected&&o->getAutomatableParameterByID("obsidianTrim")->hasAutomationPoints();
+    bool diskRestored=false;for(auto* inst:te::getAllPlugins(*disk,true))if(auto* o=dynamic_cast<Plugin*>(inst))diskRestored=JSON::toString(o->getPatch(),true)==expected&&o->getAutomatableParameterByID("obsidianTrim")->hasAutomationPoints()&&o->getAutomatableParameterByID(evolutionParameterIDs[0])->hasAutomationPoints();
     if(!diskRestored)return fail("Disk project/automation restoration");
     const auto bounce=[&](te::Edit& e,const File& f){
         if(!te::Renderer::renderToFile(e,f,false))return std::vector<float>{};
@@ -142,7 +157,7 @@ int runObsidianIntegrationTest(){
         }
     }
     }}appearance=originalAppearance;installTheme(originalTheme);
-    PropertiesFile::Options options;options.applicationName="Obsidian Z1.1 test";options.filenameSuffix="settings";options.folderName="Studio Obsidian Validation";
+    PropertiesFile::Options options;options.applicationName="Obsidian Z2 test";options.filenameSuffix="settings";options.folderName="Studio Obsidian Validation";
     PropertiesFile preferences(dir.getChildFile("workspace.settings"),options);
     InstrumentWorkspace workspace(preferences);Component host;host.addAndMakeVisible(workspace);host.setSize(1024,640);host.addToDesktop(0);host.setVisible(true);
     if(!workspace.open(*plugin,*tracks[0]))return fail("Dock Obsidian through InstrumentWorkspace");

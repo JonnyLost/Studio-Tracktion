@@ -61,7 +61,8 @@ Runtime::Runtime (const Plan& p, double sr) : plan(p), rate(sr) {
     if(!compile(p.definition,checked,error)||checked.order!=p.order||checked.output!=p.output||checked.inputs!=p.inputs||checked.inputCounts!=p.inputCounts){good=false;return;}
     if (!std::isfinite(sr) || sr<8000 || sr>192000) { good=false; return; }
     smoothing=float(1-std::exp(-1/(rate*.01)));
-    for(int i:plan.order){gains[i]=plan.definition.nodes[i].enabled?plan.definition.nodes[i].gain:0;pans[i]=plan.definition.nodes[i].pan;cutoffs[i]=plan.definition.nodes[i].cutoff;}
+    evolutionGains.fill(1.0f);
+    for(int i:plan.order){gains[i]=plan.definition.nodes[i].enabled?plan.definition.nodes[i].gain:0;pans[i]=plan.definition.nodes[i].pan;cutoffs[i]=plan.definition.nodes[i].cutoff;evolutionPans[i]=pans[i];}
     for(int i:plan.order)poles[i]=targetPoles[i]=std::exp(-2.0f*std::numbers::pi_v<float>*std::min(cutoffs[i],float(rate*.45))/float(rate));
     for (int i:plan.order) if (plan.definition.nodes[i].kind==Kind::source) {
         sources[i]=std::make_unique<synth::Engine>(plan.definition.nodes[i].source, sr);
@@ -111,7 +112,7 @@ void Runtime::render(float* l,float* r,int frames,float trim,float macro,const P
                 const double beat=std::isfinite(evolution.beatStart)&&std::isfinite(evolution.beatStep)
                     ?evolution.beatStart+spanOffset*evolution.beatStep:double(elapsedSamples)*2/rate;
                 cycles=(e.sync?beat/e.beats:double(elapsedSamples)/(rate*e.seconds))+e.phase;
-                cycles-=std::floor(cycles);
+                cycles=std::isfinite(cycles)?cycles-std::floor(cycles):0;
             }
             for(int i:plan.order){
                 const auto& node=settings.definition.nodes[i];

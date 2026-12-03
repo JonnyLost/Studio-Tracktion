@@ -30,7 +30,7 @@ void wav(const std::filesystem::path& path,const std::vector<float>& audio){
 }
 // Z2 uses the original procedural source fixtures so a changed render is
 // attributable to the evolution field rather than a different instrument.
-std::vector<float> evolutionRender(int block,EvolutionControls controls,bool enabled=true,bool sync=false){
+std::vector<float> evolutionRender(int block,EvolutionControls controls,bool enabled=true,bool sync=false,double beatsPerSample=1.0/8000){
     auto d=fixture(0);d.version=2;d.evolution={enabled,sync,8,16,.9f,.17f};
     Plan p;std::string error;assert(compile(d,p,error));Runtime r(p,16000);
     assert(r.valid());r.midi(0x90,48,96);r.midi(0x90,55,78);
@@ -38,7 +38,7 @@ std::vector<float> evolutionRender(int block,EvolutionControls controls,bool ena
     std::vector<float> l(total),right(total),stereo(total*2);
     for(int at=0;at<total;){
         const int n=std::min(block,total-at);
-        if(sync){controls.beatStart=double(at)/8000;controls.beatStep=1.0/8000;}
+        if(sync){controls.beatStart=double(at)*beatsPerSample;controls.beatStep=beatsPerSample;}
         r.render(l.data()+at,right.data()+at,n,1,0,nullptr,controls);at+=n;
     }
     float peak=0;for(int i=0;i<total;++i){assert(std::isfinite(l[i])&&std::isfinite(right[i]));peak=std::max(peak,std::max(std::abs(l[i]),std::abs(right[i])));stereo[2*i]=l[i];stereo[2*i+1]=right[i];}
@@ -58,6 +58,7 @@ void verifyEvolution(){
     variant=c;variant.intensity=1;assert(difference(base,evolutionRender(256,variant))>1e-5);
     const auto synced=evolutionRender(256,c,true,true);
     assert(difference(synced,evolutionRender(127,c,true,true))<1e-6);
+    assert(difference(synced,evolutionRender(256,c,true,true,1.0/16000))>1e-5);
     assert(difference(base,evolutionRender(256,c,false))>1e-5);
     auto d=fixture(0);d.version=2;d.evolution.seconds=0;
     Plan p;std::string error;assert(!compile(d,p,error));

@@ -61,12 +61,7 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
         const ScopedValueSetter<bool> scope(updating,true);
         seen=plugin.changeCount();
         title.setText("OBSIDIAN Z2  /  "+plugin.presetName()+(plugin.dirty()?" *":""),dontSendNotification);
-        if(!pending){
-            int selected=0;
-            if(!plugin.isUserPreset())for(int i=0;i<factoryPresetCount();++i)
-                if(factoryPreset(i)["factoryID"].toString()==plugin.factoryID()){selected=i+1;break;}
-            factory.setSelectedId(selected,dontSendNotification);
-        }
+        if(!pending)factory.setSelectedId(plugin.isUserPreset()?0:factoryPresetIndex(plugin.factoryID())+1,dontSendNotification);
         status.setText(error.isNotEmpty()?error:plugin.warning().isNotEmpty()?plugin.warning():"Z2: Motion, Evolution, Tension, Texture, Space and Intensity. * unsaved sound edits.",dontSendNotification);
         sourceCount=0;const auto nodes=plugin.getPatch()["nodes"];
         bool filterFound=false;
@@ -89,6 +84,8 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
         duration.setValue(evo.isObject()?double(evo[sync?"beats":"seconds"]):(sync?64:60),dontSendNotification);
         duration.setEnabled(enabled&&!pending);
         for(int i=3;i<8;++i)controls[i].setEnabled(enabled&&!pending);
+        for(int i=1;i<8;++i)if(!controls[i].isMouseButtonDown())
+            if(auto p=plugin.getAutomatableParameterByID(parameterID(i)))controls[i].setValue(p->getCurrentValue(),dontSendNotification);
         factory.setEnabled(!pending);load.setEnabled(!pending);save.setEnabled(!pending);
         status.setTooltip(status.getText());
         resized();
@@ -176,16 +173,19 @@ public:
         viewport.setBounds(a);const int width=jmax(200,viewport.getWidth()-appearance.scrollbar());
         const bool columns=width>=appearance.px(620);const int panelHeight=3*appearance.control(24,12)+16;
         const int rows=columns?(sourceCount+1)/2:sourceCount;
-        for(int i=0;i<sourceCount;++i){int w=columns?(width-gap)/2:width;panels[i].setBounds(columns?(i%2)*(w+gap):0,(columns?i/2:i)*(panelHeight+gap),w,panelHeight);}
-        int y=rows*(panelHeight+gap);const int controlHeight=appearance.px(105)+row;
+        // Performance first: do not hide the Z2 macros behind the source mixer.
+        int y=0;const int controlHeight=appearance.px(105)+row;
         auto toggles=Rectangle<int>(0,y,width,row);evolutionEnabled.setBounds(toggles.removeFromLeft(width/2));tempoSync.setBounds(toggles);
         y+=row;auto cycle=Rectangle<int>(0,y,width,row);durationLabel.setBounds(cycle.removeFromLeft(jmin(width/2,appearance.span(150))));duration.setBounds(cycle);
         y+=row+gap;
         const int cols=width>=appearance.px(620)?4:2;
-        for(int i=0;i<8;++i){auto cell=Rectangle<int>((i%cols)*width/cols,y+(i/cols)*controlHeight,width/cols,controlHeight);
+        constexpr std::array<int,8> order{1,3,4,5,6,7,0,2};
+        for(int slot=0;slot<8;++slot){const int i=order[slot];auto cell=Rectangle<int>((slot%cols)*width/cols,y+(slot/cols)*controlHeight,width/cols,controlHeight);
             labels[i].setBounds(cell.removeFromTop(row));const int diameter=jmin(appearance.px(84),cell.getWidth()-8);
             controls[i].setBounds(cell.withSizeKeepingCentre(diameter,appearance.px(100)));}
-        const int h=y+((8+cols-1)/cols)*controlHeight+gap;if(body.getWidth()!=width||body.getHeight()!=h)body.setSize(width,h);
+        y+=((8+cols-1)/cols)*controlHeight+gap;
+        for(int i=0;i<sourceCount;++i){int w=columns?(width-gap)/2:width;panels[i].setBounds(columns?(i%2)*(w+gap):0,y+(columns?i/2:i)*(panelHeight+gap),w,panelHeight);}
+        const int h=y+rows*(panelHeight+gap)+gap;if(body.getWidth()!=width||body.getHeight()!=h)body.setSize(width,h);
     }
 #if STUDIO_SPATIAL_TESTS
     bool verifyWorkflow(const File& userFile);
@@ -231,6 +231,18 @@ bool Editor::verifyWorkflow(const File& userFile){
     plugin.preview(48,0);audio(1);
     const auto identity=plugin.factoryID();result(plugin.loadPreset(userFile.getSiblingFile("Unavailable.obsidian")));pump();
     if(error.isEmpty()||plugin.factoryID()!=identity)return false;
+    select(3);if(plugin.factoryID()!="obsidian:z2:3"||!evolutionEnabled.getToggleState())return false;
+    plugin.preview(48,96);if(!audible(audio(96)))return false;
+    for(int i=3;i<8;++i){
+        controls[i].setValue(.81,sendNotificationSync);
+        if(std::abs(plugin.getAutomatableParameterByID(parameterID(i))->getCurrentValue()-.81f)>.001f)return false;
+    }
+    editEvolution("sync",true);
+    duration.setValue(32,sendNotificationSync);
+    if(!tempoSync.getToggleState()||int(plugin.getPatch()["evolution"]["beats"])!=32)return false;
+    if(!audible(audio(96))||plugin.resourceSnapshot().activeVoices.value_or(0)==0)return false;
+    editEvolution("enabled",false);if(evolutionEnabled.getToggleState()||controls[3].isEnabled())return false;
+    plugin.preview(48,0);audio(1);
     return true;
 }
 bool verifyObsidianEditor(tracktion::Plugin::EditorComponent& c,const File& f){auto* e=dynamic_cast<Editor*>(&c);return e&&e->verifyWorkflow(f);}

@@ -6,6 +6,7 @@
 namespace studio::obsidian {
 juce::var factoryPreset(int index);
 int factoryPresetCount();
+int factoryPresetIndex(const juce::String& id);
 juce::Result parsePatch(const juce::var&, Plan&, juce::String&);
 class Plugin final : public tracktion::Plugin, public InstrumentDiagnostics, private juce::Timer
 {

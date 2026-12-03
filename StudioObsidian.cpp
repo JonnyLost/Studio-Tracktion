@@ -12,12 +12,22 @@ void set(const var& o,const Identifier& k,var v){o.getDynamicObject()->setProper
 bool integer(const var& v,int a,int b){return (v.isInt()||v.isInt64()||v.isDouble()) && std::isfinite(double(v)) && double(v)>=a && double(v)<=b && double(v)==int(v);}
 bool number(const var& v,float a,float b){return (v.isInt()||v.isInt64()||v.isDouble()) && std::isfinite(double(v)) && double(v)>=a && double(v)<=b;}
 bool validEnvelope(const var& r){return r["format"].toString()=="studio.obsidian.preset" && integer(r["version"],1,1) && r["preset"]["id"].toString().isNotEmpty() && r["preset"]["name"].toString().isNotEmpty() && r["preset"]["name"].toString().length()<=80;}
+// Standalone v2 preset snapshots store performance *base* values, never the
+// timeline automation curves. An absent snapshot is valid for legacy recipes.
+bool readPerformance(const var& root,std::array<float,6>& values){
+    const auto snapshot=root["performance"];
+    if(snapshot.isVoid())return true;
+    if(int(root["preset"]["patch"]["version"])!=2||!snapshot.isArray()||snapshot.size()!=6)return false;
+    for(int i=0;i<6;++i){if(!number(snapshot[i],i==0?-1.0f:0.0f,1.0f))return false;values[i]=float(snapshot[i]);}
+    return true;
+}
 var newPreset(String name,var patch){auto r=factoryPreset(0);set(r["preset"],"name",name);set(r["preset"],"patch",patch);return r;}
 }
 namespace {
 const var& factoryBank(){static const auto all=JSON::parse(String::fromUTF8(ObsidianData::ObsidianFactory_json,ObsidianData::ObsidianFactory_jsonSize));return all;}
 }
 int factoryPresetCount(){return factoryBank().size();}
+int factoryPresetIndex(const String& id){const auto& bank=factoryBank();for(int i=0;i<bank.size();++i)if(bank[i]["factoryID"].toString()==id)return i;return -1;}
 var factoryPreset(int i){return i>=0&&i<factoryPresetCount()?factoryBank()[i].clone():var{};}
 Result parsePatch(const var& raw,Plan& plan,String& warning){
     warning.clear();
@@ -97,6 +107,7 @@ File Plugin::projectDirectory() const
 Result Plugin::build (const var& root, bool rebuild, const File& base, std::unique_ptr<Bank>& next, String& warning)
 {
     if (! validEnvelope (root)) return Result::fail ("Unsupported Studio Obsidian preset.");
+    std::array<float,6> performance{};if(!readPerformance(root,performance))return Result::fail("Invalid performance macro snapshot");
     next = std::make_unique<Bank>();
     if (auto parsed = parsePatch(root["preset"]["patch"], next->plan, warning); parsed.failed()) return parsed;
     next->rate = rate.load();
@@ -181,9 +192,16 @@ Result Plugin::loadPreset (const File& file)
     if (! file.existsAsFile() || file.getSize() > maximumDocumentBytes) return Result::fail ("Cannot read this Obsidian preset.");
     auto root = JSON::parse (file.loadFileAsString());
     if (! validEnvelope (root)) return Result::fail ("Unsupported Studio Obsidian preset.");
+    std::array<float,6> performance{};if(!readPerformance(root,performance))return Result::fail("Invalid performance macro snapshot");
+    const bool hasSnapshot=!root["performance"].isVoid();
     set (root, "dirty", false);
     set (root, "userPreset", true);
-    return commit (std::move (root), true, projectDirectory());
+    const auto result=commit (std::move (root), true, projectDirectory());
+    if(result.wasOk()&&hasSnapshot){
+        macroOffset->setParameter(performance[0],sendNotification);
+        for(int i=0;i<5;++i)evolutionParameters[i]->setParameter(performance[i+1],sendNotification);
+    }
+    return result;
 }
 Result Plugin::savePreset (const File& file)
 {
@@ -200,6 +218,11 @@ Result Plugin::savePreset (const File& file)
         set (identity, "createdAt", static_cast<double> (Time::currentTimeMillis()) / 1000 - 978307200.0);
     }
     set (identity, "name", name);
+    if(validated.definition.version==2){
+        Array<var> performance;performance.add(var(double(macroValue.get())));
+        for(const auto& v:evolutionValues)performance.add(var(double(v.get())));
+        set(next,"performance",var(performance));
+    }
     set (next, "dirty", false);
     set (next, "userPreset", true);
     TemporaryFile temp (file);
