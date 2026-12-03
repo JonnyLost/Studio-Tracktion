@@ -6,7 +6,11 @@
 namespace studio::obsidian {
 bool compile (const Definition& d, Plan& result, std::string& error) {
     const auto fail = [&] (const char* s) { error = s; return false; };
-    if (d.version != 1 || d.nodes.empty() || d.nodes.size() > maxNodes) return fail ("Unsupported graph version or size");
+    if ((d.version != 1 && d.version != 2) || d.nodes.empty() || d.nodes.size() > maxNodes) return fail ("Unsupported graph version or size");
+    const auto& e=d.evolution;
+    if ((d.version==1&&e.enabled)||!std::isfinite(e.seconds)||e.seconds<8||e.seconds>120||
+        !std::isfinite(e.beats)||e.beats<4||e.beats>256||!std::isfinite(e.depth)||e.depth<0||e.depth>1||
+        !std::isfinite(e.phase)||e.phase<0||e.phase>1) return fail("Invalid Evolution settings");
     Plan p; p.definition = d;
     int sourceCount = 0, outputCount = 0;
     std::array<int, maxNodes> degree {};
@@ -66,7 +70,7 @@ Runtime::Runtime (const Plan& p, double sr) : plan(p), rate(sr) {
 }
 void Runtime::clear() noexcept {
     for(auto& s:sources) if(s) s->clearFixed();
-    filterState={}; fade=0; smoothedTrim=0; smoothedMacro=0;clock=0;resetControls=true;
+    filterState={}; fade=0; smoothedTrim=0; smoothedMacro=0;clock=0;resetControls=true;elapsedSamples=0;
 }
 void Runtime::midi(int s,int a,int b) noexcept {
     if(s<0x80 || s>=0xf0 || a<0 || a>127 || b<0 || b>127) return;
@@ -82,11 +86,16 @@ std::size_t Runtime::memoryLowerBound() const noexcept {
     for(const auto& source:sources)if(source)bytes+=source->fixedMemoryBytes();
     return bytes;
 }
-void Runtime::render(float* l,float* r,int frames,float trim,float macro,const Plan* controls) noexcept {
+void Runtime::render(float* l,float* r,int frames,float trim,float macro,const Plan* controls,const EvolutionControls& evolution) noexcept {
     if(!good||!l||frames<=0)return;
     trim=std::isfinite(trim)?std::clamp(trim,0.0f,4.0f):0;
     macro=std::isfinite(macro)?std::clamp(macro,-1.0f,1.0f):0;
     const auto& settings=controls?*controls:plan;
+    const auto& e=settings.definition.evolution;
+    const auto unit=[](float v){return std::isfinite(v)?std::clamp(v,0.0f,1.0f):0.0f;};
+    const float amount=unit(evolution.evolution)*e.depth,tension=unit(evolution.tension),
+        texture=2*unit(evolution.texture)-1,space=unit(evolution.space),intensity=unit(evolution.intensity);
+    int spanOffset=0;
     if(resetControls){
         for(int i:plan.order){const auto& node=settings.definition.nodes[i];gains[i]=node.enabled?node.gain:0;pans[i]=node.pan;
             poles[i]=targetPoles[i]=std::exp(-2.0f*std::numbers::pi_v<float>*std::min(node.cutoff,float(rate*.45))/float(rate));}
@@ -94,17 +103,41 @@ void Runtime::render(float* l,float* r,int frames,float trim,float macro,const P
     }
     while(frames>0){
         const int n=std::min(frames,quantum-clock);
-        if(clock==0)for(int i:plan.order){
-            const auto& node=settings.definition.nodes[i];
-            if(node.kind==Kind::filter){
-                const float cutoff=std::clamp(node.cutoff*std::exp2(node.motionOctaves*std::max(0.0f,smoothedMacro)),20.0f,float(rate*.45));
-                targetPoles[i]=std::exp(-2.0f*std::numbers::pi_v<float>*cutoff/float(rate));
+        if(clock==0){
+            // Absolute sample time gives callback-partition-independent free evolution.
+            // Sync uses the host beat position; stopped audition uses a 120 BPM clock.
+            double cycles=0;
+            if(e.enabled){
+                const double beat=std::isfinite(evolution.beatStart)&&std::isfinite(evolution.beatStep)
+                    ?evolution.beatStart+spanOffset*evolution.beatStep:double(elapsedSamples)*2/rate;
+                cycles=(e.sync?beat/e.beats:double(elapsedSamples)/(rate*e.seconds))+e.phase;
+                cycles-=std::floor(cycles);
+            }
+            for(int i:plan.order){
+                const auto& node=settings.definition.nodes[i];
+                float field=0;
+                if(e.enabled){
+                    const double phase=2*std::numbers::pi*(cycles+.173*(node.id%7));
+                    field=float(.72*std::sin(phase)+.28*std::sin(3*phase+.8));
+                    const float side=node.id%2? -1.0f:1.0f;
+                    const bool source=node.kind==Kind::source;
+                    evolutionGains[i]=source?std::clamp(1+side*texture*.65f+amount*field*.65f,.12f,1.85f):
+                        node.kind==Kind::output?.35f+.85f*intensity:1;
+                    evolutionPans[i]=source?std::clamp(node.pan+space*(side*.2f+amount*field*.65f),-1.0f,1.0f):node.pan;
+                    // Native routes are prepared with each source: no patch rebuild or voice retrigger.
+                    evolutionMacros[i]=std::clamp(smoothedMacro+tension*.65f+amount*field*.35f,-1.0f,1.0f);
+                }
+                if(node.kind==Kind::filter){
+                    const float extra=e.enabled?amount*field*1.6f+tension*1.25f+(intensity-.5f)*.8f:0;
+                    const float cutoff=std::clamp(node.cutoff*std::exp2(node.motionOctaves*std::max(0.0f,smoothedMacro)+extra),20.0f,float(rate*.45));
+                    targetPoles[i]=std::exp(-2.0f*std::numbers::pi_v<float>*cutoff/float(rate));
+                }
             }
         }
         for(int i:plan.order){
             auto& buf=scratch[i];const auto& node=settings.definition.nodes[i];
             std::fill_n(buf[0].data(),n,0.0f);std::fill_n(buf[1].data(),n,0.0f);
-            if(sources[i])sources[i]->renderFixed(buf[0].data(),buf[1].data(),n,1,smoothedMacro);
+            if(sources[i])sources[i]->renderFixed(buf[0].data(),buf[1].data(),n,1,e.enabled?evolutionMacros[i]:smoothedMacro);
             for(int edge=0;edge<plan.inputCounts[i];++edge){const auto& input=scratch[plan.inputs[i][edge]];
                 for(int k=0;k<n;++k){buf[0][k]+=input[0][k];buf[1][k]+=input[1][k];}}
             // Per-sample smoothing is inexpensive and independent of callback partitioning.
@@ -112,8 +145,8 @@ void Runtime::render(float* l,float* r,int frames,float trim,float macro,const P
             float motion=smoothedMacro;
             for(int k=0;k<n;++k){
                 motion+=(macro-motion)*smoothing;
-                const float target=node.enabled?std::clamp(node.gain*(1+node.motionGain*std::max(0.0f,motion)),0.0f,1.0f):0;
-                gains[i]+=(target-gains[i])*smoothing;pans[i]+=(node.pan-pans[i])*smoothing;
+                const float target=node.enabled?std::clamp(node.gain*(1+node.motionGain*std::max(0.0f,motion))*(e.enabled?evolutionGains[i]:1),0.0f,1.0f):0;
+                gains[i]+=(target-gains[i])*smoothing;pans[i]+=((e.enabled?evolutionPans[i]:node.pan)-pans[i])*smoothing;
                 if(node.kind==Kind::filter)poles[i]+=(targetPoles[i]-poles[i])*smoothing;
                 const float gl=gains[i]*(1-std::max(0.0f,pans[i])),gr=gains[i]*(1+std::min(0.0f,pans[i]));
                 for(int c=0;c<2;++c){float v=buf[c][k];
@@ -129,7 +162,7 @@ void Runtime::render(float* l,float* r,int frames,float trim,float macro,const P
             const float a=output[0][k]*smoothedTrim*fade,b=output[1][k]*smoothedTrim*fade;
             l[k]+=r?a:.5f*(a+b);if(r)r[k]+=b;
         }
-        clock=(clock+n)%quantum;frames-=n;l+=n;if(r)r+=n;
+        clock=(clock+n)%quantum;elapsedSamples+=std::uint64_t(n);spanOffset+=n;frames-=n;l+=n;if(r)r+=n;
     }
 }
 }

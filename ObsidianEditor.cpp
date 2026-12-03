@@ -31,8 +31,26 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
     Viewport viewport;Component body;
     std::array<SourcePanel,maxSources> panels;
     std::array<int,maxSources> nodeIndexes{};int sourceCount=0;
-    std::array<Label,3> labels;
-    std::array<Slider,3> controls;
+    std::array<Label,8> labels;
+    std::array<Slider,8> controls;
+    ToggleButton evolutionEnabled{"Evolution Engine"}, tempoSync{"Tempo Sync"};
+    Label durationLabel;
+    Slider duration;
+    static const char* parameterID(int i){return i==1?"obsidianMacroOffset":i==2?"obsidianTrim":evolutionParameterIDs[i-3];}
+    void editEvolution(const char* key,var value){
+        if(updating||pending)return;
+        auto patch=plugin.getPatch().clone();
+        if(!patch.isObject())return;
+        auto* obj=patch.getDynamicObject();
+        if(int(patch["version"])==1){
+            var settings(new DynamicObject());
+            auto* e=settings.getDynamicObject();
+            e->setProperty("enabled",false);e->setProperty("sync",false);e->setProperty("seconds",60.0);
+            e->setProperty("beats",64.0);e->setProperty("depth",.75);e->setProperty("phase",0.0);
+            obj->setProperty("version",2);obj->setProperty("evolution",settings);
+        }
+        if(auto* e=patch["evolution"].getDynamicObject()){e->setProperty(key,value);result(plugin.editPatch(patch,false));}
+    }
     MidiKeyboardState keys;MidiKeyboardComponent keyboard{keys,MidiKeyboardComponent::horizontalKeyboard};
     std::unique_ptr<FileChooser> chooser;
     unsigned seen=0;bool updating=false,pending=false,held=false;String error;
@@ -42,9 +60,14 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
     void refresh() {
         const ScopedValueSetter<bool> scope(updating,true);
         seen=plugin.changeCount();
-        title.setText("OBSIDIAN  /  "+plugin.presetName()+(plugin.dirty()?" *":""),dontSendNotification);
-        if(!pending)factory.setSelectedId(plugin.isUserPreset()?0:plugin.factoryID().fromLastOccurrenceOf(":",false,false).getIntValue(),dontSendNotification);
-        status.setText(error.isNotEmpty()?error:plugin.warning().isNotEmpty()?plugin.warning():"Motion shapes tone and source balance. * indicates unsaved sound edits.",dontSendNotification);
+        title.setText("OBSIDIAN Z2  /  "+plugin.presetName()+(plugin.dirty()?" *":""),dontSendNotification);
+        if(!pending){
+            int selected=0;
+            if(!plugin.isUserPreset())for(int i=0;i<factoryPresetCount();++i)
+                if(factoryPreset(i)["factoryID"].toString()==plugin.factoryID()){selected=i+1;break;}
+            factory.setSelectedId(selected,dontSendNotification);
+        }
+        status.setText(error.isNotEmpty()?error:plugin.warning().isNotEmpty()?plugin.warning():"Z2: Motion, Evolution, Tension, Texture, Space and Intensity. * unsaved sound edits.",dontSendNotification);
         sourceCount=0;const auto nodes=plugin.getPatch()["nodes"];
         bool filterFound=false;
         if(nodes.isArray())for(int i=0;i<nodes.size();++i){const auto& node=nodes[i];
@@ -58,6 +81,14 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
         }
         for(int i=0;i<maxSources;++i)panels[i].setVisible(i<sourceCount);
         controls[0].setEnabled(filterFound&&!pending);
+        const auto evo=plugin.getPatch()["evolution"];const bool enabled=bool(evo["enabled"]),sync=bool(evo["sync"]);
+        evolutionEnabled.setToggleState(enabled,dontSendNotification);evolutionEnabled.setEnabled(!pending);
+        tempoSync.setToggleState(sync,dontSendNotification);tempoSync.setEnabled(enabled&&!pending);
+        durationLabel.setText(sync?"Cycle / beats":"Cycle / seconds",dontSendNotification);
+        duration.setRange(sync?4:8,sync?256:120,1);
+        duration.setValue(evo.isObject()?double(evo[sync?"beats":"seconds"]):(sync?64:60),dontSendNotification);
+        duration.setEnabled(enabled&&!pending);
+        for(int i=3;i<8;++i)controls[i].setEnabled(enabled&&!pending);
         factory.setEnabled(!pending);load.setEnabled(!pending);save.setEnabled(!pending);
         status.setTooltip(status.getText());
         resized();
@@ -91,8 +122,8 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
     }
     void timerCallback() override {
         if(seen!=plugin.changeCount())refresh();
-        for(int i=1;i<3;++i)if(!controls[i].isMouseButtonDown())
-            if(auto p=plugin.getAutomatableParameterByID(i==1?"obsidianMacroOffset":"obsidianTrim"))controls[i].setValue(p->getCurrentValue(),dontSendNotification);
+        for(int i=1;i<8;++i)if(!controls[i].isMouseButtonDown())
+            if(auto p=plugin.getAutomatableParameterByID(parameterID(i)))controls[i].setValue(p->getCurrentValue(),dontSendNotification);
     }
 public:
     explicit Editor(Plugin& p):plugin(p){
@@ -100,19 +131,24 @@ public:
         for(Component* c:std::array<Component*,10>{&title,&factoryLabel,&factory,&load,&save,&audition,&panic,&viewport,&keyboard,&status})addAndMakeVisible(c);
         viewport.setViewedComponent(&body,false);viewport.setScrollBarsShown(true,false);
         factoryLabel.setText("Factory",dontSendNotification);factory.setTitle("Factory sound");factory.setTextWhenNothingSelected("Choose factory sound...");
-        factory.addItem("Evolving Dialogue Bed",1);factory.addItem("Organic Resonance",2);
+        for(int i=0;i<factoryPresetCount();++i)factory.addItem(factoryPreset(i)["preset"]["name"].toString(),i+1);
+        for(Component* c:std::array<Component*,4>{&evolutionEnabled,&tempoSync,&durationLabel,&duration})body.addAndMakeVisible(c);
+        evolutionEnabled.onClick=[this]{editEvolution("enabled",evolutionEnabled.getToggleState());};
+        tempoSync.onClick=[this]{editEvolution("sync",tempoSync.getToggleState());};
+        duration.setSliderStyle(Slider::LinearHorizontal);duration.setTextBoxStyle(Slider::TextBoxRight,false,60,22);
+        duration.onValueChange=[this]{editEvolution(tempoSync.getToggleState()?"beats":"seconds",duration.getValue());};
         factory.onChange=[this]{if(!updating&&!pending&&factory.getSelectedId()>0)chooseFactory(factory.getSelectedId()-1);};
         for(int i=0;i<maxSources;++i){body.addAndMakeVisible(panels[i]);
             panels[i].enabled.onClick=[this,i]{editSource(i,"enabled",panels[i].enabled.getToggleState());};
             panels[i].gain.onValueChange=[this,i]{editSource(i,"gain",panels[i].gain.getValue());};
             panels[i].pan.onValueChange=[this,i]{editSource(i,"pan",panels[i].pan.getValue());};
         }
-        for(int i=0;i<3;++i){body.addAndMakeVisible(labels[i]);body.addAndMakeVisible(controls[i]);labels[i].setText(i==0?"Low-pass / Hz":i==1?"Motion":"Trim / dB",dontSendNotification);
+        for(int i=0;i<8;++i){body.addAndMakeVisible(labels[i]);body.addAndMakeVisible(controls[i]);labels[i].setText(i==0?"Low-pass / Hz":i==1?"Motion":i==2?"Trim / dB":evolutionParameterNames[i-3],dontSendNotification);
             controls[i].setSliderStyle(Slider::RotaryHorizontalVerticalDrag);controls[i].setTextBoxStyle(Slider::TextBoxBelow,false,80,22);
-            controls[i].setRange(i==0?40:i==1?0:-24,i==0?18000:i==1?1:12,i==0?1:.01);controls[i].setTooltip(labels[i].getText());
+            controls[i].setRange(i==0?40:i==2?-24:i==1?-1:0,i==0?18000:i==2?12:1,i==0?1:.01);controls[i].setTooltip(labels[i].getText());
             if(i==0)controls[i].setSkewFactorFromMidPoint(1800);
             controls[i].onValueChange=[this,i]{if(updating)return;
-                if(i>0){if(auto p=plugin.getAutomatableParameterByID(i==1?"obsidianMacroOffset":"obsidianTrim"))p->setParameter(float(controls[i].getValue()),sendNotification);}
+                if(i>0){if(auto p=plugin.getAutomatableParameterByID(parameterID(i)))p->setParameter(float(controls[i].getValue()),sendNotification);}
                 else{auto patch=plugin.getPatch().clone();if(auto* nodes=patch["nodes"].getArray()){for(auto& node:*nodes)if(node["type"].toString()=="filter")node.getDynamicObject()->setProperty("cutoff",controls[0].getValue());result(plugin.editPatch(patch,false));}}
             };
         }
@@ -141,11 +177,15 @@ public:
         const bool columns=width>=appearance.px(620);const int panelHeight=3*appearance.control(24,12)+16;
         const int rows=columns?(sourceCount+1)/2:sourceCount;
         for(int i=0;i<sourceCount;++i){int w=columns?(width-gap)/2:width;panels[i].setBounds(columns?(i%2)*(w+gap):0,(columns?i/2:i)*(panelHeight+gap),w,panelHeight);}
-        const int y=rows*(panelHeight+gap),controlHeight=appearance.px(105)+row;
-        const int groupWidth=jmin(width,appearance.span(420));
-        for(int i=0;i<3;++i){auto cell=Rectangle<int>(i*groupWidth/3,y,groupWidth/3,controlHeight);labels[i].setBounds(cell.removeFromTop(row));
-            const int diameter=jmin(appearance.px(84),cell.getWidth()-8);controls[i].setBounds(cell.withSizeKeepingCentre(diameter,appearance.px(100)));}
-        const int h=y+controlHeight+gap;if(body.getWidth()!=width||body.getHeight()!=h)body.setSize(width,h);
+        int y=rows*(panelHeight+gap);const int controlHeight=appearance.px(105)+row;
+        auto toggles=Rectangle<int>(0,y,width,row);evolutionEnabled.setBounds(toggles.removeFromLeft(width/2));tempoSync.setBounds(toggles);
+        y+=row;auto cycle=Rectangle<int>(0,y,width,row);durationLabel.setBounds(cycle.removeFromLeft(jmin(width/2,appearance.span(150))));duration.setBounds(cycle);
+        y+=row+gap;
+        const int cols=width>=appearance.px(620)?4:2;
+        for(int i=0;i<8;++i){auto cell=Rectangle<int>((i%cols)*width/cols,y+(i/cols)*controlHeight,width/cols,controlHeight);
+            labels[i].setBounds(cell.removeFromTop(row));const int diameter=jmin(appearance.px(84),cell.getWidth()-8);
+            controls[i].setBounds(cell.withSizeKeepingCentre(diameter,appearance.px(100)));}
+        const int h=y+((8+cols-1)/cols)*controlHeight+gap;if(body.getWidth()!=width||body.getHeight()!=h)body.setSize(width,h);
     }
 #if STUDIO_SPATIAL_TESTS
     bool verifyWorkflow(const File& userFile);

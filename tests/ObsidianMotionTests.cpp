@@ -28,7 +28,43 @@ void wav(const std::filesystem::path& path,const std::vector<float>& audio){
     fwrite("RIFF",1,4,f);u32(36+audio.size()*2);fwrite("WAVEfmt ",1,8,f);u32(16);u16(1);u16(2);u32(48000);u32(192000);u16(4);u16(16);fwrite("data",1,4,f);u32(audio.size()*2);
     for(float x:audio)u16(unsigned(int(std::lrint(std::clamp(x,-1.0f,1.0f)*32767)))&65535);fclose(f);
 }
+// Z2 uses the original procedural source fixtures so a changed render is
+// attributable to the evolution field rather than a different instrument.
+std::vector<float> evolutionRender(int block,EvolutionControls controls,bool enabled=true,bool sync=false){
+    auto d=fixture(0);d.version=2;d.evolution={enabled,sync,8,16,.9f,.17f};
+    Plan p;std::string error;assert(compile(d,p,error));Runtime r(p,16000);
+    assert(r.valid());r.midi(0x90,48,96);r.midi(0x90,55,78);
+    constexpr int total=16000*16;
+    std::vector<float> l(total),right(total),stereo(total*2);
+    for(int at=0;at<total;){
+        const int n=std::min(block,total-at);
+        if(sync){controls.beatStart=double(at)/8000;controls.beatStep=1.0/8000;}
+        r.render(l.data()+at,right.data()+at,n,1,0,nullptr,controls);at+=n;
+    }
+    float peak=0;for(int i=0;i<total;++i){assert(std::isfinite(l[i])&&std::isfinite(right[i]));peak=std::max(peak,std::max(std::abs(l[i]),std::abs(right[i])));stereo[2*i]=l[i];stereo[2*i+1]=right[i];}
+    assert(peak>1e-5f&&peak<1);return stereo;
+}
+double difference(const std::vector<float>& a,const std::vector<float>& b){
+    assert(a.size()==b.size());double sum=0;for(size_t i=0;i<a.size();++i){const double d=a[i]-b[i];sum+=d*d;}return std::sqrt(sum/a.size());
+}
+void verifyEvolution(){
+    EvolutionControls c;
+    const auto base=evolutionRender(256,c),partition=evolutionRender(127,c);
+    assert(difference(base,partition)<1e-6);
+    auto variant=c;variant.evolution=0;assert(difference(base,evolutionRender(256,variant))>1e-5);
+    variant=c;variant.tension=1;assert(difference(base,evolutionRender(256,variant))>1e-5);
+    variant=c;variant.texture=1;assert(difference(base,evolutionRender(256,variant))>1e-5);
+    variant=c;variant.space=1;assert(difference(base,evolutionRender(256,variant))>1e-5);
+    variant=c;variant.intensity=1;assert(difference(base,evolutionRender(256,variant))>1e-5);
+    const auto synced=evolutionRender(256,c,true,true);
+    assert(difference(synced,evolutionRender(127,c,true,true))<1e-6);
+    assert(difference(base,evolutionRender(256,c,false))>1e-5);
+    auto d=fixture(0);d.version=2;d.evolution.seconds=0;
+    Plan p;std::string error;assert(!compile(d,p,error));
+    d.evolution.seconds=60;d.evolution.phase=std::numeric_limits<float>::quiet_NaN();assert(!compile(d,p,error));
+}
 int main(){
+    verifyEvolution();
     auto* output=std::getenv("STUDIO_OBSIDIAN_AUDIO");if(output)std::filesystem::create_directories(output);
     std::puts("preset,held,motion,rms_after_change,delta_rms_vs_0,max_adjacent_step");
     for(int preset=0;preset<2;++preset)for(bool held:{false,true}){

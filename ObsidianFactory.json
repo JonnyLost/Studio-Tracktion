@@ -293,12 +293,12 @@
                   "fmPatch": {
                     "version": 1,
                     "values": {
-                      "20": 0.4,
                       "1": 0.03,
-                      "11": 0.1,
-                      "23": 0.07,
                       "6": 0.45,
-                      "9": 2
+                      "9": 2,
+                      "11": 0.1,
+                      "20": 0.4,
+                      "23": 0.07
                     }
                   }
                 }
@@ -373,6 +373,5152 @@
             "enabled": true
           }
         ]
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:3",
+    "preset": {
+      "id": "obsidian:z2:3",
+      "name": "The Space Between Words",
+      "category": "Dialogue Underscore",
+      "description": "Dialogue Underscore: Room Tone in Dusk and Slow Silver Air in a 60-second evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Room Tone in Dusk",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "Analog",
+                  "engine": "analog",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "analogPatch": {
+                    "version": 2,
+                    "values": {
+                      "0": 1,
+                      "1": 0,
+                      "2": 0.58,
+                      "3": 0.22,
+                      "4": 0,
+                      "5": -12,
+                      "6": 410,
+                      "7": 0.09,
+                      "8": 0.08,
+                      "9": 1.92,
+                      "10": 1.8,
+                      "11": 0.55,
+                      "12": 4,
+                      "13": 2.4,
+                      "14": 2.2,
+                      "15": 0.81,
+                      "16": 4,
+                      "17": 0.065,
+                      "18": 0.035,
+                      "19": 0.31,
+                      "20": 0.5,
+                      "22": 0.1,
+                      "23": 1,
+                      "24": 0.04
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "analog": {
+                        "_0": 6
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.26
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "analog": {
+                        "_0": 7
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.14
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Slow Silver Air",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "Wavetable",
+                  "engine": "wavetable",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "wavetablePatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 0.35,
+                      "1": 1.1,
+                      "2": 0.55,
+                      "3": 0.16,
+                      "4": 0,
+                      "5": 2.8,
+                      "6": 4,
+                      "7": 0.81,
+                      "8": 4.6,
+                      "9": 0.29,
+                      "10": 2,
+                      "11": 0.085,
+                      "12": 0.1,
+                      "13": 0.04,
+                      "14": 0.12
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "wavetable": {
+                        "_0": 12
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.55
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "wavetable": {
+                        "_0": 11
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.08
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 850,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": false,
+          "seconds": 60,
+          "beats": 64,
+          "depth": 0.58,
+          "phase": 0
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:4",
+    "preset": {
+      "id": "obsidian:z2:4",
+      "name": "Candle in the Window",
+      "category": "Dialogue Underscore",
+      "description": "Dialogue Underscore: Window Light and A Single Thread in a 48-second evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Window Light",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "Analog",
+                  "engine": "analog",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "analogPatch": {
+                    "version": 2,
+                    "values": {
+                      "0": 2,
+                      "1": 1,
+                      "2": 0.24,
+                      "3": 0.48,
+                      "4": 0,
+                      "5": 0,
+                      "6": 740,
+                      "7": 0.12,
+                      "8": 0.16,
+                      "9": 2.4000000000000004,
+                      "10": 1.8,
+                      "11": 0.55,
+                      "12": 5,
+                      "13": 3,
+                      "14": 2.2,
+                      "15": 0.81,
+                      "16": 5,
+                      "17": 0.083,
+                      "18": 0.035,
+                      "19": 0.31,
+                      "20": 0.5,
+                      "22": 0.1,
+                      "23": 1,
+                      "24": 0.04
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "analog": {
+                        "_0": 6
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.26
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "analog": {
+                        "_0": 7
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.14
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "A Single Thread",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "Additive",
+                  "engine": "additive",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "additivePatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 2.5,
+                      "1": 4,
+                      "2": 0.85,
+                      "3": 4.5,
+                      "4": 0.31,
+                      "5": -0.65,
+                      "6": 0.13,
+                      "7": 6,
+                      "8": 2,
+                      "9": 0.84,
+                      "10": 0.16,
+                      "11": 0.07,
+                      "12": 0.035,
+                      "13": 0.018,
+                      "14": 0.008,
+                      "15": 0,
+                      "16": 0,
+                      "17": 0,
+                      "18": 0,
+                      "19": 0,
+                      "20": 0,
+                      "21": 0,
+                      "22": 0,
+                      "23": 0,
+                      "24": 0,
+                      "25": 0.075,
+                      "26": 0.15,
+                      "27": 0.7,
+                      "28": 0,
+                      "29": 0.8,
+                      "30": 0.875,
+                      "31": 1.15,
+                      "32": 1.425,
+                      "33": 1.7,
+                      "34": 1.975,
+                      "35": 2.25,
+                      "36": 2.525,
+                      "37": 2.8,
+                      "38": 3.075,
+                      "39": 3.35,
+                      "40": 3.625,
+                      "41": 3.9,
+                      "42": 4.175,
+                      "43": 4.45,
+                      "44": 4.725,
+                      "45": 5,
+                      "46": 2.6,
+                      "47": 2.88,
+                      "48": 3.16,
+                      "49": 3.44,
+                      "50": 3.72,
+                      "51": 4,
+                      "52": 4.28,
+                      "53": 4.56,
+                      "54": 4.84,
+                      "55": 5.12,
+                      "56": 5.4,
+                      "57": 5.68,
+                      "58": 5.96,
+                      "59": 6.24,
+                      "60": 6.52,
+                      "61": 6.8,
+                      "62": 1,
+                      "63": 0.95,
+                      "64": 0.9,
+                      "65": 0.85,
+                      "66": 0.8,
+                      "67": 0.75,
+                      "68": 0.7,
+                      "69": 0.65,
+                      "70": 0.6,
+                      "71": 0.55,
+                      "72": 0.5,
+                      "73": 0.45,
+                      "74": 0.4,
+                      "75": 0.35,
+                      "76": 0.3,
+                      "77": 0.25,
+                      "78": 2.925,
+                      "79": 3.195,
+                      "80": 3.465,
+                      "81": 3.735,
+                      "82": 4.005,
+                      "83": 4.275,
+                      "84": 4.545,
+                      "85": 4.815,
+                      "86": 5.085,
+                      "87": 5.355,
+                      "88": 5.625,
+                      "89": 5.895,
+                      "90": 6.165,
+                      "91": 6.435,
+                      "92": 6.705,
+                      "93": 6.975,
+                      "94": 0.1,
+                      "95": 0.17,
+                      "96": 0.24,
+                      "97": 0.31,
+                      "98": 0.38,
+                      "99": 0.45,
+                      "100": 0.52,
+                      "101": 0.59,
+                      "102": 0.66,
+                      "103": 0.73,
+                      "104": 0.8,
+                      "105": 0.87,
+                      "106": 0.94,
+                      "107": 1,
+                      "108": 1,
+                      "109": 1
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "additive": {
+                        "_0": 5
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.3
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "additive": {
+                        "_0": 6
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.3
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1250,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": false,
+          "seconds": 48,
+          "beats": 64,
+          "depth": 0.55,
+          "phase": 0.137
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:5",
+    "preset": {
+      "id": "obsidian:z2:5",
+      "name": "Before the Answer",
+      "category": "Dialogue Underscore",
+      "description": "Dialogue Underscore: No One Speaks and Distant Tine Shadow in a 72-second evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "No One Speaks",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "Wavetable",
+                  "engine": "wavetable",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "wavetablePatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 0.25,
+                      "1": 0.8,
+                      "2": 0.64,
+                      "3": 0.18,
+                      "4": 0.04,
+                      "5": 2.1,
+                      "6": 3,
+                      "7": 0.87,
+                      "8": 4.1,
+                      "9": 0.29,
+                      "10": 2,
+                      "11": 0.055,
+                      "12": 0.09,
+                      "13": 0.04,
+                      "14": 0.12
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "wavetable": {
+                        "_0": 12
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.55
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "wavetable": {
+                        "_0": 11
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.08
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Distant Tine Shadow",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "FM",
+                  "engine": "fm",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "fmPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 0,
+                      "1": 0.04,
+                      "2": 0.3,
+                      "4": 1,
+                      "5": 0.73,
+                      "6": 0.75,
+                      "7": 3,
+                      "8": 0.74,
+                      "9": 3.5,
+                      "10": 2,
+                      "11": 0.18,
+                      "12": 0.6000000000000001,
+                      "13": 1.9500000000000002,
+                      "14": 0.33,
+                      "15": 2.625,
+                      "16": 3,
+                      "17": 0.075,
+                      "18": 0.9375,
+                      "19": 3,
+                      "20": 0.18,
+                      "21": 3.15,
+                      "22": 4,
+                      "23": 0.025,
+                      "24": 0.75,
+                      "25": 3,
+                      "26": 0.12,
+                      "27": 2.4499999999999997,
+                      "28": 0.12,
+                      "29": 1,
+                      "30": 0.09,
+                      "31": 3.2
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 11
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.5
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 1
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.28
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 10
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.05
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1000,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": false,
+          "seconds": 72,
+          "beats": 96,
+          "depth": 0.62,
+          "phase": 0.274
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:6",
+    "preset": {
+      "id": "obsidian:z2:6",
+      "name": "The Last Letter",
+      "category": "Dialogue Underscore",
+      "description": "Dialogue Underscore: Long Goodbye and Still Room in a 80-second evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Long Goodbye",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "Analog",
+                  "engine": "analog",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "analogPatch": {
+                    "version": 2,
+                    "values": {
+                      "0": 2,
+                      "1": 2,
+                      "2": 0.29,
+                      "3": 0.2,
+                      "4": 0,
+                      "5": 0.09,
+                      "6": 680,
+                      "7": 0.14,
+                      "8": 0.18,
+                      "9": 3.84,
+                      "10": 1.8,
+                      "11": 0.55,
+                      "12": 6,
+                      "13": 4.8,
+                      "14": 2.2,
+                      "15": 0.81,
+                      "16": 6,
+                      "17": 0.046,
+                      "18": 0.035,
+                      "19": 0.31,
+                      "20": 0.5,
+                      "22": 0.1,
+                      "23": 1,
+                      "24": 0.04
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "analog": {
+                        "_0": 6
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.26
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "analog": {
+                        "_0": 7
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.14
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Still Room",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "Additive",
+                  "engine": "additive",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "additivePatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 1.8,
+                      "1": 3,
+                      "2": 0.88,
+                      "3": 4,
+                      "4": 0.31,
+                      "5": -0.85,
+                      "6": 0.06,
+                      "7": 6,
+                      "8": 2,
+                      "9": 0.92,
+                      "10": 0.08,
+                      "11": 0.025,
+                      "12": 0.012,
+                      "13": 0.005,
+                      "14": 0,
+                      "15": 0,
+                      "16": 0,
+                      "17": 0,
+                      "18": 0,
+                      "19": 0,
+                      "20": 0,
+                      "21": 0,
+                      "22": 0,
+                      "23": 0,
+                      "24": 0,
+                      "25": 0.06,
+                      "26": 0.11,
+                      "27": 0.7,
+                      "28": 0,
+                      "29": 0.8,
+                      "30": 0.63,
+                      "31": 0.828,
+                      "32": 1.026,
+                      "33": 1.224,
+                      "34": 1.422,
+                      "35": 1.62,
+                      "36": 1.818,
+                      "37": 2.016,
+                      "38": 2.214,
+                      "39": 2.412,
+                      "40": 2.61,
+                      "41": 2.808,
+                      "42": 3.006,
+                      "43": 3.204,
+                      "44": 3.402,
+                      "45": 3.6,
+                      "46": 1.95,
+                      "47": 2.16,
+                      "48": 2.37,
+                      "49": 2.58,
+                      "50": 2.79,
+                      "51": 3,
+                      "52": 3.21,
+                      "53": 3.42,
+                      "54": 3.63,
+                      "55": 3.84,
+                      "56": 4.05,
+                      "57": 4.26,
+                      "58": 4.47,
+                      "59": 4.68,
+                      "60": 4.89,
+                      "61": 5.1,
+                      "62": 1,
+                      "63": 0.95,
+                      "64": 0.9,
+                      "65": 0.85,
+                      "66": 0.8,
+                      "67": 0.75,
+                      "68": 0.7,
+                      "69": 0.65,
+                      "70": 0.6,
+                      "71": 0.55,
+                      "72": 0.5,
+                      "73": 0.45,
+                      "74": 0.4,
+                      "75": 0.35,
+                      "76": 0.3,
+                      "77": 0.25,
+                      "78": 2.6,
+                      "79": 2.84,
+                      "80": 3.08,
+                      "81": 3.32,
+                      "82": 3.56,
+                      "83": 3.8,
+                      "84": 4.04,
+                      "85": 4.28,
+                      "86": 4.52,
+                      "87": 4.76,
+                      "88": 5,
+                      "89": 5.24,
+                      "90": 5.48,
+                      "91": 5.72,
+                      "92": 5.96,
+                      "93": 6.2,
+                      "94": 0.1,
+                      "95": 0.17,
+                      "96": 0.24,
+                      "97": 0.31,
+                      "98": 0.38,
+                      "99": 0.45,
+                      "100": 0.52,
+                      "101": 0.59,
+                      "102": 0.66,
+                      "103": 0.73,
+                      "104": 0.8,
+                      "105": 0.87,
+                      "106": 0.94,
+                      "107": 1,
+                      "108": 1,
+                      "109": 1
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "additive": {
+                        "_0": 5
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.3
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "additive": {
+                        "_0": 6
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.3
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1100,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": false,
+          "seconds": 80,
+          "beats": 128,
+          "depth": 0.65,
+          "phase": 0.411
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:7",
+    "preset": {
+      "id": "obsidian:z2:7",
+      "name": "A Quiet Departure",
+      "category": "Dialogue Underscore",
+      "description": "Dialogue Underscore: After the Call and Bow Behind Glass in a 55-second evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "After the Call",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "Analog",
+                  "engine": "analog",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "analogPatch": {
+                    "version": 2,
+                    "values": {
+                      "0": 0,
+                      "1": 1,
+                      "2": 0.62,
+                      "3": 0.29,
+                      "4": 0,
+                      "5": 0,
+                      "6": 840,
+                      "7": 0.07,
+                      "8": 0.08,
+                      "9": 1.4400000000000002,
+                      "10": 1.8,
+                      "11": 0.55,
+                      "12": 3.8,
+                      "13": 1.8,
+                      "14": 2.2,
+                      "15": 0.81,
+                      "16": 3.8,
+                      "17": 0.072,
+                      "18": 0.035,
+                      "19": 0.31,
+                      "20": 0.5,
+                      "22": 0.1,
+                      "23": 1,
+                      "24": 0.04
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "analog": {
+                        "_0": 6
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.26
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "analog": {
+                        "_0": 7
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.14
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Bow Behind Glass",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "Physical",
+                  "engine": "physical",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "physicalPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 2,
+                      "1": 0.27,
+                      "3": 0.32,
+                      "4": 0.45,
+                      "5": 2.4,
+                      "6": 0.31,
+                      "9": 0.72,
+                      "10": 0.32,
+                      "11": 0.48,
+                      "12": 0.025
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "physical": {
+                        "_0": 1
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.4
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "physical": {
+                        "_0": 19
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.2
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1350,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": false,
+          "seconds": 55,
+          "beats": 64,
+          "depth": 0.56,
+          "phase": 0.548
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:8",
+    "preset": {
+      "id": "obsidian:z2:8",
+      "name": "Something Beneath",
+      "category": "Quiet Tension",
+      "description": "Quiet Tension: Beneath the Floor and The Quiet Signal in a 32-beat evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Beneath the Floor",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "Analog",
+                  "engine": "analog",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "analogPatch": {
+                    "version": 2,
+                    "values": {
+                      "0": 1,
+                      "1": 0,
+                      "2": 0.31,
+                      "3": 0.64,
+                      "4": 0,
+                      "5": -12,
+                      "6": 320,
+                      "7": 0.08,
+                      "8": 0.05,
+                      "9": 0.96,
+                      "10": 1.8,
+                      "11": 0.55,
+                      "12": 3,
+                      "13": 1.2,
+                      "14": 2.2,
+                      "15": 0.81,
+                      "16": 3,
+                      "17": 0.048,
+                      "18": 0.035,
+                      "19": 0.31,
+                      "20": 0.5,
+                      "22": 0.1,
+                      "23": 1,
+                      "24": 0.04
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "analog": {
+                        "_0": 6
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.26
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "analog": {
+                        "_0": 7
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.14
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "The Quiet Signal",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "FM",
+                  "engine": "fm",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "fmPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 0,
+                      "1": 0.06,
+                      "2": 0.3,
+                      "4": 1,
+                      "5": 0.73,
+                      "6": 0.08,
+                      "7": 0.7,
+                      "8": 0.39,
+                      "9": 1.7,
+                      "10": 2,
+                      "11": 0.24,
+                      "12": 0.064,
+                      "13": 0.45499999999999996,
+                      "14": 0.33,
+                      "15": 1.275,
+                      "16": 4,
+                      "17": 0.06,
+                      "18": 0.1,
+                      "19": 0.7,
+                      "20": 0.18,
+                      "21": 1.53,
+                      "22": 4,
+                      "23": 0.025,
+                      "24": 0.08,
+                      "25": 0.7,
+                      "26": 0.12,
+                      "27": 1.19,
+                      "28": 0.12,
+                      "29": 1,
+                      "30": 0.09,
+                      "31": 3.2
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 11
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.5
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 1
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.28
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 10
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.05
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 700,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": true,
+          "seconds": 40,
+          "beats": 32,
+          "depth": 0.8,
+          "phase": 0.685
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:9",
+    "preset": {
+      "id": "obsidian:z2:9",
+      "name": "The Unseen Hour",
+      "category": "Quiet Tension",
+      "description": "Quiet Tension: Unspoken Question and Tidal Pressure in a 64-beat evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Unspoken Question",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "Analog",
+                  "engine": "analog",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "analogPatch": {
+                    "version": 2,
+                    "values": {
+                      "0": 3,
+                      "1": 1,
+                      "2": 0.22,
+                      "3": 0.48,
+                      "4": 0,
+                      "5": 0,
+                      "6": 520,
+                      "7": 0.19,
+                      "8": 0.1,
+                      "9": 1.1199999999999999,
+                      "10": 1.8,
+                      "11": 0.55,
+                      "12": 2.8,
+                      "13": 1.4,
+                      "14": 2.2,
+                      "15": 0.81,
+                      "16": 2.8,
+                      "17": 0.13,
+                      "18": 0.035,
+                      "19": 0.31,
+                      "20": 0.27,
+                      "22": 0.1,
+                      "23": 1,
+                      "24": 0.04
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "analog": {
+                        "_0": 6
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.26
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "analog": {
+                        "_0": 7
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.14
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Tidal Pressure",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "Wavetable",
+                  "engine": "wavetable",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "wavetablePatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 1.25,
+                      "1": 2.15,
+                      "2": 0.47,
+                      "3": 0.18,
+                      "4": 0,
+                      "5": 1.2,
+                      "6": 2.5,
+                      "7": 0.72,
+                      "8": 3,
+                      "9": 0.29,
+                      "10": 2,
+                      "11": 0.16,
+                      "12": 0.12,
+                      "13": 0.04,
+                      "14": 0.12
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "wavetable": {
+                        "_0": 12
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.55
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "wavetable": {
+                        "_0": 11
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.08
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 900,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": true,
+          "seconds": 60,
+          "beats": 64,
+          "depth": 0.85,
+          "phase": 0.822
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:10",
+    "preset": {
+      "id": "obsidian:z2:10",
+      "name": "Blackwater Current",
+      "category": "Quiet Tension",
+      "description": "Quiet Tension: Shadows in Water and Low Reed Murmur in a 56-second evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Shadows in Water",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "Wavetable",
+                  "engine": "wavetable",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "wavetablePatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 0.65,
+                      "1": 1.75,
+                      "2": 0.46,
+                      "3": 0.18,
+                      "4": -12,
+                      "5": 2.4,
+                      "6": 3,
+                      "7": 0.79,
+                      "8": 4.5,
+                      "9": 0.29,
+                      "10": 2,
+                      "11": 0.071,
+                      "12": 0.13,
+                      "13": 0.04,
+                      "14": 0.12
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "wavetable": {
+                        "_0": 12
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.55
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "wavetable": {
+                        "_0": 11
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.08
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Low Reed Murmur",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "Physical",
+                  "engine": "physical",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "physicalPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 3,
+                      "4": 0.26,
+                      "5": 1.7,
+                      "6": 0.28,
+                      "13": 0.62,
+                      "14": 0.71,
+                      "15": 0.045,
+                      "16": 0.28
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "physical": {
+                        "_0": 1
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.4
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "physical": {
+                        "_0": 19
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.2
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1050,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": false,
+          "seconds": 56,
+          "beats": 64,
+          "depth": 0.72,
+          "phase": 0.959
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:11",
+    "preset": {
+      "id": "obsidian:z2:11",
+      "name": "The Door Is Listening",
+      "category": "Quiet Tension",
+      "description": "Quiet Tension: Quiet Mechanism and Distant Metal in a 32-beat evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Quiet Mechanism",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "Analog",
+                  "engine": "analog",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "analogPatch": {
+                    "version": 2,
+                    "values": {
+                      "0": 3,
+                      "1": 0,
+                      "2": 0.32,
+                      "3": 0.44,
+                      "4": 0,
+                      "5": -12,
+                      "6": 480,
+                      "7": 0.12,
+                      "8": 0.19,
+                      "9": 0.028000000000000004,
+                      "10": 1.8,
+                      "11": 0.55,
+                      "12": 0.65,
+                      "13": 0.035,
+                      "14": 2.2,
+                      "15": 0.45,
+                      "16": 0.65,
+                      "17": 0.17,
+                      "18": 0.035,
+                      "19": 0.31,
+                      "20": 0.33,
+                      "22": 0.1,
+                      "23": 1,
+                      "24": 0.04
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "analog": {
+                        "_0": 6
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.26
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "analog": {
+                        "_0": 7
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.14
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Distant Metal",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "Granular",
+                  "engine": "granular",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "granularPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 0.28,
+                      "1": 10,
+                      "2": 0.45,
+                      "3": 0.01,
+                      "4": -12,
+                      "5": 0.12,
+                      "6": 0.22,
+                      "7": 0.57,
+                      "8": 2.4,
+                      "9": 5.4,
+                      "10": 0.28,
+                      "11": 0.18,
+                      "12": 0.95
+                    },
+                    "source": 2
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "granular": {
+                        "_0": 2
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.22
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "granular": {
+                        "_0": 5
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.14
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 780,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": true,
+          "seconds": 36,
+          "beats": 32,
+          "depth": 0.88,
+          "phase": 0.096
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:12",
+    "preset": {
+      "id": "obsidian:z2:12",
+      "name": "An Uncertain Memory",
+      "category": "Quiet Tension",
+      "description": "Quiet Tension: Slow Uncertainty and The Weight of Silence in a 64-second evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Slow Uncertainty",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "FM",
+                  "engine": "fm",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "fmPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 0,
+                      "1": 0.08,
+                      "2": 0.3,
+                      "4": 1,
+                      "5": 0.73,
+                      "6": 2.6,
+                      "7": 4,
+                      "8": 0.72,
+                      "9": 4.8,
+                      "10": 1.37,
+                      "11": 0.24,
+                      "12": 2.08,
+                      "13": 2.6,
+                      "14": 0.33,
+                      "15": 3.5999999999999996,
+                      "16": 2.16,
+                      "17": 0.08,
+                      "18": 3.25,
+                      "19": 4,
+                      "20": 0.18,
+                      "21": 4.32,
+                      "22": 4,
+                      "23": 0.04,
+                      "24": 2.6,
+                      "25": 4,
+                      "26": 0.12,
+                      "27": 3.36,
+                      "28": 0.12,
+                      "29": 1,
+                      "30": 0.09,
+                      "31": 3.2
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 11
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.5
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 1
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.28
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 10
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.05
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "The Weight of Silence",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "Additive",
+                  "engine": "additive",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "additivePatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 3.1,
+                      "1": 5,
+                      "2": 0.91,
+                      "3": 5,
+                      "4": 0.31,
+                      "5": -0.8,
+                      "6": -0.18,
+                      "7": 10,
+                      "8": 2,
+                      "9": 0.95,
+                      "10": 0.12,
+                      "11": 0.055,
+                      "12": 0.025,
+                      "13": 0.009,
+                      "14": 0,
+                      "15": 0,
+                      "16": 0,
+                      "17": 0,
+                      "18": 0,
+                      "19": 0,
+                      "20": 0,
+                      "21": 0,
+                      "22": 0,
+                      "23": 0,
+                      "24": 0,
+                      "25": 0.045,
+                      "26": 0.16,
+                      "27": 0.7,
+                      "28": 0,
+                      "29": 0.8,
+                      "30": 1.085,
+                      "31": 1.426,
+                      "32": 1.767,
+                      "33": 2.108,
+                      "34": 2.449,
+                      "35": 2.79,
+                      "36": 3.131,
+                      "37": 3.472,
+                      "38": 3.813,
+                      "39": 4.154,
+                      "40": 4.495,
+                      "41": 4.836,
+                      "42": 5.177,
+                      "43": 5.518,
+                      "44": 5.859,
+                      "45": 6.2,
+                      "46": 3.25,
+                      "47": 3.6,
+                      "48": 3.95,
+                      "49": 4.3,
+                      "50": 4.65,
+                      "51": 5,
+                      "52": 5.35,
+                      "53": 5.7,
+                      "54": 6.05,
+                      "55": 6.4,
+                      "56": 6.75,
+                      "57": 7.1,
+                      "58": 7.45,
+                      "59": 7.8,
+                      "60": 8.15,
+                      "61": 8.5,
+                      "62": 1,
+                      "63": 0.95,
+                      "64": 0.9,
+                      "65": 0.85,
+                      "66": 0.8,
+                      "67": 0.75,
+                      "68": 0.7,
+                      "69": 0.65,
+                      "70": 0.6,
+                      "71": 0.55,
+                      "72": 0.5,
+                      "73": 0.45,
+                      "74": 0.4,
+                      "75": 0.35,
+                      "76": 0.3,
+                      "77": 0.25,
+                      "78": 3.25,
+                      "79": 3.55,
+                      "80": 3.85,
+                      "81": 4.15,
+                      "82": 4.45,
+                      "83": 4.75,
+                      "84": 5.05,
+                      "85": 5.35,
+                      "86": 5.65,
+                      "87": 5.95,
+                      "88": 6.25,
+                      "89": 6.55,
+                      "90": 6.85,
+                      "91": 7.15,
+                      "92": 7.45,
+                      "93": 7.75,
+                      "94": 0.1,
+                      "95": 0.17,
+                      "96": 0.24,
+                      "97": 0.31,
+                      "98": 0.38,
+                      "99": 0.45,
+                      "100": 0.52,
+                      "101": 0.59,
+                      "102": 0.66,
+                      "103": 0.73,
+                      "104": 0.8,
+                      "105": 0.87,
+                      "106": 0.94,
+                      "107": 1,
+                      "108": 1,
+                      "109": 1
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "additive": {
+                        "_0": 5
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.3
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "additive": {
+                        "_0": 6
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.3
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1450,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": false,
+          "seconds": 64,
+          "beats": 64,
+          "depth": 0.72,
+          "phase": 0.233
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:13",
+    "preset": {
+      "id": "obsidian:z2:13",
+      "name": "Sky of Ash",
+      "category": "Evolving Atmospheres",
+      "description": "Evolving Atmospheres: Falling Ash and Rain Beyond Glass in a 90-second evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Falling Ash",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "FM",
+                  "engine": "fm",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "fmPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 0,
+                      "1": 0.05,
+                      "2": 0.3,
+                      "4": 1,
+                      "5": 0.73,
+                      "6": 4.8,
+                      "7": 5,
+                      "8": 0.7,
+                      "9": 6,
+                      "10": 1.414,
+                      "11": 0.19,
+                      "12": 3.84,
+                      "13": 3.25,
+                      "14": 0.33,
+                      "15": 4.5,
+                      "16": 2.71,
+                      "17": 0.11,
+                      "18": 6,
+                      "19": 5,
+                      "20": 0.18,
+                      "21": 5.4,
+                      "22": 4,
+                      "23": 0.03,
+                      "24": 4.8,
+                      "25": 5,
+                      "26": 0.12,
+                      "27": 4.199999999999999,
+                      "28": 0.12,
+                      "29": 1,
+                      "30": 0.09,
+                      "31": 3.2
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 11
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.5
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 1
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.28
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 10
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.05
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Rain Beyond Glass",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "Granular",
+                  "engine": "granular",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "granularPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 0.36,
+                      "1": 19,
+                      "2": 0.4,
+                      "3": 0.008,
+                      "4": -12,
+                      "5": 0.12,
+                      "6": 0.16,
+                      "7": 0.82,
+                      "8": 4,
+                      "9": 6,
+                      "10": 0.28,
+                      "11": 0.15,
+                      "12": 0.95
+                    },
+                    "source": 3
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "granular": {
+                        "_0": 2
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.22
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "granular": {
+                        "_0": 5
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.14
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1750,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": false,
+          "seconds": 90,
+          "beats": 128,
+          "depth": 0.9,
+          "phase": 0.37
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:14",
+    "preset": {
+      "id": "obsidian:z2:14",
+      "name": "Light Beyond the Fog",
+      "category": "Evolving Atmospheres",
+      "description": "Evolving Atmospheres: Grey Horizon and Passing Clouds in a 75-second evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Grey Horizon",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "Wavetable",
+                  "engine": "wavetable",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "wavetablePatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 1.1,
+                      "1": 2.05,
+                      "2": 0.44,
+                      "3": 0.13,
+                      "4": -12,
+                      "5": 4.5,
+                      "6": 5,
+                      "7": 0.76,
+                      "8": 6,
+                      "9": 0.29,
+                      "10": 2,
+                      "11": 0.058,
+                      "12": 0.13,
+                      "13": 0.04,
+                      "14": 0.12
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "wavetable": {
+                        "_0": 12
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.55
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "wavetable": {
+                        "_0": 11
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.08
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Passing Clouds",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "Additive",
+                  "engine": "additive",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "additivePatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 5.4,
+                      "1": 6,
+                      "2": 0.83,
+                      "3": 7,
+                      "4": 0.31,
+                      "5": -0.32,
+                      "6": -0.45,
+                      "7": 12,
+                      "8": 2,
+                      "9": 0.79,
+                      "10": 0.25,
+                      "11": 0.12,
+                      "12": 0.09,
+                      "13": 0.06,
+                      "14": 0.035,
+                      "15": 0.02,
+                      "16": 0.01,
+                      "17": 0,
+                      "18": 0,
+                      "19": 0,
+                      "20": 0,
+                      "21": 0,
+                      "22": 0,
+                      "23": 0,
+                      "24": 0,
+                      "25": 0.05,
+                      "26": 0.22,
+                      "27": 0.7,
+                      "28": 0,
+                      "29": 0.8,
+                      "30": 1.89,
+                      "31": 2.484,
+                      "32": 3.078,
+                      "33": 3.672,
+                      "34": 4.266,
+                      "35": 4.86,
+                      "36": 5.454,
+                      "37": 6.048,
+                      "38": 6.642,
+                      "39": 7.236,
+                      "40": 7.83,
+                      "41": 8.424,
+                      "42": 9.018,
+                      "43": 9.612,
+                      "44": 10.206,
+                      "45": 10.8,
+                      "46": 3.9,
+                      "47": 4.32,
+                      "48": 4.74,
+                      "49": 5.16,
+                      "50": 5.58,
+                      "51": 6,
+                      "52": 6.42,
+                      "53": 6.84,
+                      "54": 7.26,
+                      "55": 7.68,
+                      "56": 8.1,
+                      "57": 8.52,
+                      "58": 8.94,
+                      "59": 9.36,
+                      "60": 9.78,
+                      "61": 10.2,
+                      "62": 1,
+                      "63": 0.95,
+                      "64": 0.9,
+                      "65": 0.85,
+                      "66": 0.8,
+                      "67": 0.75,
+                      "68": 0.7,
+                      "69": 0.65,
+                      "70": 0.6,
+                      "71": 0.55,
+                      "72": 0.5,
+                      "73": 0.45,
+                      "74": 0.4,
+                      "75": 0.35,
+                      "76": 0.3,
+                      "77": 0.25,
+                      "78": 4.55,
+                      "79": 4.97,
+                      "80": 5.39,
+                      "81": 5.81,
+                      "82": 6.23,
+                      "83": 6.65,
+                      "84": 7.07,
+                      "85": 7.49,
+                      "86": 7.91,
+                      "87": 8.33,
+                      "88": 8.75,
+                      "89": 9.17,
+                      "90": 9.59,
+                      "91": 10.01,
+                      "92": 10.43,
+                      "93": 10.85,
+                      "94": 0.1,
+                      "95": 0.17,
+                      "96": 0.24,
+                      "97": 0.31,
+                      "98": 0.38,
+                      "99": 0.45,
+                      "100": 0.52,
+                      "101": 0.59,
+                      "102": 0.66,
+                      "103": 0.73,
+                      "104": 0.8,
+                      "105": 0.87,
+                      "106": 0.94,
+                      "107": 1,
+                      "108": 1,
+                      "109": 1
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "additive": {
+                        "_0": 5
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.3
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "additive": {
+                        "_0": 6
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.3
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1600,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": false,
+          "seconds": 75,
+          "beats": 96,
+          "depth": 0.82,
+          "phase": 0.507
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:15",
+    "preset": {
+      "id": "obsidian:z2:15",
+      "name": "The Pale Meridian",
+      "category": "Evolving Atmospheres",
+      "description": "Evolving Atmospheres: The Far Shore and Frosted Window in a 96-second evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "The Far Shore",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "Wavetable",
+                  "engine": "wavetable",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "wavetablePatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 0.8,
+                      "1": 1.55,
+                      "2": 0.49,
+                      "3": 0.2,
+                      "4": 0.11,
+                      "5": 5.2,
+                      "6": 4.7,
+                      "7": 0.8,
+                      "8": 7,
+                      "9": 0.29,
+                      "10": 2,
+                      "11": 0.05,
+                      "12": 0.11,
+                      "13": 0.04,
+                      "14": 0.12
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "wavetable": {
+                        "_0": 12
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.55
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "wavetable": {
+                        "_0": 11
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.08
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Frosted Window",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "Additive",
+                  "engine": "additive",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "additivePatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 4.2,
+                      "1": 5,
+                      "2": 0.77,
+                      "3": 5.8,
+                      "4": 0.31,
+                      "5": -0.4,
+                      "6": 0.35,
+                      "7": 9,
+                      "8": 2,
+                      "9": 0.74,
+                      "10": 0.07,
+                      "11": 0.23,
+                      "12": 0.03,
+                      "13": 0.11,
+                      "14": 0.015,
+                      "15": 0.045,
+                      "16": 0.01,
+                      "17": 0,
+                      "18": 0,
+                      "19": 0,
+                      "20": 0,
+                      "21": 0,
+                      "22": 0,
+                      "23": 0,
+                      "24": 0,
+                      "25": 0.055,
+                      "26": 0.23,
+                      "27": 0.7,
+                      "28": 0,
+                      "29": 0.8,
+                      "30": 1.47,
+                      "31": 1.932,
+                      "32": 2.394,
+                      "33": 2.856,
+                      "34": 3.318,
+                      "35": 3.78,
+                      "36": 4.242,
+                      "37": 4.704,
+                      "38": 5.166,
+                      "39": 5.628,
+                      "40": 6.09,
+                      "41": 6.552,
+                      "42": 7.014,
+                      "43": 7.476,
+                      "44": 7.938,
+                      "45": 8.4,
+                      "46": 3.25,
+                      "47": 3.6,
+                      "48": 3.95,
+                      "49": 4.3,
+                      "50": 4.65,
+                      "51": 5,
+                      "52": 5.35,
+                      "53": 5.7,
+                      "54": 6.05,
+                      "55": 6.4,
+                      "56": 6.75,
+                      "57": 7.1,
+                      "58": 7.45,
+                      "59": 7.8,
+                      "60": 8.15,
+                      "61": 8.5,
+                      "62": 1,
+                      "63": 0.95,
+                      "64": 0.9,
+                      "65": 0.85,
+                      "66": 0.8,
+                      "67": 0.75,
+                      "68": 0.7,
+                      "69": 0.65,
+                      "70": 0.6,
+                      "71": 0.55,
+                      "72": 0.5,
+                      "73": 0.45,
+                      "74": 0.4,
+                      "75": 0.35,
+                      "76": 0.3,
+                      "77": 0.25,
+                      "78": 3.77,
+                      "79": 4.118,
+                      "80": 4.466,
+                      "81": 4.814,
+                      "82": 5.162,
+                      "83": 5.51,
+                      "84": 5.858,
+                      "85": 6.206,
+                      "86": 6.554,
+                      "87": 6.902,
+                      "88": 7.25,
+                      "89": 7.598,
+                      "90": 7.946,
+                      "91": 8.294,
+                      "92": 8.642,
+                      "93": 8.99,
+                      "94": 0.1,
+                      "95": 0.17,
+                      "96": 0.24,
+                      "97": 0.31,
+                      "98": 0.38,
+                      "99": 0.45,
+                      "100": 0.52,
+                      "101": 0.59,
+                      "102": 0.66,
+                      "103": 0.73,
+                      "104": 0.8,
+                      "105": 0.87,
+                      "106": 0.94,
+                      "107": 1,
+                      "108": 1,
+                      "109": 1
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "additive": {
+                        "_0": 5
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.3
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "additive": {
+                        "_0": 6
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.3
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 2050,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": false,
+          "seconds": 96,
+          "beats": 128,
+          "depth": 0.86,
+          "phase": 0.644
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:16",
+    "preset": {
+      "id": "obsidian:z2:16",
+      "name": "A Thousand Winters",
+      "category": "Evolving Atmospheres",
+      "description": "Evolving Atmospheres: Cold Breath and Last Light on Snow in a 100-second evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Cold Breath",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "FM",
+                  "engine": "fm",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "fmPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 0,
+                      "1": 0.03,
+                      "2": 0.3,
+                      "4": 1,
+                      "5": 0.73,
+                      "6": 3.2,
+                      "7": 5,
+                      "8": 0.8,
+                      "9": 5,
+                      "10": 1.49,
+                      "11": 0.13,
+                      "12": 2.5600000000000005,
+                      "13": 3.25,
+                      "14": 0.33,
+                      "15": 3.75,
+                      "16": 2.01,
+                      "17": 0.1,
+                      "18": 4,
+                      "19": 5,
+                      "20": 0.18,
+                      "21": 4.5,
+                      "22": 4,
+                      "23": 0.04,
+                      "24": 3.2,
+                      "25": 5,
+                      "26": 0.12,
+                      "27": 3.5,
+                      "28": 0.12,
+                      "29": 1,
+                      "30": 0.09,
+                      "31": 3.2
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 11
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.5
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 1
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.28
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 10
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.05
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Last Light on Snow",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "Additive",
+                  "engine": "additive",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "additivePatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 4.6,
+                      "1": 6,
+                      "2": 0.8,
+                      "3": 6.7,
+                      "4": 0.31,
+                      "5": -0.42,
+                      "6": 0.26,
+                      "7": 11,
+                      "8": 2,
+                      "9": 0.76,
+                      "10": 0.19,
+                      "11": 0.13,
+                      "12": 0.075,
+                      "13": 0.045,
+                      "14": 0.025,
+                      "15": 0.013,
+                      "16": 0.008,
+                      "17": 0.004,
+                      "18": 0,
+                      "19": 0,
+                      "20": 0,
+                      "21": 0,
+                      "22": 0,
+                      "23": 0,
+                      "24": 0,
+                      "25": 0.063,
+                      "26": 0.25,
+                      "27": 0.7,
+                      "28": 0,
+                      "29": 0.8,
+                      "30": 1.61,
+                      "31": 2.116,
+                      "32": 2.622,
+                      "33": 3.128,
+                      "34": 3.634,
+                      "35": 4.14,
+                      "36": 4.646,
+                      "37": 5.152,
+                      "38": 5.658,
+                      "39": 6.164,
+                      "40": 6.67,
+                      "41": 7.176,
+                      "42": 7.682,
+                      "43": 8.188,
+                      "44": 8.694,
+                      "45": 9.2,
+                      "46": 3.9,
+                      "47": 4.32,
+                      "48": 4.74,
+                      "49": 5.16,
+                      "50": 5.58,
+                      "51": 6,
+                      "52": 6.42,
+                      "53": 6.84,
+                      "54": 7.26,
+                      "55": 7.68,
+                      "56": 8.1,
+                      "57": 8.52,
+                      "58": 8.94,
+                      "59": 9.36,
+                      "60": 9.78,
+                      "61": 10.2,
+                      "62": 1,
+                      "63": 0.95,
+                      "64": 0.9,
+                      "65": 0.85,
+                      "66": 0.8,
+                      "67": 0.75,
+                      "68": 0.7,
+                      "69": 0.65,
+                      "70": 0.6,
+                      "71": 0.55,
+                      "72": 0.5,
+                      "73": 0.45,
+                      "74": 0.4,
+                      "75": 0.35,
+                      "76": 0.3,
+                      "77": 0.25,
+                      "78": 4.355,
+                      "79": 4.757,
+                      "80": 5.159,
+                      "81": 5.561,
+                      "82": 5.963,
+                      "83": 6.365,
+                      "84": 6.767,
+                      "85": 7.169,
+                      "86": 7.571,
+                      "87": 7.973,
+                      "88": 8.375,
+                      "89": 8.777,
+                      "90": 9.179,
+                      "91": 9.581,
+                      "92": 9.983,
+                      "93": 10.385,
+                      "94": 0.1,
+                      "95": 0.17,
+                      "96": 0.24,
+                      "97": 0.31,
+                      "98": 0.38,
+                      "99": 0.45,
+                      "100": 0.52,
+                      "101": 0.59,
+                      "102": 0.66,
+                      "103": 0.73,
+                      "104": 0.8,
+                      "105": 0.87,
+                      "106": 0.94,
+                      "107": 1,
+                      "108": 1,
+                      "109": 1
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "additive": {
+                        "_0": 5
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.3
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "additive": {
+                        "_0": 6
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.3
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": false,
+          "seconds": 100,
+          "beats": 128,
+          "depth": 0.86,
+          "phase": 0.781
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:17",
+    "preset": {
+      "id": "obsidian:z2:17",
+      "name": "The City Sleeps",
+      "category": "Evolving Atmospheres",
+      "description": "Evolving Atmospheres: Out of Focus and Between Memories in a 120-second evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Out of Focus",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "Analog",
+                  "engine": "analog",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "analogPatch": {
+                    "version": 2,
+                    "values": {
+                      "0": 1,
+                      "1": 2,
+                      "2": 0.58,
+                      "3": 0.15,
+                      "4": 0,
+                      "5": 7,
+                      "6": 560,
+                      "7": 0.11,
+                      "8": 0.11,
+                      "9": 2.9600000000000004,
+                      "10": 1.8,
+                      "11": 0.55,
+                      "12": 5.4,
+                      "13": 3.7,
+                      "14": 2.2,
+                      "15": 0.81,
+                      "16": 5.4,
+                      "17": 0.055,
+                      "18": 0.035,
+                      "19": 0.31,
+                      "20": 0.5,
+                      "22": 0.1,
+                      "23": 1,
+                      "24": 0.04
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "analog": {
+                        "_0": 6
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.26
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "analog": {
+                        "_0": 7
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.14
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Between Memories",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "Granular",
+                  "engine": "granular",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "granularPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 0.41,
+                      "1": 15,
+                      "2": 0.55,
+                      "3": -0.011,
+                      "4": 0,
+                      "5": 0.09,
+                      "6": 0.12,
+                      "7": 0.78,
+                      "8": 3.6,
+                      "9": 6.3,
+                      "10": 0.28,
+                      "11": 0.48,
+                      "12": 0.95
+                    },
+                    "source": 1
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "granular": {
+                        "_0": 2
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.22
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "granular": {
+                        "_0": 5
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.14
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1450,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": false,
+          "seconds": 120,
+          "beats": 128,
+          "depth": 0.78,
+          "phase": 0.918
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:18",
+    "preset": {
+      "id": "obsidian:z2:18",
+      "name": "Wood and Starlight",
+      "category": "Organic Resonances",
+      "description": "Organic Resonances: Wooden Drone and Paper Lantern in a 50-second evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Wooden Drone",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "Physical",
+                  "engine": "physical",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "physicalPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 2,
+                      "1": 0.23,
+                      "3": 0.37,
+                      "4": 0.68,
+                      "5": 3.1,
+                      "6": 0.28,
+                      "9": 0.9,
+                      "10": 0.36,
+                      "11": 0.41,
+                      "12": 0.03
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "physical": {
+                        "_0": 1
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.4
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "physical": {
+                        "_0": 19
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.2
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Paper Lantern",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "Wavetable",
+                  "engine": "wavetable",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "wavetablePatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 0.55,
+                      "1": 1.5,
+                      "2": 0.54,
+                      "3": 0.15,
+                      "4": 0,
+                      "5": 0.22,
+                      "6": 2.6,
+                      "7": 0.55,
+                      "8": 2.6,
+                      "9": 0.29,
+                      "10": 2,
+                      "11": 0.091,
+                      "12": 0.1,
+                      "13": 0.04,
+                      "14": 0.12
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "wavetable": {
+                        "_0": 12
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.55
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "wavetable": {
+                        "_0": 11
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.08
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1500,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": false,
+          "seconds": 50,
+          "beats": 64,
+          "depth": 0.72,
+          "phase": 0.055
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:19",
+    "preset": {
+      "id": "obsidian:z2:19",
+      "name": "Ghost of the Bow",
+      "category": "Organic Resonances",
+      "description": "Organic Resonances: Faint Bridge Resonance and Silk Harmonics in a 70-second evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Faint Bridge Resonance",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "Physical",
+                  "engine": "physical",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "physicalPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 2,
+                      "1": 0.45,
+                      "3": 0.12,
+                      "4": 0.2,
+                      "5": 2.6,
+                      "6": 0.25,
+                      "9": 0.48,
+                      "10": 0.41,
+                      "11": 0.57,
+                      "12": 0.065
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "physical": {
+                        "_0": 1
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.4
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "physical": {
+                        "_0": 19
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.2
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Silk Harmonics",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "additivePatch": {
+                    "values": {
+                      "0": 0.75,
+                      "1": 1.7,
+                      "2": 0.77,
+                      "3": 4.7,
+                      "4": 0.47,
+                      "5": 0.18,
+                      "6": -0.85,
+                      "7": 2.8,
+                      "9": 0.55,
+                      "10": 0.25,
+                      "11": 0.4,
+                      "12": 0.19,
+                      "13": 0.34,
+                      "14": 0.14,
+                      "15": 0.25,
+                      "16": 0.1,
+                      "17": 0.16,
+                      "18": 0.05,
+                      "19": 0,
+                      "20": 0,
+                      "21": 0,
+                      "22": 0,
+                      "23": 0,
+                      "24": 0,
+                      "25": 0.27,
+                      "26": 0.3,
+                      "27": 0.82,
+                      "28": 0,
+                      "29": 1,
+                      "30": 0.22500001,
+                      "31": 0.315,
+                      "32": 0.40500003,
+                      "33": 0.49499997,
+                      "34": 0.58500004,
+                      "35": 0.675,
+                      "36": 0.765,
+                      "37": 0.855,
+                      "38": 0.945,
+                      "39": 1.0350001,
+                      "40": 1.125,
+                      "41": 1.2150002,
+                      "42": 1.3050001,
+                      "43": 1.395,
+                      "44": 1.485,
+                      "45": 1.5749999,
+                      "46": 1.0200001,
+                      "47": 1.0993334,
+                      "48": 1.1786668,
+                      "49": 1.258,
+                      "50": 1.3373334,
+                      "51": 1.4166667,
+                      "52": 1.496,
+                      "53": 1.5753334,
+                      "54": 1.6546668,
+                      "55": 1.734,
+                      "56": 1.8133335,
+                      "57": 1.8926667,
+                      "58": 1.9720002,
+                      "59": 2.0513334,
+                      "60": 2.1306667,
+                      "61": 2.21,
+                      "62": 0.77,
+                      "63": 0.73406667,
+                      "64": 0.6981333,
+                      "65": 0.6622,
+                      "66": 0.62626666,
+                      "67": 0.5903333,
+                      "68": 0.5544,
+                      "69": 0.51846665,
+                      "70": 0.4825333,
+                      "71": 0.4466,
+                      "72": 0.41066664,
+                      "73": 0.37473333,
+                      "74": 0.33879998,
+                      "75": 0.30286664,
+                      "76": 0.26693335,
+                      "77": 0.231,
+                      "78": 2.35,
+                      "79": 2.7259998,
+                      "80": 3.102,
+                      "81": 3.478,
+                      "82": 3.854,
+                      "83": 4.23,
+                      "84": 4.606,
+                      "85": 4.9819994,
+                      "86": 5.3580003,
+                      "87": 5.7339997,
+                      "88": 6.11,
+                      "89": 6.486,
+                      "90": 6.862,
+                      "91": 7.238,
+                      "92": 7.614,
+                      "93": 7.99,
+                      "94": 0.25,
+                      "95": 0.3,
+                      "96": 0.35000002,
+                      "97": 0.4,
+                      "98": 0.45000002,
+                      "99": 0.5,
+                      "100": 0.55,
+                      "101": 0.6,
+                      "102": 0.65000004,
+                      "103": 0.70000005,
+                      "104": 0.75,
+                      "105": 0.8,
+                      "106": 0.85,
+                      "107": 0.9,
+                      "108": 0.95,
+                      "109": 1
+                    },
+                    "version": 1
+                  },
+                  "enabled": true,
+                  "engine": "additive",
+                  "gain": 0.75,
+                  "id": "obsidian-z2-source-2",
+                  "name": "Additive",
+                  "pan": 0,
+                  "voices": 4
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "additive": {
+                        "_0": 5
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.3
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "additive": {
+                        "_0": 6
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.3
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1700,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": false,
+          "seconds": 70,
+          "beats": 96,
+          "depth": 0.76,
+          "phase": 0.192
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:20",
+    "preset": {
+      "id": "obsidian:z2:20",
+      "name": "Breathing Stone",
+      "category": "Organic Resonances",
+      "description": "Organic Resonances: Breath in the Walls and Hollow Distance in a 64-beat evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Breath in the Walls",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "Physical",
+                  "engine": "physical",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "physicalPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 3,
+                      "4": 0.18,
+                      "5": 2.1,
+                      "6": 0.29,
+                      "13": 0.48,
+                      "14": 0.52,
+                      "15": 0.028,
+                      "16": 0.22
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "physical": {
+                        "_0": 1
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.4
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "physical": {
+                        "_0": 19
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.2
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Hollow Distance",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "Additive",
+                  "engine": "additive",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "additivePatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 2.7,
+                      "1": 4,
+                      "2": 0.79,
+                      "3": 4.4,
+                      "4": 0.31,
+                      "5": -0.48,
+                      "6": 0.23,
+                      "7": 7,
+                      "8": 2,
+                      "9": 0.76,
+                      "10": 0.025,
+                      "11": 0.29,
+                      "12": 0.02,
+                      "13": 0.15,
+                      "14": 0.015,
+                      "15": 0.05,
+                      "16": 0,
+                      "17": 0,
+                      "18": 0,
+                      "19": 0,
+                      "20": 0,
+                      "21": 0,
+                      "22": 0,
+                      "23": 0,
+                      "24": 0,
+                      "25": 0.09,
+                      "26": 0.2,
+                      "27": 0.7,
+                      "28": 0,
+                      "29": 0.8,
+                      "30": 0.945,
+                      "31": 1.242,
+                      "32": 1.539,
+                      "33": 1.836,
+                      "34": 2.133,
+                      "35": 2.43,
+                      "36": 2.727,
+                      "37": 3.024,
+                      "38": 3.321,
+                      "39": 3.618,
+                      "40": 3.915,
+                      "41": 4.212,
+                      "42": 4.509,
+                      "43": 4.806,
+                      "44": 5.103,
+                      "45": 5.4,
+                      "46": 2.6,
+                      "47": 2.88,
+                      "48": 3.16,
+                      "49": 3.44,
+                      "50": 3.72,
+                      "51": 4,
+                      "52": 4.28,
+                      "53": 4.56,
+                      "54": 4.84,
+                      "55": 5.12,
+                      "56": 5.4,
+                      "57": 5.68,
+                      "58": 5.96,
+                      "59": 6.24,
+                      "60": 6.52,
+                      "61": 6.8,
+                      "62": 1,
+                      "63": 0.95,
+                      "64": 0.9,
+                      "65": 0.85,
+                      "66": 0.8,
+                      "67": 0.75,
+                      "68": 0.7,
+                      "69": 0.65,
+                      "70": 0.6,
+                      "71": 0.55,
+                      "72": 0.5,
+                      "73": 0.45,
+                      "74": 0.4,
+                      "75": 0.35,
+                      "76": 0.3,
+                      "77": 0.25,
+                      "78": 2.86,
+                      "79": 3.124,
+                      "80": 3.388,
+                      "81": 3.652,
+                      "82": 3.916,
+                      "83": 4.18,
+                      "84": 4.444,
+                      "85": 4.708,
+                      "86": 4.972,
+                      "87": 5.236,
+                      "88": 5.5,
+                      "89": 5.764,
+                      "90": 6.028,
+                      "91": 6.292,
+                      "92": 6.556,
+                      "93": 6.82,
+                      "94": 0.1,
+                      "95": 0.17,
+                      "96": 0.24,
+                      "97": 0.31,
+                      "98": 0.38,
+                      "99": 0.45,
+                      "100": 0.52,
+                      "101": 0.59,
+                      "102": 0.66,
+                      "103": 0.73,
+                      "104": 0.8,
+                      "105": 0.87,
+                      "106": 0.94,
+                      "107": 1,
+                      "108": 1,
+                      "109": 1
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "additive": {
+                        "_0": 5
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.3
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "additive": {
+                        "_0": 6
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.3
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1150,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": true,
+          "seconds": 64,
+          "beats": 64,
+          "depth": 0.68,
+          "phase": 0.329
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:21",
+    "preset": {
+      "id": "obsidian:z2:21",
+      "name": "The Distant Bell",
+      "category": "Organic Resonances",
+      "description": "Organic Resonances: Muted Bell Horizon and Memory of Glass in a 80-second evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Muted Bell Horizon",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "Physical",
+                  "engine": "physical",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "physicalPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 6,
+                      "3": 0.33,
+                      "5": 3.5,
+                      "6": 0.23,
+                      "17": 0.19,
+                      "18": 0.98,
+                      "19": 0.43,
+                      "20": 0.018
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "physical": {
+                        "_0": 1
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.4
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "physical": {
+                        "_0": 19
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.2
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Memory of Glass",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "FM",
+                  "engine": "fm",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "fmPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 0,
+                      "1": 0.04,
+                      "2": 0.3,
+                      "4": 1,
+                      "5": 0.73,
+                      "6": 2.7,
+                      "7": 6,
+                      "8": 0.66,
+                      "9": 5.5,
+                      "10": 2.75,
+                      "11": 0.16,
+                      "12": 2.16,
+                      "13": 3.9000000000000004,
+                      "14": 0.33,
+                      "15": 4.125,
+                      "16": 4.2,
+                      "17": 0.08,
+                      "18": 3.375,
+                      "19": 6,
+                      "20": 0.18,
+                      "21": 4.95,
+                      "22": 4,
+                      "23": 0.06,
+                      "24": 2.7,
+                      "25": 6,
+                      "26": 0.12,
+                      "27": 3.8499999999999996,
+                      "28": 0.12,
+                      "29": 1,
+                      "30": 0.09,
+                      "31": 3.2
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 11
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.5
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 1
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.28
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "fm": {
+                        "_0": 10
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.05
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 2000,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": false,
+          "seconds": 80,
+          "beats": 128,
+          "depth": 0.78,
+          "phase": 0.466
+        }
+      }
+    }
+  },
+  {
+    "format": "studio.obsidian.preset",
+    "version": 1,
+    "factoryID": "obsidian:z2:22",
+    "preset": {
+      "id": "obsidian:z2:22",
+      "name": "Heart of the Earth",
+      "category": "Organic Resonances",
+      "description": "Organic Resonances: Heart Under Snow and Distant Weather in a 96-beat evolving field.",
+      "provenance": "Original Studio Z2 layered procedural recipe, derived from native Studio synthesis patches; no external assets.",
+      "version": 3,
+      "patch": {
+        "version": 2,
+        "nodes": [
+          {
+            "id": 1,
+            "type": "source",
+            "inputs": [],
+            "name": "Heart Under Snow",
+            "gain": 0.34,
+            "pan": -0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-1",
+                  "name": "Physical",
+                  "engine": "physical",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "physicalPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 7,
+                      "3": 0.57,
+                      "5": 0.65,
+                      "6": 0.3,
+                      "17": 0.08,
+                      "18": 0.39,
+                      "19": 0.64,
+                      "20": 0.018
+                    }
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "physical": {
+                        "_0": 1
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.4
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "physical": {
+                        "_0": 19
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-1",
+                    "depth": 0.2
+                  }
+                ]
+              }
+            },
+            "motionGain": -0.18
+          },
+          {
+            "id": 2,
+            "type": "source",
+            "inputs": [],
+            "name": "Distant Weather",
+            "gain": 0.22,
+            "pan": 0.18,
+            "cutoff": 1800,
+            "enabled": true,
+            "source": {
+              "version": 1,
+              "layers": [
+                {
+                  "id": "obsidian-z2-source-2",
+                  "name": "Granular",
+                  "engine": "granular",
+                  "enabled": true,
+                  "gain": 0.75,
+                  "pan": 0,
+                  "voices": 4,
+                  "granularPatch": {
+                    "version": 1,
+                    "values": {
+                      "0": 0.32,
+                      "1": 15,
+                      "2": 0.32,
+                      "3": 0.013,
+                      "4": -12,
+                      "5": 0.05,
+                      "6": 0.09,
+                      "7": 0.65,
+                      "8": 2.8,
+                      "9": 5,
+                      "10": 0.28,
+                      "11": 0.06,
+                      "12": 0.95
+                    },
+                    "source": 0
+                  }
+                }
+              ],
+              "output": 0.45,
+              "modulation": {
+                "version": 1,
+                "routes": [
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "granular": {
+                        "_0": 2
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.22
+                  },
+                  {
+                    "source": "macro1",
+                    "enabled": true,
+                    "destination": {
+                      "granular": {
+                        "_0": 5
+                      }
+                    },
+                    "layerID": "obsidian-z2-source-2",
+                    "depth": 0.14
+                  }
+                ]
+              }
+            },
+            "motionGain": 0.55
+          },
+          {
+            "id": 3,
+            "type": "mixer",
+            "inputs": [
+              1,
+              2
+            ],
+            "name": "Source mix",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          },
+          {
+            "id": 4,
+            "type": "filter",
+            "inputs": [
+              3
+            ],
+            "name": "Stereo low-pass",
+            "gain": 1,
+            "pan": 0,
+            "cutoff": 850,
+            "enabled": true,
+            "motionOctaves": 1.8
+          },
+          {
+            "id": 5,
+            "type": "output",
+            "inputs": [
+              4
+            ],
+            "name": "Output",
+            "gain": 0.65,
+            "pan": 0,
+            "cutoff": 1800,
+            "enabled": true
+          }
+        ],
+        "evolution": {
+          "enabled": true,
+          "sync": true,
+          "seconds": 84,
+          "beats": 96,
+          "depth": 0.85,
+          "phase": 0.603
+        }
       }
     }
   }

@@ -14,7 +14,8 @@ struct ObsidianProps final:te::PropertyStorage {
 struct ObsidianBehaviour final:te::EngineBehaviour {bool autoInitialiseDeviceManager()override{return false;}};
 int runObsidianIntegrationTest(){
     const auto fail=[](String s){std::fprintf(stderr,"%s\n",s.toRawUTF8());return 1;};
-    for(int preset=0;preset<2;++preset){
+    if(factoryPresetCount()!=22)return fail("Expected two legacy and twenty Z2 factory recipes");
+    for(int preset=0;preset<factoryPresetCount();++preset){
         Plan p;String warning;
         auto root=factoryPreset(preset);
         auto r=parsePatch(JSON::parse(JSON::toString(root))["preset"]["patch"],p,warning);

@@ -14,11 +14,22 @@ bool number(const var& v,float a,float b){return (v.isInt()||v.isInt64()||v.isDo
 bool validEnvelope(const var& r){return r["format"].toString()=="studio.obsidian.preset" && integer(r["version"],1,1) && r["preset"]["id"].toString().isNotEmpty() && r["preset"]["name"].toString().isNotEmpty() && r["preset"]["name"].toString().length()<=80;}
 var newPreset(String name,var patch){auto r=factoryPreset(0);set(r["preset"],"name",name);set(r["preset"],"patch",patch);return r;}
 }
-var factoryPreset(int i){auto all=JSON::parse(String::fromUTF8(ObsidianData::ObsidianFactory_json,ObsidianData::ObsidianFactory_jsonSize));return all[jlimit(0,1,i)].clone();}
+namespace {
+const var& factoryBank(){static const auto all=JSON::parse(String::fromUTF8(ObsidianData::ObsidianFactory_json,ObsidianData::ObsidianFactory_jsonSize));return all;}
+}
+int factoryPresetCount(){return factoryBank().size();}
+var factoryPreset(int i){return i>=0&&i<factoryPresetCount()?factoryBank()[i].clone():var{};}
 Result parsePatch(const var& raw,Plan& plan,String& warning){
     warning.clear();
-    if(!integer(raw["version"],1,1)||!raw["nodes"].isArray()||raw["nodes"].size()>maxNodes) return Result::fail("Invalid Obsidian graph schema");
-    Definition d;
+    if(!integer(raw["version"],1,2)||!raw["nodes"].isArray()||raw["nodes"].size()>maxNodes) return Result::fail("Invalid Obsidian graph schema");
+    Definition d;d.version=int(raw["version"]);
+    if(d.version==2){
+        const auto e=raw["evolution"];
+        if(!e.isObject()||!e["enabled"].isBool()||!e["sync"].isBool()||!number(e["seconds"],8,120)||
+            !number(e["beats"],4,256)||!number(e["depth"],0,1)||!number(e["phase"],0,1))
+            return Result::fail("Invalid Evolution settings");
+        d.evolution={bool(e["enabled"]),bool(e["sync"]),float(e["seconds"]),float(e["beats"]),float(e["depth"]),float(e["phase"])};
+    }else if(!raw["evolution"].isVoid())return Result::fail("Evolution requires graph version 2");
     for(const auto& v:*raw["nodes"].getArray()) {
         Node n;
         if(!integer(v["id"],1,1000000)||!v["enabled"].isBool()||!number(v["gain"],0,1)||!number(v["pan"],-1,1)
@@ -47,6 +58,11 @@ Plugin::Plugin (const te::PluginCreationInfo& info) : te::Plugin (info)
     macroOffset = addParam ("obsidianMacroOffset", "Obsidian Motion Offset", { -1.0f, 1.0f, .01f });
     macroValue.referTo (state, Identifier ("obsidianMacroBase"), getUndoManager(), 0.0f);
     macroOffset->attachToCurrentValue (macroValue);
+    for(int i=0;i<5;++i){
+        evolutionParameters[i]=addParam(evolutionParameterIDs[i],String("Obsidian ")+evolutionParameterNames[i],{0.0f,1.0f,.01f});
+        evolutionValues[i].referTo(state,Identifier(String(evolutionParameterIDs[i])+"Base"),getUndoManager(),evolutionDefaults[i]);
+        evolutionParameters[i]->attachToCurrentValue(evolutionValues[i]);
+    }
     clearPerformance();
     restore();
     startTimerHz (20);
@@ -58,6 +74,7 @@ Plugin::~Plugin()
     notifyListenersOfDeletion();
     outputTrim->detachFromCurrentValue();
     macroOffset->detachFromCurrentValue();
+    for(auto& p:evolutionParameters)p->detachFromCurrentValue();
 }
 void registerPlugin (te::Engine& engine) { engine.getPluginManager().createBuiltInType<Plugin>(); }
 const var& Plugin::getPatch() const { return document.getDynamicObject()->getProperty ("preset").getDynamicObject()->getProperty ("patch"); }
@@ -83,7 +100,7 @@ Result Plugin::build (const var& root, bool rebuild, const File& base, std::uniq
     next = std::make_unique<Bank>();
     if (auto parsed = parsePatch(root["preset"]["patch"], next->plan, warning); parsed.failed()) return parsed;
     next->rate = rate.load();
-    auto signature=[](var patch){patch=patch.clone();for(auto& n:*patch["nodes"].getArray())for(const auto* k:{"gain","pan","enabled","cutoff","motionGain","motionOctaves"})n.getDynamicObject()->removeProperty(k);return JSON::toString(patch,true);};
+    auto signature=[](var patch){patch=patch.clone();patch.getDynamicObject()->removeProperty("evolution");for(auto& n:*patch["nodes"].getArray())for(const auto* k:{"gain","pan","enabled","cutoff","motionGain","motionOctaves"})n.getDynamicObject()->removeProperty(k);return JSON::toString(patch,true);};
     const bool same = !rebuild && current && current->rate == next->rate
         && signature(root["preset"]["patch"]) == signature(getPatch());
     next->engine = same ? current->engine : std::make_shared<Runtime>(next->plan, next->rate);
@@ -151,7 +168,7 @@ Result Plugin::commit (var nextDoc, bool rebuild, const File& base)
     publish (std::move (next));
     return Result::ok();
 }
-Result Plugin::selectFactory(int index) { if(index<0||index>1)return Result::fail("Unknown Obsidian factory sound");return commit(factoryPreset(index),true,projectDirectory()); }
+Result Plugin::selectFactory(int index) { if(index<0||index>=factoryPresetCount())return Result::fail("Unknown Obsidian factory sound");return commit(factoryPreset(index),true,projectDirectory()); }
 Result Plugin::editPatch (var changed, bool rebuild)
 {
     auto copy = document.clone();
@@ -268,6 +285,16 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
     auto* r = context.destBuffer->getNumChannels() >= 2 ? context.destBuffer->getWritePointer (1, start) : nullptr;
     const float trim = Decibels::decibelsToGain (outputTrim->getCurrentValue());
     const float macro = macroOffset->getCurrentValue();
+    EvolutionControls evolution{evolutionParameters[0]->getCurrentValue(),evolutionParameters[1]->getCurrentValue(),
+        evolutionParameters[2]->getCurrentValue(),evolutionParameters[3]->getCurrentValue(),evolutionParameters[4]->getCurrentValue()};
+    // The internal tempo map is safe to query in a Tracktion audio callback.
+    // Interpolate across this short host block, including tempo ramps.
+    if(timed&&(bank->plan.definition.evolution.sync||(bank->fade&&bank->fade->plan.definition.evolution.sync))){
+        const auto& map=edit.tempoSequence.getInternalSequence();
+        auto startBeat=te::toBeats(context.editTime.getStart(),map).inBeats();
+        auto endBeat=te::toBeats(te::TimePosition::fromSeconds(position+context.bufferNumSamples/bank->rate),map).inBeats();
+        evolution.beatStart=startBeat;evolution.beatStep=(endBeat-startBeat)/context.bufferNumSamples;
+    }
     int offset = 0;
     const auto render = [&] (int end)
     {
@@ -275,9 +302,10 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
         int pos=offset;
         while(pos<end){
             const int n=jmin(quantum,end-pos);float nl[quantum]{},nr[quantum]{},ol[quantum]{},orr[quantum]{};
-            engine.render(nl,nr,n,trim,macro,&bank->plan);
+            auto spanEvolution=evolution;spanEvolution.beatStart+=pos*spanEvolution.beatStep;
+            engine.render(nl,nr,n,trim,macro,&bank->plan,spanEvolution);
             auto* fade=bank->fade.get();const int length=jmax(1,int(bank->rate*.005));
-            if(fade&&fade->position<length)fade->engine->render(ol,orr,n,trim,macro,&fade->plan);
+            if(fade&&fade->position<length)fade->engine->render(ol,orr,n,trim,macro,&fade->plan,spanEvolution);
             for(int i=0;i<n;++i){const float mix=fade?jmin(1.0f,float(fade->position)/length):1;if(fade&&fade->position<length)++fade->position;
                 const float a=nl[i]*mix+ol[i]*(1-mix),b=nr[i]*mix+orr[i]*(1-mix);
                 l[pos+i]+=r?a:.5f*(a+b);if(r)r[pos+i]+=b;
