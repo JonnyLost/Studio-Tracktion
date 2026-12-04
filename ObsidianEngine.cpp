@@ -4,9 +4,30 @@
 #include <cmath>
 #include <numbers>
 namespace studio::obsidian {
+float evaluateField(FieldShape shape,double cycles) noexcept {
+    if(!std::isfinite(cycles))return 0;
+    const double p=2*std::numbers::pi;
+    const double u=cycles-std::floor(cycles),a=p*u;
+    switch(shape){
+        // One-way transformation, holds at its destination until transport reset.
+        case FieldShape::morph:{const double x=std::clamp(cycles,0.0,1.0);return float(2*x*x*(3-2*x)-1);}
+        // Continuous deterministic non-short-loop drift; no random state or reseeding.
+        case FieldShape::drift:return float(.50*std::sin(a)+.32*std::sin(p*std::remainder(cycles*1.61803398875,1.0)+.7)+.18*std::sin(p*std::remainder(cycles*2.41421356237,1.0)+1.9));
+        case FieldShape::breath:return float(-std::cos(a));
+        case FieldShape::pulse:{const double v=.5+.5*std::cos(a);return float(2*v*v*v*v-1);}
+        case FieldShape::arc:{const double x=std::clamp(cycles,0.0,1.0);return float(2*std::sin(std::numbers::pi*x)*std::sin(std::numbers::pi*x)-1);}
+        case FieldShape::orbit:return float(.7*std::sin(a)+.3*std::sin(2*a+1.1));
+        case FieldShape::legacy:return float(.72*std::sin(a)+.28*std::sin(3*a+.8));
+    }
+    return 0;
+}
 bool compile (const Definition& d, Plan& result, std::string& error) {
     const auto fail = [&] (const char* s) { error = s; return false; };
-    if (d.version != 1 || d.nodes.empty() || d.nodes.size() > maxNodes) return fail ("Unsupported graph version or size");
+    if ((d.version != 1 && d.version != 2) || d.nodes.empty() || d.nodes.size() > maxNodes) return fail ("Unsupported graph version or size");
+    const auto& e=d.evolution;
+    if ((d.version==1&&e.enabled)||!std::isfinite(e.seconds)||e.seconds<8||e.seconds>120||
+        !std::isfinite(e.beats)||e.beats<4||e.beats>256||!std::isfinite(e.depth)||e.depth<0||e.depth>1||
+        !std::isfinite(e.phase)||e.phase<0||e.phase>1) return fail("Invalid Evolution settings");
     Plan p; p.definition = d;
     int sourceCount = 0, outputCount = 0;
     std::array<int, maxNodes> degree {};
@@ -14,6 +35,11 @@ bool compile (const Definition& d, Plan& result, std::string& error) {
         const auto& n=d.nodes[i];
         if(!std::isfinite(n.gain)||n.gain<0||n.gain>1||!std::isfinite(n.pan)||std::abs(n.pan)>1||!std::isfinite(n.cutoff)||n.cutoff<20||n.cutoff>20000)return fail("Invalid module parameter");
         if(!std::isfinite(n.motionGain)||std::abs(n.motionGain)>1||!std::isfinite(n.motionOctaves)||std::abs(n.motionOctaves)>4)return fail("Invalid Motion mapping");
+        const auto& f=n.field;
+        if(unsigned(f.shape)>unsigned(FieldShape::orbit)||(d.version==1&&f.shape!=FieldShape::legacy)||
+            !std::isfinite(f.speed)||f.speed<.125f||f.speed>16||!std::isfinite(f.phase)||std::abs(f.phase)>1||
+            !std::isfinite(f.tone)||std::abs(f.tone)>4)return fail("Invalid Evolution field");
+        for(float v:{f.gain,f.pan,f.texture,f.tension,f.intensity})if(!std::isfinite(v)||std::abs(v)>1)return fail("Invalid Evolution field depth");
         if(n.id<1 || std::count_if(d.nodes.begin(),d.nodes.end(),[&](const auto& x){return x.id==n.id;})!=1)return fail("Duplicate or invalid ID");
         if(n.kind==Kind::source){
             if(!n.inputs.empty()||++sourceCount>maxSources||n.source.count!=1)return fail("Invalid source");
@@ -57,7 +83,8 @@ Runtime::Runtime (const Plan& p, double sr) : plan(p), rate(sr) {
     if(!compile(p.definition,checked,error)||checked.order!=p.order||checked.output!=p.output||checked.inputs!=p.inputs||checked.inputCounts!=p.inputCounts){good=false;return;}
     if (!std::isfinite(sr) || sr<8000 || sr>192000) { good=false; return; }
     smoothing=float(1-std::exp(-1/(rate*.01)));
-    for(int i:plan.order){gains[i]=plan.definition.nodes[i].enabled?plan.definition.nodes[i].gain:0;pans[i]=plan.definition.nodes[i].pan;cutoffs[i]=plan.definition.nodes[i].cutoff;}
+    evolutionGains.fill(1.0f);
+    for(int i:plan.order){gains[i]=plan.definition.nodes[i].enabled?plan.definition.nodes[i].gain:0;pans[i]=plan.definition.nodes[i].pan;cutoffs[i]=plan.definition.nodes[i].cutoff;evolutionPans[i]=pans[i];}
     for(int i:plan.order)poles[i]=targetPoles[i]=std::exp(-2.0f*std::numbers::pi_v<float>*std::min(cutoffs[i],float(rate*.45))/float(rate));
     for (int i:plan.order) if (plan.definition.nodes[i].kind==Kind::source) {
         sources[i]=std::make_unique<synth::Engine>(plan.definition.nodes[i].source, sr);
@@ -66,7 +93,7 @@ Runtime::Runtime (const Plan& p, double sr) : plan(p), rate(sr) {
 }
 void Runtime::clear() noexcept {
     for(auto& s:sources) if(s) s->clearFixed();
-    filterState={}; fade=0; smoothedTrim=0; smoothedMacro=0;clock=0;resetControls=true;
+    filterState={}; fade=0; smoothedTrim=0; smoothedMacro=0;clock=0;resetControls=true;elapsedSamples=0;
 }
 void Runtime::midi(int s,int a,int b) noexcept {
     if(s<0x80 || s>=0xf0 || a<0 || a>127 || b<0 || b>127) return;
@@ -82,11 +109,16 @@ std::size_t Runtime::memoryLowerBound() const noexcept {
     for(const auto& source:sources)if(source)bytes+=source->fixedMemoryBytes();
     return bytes;
 }
-void Runtime::render(float* l,float* r,int frames,float trim,float macro,const Plan* controls) noexcept {
+void Runtime::render(float* l,float* r,int frames,float trim,float macro,const Plan* controls,const EvolutionControls& evolution) noexcept {
     if(!good||!l||frames<=0)return;
     trim=std::isfinite(trim)?std::clamp(trim,0.0f,4.0f):0;
     macro=std::isfinite(macro)?std::clamp(macro,-1.0f,1.0f):0;
     const auto& settings=controls?*controls:plan;
+    const auto& e=settings.definition.evolution;
+    const auto unit=[](float v){return std::isfinite(v)?std::clamp(v,0.0f,1.0f):0.0f;};
+    const float amount=unit(evolution.evolution)*e.depth,tension=unit(evolution.tension),
+        texture=2*unit(evolution.texture)-1,space=unit(evolution.space),intensity=unit(evolution.intensity);
+    int spanOffset=0;
     if(resetControls){
         for(int i:plan.order){const auto& node=settings.definition.nodes[i];gains[i]=node.enabled?node.gain:0;pans[i]=node.pan;
             poles[i]=targetPoles[i]=std::exp(-2.0f*std::numbers::pi_v<float>*std::min(node.cutoff,float(rate*.45))/float(rate));}
@@ -94,17 +126,52 @@ void Runtime::render(float* l,float* r,int frames,float trim,float macro,const P
     }
     while(frames>0){
         const int n=std::min(frames,quantum-clock);
-        if(clock==0)for(int i:plan.order){
-            const auto& node=settings.definition.nodes[i];
-            if(node.kind==Kind::filter){
-                const float cutoff=std::clamp(node.cutoff*std::exp2(node.motionOctaves*std::max(0.0f,smoothedMacro)),20.0f,float(rate*.45));
-                targetPoles[i]=std::exp(-2.0f*std::numbers::pi_v<float>*cutoff/float(rate));
+        if(clock==0){
+            // Absolute sample time gives callback-partition-independent free evolution.
+            // Sync uses the host beat position; stopped audition uses a 120 BPM clock.
+            double cycles=0;
+            if(e.enabled){
+                const double beat=std::isfinite(evolution.beatStart)&&std::isfinite(evolution.beatStep)
+                    ?evolution.beatStart+spanOffset*evolution.beatStep:double(elapsedSamples)*2/rate;
+                cycles=(e.sync?beat/e.beats:double(elapsedSamples)/(rate*e.seconds))+e.phase;
+                cycles=std::isfinite(cycles)?cycles:0;
+            }
+            for(int i:plan.order){
+                const auto& node=settings.definition.nodes[i];
+                float field=0;
+                if(e.enabled){
+                    const double phase=2*std::numbers::pi*((cycles-std::floor(cycles))+.173*(node.id%7));
+                    field=float(.72*std::sin(phase)+.28*std::sin(3*phase+.8));
+                    const float side=node.id%2? -1.0f:1.0f;
+                    const bool source=node.kind==Kind::source;
+                    evolutionGains[i]=source?std::clamp(1+side*texture*.65f+amount*field*.65f,.12f,1.85f):
+                        node.kind==Kind::output?.35f+.85f*intensity:1;
+                    evolutionPans[i]=source?std::clamp(node.pan+space*(side*.2f+amount*field*.65f),-1.0f,1.0f):node.pan;
+                    // Native routes are prepared with each source: no patch rebuild or voice retrigger.
+                    evolutionMacros[i]=std::clamp(smoothedMacro+tension*.65f+amount*field*.35f,-1.0f,1.0f);
+                    const auto& f=node.field;
+                    if(f.shape!=FieldShape::legacy){
+                        field=evaluateField(f.shape,cycles*f.speed+f.phase);
+                        // Independent source/branch roles: signed, bounded depth per destination.
+                        evolutionGains[i]=std::clamp(1+amount*field*f.gain+texture*f.texture+(intensity-.5f)*f.intensity,.06f,1.85f);
+                        evolutionPans[i]=std::clamp(node.pan+space*amount*field*f.pan,-1.0f,1.0f);
+                        evolutionMacros[i]=std::clamp(smoothedMacro+tension*f.tension+amount*field*f.tone,-1.0f,1.0f);
+                    }
+                }
+                if(node.kind==Kind::filter){
+                    const auto& f=node.field;
+                    const float extra=!e.enabled?0:f.shape==FieldShape::legacy?
+                        amount*field*1.6f+tension*1.25f+(intensity-.5f)*.8f:
+                        amount*field*f.tone+tension*f.tension+(intensity-.5f)*f.intensity;
+                    const float cutoff=std::clamp(node.cutoff*std::exp2(node.motionOctaves*std::max(0.0f,smoothedMacro)+extra),20.0f,float(rate*.45));
+                    targetPoles[i]=std::exp(-2.0f*std::numbers::pi_v<float>*cutoff/float(rate));
+                }
             }
         }
         for(int i:plan.order){
             auto& buf=scratch[i];const auto& node=settings.definition.nodes[i];
             std::fill_n(buf[0].data(),n,0.0f);std::fill_n(buf[1].data(),n,0.0f);
-            if(sources[i])sources[i]->renderFixed(buf[0].data(),buf[1].data(),n,1,smoothedMacro);
+            if(sources[i])sources[i]->renderFixed(buf[0].data(),buf[1].data(),n,1,e.enabled?evolutionMacros[i]:smoothedMacro);
             for(int edge=0;edge<plan.inputCounts[i];++edge){const auto& input=scratch[plan.inputs[i][edge]];
                 for(int k=0;k<n;++k){buf[0][k]+=input[0][k];buf[1][k]+=input[1][k];}}
             // Per-sample smoothing is inexpensive and independent of callback partitioning.
@@ -112,8 +179,8 @@ void Runtime::render(float* l,float* r,int frames,float trim,float macro,const P
             float motion=smoothedMacro;
             for(int k=0;k<n;++k){
                 motion+=(macro-motion)*smoothing;
-                const float target=node.enabled?std::clamp(node.gain*(1+node.motionGain*std::max(0.0f,motion)),0.0f,1.0f):0;
-                gains[i]+=(target-gains[i])*smoothing;pans[i]+=(node.pan-pans[i])*smoothing;
+                const float target=node.enabled?std::clamp(node.gain*(1+node.motionGain*std::max(0.0f,motion))*(e.enabled?evolutionGains[i]:1),0.0f,1.0f):0;
+                gains[i]+=(target-gains[i])*smoothing;pans[i]+=((e.enabled?evolutionPans[i]:node.pan)-pans[i])*smoothing;
                 if(node.kind==Kind::filter)poles[i]+=(targetPoles[i]-poles[i])*smoothing;
                 const float gl=gains[i]*(1-std::max(0.0f,pans[i])),gr=gains[i]*(1+std::min(0.0f,pans[i]));
                 for(int c=0;c<2;++c){float v=buf[c][k];
@@ -129,7 +196,7 @@ void Runtime::render(float* l,float* r,int frames,float trim,float macro,const P
             const float a=output[0][k]*smoothedTrim*fade,b=output[1][k]*smoothedTrim*fade;
             l[k]+=r?a:.5f*(a+b);if(r)r[k]+=b;
         }
-        clock=(clock+n)%quantum;frames-=n;l+=n;if(r)r+=n;
+        clock=(clock+n)%quantum;elapsedSamples+=std::uint64_t(n);spanOffset+=n;frames-=n;l+=n;if(r)r+=n;
     }
 }
 }
