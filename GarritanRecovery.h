@@ -94,10 +94,11 @@ struct Analysis
 inline Analysis analyze (const File& root, const File& definition, const File& library, std::atomic<bool>& cancelled)
 {
     Analysis analysis;
-    const auto base = std::filesystem::canonical (localPath (root));
+    const auto selectedRoot = localPath (root).lexically_normal();
+    const auto base = std::filesystem::canonical (selectedRoot);
     const auto permitted = [&] (const sfz::Path& path)
     {
-        return contains (base, path) && contains (base, std::filesystem::weakly_canonical (path));
+        return contains (selectedRoot, path) && contains (base, std::filesystem::weakly_canonical (path));
     };
     const auto path = localPath (definition);
     const auto document = sfz::Parser().parse (path, [&] (const sfz::Path& dependency) -> std::optional<std::string>

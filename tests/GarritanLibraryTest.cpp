@@ -229,10 +229,19 @@ int runLibraryTest()
     Progress recovered;
     const auto verified = scan (recoveryRoot, recovered, {}, {}, recoveryCatalog);
     const auto patch = std::find_if (verified.definitions.begin(), verified.definitions.end(),
-        [&] (const auto& item) { return item.source == recoverySfz; });
-    if (patch == verified.definitions.end() || patch->compatibility != Compatibility::supported
+        [&] (const auto& item)
+        {
+            std::error_code pathError;
+            return std::filesystem::equivalent (recovery::localPath (item.source),
+                recovery::localPath (recoverySfz), pathError);
+        });
+    if (patch == verified.definitions.end()) return fail ("preflight did not find the fixture SFZ");
+    if (patch->compatibility != Compatibility::supported
         || patch->supportedRecordings != 2 || patch->recoveryRegions != 2)
+    {
+        std::fprintf (stderr, "%s\n", patch->issues.joinIntoString ("\n").toRawUTF8());
         return fail ("preflight verified PCM dependencies");
+    }
     File native, repeated;
     if (auto result = convert (verified, *patch, recoveryCatalog, false, recovered, native); result.failed())
     {
