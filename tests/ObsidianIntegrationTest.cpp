@@ -145,10 +145,10 @@ int runObsidianIntegrationTest(){
         if(!input.replaceWithData(w.getData(),w.getDataSize()))return fail("Write source WAV");
     }
     AudioInfo info;if(inspectAudio(input,info).failed()||info.rate!=48000||std::abs(info.seconds-1)>.001)return fail("Inspect recording");
-    AudioImportOptions options;options.durationSeconds=.8;options.referenceHz=110;options.reverse=true;options.seam=true;options.credit="Synthetic integration fixture";
+    AudioImportOptions importOptions;importOptions.durationSeconds=.8;importOptions.referenceHz=110;importOptions.reverse=true;importOptions.seam=true;importOptions.credit="Synthetic integration fixture";
     for(auto method:{AudioMethod::granular,AudioMethod::wavetable,AudioMethod::additive,AudioMethod::hybrid}){
-        options.method=method;var root;Plan p;String warning;
-        if(makeAudioPreset(input,options,root).failed()||parsePatch(root["preset"]["patch"],p,warning).failed())return fail("Prepare audio-derived synthesis method");
+        importOptions.method=method;var root;Plan p;String warning;
+        if(makeAudioPreset(input,importOptions,root).failed()||parsePatch(root["preset"]["patch"],p,warning).failed())return fail("Prepare audio-derived synthesis method");
         const auto* pcm=p.definition.nodes[0].source.layers[0].pcm.get();
         if((method==AudioMethod::granular||method==AudioMethod::hybrid)!=bool(pcm))return fail("Recording was not embedded");
         if(pcm&&sspcm_frames(pcm)!=38160)return fail("Trim/crossfade frame count");
@@ -159,8 +159,8 @@ int runObsidianIntegrationTest(){
         if(pcm){auto bad=root["preset"]["patch"].clone();bad["nodes"][0]["embeddedAudio"].getDynamicObject()->setProperty("frames",524289);
             if(parsePatch(bad,p,warning).wasOk())return fail("Accepted malformed embedded audio");}
     }
-    options.method=AudioMethod::hybrid;
-    if(plugin->importAudio(input,options).failed())return fail("Hosted audio import");
+    importOptions.method=AudioMethod::hybrid;
+    if(plugin->importAudio(input,importOptions).failed())return fail("Hosted audio import");
     const auto imported=JSON::toString(plugin->getPatch(),true);const auto portable=dir.getChildFile("Portable recording.obsidian");
     if(plugin->savePreset(portable).failed()||!input.deleteFile()||plugin->selectFactory(0).failed()||plugin->loadPreset(portable).failed()||
        JSON::toString(plugin->getPatch(),true)!=imported)return fail("Portable audio preset after deleting original");
