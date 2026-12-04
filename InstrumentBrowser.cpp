@@ -8,6 +8,7 @@
 #include "StudioInstrumentIcons.h"
 #include "StudioLibraryManager.h"
 #include <algorithm>
+#include <map>
 #include <optional>
 
 using namespace juce;
@@ -34,6 +35,8 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
     if (preferences != nullptr)
     {
         importedDirectory = preferences->getFile().getSiblingFile ("Imported Instruments");
+        const auto external = preferences->getValue ("studio.recoveryContentFolder");
+        if (File::isAbsolutePath (external)) externalRecoveryDirectory = File (external);
         preferredDetailsWidth = jlimit (180, 420, preferences->getIntValue ("studio.browserDetailsWidth", 258));
         const auto parsed = JSON::parse (preferences->getValue ("studio.browserFavourites", "[]"));
         if (auto* array = parsed.getArray())
@@ -134,9 +137,20 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
     {
         if (! importer)
         {
-            importer = std::make_unique<instrumentimport::ImportWindow> (importedDirectory);
+            importer = std::make_unique<instrumentimport::ImportWindow> (importedDirectory, externalRecoveryDirectory);
             importer->onCatalogChanged = [this] { rebuildCatalog(); };
+            importer->onRecoveryDirectoryChanged = [this] (const File& folder)
+            {
+                externalRecoveryDirectory = folder;
+                if (preferences)
+                {
+                    preferences->setValue ("studio.recoveryContentFolder", folder.getFullPathName());
+                    preferences->saveIfNeeded();
+                }
+                rebuildCatalog();
+            };
         }
+        rebuildCatalog();
         importer->setVisible (true);
         importer->toFront (true);
     };
@@ -317,14 +331,18 @@ void InstrumentBrowser::rebuildCatalog()
                 "Imported Libraries", "Studio Sampler", "Studio | Imported instrument",
                 "Native preset using samples in the original library folder.", {}, true, false, false, -1, file });
         }
-    const auto recovered = importedDirectory == File() ? File() : importedDirectory.getChildFile ("Recovered");
-    if (importedDirectory != File() && recovered.isDirectory() && ! recovered.isSymbolicLink())
+    std::map<String, File> recoveredInstruments;
+    for (const auto& root : { importedDirectory, externalRecoveryDirectory })
+    {
+        if (root == File()) continue;
+        const auto recovered = root.getChildFile ("Recovered");
+        if (! recovered.isDirectory() || recovered.isSymbolicLink()) continue;
         for (const auto& item : RangedDirectoryIterator (recovered, false, "*", File::findDirectories, File::FollowSymlinks::no))
         {
             const auto identity = item.getFile();
             const auto id = identity.getFileName();
             if (id.length() != 64 || ! id.containsOnly ("0123456789abcdef")) continue;
-            File latest;
+            auto& latest = recoveredInstruments[id];
             for (const auto& revision : RangedDirectoryIterator (identity, false, "*", File::findDirectories, File::FollowSymlinks::no))
             {
                 const auto folder = revision.getFile();
@@ -336,19 +354,21 @@ void InstrumentBrowser::rebuildCatalog()
                         || (latest.getLastModificationTime() == preset.getFile().getLastModificationTime() && latest < preset.getFile()))
                         latest = preset.getFile();
             }
-            if (latest != File())
-            {
-                const auto sourceName = latest.getFileNameWithoutExtension();
-                const auto family = library::suggestedFamily (sourceName);
-                const auto name = sourceName.equalsIgnoreCase ("Steinway Piano")
-                    ? String ("Concert Grand Piano") : sourceName;
-                entries.push_back ({ "recovered:" + id, name,
-                    family == "Unclassified" ? String ("Imported Libraries") : family,
-                    "Studio Sampler", "Studio | Recovered instrument",
-                    "Recovered from " + sourceName + ". See Compatibility.txt alongside the preset.", {}, true,
-                    false, false, -1, latest });
-            }
         }
+    }
+    for (const auto& [id, latest] : recoveredInstruments)
+        if (latest != File())
+        {
+            const auto sourceName = latest.getFileNameWithoutExtension();
+            const auto family = library::suggestedFamily (sourceName);
+            const auto name = sourceName.equalsIgnoreCase ("Steinway Piano")
+                ? String ("Concert Grand Piano") : sourceName;
+            entries.push_back ({ "recovered:" + id, name,
+                family == "Unclassified" ? String ("Imported Libraries") : family,
+                "Studio Sampler", "Studio | Recovered instrument",
+                "Recovered from " + sourceName + ". See Compatibility.txt alongside the preset.", {}, true,
+                false, false, -1, latest });
+            }
     std::stable_sort (entries.begin(), entries.end(), [] (const Entry& a, const Entry& b)
     {
         if (a.available != b.available) return a.available;

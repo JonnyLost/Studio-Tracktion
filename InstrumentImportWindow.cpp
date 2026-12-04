@@ -6,19 +6,34 @@ namespace studio::instrumentimport
 {
 using namespace juce;
 
+namespace
+{
+const char* reviewStatus (const Definition& item)
+{
+    if (! item.managedRecovery) return statusName (item.compatibility);
+    switch (item.compatibility)
+    {
+        case Compatibility::supported: return "Ready for conversion";
+        case Compatibility::partial: return "Programming limitations";
+        default: return "Missing or unsupported dependencies";
+    }
+}
+}
+
 ImportWindow::Task::~Task()
 {
     progress.cancelled.store (true);
     if (worker.joinable()) worker.join();
 }
 
-ImportWindow::ImportWindow (File catalogDirectory)
-    : DocumentWindow ("Import Instruments", colours::canvas, closeButton), catalog (std::move (catalogDirectory))
+ImportWindow::ImportWindow (File catalogDirectory, File externalRecoveryDirectory)
+    : DocumentWindow ("Import Instruments", colours::canvas, closeButton), catalog (std::move (catalogDirectory)),
+      externalRecovery (std::move (externalRecoveryDirectory))
 {
     setUsingNativeTitleBar (true);
     for (Component* component : std::initializer_list<Component*> { &status, &results, &instruments,
          &choose, &recoverGarritan, &chooseInstrument, &builder, &resume, &locate, &relink, &convertOne,
-         &batchConvert, &cancel, &reveal, &partial })
+         &batchConvert, &cancel, &reveal, &partial, &contentFolder })
         content.addAndMakeVisible (*component);
     setResizable (true, false);
     setResizeLimits (600, 460, 1040, 760);
@@ -36,6 +51,21 @@ ImportWindow::ImportWindow (File catalogDirectory)
     {
         choosePath ("Choose Original Garritan Library", true,
             [this] (File file) { startScan (file, false, {}, true); });
+    };
+    contentFolder.setTooltip ("Choose where Studio installs recovered Garritan instruments and recordings.");
+    contentFolder.onClick = [this]
+    {
+        PopupMenu options;
+        const auto safe = Component::SafePointer<ImportWindow> (this);
+        options.addItem ("Choose content folder…", [safe]
+        {
+            if (safe != nullptr)
+                safe->choosePath ("Choose a Studio Recovery Content Folder", true,
+                    [safe] (File file) { if (safe != nullptr) safe->setRecoveryDirectory (file); });
+        });
+        options.addItem ("Use default location", true, externalRecovery == File(),
+            [safe] { if (safe != nullptr) safe->setRecoveryDirectory ({}); });
+        options.showMenuAsync (PopupMenu::Options().withTargetComponent (&contentFolder));
     };
     chooseInstrument.onClick = [this]
     { choosePath ("Import Instrument", false, [this] (File file) { startScan (file); }); };
@@ -91,7 +121,7 @@ void ImportWindow::resized()
     };
     row ({ &chooseInstrument, &choose, &builder, &resume });
     row ({ &recoverGarritan, &locate, &relink });
-    row ({ &reveal, &cancel });
+    row ({ &contentFolder, &reveal, &cancel });
     status.setBounds (area.removeFromTop (height).reduced (2));
     instruments.setBounds (area.removeFromTop (height).reduced (2));
     auto actions = area.removeFromBottom (height);
@@ -133,6 +163,22 @@ void ImportWindow::choosePath (const String& title, bool folder, std::function<v
         });
 }
 
+File ImportWindow::recoveryDirectory() const
+{
+    return externalRecovery == File() ? catalog : externalRecovery;
+}
+
+void ImportWindow::setRecoveryDirectory (const File& folder)
+{
+    if (task || (folder != File() && (! folder.isDirectory() || folder.getParentDirectory() == folder))) return;
+    externalRecovery = folder == catalog ? File() : folder;
+    if (onRecoveryDirectoryChanged) onRecoveryDirectoryChanged (externalRecovery);
+    if (lastWasRecovery)
+        startScan (lastSource, false, lastSamples, true);
+    else
+        status.setText ("Recovery destination: " + recoveryDirectory().getFullPathName(), dontSendNotification);
+}
+
 void ImportWindow::startScan (const File& source, bool build, const File& sampleRoot, bool recover)
 {
     if (task || source == File()) return;
@@ -149,7 +195,7 @@ void ImportWindow::startScan (const File& source, bool build, const File& sample
     auto* job = task.get();
     const auto reports = catalog.getSiblingFile ("Instrument Inventories");
     const auto cache = catalog.getSiblingFile ("Instrument Index");
-    job->worker = std::thread ([job, source, sampleRoot, build, recover, reports, cache, destination = catalog]
+    job->worker = std::thread ([job, source, sampleRoot, build, recover, reports, cache, destination = recoveryDirectory()]
     {
         try
         {
@@ -185,7 +231,7 @@ void ImportWindow::startConversion (bool batch)
     const auto allowPartial = partial.getToggleState();
     const auto eligible = [allowPartial] (const Definition& item) { return canConvert (item.compatibility, allowPartial); };
     job->total = batch ? static_cast<int> (std::count_if (job->inventory.definitions.begin(), job->inventory.definitions.end(), eligible)) : 1;
-    job->worker = std::thread ([job, destination = catalog, allowPartial, eligible, batch, selectedRow]
+    job->worker = std::thread ([job, destination = catalog, recoveryDestination = recoveryDirectory(), allowPartial, eligible, batch, selectedRow]
     {
         try
         {
@@ -196,7 +242,14 @@ void ImportWindow::startConversion (bool batch)
                 if ((! batch && selectedRow != i) || ! eligible (item)) continue;
                 job->progress.instrumentPercent.store (0);
                 File output;
-                auto result = convert (job->inventory, item, destination, allowPartial, job->progress, output);
+                const auto target = item.managedRecovery ? recoveryDestination : destination;
+                if (item.managedRecovery && target != destination && ! target.isDirectory())
+                {
+                    job->failures.add (item.instrument.name + ": Content drive unavailable.");
+                    ++job->progress.completed;
+                    continue;
+                }
+                auto result = convert (job->inventory, item, target, allowPartial, job->progress, output);
                 if (result.wasOk())
                 {
                     ++job->imported;
@@ -248,7 +301,7 @@ void ImportWindow::showInventory()
     instruments.clear (dontSendNotification);
     int id = 1;
     for (const auto& item : inventory.definitions)
-        instruments.addItem (item.instrument.name + " | " + statusName (item.compatibility), id++);
+        instruments.addItem (item.instrument.name + " | " + reviewStatus (item), id++);
     instruments.setSelectedId (previous == 0 && id > 1 ? 1 : previous, dontSendNotification);
     showSelection();
 }
@@ -258,11 +311,11 @@ void ImportWindow::showSelection()
     String text;
     if (lastWasRecovery)
         text = "Library: " + inventory.root.getFileName() + "\nInstall destination: "
-            + catalog.getChildFile ("Recovered").getFullPathName() + "\n";
+            + recoveryDirectory().getChildFile ("Recovered").getFullPathName() + "\n";
     text += inventory.issues.joinIntoString ("\n");
     if (const auto* item = selected())
     {
-        text << "\n" << item->instrument.name << " | " << statusName (item->compatibility) << "\n"
+        text << "\n" << item->instrument.name << " | " << reviewStatus (*item) << "\n"
              << item->source.getRelativePathFrom (inventory.root) << "\n";
         if (item->managedRecovery)
             text << item->recoveryRegions << " regions | " << item->supportedRecordings << " supported recordings | "
@@ -330,7 +383,7 @@ void ImportWindow::timerCallback()
 
 void ImportWindow::refreshButtons()
 {
-    for (auto* button : { &choose, &recoverGarritan, &chooseInstrument, &builder, &relink }) button->setEnabled (! task);
+    for (auto* button : { &choose, &recoverGarritan, &chooseInstrument, &builder, &relink, &contentFolder }) button->setEnabled (! task);
     resume.setEnabled (! task && lastSource != File());
     instruments.setEnabled (! task);
     const auto* item = selected();

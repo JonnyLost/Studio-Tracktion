@@ -8,9 +8,10 @@ namespace studio::instrumentimport
 class ImportWindow final : public juce::DocumentWindow, private juce::Timer
 {
 public:
-    explicit ImportWindow (juce::File catalogDirectory);
+    explicit ImportWindow (juce::File catalogDirectory, juce::File externalRecoveryDirectory = {});
     ~ImportWindow() override;
     std::function<void()> onCatalogChanged;
+    std::function<void(const juce::File&)> onRecoveryDirectoryChanged;
     void closeButtonPressed() override;
     void resized() override;
     void appearanceChanged();
@@ -40,8 +41,10 @@ private:
     void showInventory();
     void showSelection();
     const Definition* selected() const;
+    juce::File recoveryDirectory() const;
+    void setRecoveryDirectory (const juce::File&);
 
-    juce::File catalog, report, lastSource, lastSamples;
+    juce::File catalog, externalRecovery, report, lastSource, lastSamples;
     bool lastWasBuilder = false, lastWasRecovery = false;
     Inventory inventory;
     std::unique_ptr<juce::FileChooser> chooser;
@@ -53,7 +56,7 @@ private:
     juce::TextButton choose { "Import Library Folder" }, recoverGarritan { "Import Garritan Library" }, chooseInstrument { "Import Instrument" },
         builder { "Build from Samples" }, resume { "Rescan / Resume" }, locate { "Locate Missing Samples" },
         relink { "Relink Studio Preset" }, convertOne { "Convert Selected" }, batchConvert { "Batch Convert" },
-        cancel { "Cancel" }, reveal { "View Compatibility Report" };
+        cancel { "Cancel" }, reveal { "View Compatibility Report" }, contentFolder { "Content Folder" };
     juce::ToggleButton partial { "Approve partial mappings" };
 };
 }
