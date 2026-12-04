@@ -17,7 +17,7 @@ ImportWindow::ImportWindow (File catalogDirectory)
 {
     setUsingNativeTitleBar (true);
     for (Component* component : std::initializer_list<Component*> { &status, &results, &instruments,
-         &choose, &chooseInstrument, &builder, &resume, &locate, &relink, &convertOne,
+         &choose, &recoverGarritan, &chooseInstrument, &builder, &resume, &locate, &relink, &convertOne,
          &batchConvert, &cancel, &reveal, &partial })
         content.addAndMakeVisible (*component);
     chooseInstrument.setBounds (14, 14, 155, 30);
@@ -28,9 +28,10 @@ ImportWindow::ImportWindow (File catalogDirectory)
     relink.setBounds (201, 50, 149, 30);
     reveal.setBounds (358, 50, 190, 30);
     cancel.setBounds (558, 50, 118, 30);
-    status.setBounds (14, 86, 662, 27);
-    instruments.setBounds (14, 119, 662, 30);
-    results.setBounds (14, 157, 662, 292);
+    recoverGarritan.setBounds (14, 86, 225, 30);
+    status.setBounds (14, 124, 662, 27);
+    instruments.setBounds (14, 157, 662, 30);
+    results.setBounds (14, 195, 662, 254);
     partial.setBounds (14, 459, 290, 30);
     convertOne.setBounds (358, 459, 151, 30);
     batchConvert.setBounds (517, 459, 159, 30);
@@ -44,16 +45,22 @@ ImportWindow::ImportWindow (File catalogDirectory)
     instruments.onChange = [this] { showSelection(); refreshButtons(); };
     choose.onClick = [this]
     { choosePath ("Import Library Folder", true, [this] (File file) { startScan (file); }); };
+    recoverGarritan.onClick = [this]
+    {
+        choosePath ("Choose Original Garritan Library", true,
+            [this] (File file) { startScan (file, false, {}, true); });
+    };
     chooseInstrument.onClick = [this]
     { choosePath ("Import Instrument", false, [this] (File file) { startScan (file); }); };
     builder.onClick = [this]
     { choosePath ("Choose Sample Folder", true, [this] (File file) { startScan (file, true); }); };
-    resume.onClick = [this] { startScan (lastSource, lastWasBuilder, lastSamples); };
+    resume.onClick = [this] { startScan (lastSource, lastWasBuilder, lastSamples, lastWasRecovery); };
     locate.onClick = [this]
     {
         const auto source = selected() != nullptr ? selected()->source : lastSource;
+        const auto recover = lastWasRecovery;
         if (source.existsAsFile())
-            choosePath ("Locate Missing Samples", true, [this, source] (File folder) { startScan (source, false, folder); });
+            choosePath ("Locate Missing Samples", true, [this, source, recover] (File folder) { startScan (source, false, folder, recover); });
     };
     relink.onClick = [this]
     {
@@ -104,12 +111,13 @@ void ImportWindow::choosePath (const String& title, bool folder, std::function<v
         });
 }
 
-void ImportWindow::startScan (const File& source, bool build, const File& sampleRoot)
+void ImportWindow::startScan (const File& source, bool build, const File& sampleRoot, bool recover)
 {
     if (task || source == File()) return;
     lastSource = source;
     lastSamples = sampleRoot;
     lastWasBuilder = build;
+    lastWasRecovery = recover;
     inventory = {};
     report = File();
     instruments.clear (dontSendNotification);
@@ -119,13 +127,13 @@ void ImportWindow::startScan (const File& source, bool build, const File& sample
     auto* job = task.get();
     const auto reports = catalog.getSiblingFile ("Instrument Inventories");
     const auto cache = catalog.getSiblingFile ("Instrument Index");
-    job->worker = std::thread ([job, source, sampleRoot, build, reports, cache]
+    job->worker = std::thread ([job, source, sampleRoot, build, recover, reports, cache, destination = catalog]
     {
         try
         {
             job->inventory = build ? proposeSampleFolder (source, job->progress)
-                                   : scan (source, job->progress, cache, sampleRoot);
-            if (! build) writeIndex (job->inventory, cache);
+                                   : scan (source, job->progress, cache, sampleRoot, recover ? destination : File());
+            if (! build && ! recover) writeIndex (job->inventory, cache);
             if (job->inventory.root != File())
                 job->error = saveInventory (job->inventory, reports, job->report).getErrorMessage();
         }
@@ -164,6 +172,7 @@ void ImportWindow::startConversion (bool batch)
                 if (job->progress.cancelled.load()) break;
                 const auto& item = job->inventory.definitions[static_cast<std::size_t> (i)];
                 if ((! batch && selectedRow != i) || ! eligible (item)) continue;
+                job->progress.instrumentPercent.store (0);
                 File output;
                 auto result = convert (job->inventory, item, destination, allowPartial, job->progress, output);
                 if (result.wasOk()) ++job->imported;
@@ -215,11 +224,20 @@ void ImportWindow::showInventory()
 
 void ImportWindow::showSelection()
 {
-    String text = inventory.issues.joinIntoString ("\n");
+    String text;
+    if (lastWasRecovery)
+        text = "Library: " + inventory.root.getFileName() + "\nInstall destination: "
+            + catalog.getChildFile ("Recovered").getFullPathName() + "\n";
+    text += inventory.issues.joinIntoString ("\n");
     if (const auto* item = selected())
     {
         text << "\n" << item->instrument.name << " | " << statusName (item->compatibility) << "\n"
              << item->source.getRelativePathFrom (inventory.root) << "\n";
+        if (item->managedRecovery)
+            text << item->recoveryRegions << " regions | " << item->supportedRecordings << " supported recordings | "
+                 << item->unsupportedRecordings << " unavailable recordings\n"
+                 << "Estimated storage: " << File::descriptionOfSizeInBytes (item->recoveryBytes)
+                 << " before duplicate removal\n";
         for (const auto& issue : item->issues) text << "\n" << issue;
         text << "\n";
         for (const auto& entry : item->instrument.zones)
@@ -243,7 +261,9 @@ void ImportWindow::timerCallback()
         status.setText (task->progress.cancelled.load() ? "Cancelling..."
             : task->kind == Task::Kind::scan ? "Scanned " + completed + " entries"
             : task->kind == Task::Kind::relink ? "Checking relocated samples..."
-            : "Processed " + completed + " of " + String (task->total) + " instruments", dontSendNotification);
+            : "Processed " + completed + " of " + String (task->total) + " instruments"
+                + (task->progress.instrumentPercent.load() > 0
+                    ? " | current " + String (task->progress.instrumentPercent.load()) + "%" : String()), dontSendNotification);
         return;
     }
     stopTimer();
@@ -261,7 +281,10 @@ void ImportWindow::timerCallback()
     else
     {
         showInventory();
-        const auto summary = String (finished->imported) + " ready in Imported Libraries, " + String (finished->failures.size()) + " failed.";
+        const auto summary = String (finished->imported)
+            + (lastWasRecovery && finished->kind == Task::Kind::convert ? " installed, awaiting playback validation, "
+                                                                       : " ready in Imported Libraries, ")
+            + String (finished->failures.size()) + " failed.";
         status.setText (cancelled ? "Cancelled. " + summary : summary, dontSendNotification);
         if (! finished->failures.isEmpty())
             results.setText (finished->failures.joinIntoString ("\n") + "\n\n" + results.getText(), false);
@@ -273,7 +296,7 @@ void ImportWindow::timerCallback()
 
 void ImportWindow::refreshButtons()
 {
-    for (auto* button : { &choose, &chooseInstrument, &builder, &relink }) button->setEnabled (! task);
+    for (auto* button : { &choose, &recoverGarritan, &chooseInstrument, &builder, &relink }) button->setEnabled (! task);
     resume.setEnabled (! task && lastSource != File());
     instruments.setEnabled (! task);
     const auto* item = selected();

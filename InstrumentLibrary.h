@@ -13,6 +13,9 @@ struct Definition
     juce::String variant;
     sampler::Instrument instrument;
     std::size_t decodedBytes = 0;
+    int64_t recoveryBytes = 0;
+    int recoveryRegions = 0, supportedRecordings = 0, unsupportedRecordings = 0;
+    bool managedRecovery = false;
     Compatibility compatibility = Compatibility::unsupported;
     juce::StringArray issues;
     juce::Array<juce::var> regions;
@@ -34,12 +37,12 @@ struct Inventory
 struct Progress
 {
     std::atomic<bool> cancelled { false };
-    std::atomic<int> completed { 0 };
+    std::atomic<int> completed { 0 }, instrumentPercent { 0 };
 };
 
 bool canConvert (Compatibility, bool allowPartial);
 Inventory scan (const juce::File& selection, Progress&, const juce::File& indexDirectory = {},
-                const juce::File& sampleRoot = {});
+                const juce::File& sampleRoot = {}, const juce::File& recoveryDirectory = {});
 Inventory proposeSampleFolder (const juce::File&, Progress&);
 juce::Result relinkPreset (const juce::File& preset, const juce::File& originalRoot,
                          const juce::File& newRoot, const juce::File& catalog,

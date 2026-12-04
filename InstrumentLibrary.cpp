@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "InstrumentLibrary.h"
+#include "GarritanRecovery.h"
 #include "ComposerFiles.h"
 #include "InstrumentReaders.h"
 #include "SamplerMapping.h"
@@ -736,7 +737,10 @@ var Inventory::manifest() const
         instruments.add (object ({ { "source", item.source.getRelativePathFrom (root) }, { "variant", item.variant },
             { "name", item.instrument.name }, { "format", item.source.getFileExtension().substring (1).toLowerCase() },
             { "compatibility", statusName (item.compatibility) }, { "unresolved", strings (item.issues) },
-            { "estimatedDecodedBytes", static_cast<int64> (item.decodedBytes) }, { "regions", item.regions },
+            { "estimatedDecodedBytes", static_cast<int64> (item.decodedBytes) },
+            { "managedRecovery", item.managedRecovery }, { "estimatedInstallBytes", static_cast<int64> (item.recoveryBytes) },
+            { "recoveryRegions", item.recoveryRegions }, { "supportedRecordings", item.supportedRecordings },
+            { "unsupportedRecordings", item.unsupportedRecordings }, { "regions", item.regions },
             { "dependencies", dependencies }, { "groups", groups }, { "envelope", object ({ { "attack", s.attack }, { "decay", s.decay },
                 { "sustain", s.sustain }, { "release", s.release } }) } }));
     }
@@ -744,7 +748,7 @@ var Inventory::manifest() const
         { "reusedDefinitions", reused }, { "instruments", instruments }, { "samples", samples }, { "unresolved", strings (issues) } });
 }
 
-Inventory scan (const File& chosen, Progress& progress, const File& indexDirectory, const File& sampleRoot)
+Inventory scan (const File& chosen, Progress& progress, const File& indexDirectory, const File& sampleRoot, const File& recoveryDirectory)
 {
     if (chosen.existsAsFile() && chosen.hasFileExtension (pcm))
         return proposeSampleFolder (chosen, progress);
@@ -764,7 +768,7 @@ Inventory scan (const File& chosen, Progress& progress, const File& indexDirecto
         return inventory;
     }
     const auto files = discover (inventory, progress);
-    const auto cached = readIndex (inventory, indexDirectory);
+    const auto cached = recoveryDirectory == File() ? readIndex (inventory, indexDirectory) : decltype (readIndex (inventory, indexDirectory)) {};
     for (const auto& file : files.definitions)
     {
         if (progress.cancelled.load()) break;
@@ -788,7 +792,23 @@ Inventory scan (const File& chosen, Progress& progress, const File& indexDirecto
                 Definition item;
                 item.source = file;
                 item.instrument.name = file.getFileNameWithoutExtension().substring (0, 120);
-                if (file.hasFileExtension ("sfz")) analyse (inventory.root, item, progress, locate);
+                if (file.hasFileExtension ("sfz") && recoveryDirectory != File())
+                {
+                    item.managedRecovery = true;
+                    try
+                    {
+                        const auto result = recovery::analyze (inventory.root, file, recoveryDirectory, progress.cancelled);
+                        item.issues = result.issues;
+                        item.recoveryBytes = result.estimatedBytes;
+                        item.recoveryRegions = result.regions;
+                        item.supportedRecordings = result.supported;
+                        item.unsupportedRecordings = result.unsupported;
+                        if (result.complete)
+                            item.compatibility = result.limited ? Compatibility::partial : Compatibility::supported;
+                    }
+                    catch (const std::exception& error) { item.issues.add (String (error.what())); }
+                }
+                else if (file.hasFileExtension ("sfz")) analyse (inventory.root, item, progress, locate);
                 else if (file.hasFileExtension ("studiosampler"))
                 {
                     if (file.getSize() <= 2 * 1024 * 1024 && sampler::readInstrumentDocument (
@@ -978,6 +998,14 @@ Result convert (const Inventory& inventory, const Definition& definition, const 
     if (! canConvert (definition.compatibility, allowPartial))
         return Result::fail ("Review the inventory. This definition is not enabled for conversion.");
     if (! safeDestination (inventory, directory)) return Result::fail ("Preset destination overlaps the source library.");
+    if (definition.managedRecovery)
+    {
+        recovery::Installation installed;
+        const auto result = recovery::install (inventory.root, definition.source, directory, installed,
+            allowPartial, progress.cancelled, &progress.instrumentPercent);
+        if (result.wasOk()) output = installed.preset;
+        return result;
+    }
     auto model = definition.instrument;
     for (auto& entry : model.zones)
     {

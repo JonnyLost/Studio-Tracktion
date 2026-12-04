@@ -317,6 +317,31 @@ void InstrumentBrowser::rebuildCatalog()
                 "Imported Libraries", "Studio Sampler", "Studio | Imported instrument",
                 "Native preset using samples in the original library folder.", {}, true, false, false, -1, file });
         }
+    const auto recovered = importedDirectory == File() ? File() : importedDirectory.getChildFile ("Recovered");
+    if (importedDirectory != File() && recovered.isDirectory() && ! recovered.isSymbolicLink())
+        for (const auto& item : RangedDirectoryIterator (recovered, false, "*", File::findDirectories, File::FollowSymlinks::no))
+        {
+            const auto identity = item.getFile();
+            const auto id = identity.getFileName();
+            if (id.length() != 64 || ! id.containsOnly ("0123456789abcdef")) continue;
+            File latest;
+            for (const auto& revision : RangedDirectoryIterator (identity, false, "*", File::findDirectories, File::FollowSymlinks::no))
+            {
+                const auto folder = revision.getFile();
+                const auto version = folder.getFileName();
+                if (version.length() != 64 || ! version.containsOnly ("0123456789abcdef")) continue;
+                for (const auto& preset : RangedDirectoryIterator (folder, false, "*.studiosampler",
+                        File::findFiles, File::FollowSymlinks::no))
+                    if (latest == File() || latest.getLastModificationTime() < preset.getFile().getLastModificationTime()
+                        || (latest.getLastModificationTime() == preset.getFile().getLastModificationTime() && latest < preset.getFile()))
+                        latest = preset.getFile();
+            }
+            if (latest != File())
+                entries.push_back ({ "recovered:" + id, latest.getFileNameWithoutExtension(),
+                    "Imported Libraries", "Studio Sampler", "Studio | Recovered instrument",
+                    "Local native sample package. Review Compatibility.txt alongside the preset.", {}, true,
+                    false, false, -1, latest });
+        }
     std::stable_sort (entries.begin(), entries.end(), [] (const Entry& a, const Entry& b)
     {
         if (a.available != b.available) return a.available;

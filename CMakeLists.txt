@@ -788,7 +788,7 @@ target_compile_definitions(Studio PRIVATE
 target_link_libraries(Studio PRIVATE
     StudioSoundFontEngine StudioNativeSynth ObsidianData StudioSynthData StudioEnvironmentsAssets StudioStageAssets Threads::Threads
     tracktion::tracktion_core tracktion::tracktion_engine tracktion::tracktion_graph
-    juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils)
+    juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils juce::juce_cryptography)
 if(APPLE)
     # The Apple DLS bridge calls MusicDeviceMIDIEvent in AudioToolbox.
     target_link_libraries(Studio PRIVATE "-framework AudioToolbox")
@@ -978,6 +978,11 @@ if(BUILD_TESTING)
     target_link_libraries(StudioSamplerPerformanceTests PRIVATE Threads::Threads)
     add_test(NAME StudioSamplerPerformance COMMAND StudioSamplerPerformanceTests)
     set_tests_properties(StudioSamplerPerformance PROPERTIES TIMEOUT 60)
+
+    add_executable(StudioGarritanAudioTests tests/GarritanAudioTests.cpp)
+    target_compile_features(StudioGarritanAudioTests PRIVATE cxx_std_20)
+    target_compile_options(StudioGarritanAudioTests PRIVATE -UNDEBUG)
+    add_test(NAME StudioGarritanAudio COMMAND StudioGarritanAudioTests)
 
     add_executable(StudioSfzParserTests tests/SfzParserTests.cpp)
     target_compile_features(StudioSfzParserTests PRIVATE cxx_std_20)

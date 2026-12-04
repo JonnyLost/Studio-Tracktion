@@ -94,6 +94,24 @@ inline std::string get (const Opcodes& o, std::string_view key, std::string fall
     return found == o.end() ? fallback : found->second;
 }
 
+inline const std::set<std::string>& translatedOpcodes()
+{
+    static const std::set<std::string> supported {
+        "sample", "default_path", "lokey", "hikey", "pitch_keycenter", "lovel", "hivel",
+        "offset", "end", "loop_mode", "loop_start", "loop_end", "loop_crossfade", "loop_type",
+        "volume", "tune", "transpose", "pitch_keytrack", "pan", "amp_veltrack",
+        "ampeg_attack", "ampeg_decay", "ampeg_sustain", "ampeg_release",
+        "xfin_lovel", "xfin_hivel", "xfout_lovel", "xfout_hivel", "xf_velcurve",
+        "trigger", "seq_length", "seq_position", "sw_last", "sw_default", "sw_lokey", "sw_hikey",
+        "sw_label", "group_label", "region_label", "lochan", "hichan"
+    };    return supported;
+}
+
+inline Path samplePath (const Path& definition, const Opcodes& ops)
+{
+    return (definition.parent_path() / path (get (ops, "default_path")) / path (get (ops, "sample"))).lexically_normal();
+}
+
 class Parser
 {
 public:

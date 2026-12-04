@@ -843,7 +843,8 @@ Result Plugin::prepareGuided (const GuidedBuild& options, const juce::Array<File
 }
 
 Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Instrument& next, String& report,
-                           std::atomic<bool>* cancelled, std::atomic<int>* progress)
+                           std::atomic<bool>* cancelled, std::atomic<int>* progress,
+                           const SfzRecovery* recovery)
 {
     const auto aborted = [&] { return cancelled && cancelled->load(); };
     if (aborted()) return Result::fail ("Import cancelled.");
@@ -862,7 +863,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             {
                 if (aborted()) return {};
                 const auto file = pathToFile (path);
-                if (! file.existsAsFile() || file.getSize() > 8 * 1024 * 1024) return {};
+                if ((recovery && ! recovery->permits (file)) || ! file.existsAsFile() || file.getSize() > 8 * 1024 * 1024) return {};
                 MemoryBlock bytes;
                 if (! file.loadFileAsData (bytes)) return {};
                 if (bytes.getSize() == 0) return std::string();
@@ -873,6 +874,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     if (aborted()) return Result::fail ("Import cancelled.");
     if (! document.error.empty()) return Result::fail (String (document.error));
     Instrument converted;
+    std::map<std::string, std::string> classifications;
+    std::optional<int> polyphony;
     converted.name = definition.getFileNameWithoutExtension().substring (0, 120);
     converted.settings.gainDb = 0;
     converted.groups.clear();
@@ -881,15 +884,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     struct Sequence { int length = 0; std::map<int, int> positions; };
     std::map<std::string, Sequence> sequences;
     int playable = 0, missing = 0, omitted = 0, streamed = 0;
-    const std::set<std::string> supported {
-        "sample", "default_path", "lokey", "hikey", "pitch_keycenter", "lovel", "hivel",
-        "offset", "end", "loop_mode", "loop_start", "loop_end", "loop_crossfade", "loop_type",
-        "volume", "tune", "transpose", "pitch_keytrack", "pan", "amp_veltrack",
-        "ampeg_attack", "ampeg_decay", "ampeg_sustain", "ampeg_release",
-        "xfin_lovel", "xfin_hivel", "xfout_lovel", "xfout_hivel", "xf_velcurve",
-        "trigger", "seq_length", "seq_position", "sw_last", "sw_default", "sw_lokey", "sw_hikey",
-        "sw_label", "group_label", "region_label", "lochan", "hichan"
-    };
+    const auto& supported = sfz::translatedOpcodes();
     for (std::size_t n = 0; n < document.regions.size(); ++n)
     {
         if (aborted()) return Result::fail ("Import cancelled.");
@@ -925,11 +920,29 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         bool unsupportedCondition = false;
         for (const auto& [key, value] : o)
         {
-            if (supported.count (key)) continue;
+            if (key == "polyphony" && recovery)
+            {
+                const auto count = sfz::integer (value);
+                if (! count || *count < 1 || *count > maxVoices || (polyphony && *polyphony != *count))
+                    return Result::fail ("Variable or out-of-range SFZ polyphony cannot be mapped to Studio's instrument voice limit.");
+                polyphony = *count;
+                classifications[key] = "translated to instrument-wide voice limit";
+                continue;
+            }
+            if (supported.count (key))
+            {
+                if (recovery)
+                    classifications[key] = key.ends_with ("_label") ? "display metadata"
+                        : key.starts_with ("ampeg_") || key == "pan" ? "approximation using native playback"
+                        : "handled by the native translator";
+                continue;
+            }
             if (key.rfind ("locc", 0) == 0 || key.rfind ("hicc", 0) == 0)
             {
                 const auto cc = sfz::integer (std::string_view (key).substr (4));
-                if (cc && *cc >= 0 && *cc < 120) { controllers.insert (*cc); continue; }
+                if (cc && *cc >= 0 && *cc < 120) { controllers.insert (*cc);
+                    if (recovery) classifications[key] = "translated to native controller gating";
+                    continue; }
                 unsupportedCondition = true;
             }
             // Never turn an unsupported gating condition into an always-on layer.
@@ -938,6 +951,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 || key == "group" || key == "off_by" || key == "off_mode" || key == "count")
                 unsupportedCondition = true;
             warn ("Unsupported opcode: " + key);
+            if (recovery) classifications[key] = "unsupported or requires investigation";
         }
         const auto trigger = sfz::lower (get ("trigger", "attack"));
         if (unsupportedCondition || (trigger != "attack" && trigger != "release")
@@ -1040,14 +1054,16 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
 
         try
         {
-            const auto samplePath = sfz::path (sampleName);
-            const auto base = sfz::path (definition.getParentDirectory().getFullPathName().toStdString());
-            const auto defaultPath = sfz::path (get ("default_path"));
-            // Absolute sample paths override default_path; relative paths
-            // resolve against the main SFZ definition, including includes.
-            entry.file = pathToFile ((base / defaultPath / samplePath).lexically_normal());
+            entry.file = pathToFile (sfz::samplePath (sfz::path (definition.getFullPathName().toStdString()), o));
         }
         catch (const std::exception&) { return Result::fail (String (prefix + "invalid sample path.")); }
+        if (recovery)
+        {
+            File installed;
+            if (auto result = recovery->installSample (entry.file, installed); result.failed())
+                return Result::fail (String (prefix) + result.getErrorMessage());
+            entry.file = installed;
+        }
         const auto reuse = [&] (const auto& e) { return currentSample (e, entry.file); };
         auto found = std::find_if (converted.zones.begin(), converted.zones.end(), reuse);
         if (found != converted.zones.end()) z.sample = found->mapping.sample;
@@ -1154,6 +1170,23 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         report += entry.file.getFileName() + ": root " + String (entry.mapping.root)
             + ", keys " + String (entry.mapping.low) + "-" + String (entry.mapping.high)
             + (entry.problem.isNotEmpty() ? " | " + entry.problem : String()) + "\n";
+    if (recovery)
+    {
+        if (polyphony) converted.settings.polyphony = *polyphony;
+        if (missing != 0 || omitted != 0)
+            return Result::fail ("Incomplete instrument; no preset installed.\n" + report);
+        const bool limited = std::any_of (classifications.begin(), classifications.end(), [] (const auto& entry)
+            { return entry.second == "unsupported or requires investigation"; });
+        if (limited && ! recovery->allowPartial)
+            return Result::fail ("Unsupported programming requires explicit approval.\n" + report);
+        if (limited)
+            report = "Imported with limitations. Review unsupported programming before use.\n" + report;
+        else
+            report = "Imported, awaiting playback validation.\n" + report;
+        report += "\nOpcode compatibility\n";
+        for (const auto& [key, status] : classifications)
+            report += String (key) + ": " + String (status) + "\n";
+    }
     next = std::move (converted);
     return Result::ok();
 }

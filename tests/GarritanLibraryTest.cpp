@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../InstrumentLibrary.h"
+#include "../GarritanRecovery.h"
 #include "../InstrumentBrowser.h"
 #include <cstdio>
 #include <filesystem>
@@ -196,6 +197,64 @@ int runLibraryTest()
         || convert (inventory, playable, catalog, false, discovery, unused).wasOk()
         || catalog.findChildFiles (File::findFiles, false, "*.studiosampler").size() != 1)
         return fail ("missing source fails without publishing a preset");
+
+    const auto recoveryRoot = sandbox.getChildFile ("Verified PCM");
+    const auto recoveryCatalog = sandbox.getChildFile ("Recovered Catalog");
+    const auto recoverySfz = recoveryRoot.getChildFile ("Synthetic Piano.sfz");
+    const auto conditions = recoveryRoot.getChildFile ("Conditions.sfz");
+    const auto raw = recoveryRoot.getChildFile ("Tone.audio");
+    const auto duplicate = recoveryRoot.getChildFile ("Duplicate.audio");
+    const std::vector<char> payload (4000, 0x20);
+    if (recoveryRoot.createDirectory().failed() || ! raw.replaceWithData (payload.data(), payload.size())
+        || ! raw.copyFileTo (duplicate)
+        || ! conditions.replaceWithText ("#define $tone Tone.audio\n<global> polyphony=64\n")
+        || ! recoverySfz.replaceWithText ("#include \"Conditions.sfz\"\n"
+            "<region> sample=$tone lokey=A0 hikey=C8 pitch_keycenter=C4 hivel=94 loop_mode=loop_sustain loop_start=8 loop_end=999\n"
+            "<region> sample=Duplicate.audio lokey=A0 hikey=C8 pitch_keycenter=C4 lovel=95\n"))
+        return fail ("write raw PCM and SFZ fixtures");
+    for (const auto& recording : { raw, duplicate })
+    {
+        const auto recipe = recovery::recipePath (recoveryCatalog, recoveryRoot, recording);
+        XmlElement specification ("VERIFIED_PCM");
+        specification.setAttribute ("bits", 16);
+        specification.setAttribute ("channels", 2);
+        specification.setAttribute ("rate", 44100);
+        specification.setAttribute ("offset", 0);
+        specification.setAttribute ("frames", 1000);
+        specification.setAttribute ("order", "little");
+        specification.setAttribute ("sha256", SHA256 (recording).toHexString());
+        if (recipe.getParentDirectory().createDirectory().failed() || ! specification.writeTo (recipe))
+            return fail ("write verified PCM recipe");
+    }
+    Progress recovered;
+    const auto verified = scan (recoveryRoot, recovered, {}, {}, recoveryCatalog);
+    const auto patch = std::find_if (verified.definitions.begin(), verified.definitions.end(),
+        [&] (const auto& item) { return item.source == recoverySfz; });
+    if (patch == verified.definitions.end() || patch->compatibility != Compatibility::supported
+        || patch->supportedRecordings != 2 || patch->recoveryRegions != 2)
+        return fail ("preflight verified PCM dependencies");
+    File native, repeated;
+    if (auto result = convert (verified, *patch, recoveryCatalog, false, recovered, native); result.failed())
+    {
+        std::fprintf (stderr, "%s\n", result.getErrorMessage().toRawUTF8());
+        return fail ("recover a native raw PCM instrument");
+    }
+    if (convert (verified, *patch, recoveryCatalog, false, recovered, repeated).failed() || native != repeated)
+        return fail ("idempotent revision");
+    const auto moved = sandbox.getChildFile ("Relocated Package");
+    if (! native.getParentDirectory().copyDirectoryTo (moved))
+        return fail ("relocate recovered package");
+    const auto originalHash = SHA256 (payload.data(), payload.size());
+    if (SHA256 (raw) != originalHash || SHA256 (duplicate) != originalHash
+        || ! recoveryRoot.moveFileTo (sandbox.getChildFile ("Offline Library")))
+        return fail ("preserve originals and take source offline");
+    sampler::Instrument restored;
+    if (sampler::Plugin::preparePreset (moved.getChildFile (native.getFileName()), {}, restored).failed()
+        || restored.zones.size() != 2 || restored.settings.polyphony != 64
+        || restored.zones[0].mapping.loopEnd != 1000 || ! restored.zones[0].mapping.sfz.sustainLoop
+        || restored.zones[0].mapping.low != 21 || restored.zones[1].mapping.high != 108
+        || restored.zones[0].file != restored.zones[1].file || ! restored.zones[0].mapping.sample)
+        return fail ("offline relocated preset preserves deduplication, key range, loop and voice limit");
 
     std::puts ("Garritan read-only inventory, sampler conversion, MIDI and memory sharing passed.");
     return 0;

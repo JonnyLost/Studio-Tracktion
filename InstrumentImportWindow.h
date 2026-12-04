@@ -30,7 +30,7 @@ private:
     };
 
     void choosePath (const juce::String& title, bool folder, std::function<void (juce::File)>);
-    void startScan (const juce::File& source, bool build = false, const juce::File& sampleRoot = {});
+    void startScan (const juce::File& source, bool build = false, const juce::File& sampleRoot = {}, bool recover = false);
     void startConversion (bool batch);
     void startRelink (const juce::File& preset, const juce::File& newRoot);
     void timerCallback() override;
@@ -40,7 +40,7 @@ private:
     const Definition* selected() const;
 
     juce::File catalog, report, lastSource, lastSamples;
-    bool lastWasBuilder = false;
+    bool lastWasBuilder = false, lastWasRecovery = false;
     Inventory inventory;
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<Task> task;
@@ -48,7 +48,7 @@ private:
     juce::Label status;
     juce::TextEditor results;
     juce::ComboBox instruments;
-    juce::TextButton choose { "Import Library Folder" }, chooseInstrument { "Import Instrument" },
+    juce::TextButton choose { "Import Library Folder" }, recoverGarritan { "Import Garritan Library" }, chooseInstrument { "Import Instrument" },
         builder { "Build from Samples" }, resume { "Rescan / Resume" }, locate { "Locate Missing Samples" },
         relink { "Relink Studio Preset" }, convertOne { "Convert Selected" }, batchConvert { "Batch Convert" },
         cancel { "Cancel" }, reveal { "View Compatibility Report" };
