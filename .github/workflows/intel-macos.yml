@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feature/studio-listening-room
+      - feature/studio-library-organization-l1
       - integration/studio-0.2-complete-stage-instruments
       - feature/studio-stage-designer-usability
       - integration/studio-unified
@@ -177,6 +178,10 @@ jobs:
         run: |
           c++ -std=c++20 -Wall -Wextra -pedantic tests/AppearanceMetricsTests.cpp -o "$RUNNER_TEMP/studio-appearance-tests"
           "$RUNNER_TEMP/studio-appearance-tests"
+      - name: Check instrument library classification
+        run: |
+          c++ -std=c++20 -Wall -Wextra -pedantic tests/BrowserCatalogModelTests.cpp -o "$RUNNER_TEMP/studio-browser-catalog-tests"
+          "$RUNNER_TEMP/studio-browser-catalog-tests"
       - name: Check streaming engine before the full macOS build
         run: |
           c++ -std=c++20 -O2 -Wall -Wextra -pthread tests/SamplerStreamingTests.cpp SamplerEngine.cpp -o "$RUNNER_TEMP/studio-streaming-tests"

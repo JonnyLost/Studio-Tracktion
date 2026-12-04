@@ -1,0 +1,9 @@
+# L1 — Library classification and safe browsing
+
+The library browser is a read-only projection over existing instrument sources. Existing loader keys, favorites, ARIA registrations and preset formats are preserved. Musical family is independent of source and library/collection. The Studio Factory Library source is reserved and explicitly empty until real factory instrument manifests are installed; it does not imply new samples ship.
+
+The Universal Instrument Catalog remains the authoritative semantic identity/technique system. L1 navigation labels are broad aliases, not invented universal IDs. L2/L3 will add verified instrument identity, grouped patches and articulation navigation. Unknown names remain unclassified rather than inventing a mapping; SoundFont bank 128 uses percussion, other programs have conservative name classification. Native tools, third-party players, and Apple effects remain accessible; effects are excluded from All Sources. Existing Apple Effects mode is retained until a dedicated effects browser is implemented.
+
+Factory manifest contract for L4: permanent patch ID and universal instrument ID (when verified), library ID/version, name, family, solo/ensemble, technique IDs and verified bindings, engine and payload locator, artwork reference, provenance/license, availability, storage requirements. No new loader or storage format is implied by this contract.
+
+L1 acceptance: choose Garritan then library then family; verify named patches remain accessible, SoundFont banks and imported instruments stay separate, factory empty state is truthful, single-click never loads, double-click/Return/Load work, Add creates a track, Favorites survive, selected-track sync works, Apple effects remain isolated, narrow/large text layout stays usable. Test actual ARIA, GM, sampler, SoundFont and Obsidian loading on Intel Mac. No branch merge authorized.

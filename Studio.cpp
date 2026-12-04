@@ -6698,7 +6698,7 @@ private:
             showWorkspace (Workspace::instruments);
             browser.browseGeneralMidi();
             pluginStatus ("Choose any General MIDI instrument in Apple Sounds. "
-                         "Click a sound to select it.");
+                         "Double-click a sound or use Load to select it.");
             return;
         }
 

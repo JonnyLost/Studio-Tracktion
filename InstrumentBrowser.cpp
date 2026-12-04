@@ -57,22 +57,32 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
              &explanation, &status, &count, &load, &add, &programs, &favourite, &favouritesFilter, &ariaTools, &importLibrary, &close })
         addAndMakeVisible (*item);
     search.setTitle ("Search instruments");
-    search.setTextToShowWhenEmpty ("Search instruments, formats or makers", colours::secondary);
+    search.setTextToShowWhenEmpty ("Search sounds, libraries or makers", colours::secondary);
     search.setColour (TextEditor::backgroundColourId, colours::control);
     search.setColour (TextEditor::outlineColourId, colours::divider);
     search.onTextChange = [this] { rebuildResults(); };
-    libraryView.setTitle ("Apple sounds and effects");
-    libraryView.addItem ("All Sounds", 1);
+    libraryView.setTitle ("Library source");
+    libraryView.addItem ("All Sources", 1);
+    libraryView.addItem ("Studio Factory Library", 12);
+    libraryView.addItem ("Obsidian", 6);
+    libraryView.addItem ("Studio Synth", 7);
+    libraryView.addItem ("Garritan", 5);
     libraryView.addItem ("Apple Sounds", 2);
+    libraryView.addItem ("SoundFont Libraries", 8);
+    libraryView.addItem ("Imported Libraries", 9);
+    libraryView.addItem ("Audio Units", 10);
+    libraryView.addItem ("Native Instrument Tools", 11);
+    libraryView.addSeparator();
     libraryView.addItem ("Apple Effects", 3);
+    libraryView.addSeparator();
     libraryView.addItem ("Sample Library Manager...", 4);
     libraryView.setSelectedId (1, dontSendNotification);
-    libraryView.setTooltip ("Browse installed instruments, Apple's Audio Unit sound devices, or Apple Audio Unit effects");
+    libraryView.setTooltip ("Choose a sound source independently of musical family");
     libraryView.onChange = [this]
     {
         if (libraryView.getSelectedId() == 4)
         {
-            libraryView.setSelectedId(static_cast<int>(collection)+1,dontSendNotification);
+            libraryView.setSelectedId(static_cast<int>(collection),dontSendNotification);
             if(libraryWindow){libraryWindow->toFront(true);return;}
             DialogWindow::LaunchOptions options;
             options.dialogTitle="Studio Universal Instrument Library";
@@ -85,10 +95,11 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
             }));
             libraryWindow=options.launchAsync();return;
         }
-        collection = static_cast<Collection> (jlimit (1, 3, libraryView.getSelectedId()) - 1);
+        if (libraryView.getSelectedId() == 0) return;
+        collection = static_cast<Collection> (libraryView.getSelectedId());
         // Preserve family/type filters inside each collection where possible.
         family = "All Instruments";
-        type = "All Types";
+        type = "All Collections";
         rebuildCatalog();
     };
     compactFamily.setTitle ("Instrument family");
@@ -98,7 +109,7 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
         if (isPositiveAndBelow (index, families.size()))
             familyList.selectRow (index);
     };
-    compactType.setTitle ("Instrument type");
+    compactType.setTitle ("Library or collection");
     compactType.onChange = [this]
     {
         const auto index = compactType.getSelectedItemIndex();
@@ -317,6 +328,40 @@ void InstrumentBrowser::rebuildCatalog()
                 "Imported Libraries", "Studio Sampler", "Studio | Imported instrument",
                 "Native preset using samples in the original library folder.", {}, true, false, false, -1, file });
         }
+    // Derive navigation metadata without mutating loader keys or raw source descriptions.
+    const auto asString = [](std::string_view v) { return String::fromUTF8(v.data(), (int) v.size()); };
+    for (auto& e : entries)
+    {
+        e.musicalFamily = asString (browserCatalog::family (e.family.toStdString()));
+        if (e.effect) { e.source=Collection::appleEffects; e.libraryName="Apple Audio Effects"; e.musicalFamily="Effects"; }
+        else if (e.patch != nullptr)
+        {
+            e.source=Collection::garritan; e.libraryName=e.patch->library;
+            e.name=e.patch->name; // show the musical name, not repeated vendor suffixes
+        }
+        else if (e.key=="missing-aria" || isAria(e.plugin))
+        { e.source=Collection::garritan; e.libraryName="ARIA Player"; e.musicalFamily="Instrument Players"; }
+        else if (e.apple)
+        {
+            e.source=Collection::appleSounds; e.libraryName=e.gmProgram>=0?"General MIDI":"Apple Audio Units";
+            e.musicalFamily=e.gmProgram>=0?asString(browserCatalog::gmFamily(e.gmProgram)):String("Instrument Players");
+        }
+        else if (e.key=="studio-synth-obsidian")
+        { e.source=Collection::obsidian; e.libraryName="Obsidian"; e.musicalFamily="Cinematic & Sound Design"; }
+        else if (e.key.startsWith("studio-preset-") || e.key.startsWith("studio-synth-"))
+        { e.source=Collection::synth; e.libraryName=e.type; e.musicalFamily="Synthesizers"; }
+        else if (e.sfBank>=0)
+        { e.source=Collection::soundfont; e.libraryName=e.preset.getFileNameWithoutExtension();
+          e.musicalFamily=e.sfBank==128?String("Drums & Percussion"):library::suggestedFamily(e.name);
+          if(e.sfBank!=128)e.musicalFamily=asString(browserCatalog::family(e.musicalFamily.toStdString())); }
+        else if (e.key.startsWith("imported:"))
+        { e.source=Collection::imported; e.libraryName="Imported Instruments";
+          e.musicalFamily=asString(browserCatalog::family(library::suggestedFamily(e.name).toStdString())); }
+        else if (e.key=="studio-sampler" || e.key=="studio-soundfont")
+        { e.source=Collection::tools; e.libraryName="Studio Native"; e.musicalFamily="Instrument Players"; }
+        else
+        { e.source=Collection::audioUnits; e.libraryName=e.plugin.manufacturerName; }
+    }
     std::stable_sort (entries.begin(), entries.end(), [] (const Entry& a, const Entry& b)
     {
         if (a.available != b.available) return a.available;
@@ -325,10 +370,8 @@ void InstrumentBrowser::rebuildCatalog()
     families.clear();
     families.add ("All Instruments");
     for (const auto& entry : entries)
-        if ((collection == Collection::appleEffects) == entry.effect
-            && (collection != Collection::appleSounds || entry.apple)
-            )
-            families.addIfNotAlreadyThere (entry.family);
+        if (browserCatalog::includes(collection, entry.source))
+            families.addIfNotAlreadyThere (entry.musicalFamily);
     families.sortNatural();
     if (! families.contains (family) || family.isEmpty()) family = "All Instruments";
     {
@@ -345,14 +388,13 @@ void InstrumentBrowser::rebuildCatalog()
 void InstrumentBrowser::rebuildTypes()
 {
     types.clear();
-    types.add ("All Types");
+    types.add ("All Collections");
     for (const auto& entry : entries)
-        if ((collection == Collection::appleEffects) == entry.effect
-            && (collection != Collection::appleSounds || entry.apple)
-            && (family == "All Instruments" || entry.family == family))
-            types.addIfNotAlreadyThere (entry.type);
+        if (browserCatalog::includes(collection, entry.source)
+            && (family == "All Instruments" || entry.musicalFamily == family))
+            types.addIfNotAlreadyThere (entry.libraryName);
     types.sortNatural();
-    if (! types.contains (type) || type.isEmpty()) type = "All Types";
+    if (! types.contains (type) || type.isEmpty()) type = "All Collections";
     {
         ScopedValueSetter<bool> updating (refreshing, true);
         typeList.updateContent();
@@ -373,14 +415,16 @@ void InstrumentBrowser::rebuildResults()
     for (size_t i = 0; i < entries.size(); ++i)
     {
         const auto& e = entries[i];
-        if ((collection == Collection::appleEffects) != e.effect
-            || (collection == Collection::appleSounds && ! e.apple)
-            || (family != "All Instruments" && family != e.family)
-            || (type != "All Types" && type != e.type)
+        if (!browserCatalog::includes(collection, e.source)
+            || (family != "All Instruments" && family != e.musicalFamily)
+            || (type != "All Collections" && type != e.libraryName)
             || (favouritesOnly && ! favouriteKeys.contains (e.key)))
             continue;
-        if (query.isNotEmpty() && ! (e.name + " " + e.family + " " + e.type + " " + e.vendor).containsIgnoreCase (query))
-            continue;
+        const auto searchable=e.name+" "+e.family+" "+e.musicalFamily+" "+e.type+" "+e.vendor+" "+e.libraryName;
+        const auto tokens=StringArray::fromTokens(query, " ", {});
+        bool matches=true;
+        for(const auto& token:tokens) if(!searchable.containsIgnoreCase(token)){matches=false;break;}
+        if(!matches)continue;
         if (e.key == selectedKey) row = (int) filtered.size();
         filtered.push_back (i);
     }
@@ -392,7 +436,7 @@ void InstrumentBrowser::rebuildResults()
     familyList.repaint();
     typeList.repaint();
     resultList.repaint();
-    count.setText (filtered.empty() ? "No matching instruments" : String (filtered.size()) + " results", dontSendNotification);
+    count.setText (filtered.empty() ? (collection==Collection::factory ? "No factory instruments installed" : "No matching instruments") : String (filtered.size()) + " results", dontSendNotification);
     updateDetails();
 }
 
@@ -426,7 +470,7 @@ void InstrumentBrowser::browseAppleEffects()
     collection = Collection::appleEffects;
     libraryView.setSelectedId (3, dontSendNotification);
     family = "All Instruments";
-    type = "All Types";
+    type = "All Collections";
     rebuildCatalog();
 }
 
@@ -435,16 +479,16 @@ void InstrumentBrowser::browseGeneralMidi()
     collection = Collection::appleSounds;
     libraryView.setSelectedId (2, dontSendNotification);
     family = "All Instruments";
-    type = "All Types";
+    type = "All Collections";
     rebuildCatalog();
 }
 
 void InstrumentBrowser::browseAllSounds()
 {
-    if (collection == Collection::instruments) return;
-    collection = Collection::instruments;
+    if (collection == Collection::all) return;
+    collection = Collection::all;
     libraryView.setSelectedId (1, dontSendNotification);
-    family = "All Instruments"; type = "All Types"; rebuildCatalog();
+    family = "All Instruments"; type = "All Collections"; rebuildCatalog();
 }
 
 void InstrumentBrowser::syncLoadedSound (String key)
@@ -453,10 +497,10 @@ void InstrumentBrowser::syncLoadedSound (String key)
     const auto found = std::find_if (entries.begin(), entries.end(), [&] (const Entry& e) { return e.key == key; });
     if (found == entries.end()) return;
     ScopedValueSetter<bool> guard (refreshing, true);
-    family = found->family; type = "All Types"; selectedKey = key;
+    family = found->musicalFamily; type = "All Collections"; selectedKey = key;
     search.setText ({}, false); favouritesOnly = false;
     favouritesFilter.setToggleState (false, dontSendNotification);
-    if (collection != Collection::instruments) { collection = Collection::instruments; libraryView.setSelectedId (1, dontSendNotification); }
+    if (!browserCatalog::includes(collection, found->source)) { collection = found->source; libraryView.setSelectedId (static_cast<int>(collection), dontSendNotification); }
     rebuildCatalog();
 }
 
@@ -525,7 +569,7 @@ void InstrumentBrowser::updateDetails()
                              ? "Favorited" : "Favorite");
     vendor.setText (e != nullptr ? e->vendor : String(), dontSendNotification);
     vendor.setTooltip (vendor.getText());
-    instrumentName.setTooltip (instrumentName.getText());
+    instrumentName.setTooltip (e != nullptr ? e->name+" | "+e->libraryName+" | "+e->description : instrumentName.getText());
     explanation.setText (e != nullptr ? e->description : "Change the search or filters.", dontSendNotification);
     explanation.setTooltip (explanation.getText());
     const bool appleHosted = available && e->apple && ! e->effect
@@ -616,9 +660,9 @@ void InstrumentBrowser::Rows::paintListBoxItem (int row, Graphics& g, int w, int
     const bool activeGm = entry.gmProgram >= 0
         && entry.plugin.createIdentifierString() == browser.hostedAppleIdentifier
         && entry.gmProgram == browser.currentGmProgram;
-    g.setColour (activeGm ? colours::focus : entry.available ? colours::signal
+    g.setColour (activeGm ? colours::focus : entry.patch!=nullptr && entry.patchStatus.startsWith("Check") ? colours::warning : entry.available ? colours::signal
                            : entry.family == "Studio" ? colours::secondary : colours::warning);
-    g.drawFittedText (entry.type + " | " + (activeGm ? "Selected on track"
+    g.drawFittedText (entry.libraryName + " | " + (activeGm ? "Selected on track"
                     : entry.patch != nullptr ? entry.patchStatus
                     : entry.effect ? "Insert Effect"
                     : entry.available ? "Available" : entry.family == "Studio" ? "Planned" : "Unavailable"),
@@ -635,10 +679,11 @@ void InstrumentBrowser::activateRow (int row)
 
 void InstrumentBrowser::Rows::listBoxItemClicked (int row, const MouseEvent& event)
 {
-    if (kind == results && ! event.mods.isPopupMenu() && event.getNumberOfClicks() == 1)
-        browser.activateRow (row);
+    if (kind == results && ! event.mods.isPopupMenu() && isPositiveAndBelow(row,getNumRows()))
+    { browser.selectedKey=browser.entries[browser.filtered[(size_t)row]].key; browser.updateDetails(); }
 }
-void InstrumentBrowser::Rows::listBoxItemDoubleClicked (int, const MouseEvent&) {}
+void InstrumentBrowser::Rows::listBoxItemDoubleClicked (int row, const MouseEvent& event)
+{ if(kind==results && !event.mods.isPopupMenu()) browser.activateRow(row); }
 void InstrumentBrowser::Rows::returnKeyPressed (int row)
 {
     if (kind == results) browser.activateRow (row);
@@ -651,7 +696,7 @@ void InstrumentBrowser::Rows::selectedRowsChanged (int row)
     {
         browser.family = browser.families[row];
         browser.compactFamily.setSelectedItemIndex (row, dontSendNotification);
-        browser.type = "All Types";
+        browser.type = "All Collections";
         browser.rebuildTypes();
     }
     else if (kind == types)
@@ -690,7 +735,7 @@ int InstrumentBrowser::minimumContentHeight (int width) const
     const int list = 3 * (m.line (12, 2) + m.line (11, 2));
     const bool stacked = m.stackedBrowserDetails (width);
     const bool stackedFilters = m.browserFilterRow (width);
-    return m.control (30) * (stackedFilters ? 3 : 2) + 2 * m.line (13, 2) + m.px (6)
+    return m.control (30) * (stackedFilters ? 5 : 4) + 3 * m.line (13, 2) + m.px (6)
         + (stacked ? details + list + m.px (5) : jmax (details, list));
 }
 
@@ -712,14 +757,18 @@ void InstrumentBrowser::resized()
     libraryView.setBounds (filters.reduced (1));
     // Musical family is the primary filter; source/format is optional.
     compact = true;
-    const bool twoColumns = area.getWidth() >= m.span (260);
+    const bool twoColumns = area.getWidth() >= m.span (480);
     compactFamily.setVisible (! twoColumns);
     familyList.setVisible (twoColumns);
-    compactType.setVisible (false); typeList.setVisible (false);
-    count.setVisible (false); vendor.setVisible (false); explanation.setVisible (false);
-    manage.setVisible (false); add.setVisible (false);
-    load.setVisible (collection == Collection::appleEffects);
-    if (load.isVisible()) load.setBounds (area.removeFromBottom (m.control (26)));
+    compactType.setVisible (true); typeList.setVisible (false);
+    compactType.setBounds (area.removeFromTop (m.control(27)).reduced(1));
+    count.setVisible (true); count.setBounds(area.removeFromTop(m.line(11,2))); vendor.setVisible (false); explanation.setVisible (false);
+    manage.setVisible (false);
+    load.setVisible (true);
+    add.setVisible (collection != Collection::appleEffects);
+    auto loadActions=area.removeFromBottom(m.control(27));
+    if(add.isVisible()) add.setBounds(loadActions.removeFromRight(loadActions.getWidth()/2).reduced(1));
+    load.setBounds(loadActions.reduced(1));
     auto libraryActions = area.removeFromBottom (m.control (26));
     ariaTools.setBounds (libraryActions.removeFromRight (m.span (68)).reduced (1));
     importLibrary.setBounds (libraryActions.reduced (1));

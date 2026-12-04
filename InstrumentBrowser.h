@@ -6,6 +6,7 @@
 #include "StudioSampler.h"
 #include "StudioLibraryPresentation.h"
 #include "AriaCatalog.h"
+#include "BrowserCatalogModel.h"
 #include <vector>
 #include <optional>
 
@@ -69,6 +70,8 @@ private:
         juce::String patchStatus {};
         int sfBank=-1,sfProgram=-1;
         juce::String sfFingerprint;
+        browserCatalog::Source source = browserCatalog::Source::audioUnits;
+        juce::String musicalFamily, libraryName;
     };
 
     struct Rows final : juce::ListBoxModel
@@ -100,8 +103,8 @@ private:
     std::vector<size_t> filtered;
     juce::StringArray families, types;
     juce::String family, type, selectedKey, targetName, targetRestriction, statusMessage, hostedAppleIdentifier;
-    enum class Collection { instruments, appleSounds, appleEffects };
-    Collection collection = Collection::instruments;
+    using Collection = browserCatalog::Source;
+    Collection collection = Collection::all;
     bool canCreate = false, samplerOnTarget = false, synthOnTarget = false;
     bool canInsertEffect = false, refreshing = false, compact = false;
     int currentGmProgram = -1;
