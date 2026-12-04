@@ -4,6 +4,23 @@
 #include <cmath>
 #include <numbers>
 namespace studio::obsidian {
+float evaluateField(FieldShape shape,double cycles) noexcept {
+    if(!std::isfinite(cycles))return 0;
+    const double p=2*std::numbers::pi;
+    const double u=cycles-std::floor(cycles),a=p*u;
+    switch(shape){
+        // One-way transformation, holds at its destination until transport reset.
+        case FieldShape::morph:{const double x=std::clamp(cycles,0.0,1.0);return float(2*x*x*(3-2*x)-1);}
+        // Continuous deterministic non-short-loop drift; no random state or reseeding.
+        case FieldShape::drift:return float(.50*std::sin(a)+.32*std::sin(p*std::remainder(cycles*1.61803398875,1.0)+.7)+.18*std::sin(p*std::remainder(cycles*2.41421356237,1.0)+1.9));
+        case FieldShape::breath:return float(-std::cos(a));
+        case FieldShape::pulse:{const double v=.5+.5*std::cos(a);return float(2*v*v*v*v-1);}
+        case FieldShape::arc:{const double x=std::clamp(cycles,0.0,1.0);return float(2*std::sin(std::numbers::pi*x)*std::sin(std::numbers::pi*x)-1);}
+        case FieldShape::orbit:return float(.7*std::sin(a)+.3*std::sin(2*a+1.1));
+        case FieldShape::legacy:return float(.72*std::sin(a)+.28*std::sin(3*a+.8));
+    }
+    return 0;
+}
 bool compile (const Definition& d, Plan& result, std::string& error) {
     const auto fail = [&] (const char* s) { error = s; return false; };
     if ((d.version != 1 && d.version != 2) || d.nodes.empty() || d.nodes.size() > maxNodes) return fail ("Unsupported graph version or size");
@@ -18,6 +35,11 @@ bool compile (const Definition& d, Plan& result, std::string& error) {
         const auto& n=d.nodes[i];
         if(!std::isfinite(n.gain)||n.gain<0||n.gain>1||!std::isfinite(n.pan)||std::abs(n.pan)>1||!std::isfinite(n.cutoff)||n.cutoff<20||n.cutoff>20000)return fail("Invalid module parameter");
         if(!std::isfinite(n.motionGain)||std::abs(n.motionGain)>1||!std::isfinite(n.motionOctaves)||std::abs(n.motionOctaves)>4)return fail("Invalid Motion mapping");
+        const auto& f=n.field;
+        if(unsigned(f.shape)>unsigned(FieldShape::orbit)||(d.version==1&&f.shape!=FieldShape::legacy)||
+            !std::isfinite(f.speed)||f.speed<.125f||f.speed>16||!std::isfinite(f.phase)||std::abs(f.phase)>1||
+            !std::isfinite(f.tone)||std::abs(f.tone)>4)return fail("Invalid Evolution field");
+        for(float v:{f.gain,f.pan,f.texture,f.tension,f.intensity})if(!std::isfinite(v)||std::abs(v)>1)return fail("Invalid Evolution field depth");
         if(n.id<1 || std::count_if(d.nodes.begin(),d.nodes.end(),[&](const auto& x){return x.id==n.id;})!=1)return fail("Duplicate or invalid ID");
         if(n.kind==Kind::source){
             if(!n.inputs.empty()||++sourceCount>maxSources||n.source.count!=1)return fail("Invalid source");
@@ -112,13 +134,13 @@ void Runtime::render(float* l,float* r,int frames,float trim,float macro,const P
                 const double beat=std::isfinite(evolution.beatStart)&&std::isfinite(evolution.beatStep)
                     ?evolution.beatStart+spanOffset*evolution.beatStep:double(elapsedSamples)*2/rate;
                 cycles=(e.sync?beat/e.beats:double(elapsedSamples)/(rate*e.seconds))+e.phase;
-                cycles=std::isfinite(cycles)?cycles-std::floor(cycles):0;
+                cycles=std::isfinite(cycles)?cycles:0;
             }
             for(int i:plan.order){
                 const auto& node=settings.definition.nodes[i];
                 float field=0;
                 if(e.enabled){
-                    const double phase=2*std::numbers::pi*(cycles+.173*(node.id%7));
+                    const double phase=2*std::numbers::pi*((cycles-std::floor(cycles))+.173*(node.id%7));
                     field=float(.72*std::sin(phase)+.28*std::sin(3*phase+.8));
                     const float side=node.id%2? -1.0f:1.0f;
                     const bool source=node.kind==Kind::source;
@@ -127,9 +149,20 @@ void Runtime::render(float* l,float* r,int frames,float trim,float macro,const P
                     evolutionPans[i]=source?std::clamp(node.pan+space*(side*.2f+amount*field*.65f),-1.0f,1.0f):node.pan;
                     // Native routes are prepared with each source: no patch rebuild or voice retrigger.
                     evolutionMacros[i]=std::clamp(smoothedMacro+tension*.65f+amount*field*.35f,-1.0f,1.0f);
+                    const auto& f=node.field;
+                    if(f.shape!=FieldShape::legacy){
+                        field=evaluateField(f.shape,cycles*f.speed+f.phase);
+                        // Independent source/branch roles: signed, bounded depth per destination.
+                        evolutionGains[i]=std::clamp(1+amount*field*f.gain+texture*f.texture+(intensity-.5f)*f.intensity,.06f,1.85f);
+                        evolutionPans[i]=std::clamp(node.pan+space*amount*field*f.pan,-1.0f,1.0f);
+                        evolutionMacros[i]=std::clamp(smoothedMacro+tension*f.tension+amount*field*f.tone,-1.0f,1.0f);
+                    }
                 }
                 if(node.kind==Kind::filter){
-                    const float extra=e.enabled?amount*field*1.6f+tension*1.25f+(intensity-.5f)*.8f:0;
+                    const auto& f=node.field;
+                    const float extra=!e.enabled?0:f.shape==FieldShape::legacy?
+                        amount*field*1.6f+tension*1.25f+(intensity-.5f)*.8f:
+                        amount*field*f.tone+tension*f.tension+(intensity-.5f)*f.intensity;
                     const float cutoff=std::clamp(node.cutoff*std::exp2(node.motionOctaves*std::max(0.0f,smoothedMacro)+extra),20.0f,float(rate*.45));
                     targetPoles[i]=std::exp(-2.0f*std::numbers::pi_v<float>*cutoff/float(rate));
                 }

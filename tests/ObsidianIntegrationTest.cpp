@@ -15,19 +15,39 @@ struct ObsidianBehaviour final:te::EngineBehaviour {bool autoInitialiseDeviceMan
 int runObsidianIntegrationTest(){
     const auto fail=[](String s){std::fprintf(stderr,"%s\n",s.toRawUTF8());return 1;};
     if(factoryPresetCount()!=22)return fail("Expected two legacy and twenty Z2 factory recipes");
+    std::array<int,5> sourceHistogram{};std::array<bool,7> usedShapes{};
+    std::vector<std::vector<float>> signatures;
     for(int preset=0;preset<factoryPresetCount();++preset){
         Plan p;String warning;
         auto root=factoryPreset(preset);
         auto r=parsePatch(JSON::parse(JSON::toString(root))["preset"]["patch"],p,warning);
         if(r.failed())return fail(r.getErrorMessage());
-        Runtime engine(p,48000);if(!engine.valid())return fail("DSP rejected factory recipe");
-        engine.midi(0x90,48,96);float peak=0;
+        Runtime engine(p,48000);if(!engine.valid())return fail("DSP rejected factory recipe: "+root["preset"]["name"].toString());
+        if(preset>=2){
+            int sources=0,voices=0;
+            for(const auto& node:p.definition.nodes){usedShapes[unsigned(node.field.shape)]=true;if(node.kind==Kind::source){++sources;voices+=node.source.layers[0].voices;}}
+            if(sources<1||sources>4||voices>16)return fail("Factory voice budget");
+            ++sourceHistogram[sources];
+        }
+        engine.midi(0x90,48,96);engine.midi(0x90,55,80);float peak=0;
+        std::vector<float> signature;signature.reserve(1200*16);
+        double energy=0;
         for(int i=0;i<1200;++i){float l[256]{},rr[256]{};engine.render(l,rr,256);
-            for(float x:l){if(!std::isfinite(x)||std::abs(x)>1)return fail("Invalid factory audio");peak=jmax(peak,std::abs(x));}}
-        if(peak<1e-5f)return fail("Silent factory sound");
+            for(int j=0;j<256;++j){const float x=l[j],y=rr[j];if(!std::isfinite(x)||!std::isfinite(y)||std::abs(x)>1||std::abs(y)>1)return fail("Invalid factory audio: "+root["preset"]["name"].toString());peak=jmax(peak,std::abs(x),std::abs(y));
+                if(j%32==0){signature.push_back(x);signature.push_back(y);energy+=double(x)*x+double(y)*y;}}}
+        if(peak<1e-5f||energy<=1e-12)return fail("Silent factory sound: "+root["preset"]["name"].toString());
+        if(preset>=2){
+            const float norm=float(std::sqrt(energy));for(auto& x:signature)x/=norm;
+            for(const auto& prior:signatures){double delta=0;for(size_t j=0;j<signature.size();++j){const double v=signature[j]-prior[j];delta+=v*v;}if(delta<.0004)return fail("Near-identical level-normalized factory render: "+root["preset"]["name"].toString());}
+            signatures.push_back(std::move(signature));
+            auto malformed=root["preset"]["patch"].clone();malformed["nodes"][0]["field"].getDynamicObject()->setProperty("speed",0);
+            if(parsePatch(malformed,p,warning).wasOk())return fail("Accepted malformed module field");
+        }
         auto invalid=root["preset"]["patch"].clone();invalid.getDynamicObject()->setProperty("version",99);
         if(parsePatch(invalid,p,warning).wasOk())return fail("Accepted future schema");
     }
+    if(sourceHistogram!=std::array<int,5>{0,4,6,6,4})return fail("Z2.1 source diversity target");
+    for(int i=1;i<7;++i)if(!usedShapes[i])return fail("Missing Evolution behavior");
     auto dir=File::getSpecialLocation(File::tempDirectory).getNonexistentChildFile("obsidian-test",{},false);
     if(dir.createDirectory().failed())return fail("Cannot create temporary directory");
     te::Engine engine(std::make_unique<ObsidianProps>(dir),{},std::make_unique<ObsidianBehaviour>());

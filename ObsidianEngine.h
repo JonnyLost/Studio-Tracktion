@@ -8,6 +8,14 @@
 namespace studio::obsidian {
 constexpr int maxNodes = 12, maxSources = 4, quantum = 64;
 enum class Kind { source, filter, mixer, output };
+// Optional Z2.1 per-module score. Legacy nodes retain the Z2 field exactly.
+enum class FieldShape { legacy, morph, drift, breath, pulse, arc, orbit };
+struct FieldMapping {
+    FieldShape shape=FieldShape::legacy;
+    float speed=1, phase=0, gain=0, pan=0, tone=0, texture=0, tension=0, intensity=0;
+};
+// Pure bounded field; exposed for deterministic DSP tests. Phase is in cycles.
+float evaluateField(FieldShape, double cycles) noexcept;
 struct Node {
     int id = 0;
     Kind kind = Kind::mixer;
@@ -16,6 +24,7 @@ struct Node {
     float gain = 1, pan = 0, cutoff = 1800;
     float motionGain = 0, motionOctaves = 0; // Optional Z1 performance mappings; zero preserves old patches.
     bool enabled = true;
+    FieldMapping field;
 };
 // Version 1 graphs retain the original signal path. Version 2 opts in to a
 // bounded, deterministic modulation field, not an additional synthesis engine.

@@ -30,8 +30,13 @@ void wav(const std::filesystem::path& path,const std::vector<float>& audio){
 }
 // Z2 uses the original procedural source fixtures so a changed render is
 // attributable to the evolution field rather than a different instrument.
-std::vector<float> evolutionRender(int block,EvolutionControls controls,bool enabled=true,bool sync=false,double beatsPerSample=1.0/8000){
+std::vector<float> evolutionRender(int block,EvolutionControls controls,bool enabled=true,bool sync=false,double beatsPerSample=1.0/8000,FieldShape shape=FieldShape::legacy){
     auto d=fixture(0);d.version=2;d.evolution={enabled,sync,8,16,.9f,.17f};
+    if(shape!=FieldShape::legacy){
+        d.nodes[0].field={shape,1,0,.6f,.35f,.65f,-.3f,.4f,.2f};
+        d.nodes[1].field={FieldShape::drift,1.4f,.2f,.45f,.5f,.6f,.4f,.3f,.3f};
+        d.nodes[3].field={FieldShape::orbit,.8f,.2f,.1f,.1f,1.5f,0,.5f,.2f};
+    }
     Plan p;std::string error;assert(compile(d,p,error));Runtime r(p,16000);
     assert(r.valid());r.midi(0x90,48,96);r.midi(0x90,55,78);
     constexpr int total=16000*16;
@@ -46,6 +51,26 @@ std::vector<float> evolutionRender(int block,EvolutionControls controls,bool ena
 }
 double difference(const std::vector<float>& a,const std::vector<float>& b){
     assert(a.size()==b.size());double sum=0;for(size_t i=0;i<a.size();++i){const double d=a[i]-b[i];sum+=d*d;}return std::sqrt(sum/a.size());
+}
+void verifyFields(){
+    using Shape=FieldShape;
+    assert(evaluateField(Shape::morph,-1)==-1&&evaluateField(Shape::morph,2)==1);
+    assert(evaluateField(Shape::arc,0)==-1&&std::abs(evaluateField(Shape::arc,.5)-1)<1e-6f&&evaluateField(Shape::arc,2)==-1);
+    assert(std::abs(evaluateField(Shape::drift,.32)-evaluateField(Shape::drift,1.32))>.01f);
+    for(auto shape:{Shape::morph,Shape::drift,Shape::breath,Shape::pulse,Shape::arc,Shape::orbit}){
+        for(int i=-200;i<2000;++i){const auto v=evaluateField(shape,i*.013);assert(std::isfinite(v)&&std::abs(v)<=1.00001f);}
+        assert(evaluateField(shape,std::numeric_limits<double>::infinity())==0);
+    }
+    EvolutionControls c;
+    const auto morph=evolutionRender(256,c,true,false,1.0/8000,Shape::morph);
+    assert(difference(morph,evolutionRender(127,c,true,false,1.0/8000,Shape::morph))<1e-6);
+    const auto pulse=evolutionRender(256,c,true,true,1.0/8000,Shape::pulse);
+    assert(difference(pulse,evolutionRender(127,c,true,true,1.0/8000,Shape::pulse))<1e-6);
+    assert(difference(morph,pulse)>1e-5);
+    auto d=fixture(0);d.version=2;d.nodes[0].field.shape=Shape::orbit;d.nodes[0].field.speed=0;
+    Plan p;std::string error;assert(!compile(d,p,error));
+    d.nodes[0].field.speed=1;d.nodes[0].field.gain=std::numeric_limits<float>::quiet_NaN();assert(!compile(d,p,error));
+    d.nodes[0].field.gain=0;d.version=1;assert(!compile(d,p,error));
 }
 void verifyEvolution(){
     EvolutionControls c;
@@ -65,7 +90,7 @@ void verifyEvolution(){
     d.evolution.seconds=60;d.evolution.phase=std::numeric_limits<float>::quiet_NaN();assert(!compile(d,p,error));
 }
 int main(){
-    verifyEvolution();
+    verifyEvolution();verifyFields();
     auto* output=std::getenv("STUDIO_OBSIDIAN_AUDIO");if(output)std::filesystem::create_directories(output);
     std::puts("preset,held,motion,rms_after_change,delta_rms_vs_0,max_adjacent_step");
     for(int preset=0;preset<2;++preset)for(bool held:{false,true}){

@@ -47,6 +47,15 @@ Result parsePatch(const var& raw,Plan& plan,String& warning){
         for(const auto* key:{"motionGain","motionOctaves"})if(!v[key].isVoid()&&!number(v[key],-4,4))return Result::fail("Invalid Motion mapping");
         n.motionGain=v["motionGain"].isVoid()?0:float(v["motionGain"]);n.motionOctaves=v["motionOctaves"].isVoid()?0:float(v["motionOctaves"]);
         n.id=int(v["id"]);n.gain=float(v["gain"]);n.pan=float(v["pan"]);n.enabled=bool(v["enabled"]);n.cutoff=float(v["cutoff"]);
+        const auto f=v["field"];
+        if(!f.isVoid()){
+            const StringArray shapes{"legacy","morph","drift","breath","pulse","arc","orbit"};
+            const int shape=shapes.indexOf(f["shape"].toString());
+            if(d.version!=2||!f.isObject()||shape<1||!number(f["speed"],.125f,16)||!number(f["phase"],-1,1)||!number(f["tone"],-4,4))
+                return Result::fail("Invalid module Evolution field");
+            for(const auto* key:{"gain","pan","texture","tension","intensity"})if(!number(f[key],-1,1))return Result::fail("Invalid module Evolution depth");
+            n.field={static_cast<FieldShape>(shape),float(f["speed"]),float(f["phase"]),float(f["gain"]),float(f["pan"]),float(f["tone"]),float(f["texture"]),float(f["tension"]),float(f["intensity"])};
+        }
         StringArray kinds{"source","filter","mixer","output"};int kind=kinds.indexOf(v["type"].toString());
         if(kind<0)return Result::fail("Unknown module type");n.kind=static_cast<Kind>(kind);
         for(const auto& id:*v["inputs"].getArray()){if(!integer(id,1,1000000))return Result::fail("Invalid edge");n.inputs.push_back(int(id));}
@@ -219,7 +228,7 @@ Result Plugin::savePreset (const File& file)
     }
     set (identity, "name", name);
     if(validated.definition.version==2){
-        Array<var> performance;performance.add(var(double(macroValue.get())));
+        juce::Array<juce::var> performance;performance.add(var(double(macroValue.get())));
         for(const auto& v:evolutionValues)performance.add(var(double(v.get())));
         set(next,"performance",var(performance));
     }

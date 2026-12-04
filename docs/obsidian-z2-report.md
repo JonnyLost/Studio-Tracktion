@@ -16,3 +16,9 @@
 5. Department 00 approval before any merge.
 
 No local MacBook build or creative acceptance is implied by this change. The first candidate uses shared source macro routes for Tension, not a pitch/chord reharmonizer; Space is stereo motion, not Stage reverb or physical room simulation.
+
+## Z2.1 — Factory diversity and build repair
+
+Replaces only the twenty Z2 factory recipes (names/IDs retained; saved projects and standalone presets embed their old graph). Z1.1 documents remain byte-equivalent when parsed. 50 hand-authored sparse source parameter sets across six synthesis families; 4 single-, 6 dual-, 6 triple- and 4 quad-source graphs. Six signal-path structures: direct, split parallel body/air, serial filters, independently filtered branches, shared body plus direct detail, dual grouped branches. Each new module has an independent signed gain/pan/timbre/texture/tension/intensity mapping, speed and phase. Morph and arc are finite and hold at the destination after one cycle; drift uses deterministic non-short-loop quasiperiodic motion; breath, pulse and orbit repeat. Synced mode uses absolute project beats; free mode uses elapsed runtime since reset, not each note. Legacy v2 documents without fields retain the original algorithm. No new DSP dependency; source budgets 8–16 or fewer voices per preset and no more than 12 nodes. The editor exposes the first filter only, retains other branch cutoffs, and provides source behavior tooltips; graph/per-module editing is deferred.
+
+Repairs the previous compile failure at the unqualified Array declaration in StudioObsidian.cpp (both Linux and Intel builds). Tests now cover shape ranges and partition behavior, invalid fields, factory count distribution, all 22 recipes' finite stereo chord output, and level-normalized near-duplicate waveform screening. This last metric detects near-identical renders, not musical similarity; listening and actual Intel performance remain mandatory. No independent merge.

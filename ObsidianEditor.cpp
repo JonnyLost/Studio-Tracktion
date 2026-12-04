@@ -69,6 +69,8 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
             if(node["type"].toString()=="source"&&sourceCount<maxSources){
                 const int index=sourceCount++;nodeIndexes[index]=i;auto& panel=panels[index];
                 panel.name.setText(node["name"].toString().isNotEmpty()?node["name"].toString():"Source "+String(index+1),dontSendNotification);
+                const auto shape=node["field"]["shape"].toString();
+                panel.name.setTooltip(shape.isNotEmpty()?"Evolution: "+shape+" · speed "+node["field"]["speed"].toString()+"× · "+node["source"]["layers"][0]["engine"].toString():node["source"]["layers"][0]["engine"].toString());
                 panel.enabled.setToggleState(bool(node["enabled"]),dontSendNotification);
                 panel.gain.setValue(double(node["gain"]),dontSendNotification);panel.pan.setValue(double(node["pan"]),dontSendNotification);
             }
@@ -76,6 +78,8 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
         }
         for(int i=0;i<maxSources;++i)panels[i].setVisible(i<sourceCount);
         controls[0].setEnabled(filterFound&&!pending);
+        labels[0].setText("First filter / Hz",dontSendNotification);
+        controls[0].setTooltip("Adjust the first filter only; other branches retain their designed cutoff.");
         const auto evo=plugin.getPatch()["evolution"];const bool enabled=bool(evo["enabled"]),sync=bool(evo["sync"]);
         evolutionEnabled.setToggleState(enabled,dontSendNotification);evolutionEnabled.setEnabled(!pending);
         tempoSync.setToggleState(sync,dontSendNotification);tempoSync.setEnabled(enabled&&!pending);
@@ -146,7 +150,7 @@ public:
             if(i==0)controls[i].setSkewFactorFromMidPoint(1800);
             controls[i].onValueChange=[this,i]{if(updating)return;
                 if(i>0){if(auto p=plugin.getAutomatableParameterByID(parameterID(i)))p->setParameter(float(controls[i].getValue()),sendNotification);}
-                else{auto patch=plugin.getPatch().clone();if(auto* nodes=patch["nodes"].getArray()){for(auto& node:*nodes)if(node["type"].toString()=="filter")node.getDynamicObject()->setProperty("cutoff",controls[0].getValue());result(plugin.editPatch(patch,false));}}
+                else{auto patch=plugin.getPatch().clone();if(auto* nodes=patch["nodes"].getArray()){for(auto& node:*nodes)if(node["type"].toString()=="filter"){node.getDynamicObject()->setProperty("cutoff",controls[0].getValue());break;}result(plugin.editPatch(patch,false));}}
             };
         }
         load.onClick=[this]{chooseFile(false);};save.onClick=[this]{chooseFile(true);};
