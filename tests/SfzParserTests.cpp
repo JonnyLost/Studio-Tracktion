@@ -69,5 +69,11 @@ int main()
     d = parser.parse (main, load);
     assert (d.error.empty() && d.regions.size() == 1 && get (d.regions[0].ops, "sample") == "hello world.wav");
     assert (get (d.regions[0].ops, "loop_mode") == "one_shot");
+    fixtures[main] = "#include \"parts/notes.inc\"\n";
+    fixtures["/library/parts/notes.inc"] = "#include \"nested/mapping.inc\"\n";
+    fixtures["/library/parts/nested/mapping.inc"] = "<region> sample=fixture.wav key=C4";
+    assert (parser.parse (main, load, 128, true).regions.size() == 1);
+    fixtures["/library/parts/nested/mapping.inc"] = "#include \"../notes.inc\"\n";
+    assert (! parser.parse (main, load, 128, true).error.empty());
     std::puts ("SFZ parser: inheritance, includes, macros, spaces, MIDI notes, aliases and malformed input passed.");
 }

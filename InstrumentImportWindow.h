@@ -12,6 +12,8 @@ public:
     ~ImportWindow() override;
     std::function<void()> onCatalogChanged;
     void closeButtonPressed() override;
+    void resized() override;
+    void appearanceChanged();
 
 private:
     struct Task
@@ -23,7 +25,7 @@ private:
         Inventory inventory;
         juce::File report;
         juce::String error;
-        juce::StringArray failures;
+        juce::StringArray failures, installed;
         int imported = 0, total = 0;
         Kind kind = Kind::scan;
         ~Task();
@@ -52,6 +54,6 @@ private:
         builder { "Build from Samples" }, resume { "Rescan / Resume" }, locate { "Locate Missing Samples" },
         relink { "Relink Studio Preset" }, convertOne { "Convert Selected" }, batchConvert { "Batch Convert" },
         cancel { "Cancel" }, reveal { "View Compatibility Report" };
-    juce::ToggleButton partial { "Approve partial and inferred mappings" };
+    juce::ToggleButton partial { "Approve partial mappings" };
 };
 }

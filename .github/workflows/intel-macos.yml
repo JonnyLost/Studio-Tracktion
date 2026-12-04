@@ -168,7 +168,7 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 55
     env:
-      STUDIO_CONFIG: ${{ (github.ref == 'refs/heads/integration/studio-0.2-m44-consolidated' || (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability' || github.ref == 'refs/heads/integration/studio-unified')) && 'Release' || 'Debug' }}
+      STUDIO_CONFIG: ${{ (github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g1' || github.ref == 'refs/heads/integration/studio-0.2-m44-consolidated' || (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability' || github.ref == 'refs/heads/integration/studio-unified')) && 'Release' || 'Debug' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -373,13 +373,20 @@ jobs:
             ${{ runner.temp }}/${{ steps.complete-studio-package.outputs.archive }}.sha256
           if-no-files-found: error
       - name: Package Intel Studio application
+        id: intel-app-package
         if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability' && github.ref != 'refs/heads/integration/studio-unified'
-        run: ditto -c -k --sequesterRsrc --keepParent build/Studio_artefacts/$STUDIO_CONFIG/Studio.app "$RUNNER_TEMP/Studio-M13-Intel.zip"
+        run: |
+          name=Studio-M13-Intel
+          if [[ "$GITHUB_REF_NAME" == "feature/studio-garritan-library-recovery-g1" ]]; then
+            name=Studio-G1-Intel
+          fi
+          ditto -c -k --sequesterRsrc --keepParent "build/Studio_artefacts/$STUDIO_CONFIG/Studio.app" "$RUNNER_TEMP/$name.zip"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability' && github.ref != 'refs/heads/integration/studio-unified'
         with:
-          name: Studio-M13-Intel-app
-          path: ${{ runner.temp }}/Studio-M13-Intel.zip
+          name: ${{ steps.intel-app-package.outputs.name }}-app
+          path: ${{ runner.temp }}/${{ steps.intel-app-package.outputs.name }}.zip
           if-no-files-found: error
       - name: Measure optimized native synth block times
         run: |

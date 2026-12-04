@@ -337,10 +337,17 @@ void InstrumentBrowser::rebuildCatalog()
                         latest = preset.getFile();
             }
             if (latest != File())
-                entries.push_back ({ "recovered:" + id, latest.getFileNameWithoutExtension(),
-                    "Imported Libraries", "Studio Sampler", "Studio | Recovered instrument",
-                    "Local native sample package. Review Compatibility.txt alongside the preset.", {}, true,
+            {
+                const auto sourceName = latest.getFileNameWithoutExtension();
+                const auto family = library::suggestedFamily (sourceName);
+                const auto name = sourceName.equalsIgnoreCase ("Steinway Piano")
+                    ? String ("Concert Grand Piano") : sourceName;
+                entries.push_back ({ "recovered:" + id, name,
+                    family == "Unclassified" ? String ("Imported Libraries") : family,
+                    "Studio Sampler", "Studio | Recovered instrument",
+                    "Recovered from " + sourceName + ". See Compatibility.txt alongside the preset.", {}, true,
                     false, false, -1, latest });
+            }
         }
     std::stable_sort (entries.begin(), entries.end(), [] (const Entry& a, const Entry& b)
     {
@@ -703,6 +710,7 @@ void InstrumentBrowser::appearanceChanged()
         list->getViewport()->setScrollBarThickness (m.scrollbar());
     search.setFont (uiFont (13.0f));
     search.applyFontToAllText (uiFont (13.0f));
+    if (importer) importer->appearanceChanged();
     resized();
     repaint();
 }

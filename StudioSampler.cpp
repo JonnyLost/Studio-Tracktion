@@ -868,7 +868,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 if (! file.loadFileAsData (bytes)) return {};
                 if (bytes.getSize() == 0) return std::string();
                 return std::string (static_cast<const char*> (bytes.getData()), bytes.getSize());
-            }, maxZones);
+            }, maxZones, recovery != nullptr);
     }
     catch (const std::exception& e) { return Result::fail ("Cannot parse SFZ: " + String (e.what())); }
     if (aborted()) return Result::fail ("Import cancelled.");
@@ -876,10 +876,15 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     Instrument converted;
     std::map<std::string, std::string> classifications;
     std::optional<int> polyphony;
+    std::size_t polyphonyRegions = 0;
     converted.name = definition.getFileNameWithoutExtension().substring (0, 120);
     converted.settings.gainDb = 0;
     converted.groups.clear();
     std::set<std::string> warnings = std::move (document.warnings);
+    bool limitedHeader = false;
+    for (const auto& warning : warnings)
+        if (warning.starts_with ("Unsupported header") || warning.starts_with ("Unsupported opcode in ignored header"))
+            limitedHeader = true;
     std::map<std::string, int> groupIds;
     struct Sequence { int length = 0; std::map<int, int> positions; };
     std::map<std::string, Sequence> sequences;
@@ -888,7 +893,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     for (std::size_t n = 0; n < document.regions.size(); ++n)
     {
         if (aborted()) return Result::fail ("Import cancelled.");
-        if (progress) progress->store (static_cast<int> (100 * (n + 1) / document.regions.size()));
+        if (progress) progress->store (static_cast<int> (95 * n / document.regions.size()));
         const auto& o = document.regions[n].ops;
         std::string invalid;
         const auto prefix = "Region " + std::to_string (n + 1) + ": ";
@@ -926,6 +931,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 if (! count || *count < 1 || *count > maxVoices || (polyphony && *polyphony != *count))
                     return Result::fail ("Variable or out-of-range SFZ polyphony cannot be mapped to Studio's instrument voice limit.");
                 polyphony = *count;
+                ++polyphonyRegions;
                 classifications[key] = "translated to instrument-wide voice limit";
                 continue;
             }
@@ -1172,10 +1178,15 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             + (entry.problem.isNotEmpty() ? " | " + entry.problem : String()) + "\n";
     if (recovery)
     {
-        if (polyphony) converted.settings.polyphony = *polyphony;
+        if (polyphony)
+        {
+            if (polyphonyRegions != document.regions.size())
+                return Result::fail ("Region-local polyphony cannot be mapped to Studio's instrument voice limit.");
+            converted.settings.polyphony = *polyphony;
+        }
         if (missing != 0 || omitted != 0)
             return Result::fail ("Incomplete instrument; no preset installed.\n" + report);
-        const bool limited = std::any_of (classifications.begin(), classifications.end(), [] (const auto& entry)
+        const bool limited = limitedHeader || std::any_of (classifications.begin(), classifications.end(), [] (const auto& entry)
             { return entry.second == "unsupported or requires investigation"; });
         if (limited && ! recovery->allowPartial)
             return Result::fail ("Unsupported programming requires explicit approval.\n" + report);
@@ -1187,6 +1198,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         for (const auto& [key, status] : classifications)
             report += String (key) + ": " + String (status) + "\n";
     }
+    if (progress && ! recovery) progress->store (100);
     next = std::move (converted);
     return Result::ok();
 }

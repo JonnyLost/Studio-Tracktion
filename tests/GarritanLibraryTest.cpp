@@ -241,6 +241,36 @@ int runLibraryTest()
     }
     if (convert (verified, *patch, recoveryCatalog, false, recovered, repeated).failed() || native != repeated)
         return fail ("idempotent revision");
+    const auto layered = recoveryRoot.getChildFile ("Synthetic five-range piano.sfz");
+    String mappings = "<global> polyphony=64\n";
+    constexpr int edges[] { 1, 50, 95, 107, 117, 128 };
+    for (int range = 0; range < 5; ++range)
+    {
+        mappings << "<group> lovel=" << edges[range] << " hivel=" << edges[range + 1] - 1 << "\n";
+        for (int pitch = 0; pitch < 67; ++pitch)
+        {
+            const int low = 21 + pitch * 88 / 67;
+            const int high = 20 + (pitch + 1) * 88 / 67;
+            mappings << "<region> sample=" << (range < 2 ? "Tone.audio" : "Duplicate.audio")
+                     << " lokey=" << low << " hikey=" << high << " pitch_keycenter=" << low << "\n";
+        }
+    }
+    recovery::Installation full;
+    sampler::Instrument fiveRanges;
+    if (! layered.replaceWithText (mappings)
+        || recovery::install (recoveryRoot, layered, recoveryCatalog, full, false, recovered.cancelled, nullptr).failed()
+        || sampler::Plugin::preparePreset (full.preset, {}, fiveRanges).failed() || fiveRanges.zones.size() != 335)
+        return fail ("install and reload a 335-region, five-velocity-range piano");
+    for (int key = 21; key <= 108; ++key)
+        for (int velocity = 1; velocity <= 127; ++velocity)
+        {
+            const auto matches = std::count_if (fiveRanges.zones.begin(), fiveRanges.zones.end(), [=] (const auto& entry)
+            {
+                const auto& zone = entry.mapping;
+                return zone.sample && zone.low <= key && key <= zone.high && zone.soft <= velocity && velocity <= zone.hard;
+            });
+            if (matches != 1) return fail ("88-key by 127-velocity coverage");
+        }
     const auto moved = sandbox.getChildFile ("Relocated Package");
     if (! native.getParentDirectory().copyDirectoryTo (moved))
         return fail ("relocate recovered package");

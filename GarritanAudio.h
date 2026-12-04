@@ -37,7 +37,7 @@ inline Pcm inspect (std::istream& input, std::uint64_t size, std::optional<Pcm> 
 {
     input.seekg (0);
     char header[12]{};
-    if (size >= sizeof header) read (input, header, sizeof header);
+    read (input, header, static_cast<std::streamsize> (std::min<std::uint64_t> (size, sizeof header)));
     const std::string_view magic (header, 4);
     if (magic != "RIFF")
     {

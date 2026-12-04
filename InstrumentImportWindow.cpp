@@ -20,21 +20,8 @@ ImportWindow::ImportWindow (File catalogDirectory)
          &choose, &recoverGarritan, &chooseInstrument, &builder, &resume, &locate, &relink, &convertOne,
          &batchConvert, &cancel, &reveal, &partial })
         content.addAndMakeVisible (*component);
-    chooseInstrument.setBounds (14, 14, 155, 30);
-    choose.setBounds (177, 14, 173, 30);
-    builder.setBounds (358, 14, 155, 30);
-    resume.setBounds (521, 14, 155, 30);
-    locate.setBounds (14, 50, 179, 30);
-    relink.setBounds (201, 50, 149, 30);
-    reveal.setBounds (358, 50, 190, 30);
-    cancel.setBounds (558, 50, 118, 30);
-    recoverGarritan.setBounds (14, 86, 225, 30);
-    status.setBounds (14, 124, 662, 27);
-    instruments.setBounds (14, 157, 662, 30);
-    results.setBounds (14, 195, 662, 254);
-    partial.setBounds (14, 459, 290, 30);
-    convertOne.setBounds (358, 459, 151, 30);
-    batchConvert.setBounds (517, 459, 159, 30);
+    setResizable (true, false);
+    setResizeLimits (600, 460, 1040, 760);
     content.setSize (690, 503);
 
     results.setMultiLine (true);
@@ -76,7 +63,42 @@ ImportWindow::ImportWindow (File catalogDirectory)
     partial.onClick = [this] { refreshButtons(); };
     setContentNonOwned (&content, true);
     centreWithSize (690, 503);
+    appearanceChanged();
     refreshButtons();
+}
+
+void ImportWindow::appearanceChanged()
+{
+    results.setFont (uiFont (13));
+    results.applyFontToAllText (uiFont (13));
+    status.setFont (uiFont (13));
+    resized();
+    repaint();
+}
+
+void ImportWindow::resized()
+{
+    DocumentWindow::resized();
+    const auto& metrics = appearance;
+    auto area = content.getLocalBounds().reduced (metrics.px (12));
+    const int height = metrics.control (32);
+    const auto row = [&] (std::initializer_list<Component*> controls)
+    {
+        auto bounds = area.removeFromTop (height);
+        auto remaining = static_cast<int> (controls.size());
+        for (auto* control : controls)
+            control->setBounds (bounds.removeFromLeft (bounds.getWidth() / remaining--).reduced (2));
+    };
+    row ({ &chooseInstrument, &choose, &builder, &resume });
+    row ({ &recoverGarritan, &locate, &relink });
+    row ({ &reveal, &cancel });
+    status.setBounds (area.removeFromTop (height).reduced (2));
+    instruments.setBounds (area.removeFromTop (height).reduced (2));
+    auto actions = area.removeFromBottom (height);
+    batchConvert.setBounds (actions.removeFromRight (actions.getWidth() / 4).reduced (2));
+    convertOne.setBounds (actions.removeFromRight (actions.getWidth() / 3).reduced (2));
+    partial.setBounds (actions.reduced (2));
+    results.setBounds (area.reduced (2));
 }
 
 ImportWindow::~ImportWindow()
@@ -175,7 +197,16 @@ void ImportWindow::startConversion (bool batch)
                 job->progress.instrumentPercent.store (0);
                 File output;
                 auto result = convert (job->inventory, item, destination, allowPartial, job->progress, output);
-                if (result.wasOk()) ++job->imported;
+                if (result.wasOk())
+                {
+                    ++job->imported;
+                    if (item.managedRecovery)
+                    {
+                        const auto details = output.getSiblingFile ("Compatibility.txt");
+                        job->report = details;
+                        job->installed.add (item.instrument.name + "\n" + details.loadFileAsString().substring (0, 2500));
+                    }
+                }
                 else if (! job->progress.cancelled.load())
                     job->failures.add (item.instrument.name + ": " + result.getErrorMessage());
                 ++job->progress.completed;
@@ -286,6 +317,9 @@ void ImportWindow::timerCallback()
                                                                        : " ready in Imported Libraries, ")
             + String (finished->failures.size()) + " failed.";
         status.setText (cancelled ? "Cancelled. " + summary : summary, dontSendNotification);
+        if (finished->report.existsAsFile()) report = finished->report;
+        if (! finished->installed.isEmpty())
+            results.setText (finished->installed.joinIntoString ("\n\n") + "\n\n" + results.getText(), false);
         if (! finished->failures.isEmpty())
             results.setText (finished->failures.joinIntoString ("\n") + "\n\n" + results.getText(), false);
         if (finished->imported && onCatalogChanged) onCatalogChanged();

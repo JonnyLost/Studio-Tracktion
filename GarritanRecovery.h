@@ -26,6 +26,28 @@ inline String digest (const String& text)
     return SHA256 (text.toRawUTF8(), text.getNumBytesAsUTF8()).toHexString();
 }
 
+inline String checksum (const File& file, const std::atomic<bool>& cancelled)
+{
+    struct CancellableInput final : FileInputStream
+    {
+        CancellableInput (const File& input, const std::atomic<bool>& flag)
+            : FileInputStream (input), stop (flag) {}
+        int read (void* buffer, int size) override
+        {
+            return stop.load() ? 0 : FileInputStream::read (buffer, size);
+        }
+        const std::atomic<bool>& stop;
+    };
+    CancellableInput stream (file, cancelled);
+    if (stream.failedToOpen()) throw std::runtime_error ("Could not read recording checksum.");
+    const auto size = stream.getTotalLength();
+    const SHA256 hash (stream, size);
+    if (cancelled.load()) throw std::runtime_error ("Import cancelled.");
+    if (stream.getPosition() != size || stream.getStatus().failed())
+        throw std::runtime_error ("Recording changed or became unavailable during checksum calculation.");
+    return hash.toHexString();
+}
+
 inline std::optional<Pcm> recipe (const File& file, const String& sourceHash)
 {
     if (! file.existsAsFile()) return {};
@@ -86,14 +108,19 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
         if (! file.existsAsFile() || file.getSize() > 8 * 1024 * 1024 || ! file.loadFileAsData (bytes)) return {};
         if (bytes.isEmpty()) return std::string();
         return std::string (static_cast<const char*> (bytes.getData()), bytes.getSize());
-    }, sampler::maxZones);
+    }, sampler::maxZones, true);
     if (! document.error.empty())
     {
         analysis.issues.add (String (document.error));
         return analysis;
     }
 
-    for (const auto& warning : document.warnings) analysis.issues.add (String (warning));
+    for (const auto& warning : document.warnings)
+    {
+        analysis.issues.add (String (warning));
+        if (warning.starts_with ("Unsupported header") || warning.starts_with ("Unsupported opcode in ignored header"))
+            analysis.limited = true;
+    }
     analysis.regions = static_cast<int> (document.regions.size());
     std::set<sfz::Path> visited;
     for (const auto& region : document.regions)
@@ -122,7 +149,7 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
                 throw std::runtime_error ("Empty recording or RIFF size limit exceeded.");
             const auto recipeFile = recipePath (library, root, sample);
             const auto verified = sample.hasFileExtension ("audio") && recipeFile.existsAsFile()
-                ? recipe (recipeFile, SHA256 (sample).toHexString()) : std::nullopt;
+                ? recipe (recipeFile, checksum (sample, cancelled)) : std::nullopt;
             std::ifstream input (samplePath, std::ios::binary);
             if (! input) throw std::runtime_error ("Could not open recording.");
             const auto format = inspect (input, static_cast<std::uint64_t> (size), verified);
@@ -170,8 +197,8 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
             return Result::fail ("The managed content folder resolves inside the original library.");
         sampler::BankImportMedia transaction;
         const auto media = stage.getChildFile ("Samples");
-        if (auto result = media.createDirectory(); result.failed()) return result;
         transaction.directory = stage;
+        if (auto result = media.createDirectory(); result.failed()) return result;
 
         XmlElement manifest ("STUDIO_RECOVERED_INSTRUMENT");
         manifest.setAttribute ("version", 1);
@@ -208,11 +235,7 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
                     const auto size = source.getSize();
                     if (size <= 0 || static_cast<std::uint64_t> (size) > UINT32_MAX)
                         throw std::runtime_error ("Empty recording or RIFF size limit exceeded.");
-                    auto sourceStream = source.createInputStream();
-                    if (! sourceStream || sourceStream->failedToOpen())
-                        throw std::runtime_error ("Could not open source recording.");
-                    const auto sourceHash = SHA256 (*sourceStream).toHexString();
-                    if (cancelled.load()) throw std::runtime_error ("Import cancelled.");
+                    const auto sourceHash = checksum (source, cancelled);
                     const auto relative = source.getRelativePathFrom (sourceRoot);
                     std::ifstream input (localPath (source), std::ios::binary);
                     if (! input) throw std::runtime_error ("Could not read source recording.");
@@ -226,9 +249,9 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
                         convert (input, target, static_cast<std::uint64_t> (size), verified, cancelled);
                     }
                     if (cancelled.load()) throw std::runtime_error ("Import cancelled.");
-                    if (SHA256 (source).toHexString() != sourceHash)
+                    if (checksum (source, cancelled) != sourceHash)
                         throw std::runtime_error ("Source recording changed during conversion.");
-                    const auto outputHash = SHA256 (candidate).toHexString();
+                    const auto outputHash = checksum (candidate, cancelled);
                     const auto [found, unique] = recordings.try_emplace (outputHash, candidate);
                     output = found->second;
                     if (! unique && ! candidate.deleteFile())
@@ -296,7 +319,7 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
             {
                 if (cancelled.load()) return Result::fail ("Import cancelled.");
                 const auto previous = finalFolder.getChildFile (file.getRelativePathFrom (stage));
-                if (! previous.existsAsFile() || SHA256 (previous).toHexString() != hash)
+                if (! previous.existsAsFile() || checksum (previous, cancelled) != hash)
                     return Result::fail ("Existing recovery revision has missing or changed recordings.");
             }
         }
@@ -306,6 +329,7 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
             std::filesystem::rename (localPath (stage), localPath (finalFolder));
             transaction.keep = true;
         }
+        if (progress) progress->store (100);
         installed = { finalPreset, summary + report, id };
         return Result::ok();
     }

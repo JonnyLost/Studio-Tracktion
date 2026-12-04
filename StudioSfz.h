@@ -115,11 +115,12 @@ inline Path samplePath (const Path& definition, const Opcodes& ops)
 class Parser
 {
 public:
-    Document parse (const Path& source, const Loader& load, int limit = 128)
+    Document parse (const Path& source, const Loader& load, int limit = 128, bool nestedRelative = false)
     {
         doc = {}; defines.clear(); active.clear(); bytes = files = 0;
         global.clear(); master.clear(); group.clear(); region.clear(); control.clear();
         section = Section::none; line = regionLine = 1; root = source.parent_path();
+        relativeIncludes = nestedRelative;
         regionLimit = std::clamp (limit, 1, 4096);
         std::string flat;
         if (! expand (source.lexically_normal(), load, flat, 0)) return std::move (doc);
@@ -133,6 +134,7 @@ private:
     Section section = Section::none;
     Document doc;
     Path root;
+    bool relativeIncludes = false;
     std::map<std::string, std::string> defines;
     std::set<Path> active;
     Opcodes control, global, master, group, region;
@@ -223,7 +225,8 @@ private:
                 if (file.size() < 3 || file.front() != '"' || file.back() != '"')
                     return fail ("SFZ #include requires a quoted path.");
                 const auto target = path (file.substr (1, file.size() - 2));
-                if (! expand ((root / target).lexically_normal(), load, out, depth + 1)) return false;
+                const auto base = relativeIncludes ? source.parent_path() : root;
+                if (! expand ((base / target).lexically_normal(), load, out, depth + 1)) return false;
                 continue;
             }
             if (! row.empty() && row.front() == '#') return fail ("Unsupported SFZ preprocessor directive: " + row);
@@ -273,7 +276,9 @@ private:
             case Section::master: target = &master; break;
             case Section::group: target = &group; break;
             case Section::region: target = &region; break;
-            case Section::ignored: return;
+            case Section::ignored:
+                if (relativeIncludes) doc.warnings.insert ("Unsupported opcode in ignored header: " + key);
+                return;
             default: fail ("Opcode before SFZ header at line " + std::to_string (line)); return;
         }
         // 'key' is shorthand for three distinct inherited opcodes. Expand
