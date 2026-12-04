@@ -134,6 +134,45 @@ int runObsidianIntegrationTest(){
     };
     auto audio=bounce(*disk,dir.getChildFile("first.wav"));disk.reset();disk=te::loadEditFromFile(engine,project);
     if(audio.empty()||audio!=bounce(*disk,dir.getChildFile("second.wav")))return fail("Hosted offline render differs or is silent");
+    // Z2.2: prepare an actual generated WAV fixture, not a procedural fallback.
+    // The WAV is removed before reopening the portable preset/project.
+    const auto input=dir.getChildFile("Recorded source.wav");
+    {
+        constexpr int n=48000;MemoryOutputStream w;w.write("RIFF",4);w.writeInt(36+n*2);w.write("WAVEfmt ",8);
+        w.writeInt(16);w.writeShort(1);w.writeShort(1);w.writeInt(48000);w.writeInt(96000);w.writeShort(2);w.writeShort(16);
+        w.write("data",4);w.writeInt(n*2);
+        for(int i=0;i<n;++i){const double t=double(i)/48000;w.writeShort(short(14000*std::sin(2*3.141592653589793*110*t)+6000*std::sin(2*3.141592653589793*330*t)));}
+        if(!input.replaceWithData(w.getData(),w.getDataSize()))return fail("Write source WAV");
+    }
+    AudioInfo info;if(inspectAudio(input,info).failed()||info.rate!=48000||std::abs(info.seconds-1)>.001)return fail("Inspect recording");
+    AudioImportOptions options;options.durationSeconds=.8;options.referenceHz=110;options.reverse=true;options.seam=true;options.credit="Synthetic integration fixture";
+    for(auto method:{AudioMethod::granular,AudioMethod::wavetable,AudioMethod::additive,AudioMethod::hybrid}){
+        options.method=method;var root;Plan p;String warning;
+        if(makeAudioPreset(input,options,root).failed()||parsePatch(root["preset"]["patch"],p,warning).failed())return fail("Prepare audio-derived synthesis method");
+        const auto* pcm=p.definition.nodes[0].source.layers[0].pcm.get();
+        if((method==AudioMethod::granular||method==AudioMethod::hybrid)!=bool(pcm))return fail("Recording was not embedded");
+        if(pcm&&sspcm_frames(pcm)!=38160)return fail("Trim/crossfade frame count");
+        Runtime runtime(p,48000);if(!runtime.valid())return fail("Audio-derived DSP preparation");runtime.midi(0x90,48,96);
+        float peak=0;for(int block=0;block<400;++block){float l[256]{},r[256]{};runtime.render(l,r,256);
+            for(int i=0;i<256;++i){if(!std::isfinite(l[i])||!std::isfinite(r[i])||std::abs(l[i])>1||std::abs(r[i])>1)return fail("Invalid audio-derived output");peak=jmax(peak,std::abs(l[i]),std::abs(r[i]));}}
+        if(peak<1e-5f)return fail("Silent audio-derived source");
+        if(pcm){auto bad=root["preset"]["patch"].clone();bad["nodes"][0]["embeddedAudio"].getDynamicObject()->setProperty("frames",524289);
+            if(parsePatch(bad,p,warning).wasOk())return fail("Accepted malformed embedded audio");}
+    }
+    options.method=AudioMethod::hybrid;
+    if(plugin->importAudio(input,options).failed())return fail("Hosted audio import");
+    const auto imported=JSON::toString(plugin->getPatch(),true);const auto portable=dir.getChildFile("Portable recording.obsidian");
+    if(plugin->savePreset(portable).failed()||!input.deleteFile()||plugin->selectFactory(0).failed()||plugin->loadPreset(portable).failed()||
+       JSON::toString(plugin->getPatch(),true)!=imported)return fail("Portable audio preset after deleting original");
+    auto bad=plugin->getPatch().clone();bad["nodes"][0]["embeddedAudio"].getDynamicObject()->setProperty("data","bad");
+    if(plugin->editPatch(bad,true).wasOk()||JSON::toString(plugin->getPatch(),true)!=imported)return fail("Invalid audio replaced valid instrument");
+    const auto embeddedProject=dir.getChildFile("Embedded.tracktionedit");
+    if(!te::EditFileOperations(*edit).writeToFile(embeddedProject,false))return fail("Write embedded project");
+    auto embedded=te::loadEditFromFile(engine,embeddedProject);if(!embedded)return fail("Open embedded project");
+    bool embeddedRestored=false;for(auto* inst:te::getAllPlugins(*embedded,true))if(auto* o=dynamic_cast<Plugin*>(inst))
+        embeddedRestored=JSON::toString(o->getPatch(),true)==imported&&o->warning().isEmpty();
+    if(!embeddedRestored||bounce(*embedded,dir.getChildFile("embedded.wav")).empty())return fail("Embedded source project restore/render");
+    if(plugin->selectFactory(1).failed())return fail("Return to factory after audio import");
     auto old=edit->getPluginCache().createNewPlugin(synth::Plugin::xmlTypeName,{});
     if(!dynamic_cast<synth::Plugin*>(old.get()))return fail("Studio Synth identity regressed");
     auto editor=plugin->createEditor();

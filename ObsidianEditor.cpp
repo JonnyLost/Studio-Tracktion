@@ -28,6 +28,18 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
     Label title,status,factoryLabel;
     ComboBox factory;
     TextButton load{"Open User Preset..."},save{"Save User Preset..."},audition{"Audition C3"},panic{"Panic"};
+    TextButton importRecording{"Import Recording..."},grainSettings{"Grain Settings..."};
+    struct RecordingView:Component{
+        var origin;
+        void paint(Graphics& g) override{
+            g.setColour(colours::canvas);g.fillRoundedRectangle(getLocalBounds().toFloat(),5);
+            auto b=getLocalBounds().reduced(6);g.setColour(colours::divider);
+            const auto peaks=origin["peaks"];if(!peaks.isArray()||peaks.size()!=96)return;
+            const float dx=float(b.getWidth())/96.f,cy=float(b.getCentreY());
+            for(int i=0;i<96;++i){const float v=jlimit(0.f,1.f,float(peaks[i]));g.drawVerticalLine(int(b.getX()+dx*i),cy-v*b.getHeight()*.48f,cy+v*b.getHeight()*.48f);}
+        }
+    } waveform;
+    Label recordingInfo;
     Viewport viewport;Component body;
     std::array<SourcePanel,maxSources> panels;
     std::array<int,maxSources> nodeIndexes{};int sourceCount=0;
@@ -60,7 +72,7 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
     void refresh() {
         const ScopedValueSetter<bool> scope(updating,true);
         seen=plugin.changeCount();
-        title.setText("OBSIDIAN Z2  /  "+plugin.presetName()+(plugin.dirty()?" *":""),dontSendNotification);
+        title.setText("OBSIDIAN Z2.2  /  "+plugin.presetName()+(plugin.dirty()?" *":""),dontSendNotification);
         if(!pending)factory.setSelectedId(plugin.isUserPreset()?0:factoryPresetIndex(plugin.factoryID())+1,dontSendNotification);
         status.setText(error.isNotEmpty()?error:plugin.warning().isNotEmpty()?plugin.warning():"Z2: Motion, Evolution, Tension, Texture, Space and Intensity. * unsaved sound edits.",dontSendNotification);
         sourceCount=0;const auto nodes=plugin.getPatch()["nodes"];
@@ -77,6 +89,13 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
             if(node["type"].toString()=="filter"&&!filterFound){controls[0].setValue(double(node["cutoff"]),dontSendNotification);filterFound=true;}
         }
         for(int i=0;i<maxSources;++i)panels[i].setVisible(i<sourceCount);
+        const auto origin=plugin.getPatch()["audioOrigin"];waveform.origin=origin;waveform.repaint();
+        const bool derived=origin.isObject();
+        waveform.setVisible(derived);recordingInfo.setVisible(derived);
+        if(derived){recordingInfo.setText(origin["file"].toString()+" · "+origin["method"].toString()+" · "+String(double(origin["durationSeconds"]),2)+" s",dontSendNotification);
+            recordingInfo.setTooltip(origin["credit"].toString()+" | Prepared audio waveform; use the keyboard or Audition C3 to hear the instrument.");}
+        bool granular=false;for(int i=0;i<sourceCount;++i)if(nodes[nodeIndexes[i]]["source"]["layers"][0]["engine"].toString()=="granular")granular=true;
+        grainSettings.setEnabled(granular&&!pending);importRecording.setEnabled(!pending);
         controls[0].setEnabled(filterFound&&!pending);
         labels[0].setText("First filter / Hz",dontSendNotification);
         controls[0].setTooltip("Adjust the first filter only; other branches retain their designed cutoff.");
@@ -121,6 +140,71 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
                 else safe->replace([file](Editor& e){e.result(e.plugin.loadPreset(file));});
             });
     }
+    static bool readDecimal(const String& text,double& value){
+        try{auto str=text.trim().toStdString();size_t used=0;value=std::stod(str,&used);return used==str.size()&&std::isfinite(value);}catch(...){return false;}
+    }
+    void prepareRecording(const File& file){
+        AudioInfo info;if(auto r=inspectAudio(file,info);r.failed()){result(r);return;}
+        if(pending)return;pending=true;refresh();
+        auto* dialog=new AlertWindow("Audio-derived instrument",
+            file.getFileName()+" · "+String(info.seconds,2)+" s · "+String(info.rate,0)+" Hz.\nSelect up to "+String(info.maximumSeconds,3)+" s. Longer recordings can be imported in regions.",MessageBoxIconType::NoIcon,this);
+        dialog->addComboBox("method",StringArray{"Granular — original audio","Wavetable — reference cycle","Additive — harmonic spectrum","Hybrid — all three"},"Synthesis method");
+        dialog->addTextEditor("start","0","Start / seconds");
+        dialog->addTextEditor("length",String(info.maximumSeconds,6),"Length / seconds");
+        dialog->addTextEditor("pitch","110","Reference frequency / Hz (spectral modes)");
+        dialog->addComboBox("channel",StringArray{"Mix to mono","Left channel","Right channel"},"Source channel");
+        dialog->addComboBox("normalise",StringArray{"Normalise to 85%","Preserve amplitude"},"Level");
+        dialog->addComboBox("reverse",StringArray{"Forward","Reverse"},"Direction");
+        dialog->addComboBox("seam",StringArray{"No crossfade","5 ms loop crossfade"},"Loop preparation");
+        dialog->addTextEditor("credit","","Source credit / URL");
+        for(const auto* name:{"method","channel","normalise","reverse","seam"})dialog->getComboBoxComponent(name)->setSelectedId(1,dontSendNotification);
+        dialog->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));dialog->addButton("Create Instrument",1);
+        dialog->enterModalState(true,ModalCallbackFunction::create([safe=SafePointer<Editor>(this),window=SafePointer<AlertWindow>(dialog),file,revision=plugin.changeCount()](int answer){
+            if(!safe)return;safe->pending=false;
+            if(answer!=1||!window){safe->refresh();return;}
+            if(safe->plugin.changeCount()!=revision){safe->result(Result::fail("Instrument changed while preparing audio. Try again."));return;}
+            AudioImportOptions options;
+            if(!readDecimal(window->getTextEditorContents("start"),options.startSeconds)||
+               !readDecimal(window->getTextEditorContents("length"),options.durationSeconds)||
+               !readDecimal(window->getTextEditorContents("pitch"),options.referenceHz)){
+                safe->result(Result::fail("Enter valid numeric preparation settings."));return;}
+            options.method=AudioMethod(window->getComboBoxComponent("method")->getSelectedId()-1);
+            options.channel=AudioChannel(window->getComboBoxComponent("channel")->getSelectedId()-1);
+            options.normalise=window->getComboBoxComponent("normalise")->getSelectedId()==1;
+            options.reverse=window->getComboBoxComponent("reverse")->getSelectedId()==2;
+            options.seam=window->getComboBoxComponent("seam")->getSelectedId()==2;options.credit=window->getTextEditorContents("credit");
+            safe->replace([file,options](Editor& e){e.result(e.plugin.importAudio(file,options));});safe->refresh();
+        }),true);dialog->setVisible(true);
+    }
+    void chooseRecording(){
+        if(pending)return;
+        chooser=std::make_unique<FileChooser>("Import recording into Obsidian",File::getSpecialLocation(File::userDocumentsDirectory),"*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.m4a");
+        chooser->launchAsync(FileBrowserComponent::openMode|FileBrowserComponent::canSelectFiles,[safe=SafePointer<Editor>(this)](const FileChooser& c){
+            if(safe&&c.getResult()!=File())safe->prepareRecording(c.getResult());
+        });
+    }
+    void editGrains(){
+        if(pending)return;const auto nodes=plugin.getPatch()["nodes"];int index=-1;
+        for(int i=0;i<nodes.size();++i)if(nodes[i]["type"].toString()=="source"&&nodes[i]["source"]["layers"][0]["engine"].toString()=="granular"){index=i;break;}
+        if(index<0)return;
+        constexpr std::array<int,7> ids{0,1,2,3,4,5,11};
+        const auto values=nodes[index]["source"]["layers"][0]["granularPatch"]["values"];
+        auto* dialog=new AlertWindow("Granular source",nodes[index]["name"].toString()+" — Apply prepares a new source snapshot.",MessageBoxIconType::NoIcon,this);
+        const auto& meta=synth::catalog().parameters[int(synth::Family::granular)];
+        for(int id:ids){const auto key=String(id);const auto v=values[Identifier(key)];dialog->addTextEditor(key,String(v.isVoid()?meta[id].initial:double(v),4),meta[id].name+" ("+String(meta[id].minimum)+"–"+String(meta[id].maximum)+")");}
+        pending=true;refresh();dialog->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));dialog->addButton("Apply",1);
+        dialog->enterModalState(true,ModalCallbackFunction::create([safe=SafePointer<Editor>(this),window=SafePointer<AlertWindow>(dialog),index,ids,revision=plugin.changeCount()](int answer){
+            if(!safe)return;safe->pending=false;if(answer!=1||!window){safe->refresh();return;}
+            if(safe->plugin.changeCount()!=revision){safe->result(Result::fail("Instrument changed; reopen grain settings."));return;}
+            auto patch=safe->plugin.getPatch().clone();auto values=patch["nodes"][index]["source"]["layers"][0]["granularPatch"]["values"];
+            const auto& meta=synth::catalog().parameters[int(synth::Family::granular)];
+            if(!values.isObject()){safe->result(Result::fail("Missing granular parameters."));return;}
+            for(int id:ids){double v=0;if(!readDecimal(window->getTextEditorContents(String(id)),v)||v<meta[id].minimum-.000001||v>meta[id].maximum+.000001){
+                safe->result(Result::fail("Invalid "+meta[id].name));return;}
+                values.getDynamicObject()->setProperty(Identifier(String(id)),v);}
+            safe->result(safe->plugin.editPatch(patch,true));
+        }),true);dialog->setVisible(true);
+    }
     void timerCallback() override {
         if(seen!=plugin.changeCount())refresh();
         for(int i=1;i<8;++i)if(!controls[i].isMouseButtonDown())
@@ -131,6 +215,10 @@ public:
         setName("Studio Obsidian Perform");setLookAndFeel(&style);limits.setSizeLimits(440,220,1600,1000);
         for(Component* c:std::array<Component*,10>{&title,&factoryLabel,&factory,&load,&save,&audition,&panic,&viewport,&keyboard,&status})addAndMakeVisible(c);
         viewport.setViewedComponent(&body,false);viewport.setScrollBarsShown(true,false);
+        for(Component* c:std::array<Component*,4>{&importRecording,&grainSettings,&waveform,&recordingInfo})body.addAndMakeVisible(c);
+        importRecording.onClick=[this]{chooseRecording();};grainSettings.onClick=[this]{editGrains();};
+        importRecording.setTooltip("Prepare a new portable instrument from a selected recording region.");
+        grainSettings.setTooltip("Edit the first granular source; changes apply together, not during typing.");
         factoryLabel.setText("Factory",dontSendNotification);factory.setTitle("Factory sound");factory.setTextWhenNothingSelected("Choose factory sound...");
         for(int i=0;i<factoryPresetCount();++i)factory.addItem(factoryPreset(i)["preset"]["name"].toString(),i+1);
         for(Component* c:std::array<Component*,4>{&evolutionEnabled,&tempoSync,&durationLabel,&duration})body.addAndMakeVisible(c);
@@ -182,6 +270,9 @@ public:
         auto toggles=Rectangle<int>(0,y,width,row);evolutionEnabled.setBounds(toggles.removeFromLeft(width/2));tempoSync.setBounds(toggles);
         y+=row;auto cycle=Rectangle<int>(0,y,width,row);durationLabel.setBounds(cycle.removeFromLeft(jmin(width/2,appearance.span(150))));duration.setBounds(cycle);
         y+=row+gap;
+        auto audioRow=Rectangle<int>(0,y,width,row);
+        importRecording.setBounds(audioRow.removeFromLeft(width/2).reduced(2,0));grainSettings.setBounds(audioRow.reduced(2,0));y+=row+gap;
+        if(waveform.isVisible()){recordingInfo.setBounds(0,y,width,row);y+=row;waveform.setBounds(0,y,width,appearance.px(54));y+=appearance.px(54)+gap;}
         const int cols=width>=appearance.px(620)?4:2;
         constexpr std::array<int,8> order{1,3,4,5,6,7,0,2};
         for(int slot=0;slot<8;++slot){const int i=order[slot];auto cell=Rectangle<int>((slot%cols)*width/cols,y+(slot/cols)*controlHeight,width/cols,controlHeight);

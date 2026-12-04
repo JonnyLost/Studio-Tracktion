@@ -2,6 +2,7 @@
 #pragma once
 #include "StudioSynth.h"
 #include "ObsidianEngine.h"
+#include "ObsidianAudio.h"
 #include "StudioResources.h"
 namespace studio::obsidian {
 juce::var factoryPreset(int index);
@@ -33,6 +34,7 @@ public:
     std::unique_ptr<EditorComponent> createEditor() override;
 
     juce::Result selectFactory (const int index);
+    juce::Result importAudio(const juce::File&,const AudioImportOptions&);
     juce::Result loadPreset (const juce::File&);
     juce::Result savePreset (const juce::File&);
     juce::Result editPatch (juce::var changed, bool rebuild);

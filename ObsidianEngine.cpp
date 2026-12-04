@@ -23,13 +23,14 @@ float evaluateField(FieldShape shape,double cycles) noexcept {
 }
 bool compile (const Definition& d, Plan& result, std::string& error) {
     const auto fail = [&] (const char* s) { error = s; return false; };
-    if ((d.version != 1 && d.version != 2) || d.nodes.empty() || d.nodes.size() > maxNodes) return fail ("Unsupported graph version or size");
+    if ((d.version < 1 || d.version > 3) || d.nodes.empty() || d.nodes.size() > maxNodes) return fail ("Unsupported graph version or size");
     const auto& e=d.evolution;
     if ((d.version==1&&e.enabled)||!std::isfinite(e.seconds)||e.seconds<8||e.seconds>120||
         !std::isfinite(e.beats)||e.beats<4||e.beats>256||!std::isfinite(e.depth)||e.depth<0||e.depth>1||
         !std::isfinite(e.phase)||e.phase<0||e.phase>1) return fail("Invalid Evolution settings");
     Plan p; p.definition = d;
     int sourceCount = 0, outputCount = 0;
+    uint64_t audioFrames=0;
     std::array<int, maxNodes> degree {};
     for(int i=0;i<(int)d.nodes.size();++i){
         const auto& n=d.nodes[i];
@@ -47,6 +48,12 @@ bool compile (const Definition& d, Plan& result, std::string& error) {
             if(patch.routeCount<0||patch.routeCount>synth::maxRoutes||patch.mappingCount<0||patch.mappingCount>synth::maxMappings||patch.receive<0||patch.receive>16||!std::isfinite(patch.gain)||patch.gain<0||patch.gain>1)return fail("Invalid source patch");
             const auto& l=n.source.layers[0];
             if(static_cast<unsigned>(l.family)>=6||l.voices<1||l.voices>8)return fail("Invalid source engine");
+            if(l.pcm){
+                const auto frames=sspcm_frames(l.pcm.get());const auto sr=sspcm_sample_rate(l.pcm.get());
+                audioFrames+=frames;
+                if(d.version!=3||l.family!=synth::Family::granular||frames<128||audioFrames>524288||
+                   !std::isfinite(sr)||sr<8000||sr>384000)return fail("Invalid embedded source audio");
+            }
             for(float v:l.values)if(!std::isfinite(v))return fail("Invalid synthesis parameter");
             for(int j=0;j<patch.routeCount;++j){const auto& r=patch.routes[j];if(r.target.layer!=0||r.target.parameter<0||r.target.parameter>=synth::parameterCounts[int(l.family)]||unsigned(r.source)>unsigned(synth::Source::macro)||!std::isfinite(r.depth)||std::abs(r.depth)>1||!std::isfinite(r.target.minimum)||!std::isfinite(r.target.maximum)||r.target.minimum>=r.target.maximum)return fail("Invalid modulation route");}
         }else if(n.kind==Kind::filter||n.kind==Kind::output){if(n.inputs.size()!=1)return fail("Expected one stereo input");}
@@ -105,7 +112,16 @@ unsigned Runtime::activeVoices() const noexcept {
 unsigned Runtime::activeSources() const noexcept {unsigned n=0;for(const auto& s:sources)if(s&&s->activeVoices()>0)++n;return n;}
 std::size_t Runtime::memoryLowerBound() const noexcept {
     std::size_t bytes=sizeof(*this)+plan.definition.nodes.capacity()*sizeof(Node)+plan.order.capacity()*sizeof(int);
-    for(const auto& node:plan.definition.nodes)bytes+=node.inputs.capacity()*sizeof(int);
+    std::array<const SSSharedPCM*,maxSources> counted{};int count=0;
+    for(const auto& node:plan.definition.nodes){
+        bytes+=node.inputs.capacity()*sizeof(int);
+        if(node.kind==Kind::source){
+            const auto* pcm=node.source.layers[0].pcm.get();
+            if(pcm&&std::find(counted.begin(),counted.begin()+count,pcm)==counted.begin()+count&&count<maxSources){
+                counted[count++]=pcm;bytes+=sspcm_resident_bytes(pcm);
+            }
+        }
+    }
     for(const auto& source:sources)if(source)bytes+=source->fixedMemoryBytes();
     return bytes;
 }

@@ -35,7 +35,7 @@ int main(){
     bad=d;bad.nodes[2].inputs={99};assert(!compile(bad,p,error));
     bad=d;bad.nodes[4].kind=Kind::mixer;assert(!compile(bad,p,error));
     bad=d;bad.nodes[0].gain=std::nanf("");assert(!compile(bad,p,error));
-    bad=d;bad.version=3;assert(!compile(bad,p,error));
+    bad=d;bad.version=4;assert(!compile(bad,p,error));
     bad=d;bad.evolution.enabled=true;assert(!compile(bad,p,error));
     bad=d;bad.nodes[4].inputs={1};assert(!compile(bad,p,error));
     for(int preset=0;preset<2;++preset)for(int rate:{44100,48000,96000}){

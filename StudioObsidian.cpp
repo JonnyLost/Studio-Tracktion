@@ -5,7 +5,7 @@ namespace studio::obsidian {
 using namespace juce;
 namespace te=tracktion;
 namespace {
-constexpr int maximumDocumentBytes=1024*1024;
+constexpr int maximumDocumentBytes=maxAudioDocumentBytes;
 const Identifier stateKey("studioObsidianState");
 var object(){return var(new DynamicObject());}
 void set(const var& o,const Identifier& k,var v){o.getDynamicObject()->setProperty(k,std::move(v));}
@@ -17,7 +17,7 @@ bool validEnvelope(const var& r){return r["format"].toString()=="studio.obsidian
 bool readPerformance(const var& root,std::array<float,6>& values){
     const auto snapshot=root["performance"];
     if(snapshot.isVoid())return true;
-    if(int(root["preset"]["patch"]["version"])!=2||!snapshot.isArray()||snapshot.size()!=6)return false;
+    if(int(root["preset"]["patch"]["version"])<2||!snapshot.isArray()||snapshot.size()!=6)return false;
     for(int i=0;i<6;++i){if(!number(snapshot[i],i==0?-1.0f:0.0f,1.0f))return false;values[i]=float(snapshot[i]);}
     return true;
 }
@@ -31,15 +31,16 @@ int factoryPresetIndex(const String& id){const auto& bank=factoryBank();for(int 
 var factoryPreset(int i){return i>=0&&i<factoryPresetCount()?factoryBank()[i].clone():var{};}
 Result parsePatch(const var& raw,Plan& plan,String& warning){
     warning.clear();
-    if(!integer(raw["version"],1,2)||!raw["nodes"].isArray()||raw["nodes"].size()>maxNodes) return Result::fail("Invalid Obsidian graph schema");
+    if(!integer(raw["version"],1,3)||!raw["nodes"].isArray()||raw["nodes"].size()>maxNodes) return Result::fail("Invalid Obsidian graph schema");
     Definition d;d.version=int(raw["version"]);
-    if(d.version==2){
+    if(d.version>=2){
         const auto e=raw["evolution"];
         if(!e.isObject()||!e["enabled"].isBool()||!e["sync"].isBool()||!number(e["seconds"],8,120)||
             !number(e["beats"],4,256)||!number(e["depth"],0,1)||!number(e["phase"],0,1))
             return Result::fail("Invalid Evolution settings");
         d.evolution={bool(e["enabled"]),bool(e["sync"]),float(e["seconds"]),float(e["beats"]),float(e["depth"]),float(e["phase"])};
     }else if(!raw["evolution"].isVoid())return Result::fail("Evolution requires graph version 2");
+    int remainingAudio=maxEmbeddedFrames;
     for(const auto& v:*raw["nodes"].getArray()) {
         Node n;
         if(!integer(v["id"],1,1000000)||!v["enabled"].isBool()||!number(v["gain"],0,1)||!number(v["pan"],-1,1)
@@ -51,7 +52,7 @@ Result parsePatch(const var& raw,Plan& plan,String& warning){
         if(!f.isVoid()){
             const StringArray shapes{"legacy","morph","drift","breath","pulse","arc","orbit"};
             const int shape=shapes.indexOf(f["shape"].toString());
-            if(d.version!=2||!f.isObject()||shape<1||!number(f["speed"],.125f,16)||!number(f["phase"],-1,1)||!number(f["tone"],-4,4))
+            if(d.version<2||!f.isObject()||shape<1||!number(f["speed"],.125f,16)||!number(f["phase"],-1,1)||!number(f["tone"],-4,4))
                 return Result::fail("Invalid module Evolution field");
             for(const auto* key:{"gain","pan","texture","tension","intensity"})if(!number(f[key],-1,1))return Result::fail("Invalid module Evolution depth");
             n.field={static_cast<FieldShape>(shape),float(f["speed"]),float(f["phase"]),float(f["gain"]),float(f["pan"]),float(f["tone"]),float(f["texture"]),float(f["tension"]),float(f["intensity"])};
@@ -60,11 +61,16 @@ Result parsePatch(const var& raw,Plan& plan,String& warning){
         if(kind<0)return Result::fail("Unknown module type");n.kind=static_cast<Kind>(kind);
         for(const auto& id:*v["inputs"].getArray()){if(!integer(id,1,1000000))return Result::fail("Invalid edge");n.inputs.push_back(int(id));}
         if(n.kind==Kind::source){
-            // Z1 assets are procedural only: never silently resolve files or disable a missing source.
-            if(v["source"]["layers"].size()!=1 || v["source"]["layers"][0]["granularPatch"]["importedAudioPath"].toString().isNotEmpty())return Result::fail("Z1 requires one procedural native layer per source");
+            // Standalone Obsidian documents never resolve arbitrary external paths.
+            if(v["source"]["layers"].size()!=1 || v["source"]["layers"][0]["granularPatch"]["importedAudioPath"].toString().isNotEmpty())return Result::fail("Obsidian requires one native layer and self-contained audio");
             if(auto r=synth::makePlan(v["source"],{},n.source,warning);r.failed())return r;
             if(warning.isNotEmpty())return Result::fail(warning);
-        }
+            const auto asset=v["embeddedAudio"];
+            if(!asset.isVoid()){
+                if(d.version!=3||n.source.layers[0].family!=synth::Family::granular)return Result::fail("Embedded audio requires a Z2.2 granular source");
+                if(auto r=decodeEmbeddedAudio(asset,remainingAudio,n.source.layers[0].pcm);r.failed())return r;
+            }
+        }else if(!v["embeddedAudio"].isVoid())return Result::fail("Embedded audio requires a source module");
         d.nodes.push_back(std::move(n));
     }
     std::string error;if(!compile(d,plan,error))return Result::fail(error);return Result::ok();
@@ -189,6 +195,11 @@ Result Plugin::commit (var nextDoc, bool rebuild, const File& base)
     return Result::ok();
 }
 Result Plugin::selectFactory(int index) { if(index<0||index>=factoryPresetCount())return Result::fail("Unknown Obsidian factory sound");return commit(factoryPreset(index),true,projectDirectory()); }
+Result Plugin::importAudio(const File& file,const AudioImportOptions& options){
+    var prepared;
+    if(auto r=makeAudioPreset(file,options,prepared);r.failed())return r;
+    return commit(std::move(prepared),true,projectDirectory());
+}
 Result Plugin::editPatch (var changed, bool rebuild)
 {
     auto copy = document.clone();
@@ -227,7 +238,7 @@ Result Plugin::savePreset (const File& file)
         set (identity, "createdAt", static_cast<double> (Time::currentTimeMillis()) / 1000 - 978307200.0);
     }
     set (identity, "name", name);
-    if(validated.definition.version==2){
+    if(validated.definition.version>=2){
         juce::Array<juce::var> performance;performance.add(var(double(macroValue.get())));
         for(const auto& v:evolutionValues)performance.add(var(double(v.get())));
         set(next,"performance",var(performance));
