@@ -18,7 +18,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 4;
+constexpr int version = 5;
 constexpr auto maxPresetBytes = 8 * 1024 * 1024;
 
 float bounded (const XmlElement& xml, const char* key, float fallback, float min, float max)
@@ -30,7 +30,7 @@ float bounded (const XmlElement& xml, const char* key, float fallback, float min
 XmlElement encode (const Instrument& model, const File& base, bool project)
 {
     XmlElement xml (documentTag);
-    xml.setAttribute ("version", version);
+    xml.setAttribute ("version", std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?version:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -98,6 +98,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
             node.setAttribute ("sfz", true);
             node.setAttribute ("sfzAttack", f.attack); node.setAttribute ("sfzDecay", f.decay);
             node.setAttribute ("sfzSustain", f.sustain); node.setAttribute ("sfzRelease", f.release);
+            if(f.hold!=0)node.setAttribute("sfzHold",f.hold);
+            if(f.lowpassHz!=0)node.setAttribute("sfzLowpass",f.lowpassHz);
             node.setAttribute ("sfzSustainLoop", f.sustainLoop); node.setAttribute ("sfzPowerFade", f.powerFade);
             node.setAttribute ("sfzVelocityTrack", f.velocityTrack); node.setAttribute ("sfzPan", f.pan);
             node.setAttribute ("sfzTranspose", f.transpose); node.setAttribute ("sfzKeyTrack", f.keyTrack);
@@ -205,6 +207,8 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
             f.decay = bounded (*child, "sfzDecay", 0, 0, 100);
             f.sustain = bounded (*child, "sfzSustain", 1, 0, 1);
             f.release = bounded (*child, "sfzRelease", 0.001f, 0, 100);
+            f.hold=bounded(*child,"sfzHold",0,0,100);
+            f.lowpassHz=bounded(*child,"sfzLowpass",0,0,20000);
             f.sustainLoop = child->getBoolAttribute ("sfzSustainLoop");
             f.powerFade = child->getBoolAttribute ("sfzPowerFade", true);
             f.velocityTrack = bounded (*child, "sfzVelocityTrack", 100, -100, 100);
@@ -880,6 +884,9 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     Instrument converted;
     std::map<std::string, std::string> classifications;
     std::optional<int> polyphony;
+    std::optional<int> bend;
+    std::size_t bendRegions=0;
+    const bool neutralChoke=sfz::neutralChoke(document);
     std::size_t polyphonyRegions = 0;
     converted.name = definition.getFileNameWithoutExtension().substring (0, 120);
     converted.settings.gainDb = 0;
@@ -939,6 +946,10 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 classifications[key] = "translated to instrument-wide voice limit";
                 continue;
             }
+            if(recovery&&sfz::recoveryOpcode(key,value,neutralChoke)){
+                classifications[key]=(key=="group"||key.starts_with("off_"))?"inert: no choke relationships":"translated or approximated by native playback";
+                continue;
+            }
             if (supported.count (key))
             {
                 if (recovery)
@@ -989,6 +1000,24 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         x.attack = number ("ampeg_attack", 0, 0, 100); x.decay = number ("ampeg_decay", 0, 0, 100);
         x.sustain = number ("ampeg_sustain", 100, 0, 100) / 100;
         x.release = number ("ampeg_release", 0.001, 0, 100);
+        if(recovery){
+            if(has("bend_up")||has("bend_down")){
+                const int up=integer("bend_up",200,0,2400),down=integer("bend_down",-200,-2400,0);
+                if(up!=-down||(bend&&*bend!=up))return Result::fail("Asymmetric or region-dependent pitch bend is unsupported.");
+                bend=up;++bendRegions;
+            }
+            const float a=number("amplitude",100,.1,200)*.01f;
+            const float groupA=number("group_amplitude",100,.1,200)*.01f;
+            z.gainDb=std::clamp(z.gainDb+20.f*std::log10(a*groupA),-60.f,12.f);
+            x.hold=number("ampeg_hold",0,0,100);
+            if(sfz::lower(get("fil_type"))=="lpf_1p")x.lowpassHz=number("cutoff",20000,20,20000);
+            else if(has("cutoff")){
+                warnings.insert("Base cutoff not applied: unsupported filter type.");
+                classifications["cutoff"]="unsupported or requires investigation";
+            }
+            if(has("amplitude")||has("group_amplitude"))warnings.insert("Garritan amplitude percentages use native linear gain approximation.");
+            if(x.lowpassHz>0)warnings.insert("Base one-pole low-pass translated; proprietary cutoff modulation and EQ require further validation.");
+        }
         x.fadeInLow = integer ("xfin_lovel", 0, 0, 127); x.fadeInHigh = integer ("xfin_hivel", 0, 0, 127);
         x.fadeOutLow = integer ("xfout_lovel", 127, 0, 127); x.fadeOutHigh = integer ("xfout_hivel", 127, 0, 127);
         const auto curve = sfz::lower (get ("xf_velcurve", "power"));
@@ -1182,6 +1211,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             + (entry.problem.isNotEmpty() ? " | " + entry.problem : String()) + "\n";
     if (recovery)
     {
+        if(bend){if(bendRegions!=document.regions.size())return Result::fail("Mixed default and explicit pitch bend is unsupported.");converted.settings.bendRange=float(*bend)/100.f;}
         if (polyphony)
         {
             if (polyphonyRegions != document.regions.size())

@@ -5,6 +5,9 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cmath>
+#include <vector>
+#include <numeric>
 #include <istream>
 #include <optional>
 #include <ostream>
@@ -94,6 +97,42 @@ inline Pcm inspect (std::istream& input, std::uint64_t size, std::optional<Pcm> 
     if (! width || ! dataSize || dataSize % width) throw std::runtime_error ("Missing or incomplete WAV frames.");
     p.frames = dataSize / width;
     return p;
+}
+
+// A bounded signal sanity check, not a general-purpose format detector.
+// A pitched raw candidate must have a clear period near the supplied note
+// under little endian stereo interpretation, substantially stronger than
+// the alternative big endian interpretation. This is additional evidence,
+// not proof of a codec. Caller must establish the source-specific scope.
+inline bool pianoPcmSignal(std::istream& input,std::uint64_t frames,int midi,const std::atomic<bool>& cancelled)
+{
+    if(midi<21||midi>108||frames<12000||cancelled.load())return false;
+    const auto start=std::min<std::uint64_t>(4410,frames/8);
+    const int n=int(std::min<std::uint64_t>(22050,frames-start));
+    std::vector<char> data(size_t(n)*4);
+    input.clear();input.seekg(std::streamoff(start*4));read(input,data.data(),std::streamsize(data.size()));
+    const double period=44100.0/(440.0*std::pow(2.0,(midi-69)/12.0));
+    const int lo=std::max(2,int(std::floor(period*.95))),hi=int(std::ceil(period*1.05));
+    auto score=[&](bool big,int channel){
+        std::vector<double> x(size_t(n),0.0);double sum=0;
+        for(int i=0;i<n;++i){const auto* p=data.data()+size_t(i)*4+channel*2;
+            const int u=big?int(static_cast<unsigned char>(p[1]))+256*int(static_cast<unsigned char>(p[0])):int(little(p,2));
+            x[size_t(i)]=u>=32768?u-65536:u;sum+=x[size_t(i)];}
+        const double mean=sum/n;double energy=0;
+        for(auto& v:x){v-=mean;energy+=v*v;}
+        if(energy/n<16.0)return 0.0;
+        double best=0;
+        for(int lag=lo;lag<=hi&&lag<n/2;++lag){
+            if(cancelled.load())return 0.0;
+            double xy=0,xx=0,yy=0;
+            for(int i=0;i<n-lag;++i){auto a=x[size_t(i)],b=x[size_t(i+lag)];xy+=a*b;xx+=a*a;yy+=b*b;}
+            if(xx>0&&yy>0)best=std::max(best,xy/std::sqrt(xx*yy));
+        }
+        return best;
+    };
+    const double le=std::max(score(false,0),score(false,1));
+    const double be=std::max(score(true,0),score(true,1));
+    return !cancelled.load()&&le>=.35&&le-be>=.20;
 }
 
 inline void writeLittle (std::ostream& output, std::uint32_t value, unsigned count)

@@ -2,6 +2,7 @@
 #pragma once
 #include "GarritanAudio.h"
 #include "GarritanProfiles.h"
+#include "GarritanBank.h"
 #include "StudioSampler.h"
 #include "StudioSfz.h"
 #include <juce_cryptography/juce_cryptography.h>
@@ -108,9 +109,57 @@ struct Sources
     // Garritan may supply $sample_dir through its original player. Bind only
     // this known installation variable to the explicitly authorized root.
     // Use a trailing separator for definitions that concatenate filenames.
-    sfz::MacroBindings installationMacros() const
+    struct BankBinding { BankProgram program; File source; String hash; bool ambiguous=false; };
+    std::map<File,BankBinding> banks;
+    bool auditionAnchors=false;
+    // Exact fingerprint of the owner-inspected original SFZ; no original
+    // definition or audio is embedded. Standard settings are factual bank
+    // metadata from the inspected release, not a universal Garritan default.
+    bool inspectedSteinway(const File& definition)const
     {
-        return {{"$sample_dir", samples.getFullPathName().replaceCharacter('\\', '/').toStdString() + "/"}};
+        return profileID=="GPO4"&&definition.getFileName().equalsIgnoreCase("Steinway Piano.sfz")
+            &&inside(definitions,definition)&&definition.getSize()>0&&definition.getSize()<8*1024*1024
+            &&SHA256(definition).toHexString()=="98d174597196f8bf173ef9b0a090db14c86ce500e75c7a330684d069d47d96b3";
+    }
+    sfz::MacroBindings installationMacros(const File& definition)const
+    {
+        sfz::MacroBindings macros;
+        const auto found=banks.find(definition);
+        if(found!=banks.end()){
+            if(found->second.ambiguous)throw std::runtime_error("Conflicting Garritan banks reference this definition.");
+            macros=found->second.program.macros;
+        }else if(inspectedSteinway(definition)){
+            macros={{"$bend_up","0"},{"$bend_down","0"},{"$sustain_sw","on"},
+                    {"$midi_legato"," "},{"$custom_effect"," "},{"$lo_sw","sw_lolast"},
+                    {"$hi_sw","sw_hilast"},{"$legato_cc","64"},{"$set_sw_octave_offset"," "}};
+        }
+        // Always remap the installation sample directory, never resolve the
+        // original $Banks alias to an unapproved directory.
+        macros["$sample_dir"]=samples.getFullPathName().replaceCharacter('\\','/').toStdString()+"/";
+        return macros;
+    }
+    String bankDescription(const File& definition)const
+    {
+        const auto found=banks.find(definition);
+        if(found!=banks.end())return found->second.program.name+" | "+found->second.source.getFileName();
+        if(inspectedSteinway(definition))return "GPO4 inspected Steinway release — Standard bank settings (exact SFZ fingerprint).";
+        return {};
+    }
+    bool checkAuditionAnchors(const std::atomic<bool>& cancelled)const
+    {
+        if(profileID!="GPO4")return false;
+        static constexpr std::array<std::pair<const char*,const char*>,3> anchors{{
+            {"piano_f_a0_0002102c.audio","11aed61730f24c416a1d36a1a224c12fbf8428646ec3e9da56c2d8d0bb77a8b1"},
+            {"piano_f_a4_0002102c.audio","350277880cc8f8b2e9c559d0401fc444136b66c9db7b2b24852ad0167c60b587"},
+            {"piano_f_a7_0002102c.audio","b5eb511480d2c5f025c0a4aa74de14008f6d1211fbaf43a6b219d7cec472c95c"}
+        }};
+        for(const auto& [name,hash]:anchors){
+            const auto it=recordings.find(String(name));
+            if(it==recordings.end()||it->second.size()!=1)return false;
+            const auto& f=it->second.front();
+            if(!inside(samples,f)||f.isSymbolicLink()||!f.existsAsFile()||checksum(f,cancelled)!=hash)return false;
+        }
+        return true;
     }
     File resolve(const File& requested,bool sample)const
     {
@@ -140,7 +189,7 @@ inline File familyDirectory(const File& destination,const Sources& roots)
     return destination.getChildFile("Recovery Verification").getChildFile(profile(roots.profileID).id)
         .getChildFile(digest(roots.samples.getFullPathName()));
 }
-struct FamilyEvidence { Pcm format; String rule, evidence, rawHash, wavHash; };
+struct FamilyEvidence { Pcm format; String rule, evidence, rawHash, wavHash; bool auditionBased=false; };
 // Local assertion scoped to a profile and the exact sample tree. No built-in
 // rule or filename suffix alone is evidence of a format.
 inline std::optional<FamilyEvidence> familyFormat(const File& destination,const Sources& roots,const File& recording)
@@ -238,12 +287,33 @@ inline bool wavContainer(const File& file)
     return bool(input.read(magic,4))&&std::string_view(magic,4)=="RIFF";
 }
 inline std::optional<Pcm> verifiedFormat(const File& library,const File& root,const File& recording,
-                                        const String& hash,const Sources* sources,std::optional<FamilyEvidence>& family)
+                                        const String& hash,const Sources* sources,std::optional<FamilyEvidence>& family,
+                                        bool auditionScope,const std::atomic<bool>& cancelled)
 {
     if(!recording.hasFileExtension("audio")||wavContainer(recording))return {};
     const auto manual=recipePath(library,root,recording);
     if(manual.existsAsFile())return recipe(manual,hash);
     if(sources){family=familyFormat(library,*sources,recording);if(family)return family->format;}
+    if(auditionScope&&sources&&inside(sources->samples,recording)){
+        const auto name=recording.getFileNameWithoutExtension();
+        if((name.startsWith("Piano_f_")||name.startsWith("Piano_m_"))&&name.endsWith("_0002102C")){
+            const auto noteText=name.substring(8,name.length()-9).toStdString();
+            const auto midi=sfz::note(noteText);
+            const auto size=recording.getSize();
+            if(!midi||*midi<21||*midi>108||size<=0||size>64*1024*1024||size%4)
+                throw std::runtime_error("Piano candidate has invalid note or frame layout.");
+            const Pcm candidate{16,2,44100,0,uint64_t(size/4),false};
+            std::ifstream input(localPath(recording),std::ios::binary);
+            if(!input)throw std::runtime_error("Cannot read piano candidate.");
+            inspect(input,uint64_t(size),candidate);
+            if(!pianoPcmSignal(input,candidate.frames,*midi,cancelled))
+                throw std::runtime_error("Piano candidate failed pitch/byte-order signal check; independent verification required.");
+            family=FamilyEvidence{candidate,"GPO4-Steinway-audition-v1",
+                "Exact inspected SFZ and three owner-auditioned source hashes; per-file frame/pitch/byte-order checks. Not independent reference verification.",
+                "350277880cc8f8b2e9c559d0401fc444136b66c9db7b2b24852ad0167c60b587","",true};
+            return candidate;
+        }
+    }
     return {};
 }
 struct Analysis
@@ -253,6 +323,7 @@ struct Analysis
     bool complete = false, limited = false;
     StringArray issues;
     std::map<File,int64> verifiedFiles;
+    std::set<File> auditionFiles;
     std::set<String> unresolved, unsupportedOpcodes;
     std::set<File> dependencies;
     bool fragment=false, missingDependency=false;
@@ -268,6 +339,11 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
         return contains (selectedRoot, path) && contains (base, std::filesystem::weakly_canonical (path));
     };
     const auto path = localPath (definition);
+    const bool auditionScope=sources&&sources->auditionAnchors&&sources->inspectedSteinway(definition);
+    if(sources){
+        const auto bank=sources->bankDescription(definition);
+        if(bank.isNotEmpty())analysis.issues.add("Bank: "+bank);
+    }
     const auto document = sfz::Parser().parse (path, [&] (const sfz::Path& dependency) -> std::optional<std::string>
     {
         if (cancelled.load() || ! permitted (dependency)) return {};
@@ -279,7 +355,7 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
         return std::string (static_cast<const char*> (bytes.getData()), bytes.getSize());
     }, sampler::maxZones, true, sources ? sfz::Resolver([&](const sfz::Path& p){
         try{return localPath(sources->resolve(localFile(p),false));}catch(...){return sfz::Path{};}
-    }) : sfz::Resolver{}, sources ? sources->installationMacros() : sfz::MacroBindings{});
+    }) : sfz::Resolver{}, sources ? sources->installationMacros(definition) : sfz::MacroBindings{});
     if (! document.error.empty())
     {
         analysis.issues.add (String (document.error));
@@ -297,6 +373,7 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
             analysis.limited = true;
     }
     analysis.regions = static_cast<int> (document.regions.size());
+    const bool neutralChoke=sfz::neutralChoke(document);
     std::map<File,Pcm> verifiedSamples;
     std::set<String> failedSamples;
     for (const auto& region : document.regions)
@@ -306,7 +383,7 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
         {
             const auto cc = key.starts_with ("locc") || key.starts_with ("hicc")
                 ? sfz::integer (std::string_view (key).substr (4)) : std::nullopt;
-            if (! sfz::translatedOpcodes().count (key) && key != "polyphony" && (! cc || *cc < 0 || *cc >= 120))
+            if (! sfz::translatedOpcodes().count (key) && !sfz::recoveryOpcode(key,value,neutralChoke) && key != "polyphony" && (! cc || *cc < 0 || *cc >= 120))
             {
                 analysis.issues.addIfNotAlreadyThere ("Unsupported or unverified opcode: " + String (key));
                 analysis.unsupportedOpcodes.insert(String(key));
@@ -331,13 +408,16 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
 
                 std::optional<FamilyEvidence> family;
                 const auto verified=sample.hasFileExtension("audio")&&!wavContainer(sample)
-                    ? verifiedFormat(library,sources?sources->samples:root,sample,checksum(sample,cancelled),sources,family):std::nullopt;
+                    ? verifiedFormat(library,sources?sources->samples:root,sample,checksum(sample,cancelled),sources,family,auditionScope,cancelled):std::nullopt;
                 std::ifstream input(localPath(sample),std::ios::binary);
                 if(!input)throw std::runtime_error("Could not open recording.");
                 const auto format=inspect(input,uint64_t(size),verified);
                 const auto bytes=std::max<int64>(size,int64(format.frames*format.channels*(format.bits/8))+45);
                 analysis.estimatedBytes+=bytes;analysis.verifiedFiles.emplace(sample,bytes);++analysis.supported;
-                if(family)analysis.issues.addIfNotAlreadyThere("Verified family: "+family->rule+" | "+family->evidence);
+                if(family){
+                    analysis.issues.addIfNotAlreadyThere(String(family->auditionBased?"Audition-supported candidate: ":"Verified family: ")+family->rule+" | "+family->evidence);
+                    if(family->auditionBased){analysis.auditionFiles.insert(sample);analysis.limited=true;}
+                }
                 it=verifiedSamples.emplace(sample,format).first;
             }
             if(sources)for(const auto* key:{"offset","end","loop_start","loop_end"}){
@@ -383,6 +463,7 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
                 && contains (canonicalRoot, std::filesystem::weakly_canonical (localPath (file)));
         };
         if (! permitted (definition)) return Result::fail ("The definition is outside the selected library.");
+        const bool auditionScope=sources&&sources->inspectedSteinway(definition)&&sources->checkAuditionAnchors(cancelled);
         const auto relativeDefinition = definition.getRelativePathFrom (sourceRoot);
         const auto sourceIdentity=sources?(sources->profileID=="CUSTOM"?String("CUSTOM/")+sourceRoot.getFileName():String(profile(sources->profileID).id)):sourceRoot.getFileName();
         const auto id = digest (sourceIdentity + "/" + relativeDefinition);
@@ -405,6 +486,16 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
         manifest.setAttribute ("definition", relativeDefinition);
         manifest.setAttribute ("permissions", "Local recovery only; redistribution permission unverified.");
         std::map<File, String> definitions;
+        StringArray audioEvidence;
+        if(sources){
+            const auto found=sources->banks.find(definition);
+            if(found!=sources->banks.end()){
+                if(found->second.ambiguous||!inside(sourceRoot,found->second.source)||checksum(found->second.source,cancelled)!=found->second.hash)
+                    return Result::fail("Bank changed or is ambiguous. Analyze again.");
+                definitions.emplace(found->second.source,found->second.hash);
+            }
+            manifest.setAttribute("bank",sources->bankDescription(definition));
+        }
         std::map<File, File> mapped;
         std::map<String, File> recordings;
         int64 sourceBytes = 0, installedBytes = 0, sharedBytes=0;
@@ -441,7 +532,8 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
                     std::ifstream input (localPath (source), std::ios::binary);
                     if (! input) throw std::runtime_error ("Could not read source recording.");
                     std::optional<FamilyEvidence> family;
-                    const auto verified=verifiedFormat(library,sources?sources->samples:sourceRoot,source,sourceHash,sources,family);
+                    const auto verified=verifiedFormat(library,sources?sources->samples:sourceRoot,source,sourceHash,sources,family,auditionScope,cancelled);
+                    if(family&&family->auditionBased&&!allowPartial)throw std::runtime_error("Audition-supported PCM requires explicit partial mapping approval.");
                     const auto format = inspect (input, static_cast<std::uint64_t> (size), verified);
                     const auto candidate = media.getChildFile (String (static_cast<int> (mapped.size())) + ".wav");
                     {
@@ -481,7 +573,8 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
                     if(family){
                         const auto dir=stage.getChildFile("Recipes");
                         if(dir.createDirectory().failed())throw std::runtime_error("Cannot create generated recipe folder.");
-                        XmlElement generated("VERIFIED_PCM");generated.setAttribute("sha256",sourceHash);
+                        XmlElement generated(family->auditionBased?"AUDITION_SUPPORTED_PCM":"VERIFIED_PCM");generated.setAttribute("sha256",sourceHash);
+                        if(family->auditionBased)audioEvidence.addIfNotAlreadyThere(family->evidence);
                         generated.setAttribute("bits",int(format.bits));generated.setAttribute("channels",int(format.channels));
                         generated.setAttribute("rate",int(format.rate));generated.setAttribute("order",format.bigEndian?"big":"little");
                         generated.setAttribute("offset",String(int64(format.offset)));generated.setAttribute("frames",String(int64(format.frames)));
@@ -514,12 +607,13 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
             sources ? std::function<File(const File&)>([&](const File& path){
                 try{return sources->resolve(path,false);}catch(...){return File();}
             }) : std::function<File(const File&)>{},
-            sources ? sources->installationMacros() : sfz::MacroBindings{}
+            sources ? sources->installationMacros(definition) : sfz::MacroBindings{}
         };
         sampler::Instrument instrument;
         String report;
         if (auto result = sampler::Plugin::prepareSfz (definition, {}, instrument, report, &cancelled, progress, &recovery);
             result.failed()) return result;
+        if(!audioEvidence.isEmpty())report="Audio evidence (not independently verified):\n"+audioEvidence.joinIntoString("\n")+"\n"+report;
         for (const auto& [file, hash] : definitions)
         {
             if (cancelled.load()) return Result::fail ("Import cancelled.");

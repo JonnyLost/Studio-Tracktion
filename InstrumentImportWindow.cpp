@@ -414,7 +414,7 @@ void ImportWindow::showSelection()
     if(inventory.recoverySources){
         const auto playable=std::count_if(inventory.definitions.begin(),inventory.definitions.end(),[](const auto& d){return canConvert(d.compatibility,true);});
         text<<String(inventory.discoveredDefinitions)<<" definitions | "<<String(int(playable))<<" conversion candidates | "
-            <<String(inventory.sharedFragments)<<" shared include fragments\n"<<String(inventory.uniqueVerified)<<" unique verified recordings | "
+            <<String(inventory.sharedFragments)<<" shared include fragments\n"<<String(inventory.uniqueVerified)<<" verified | "<<String(inventory.auditionSupported)<<" audition-supported candidates | "
             <<String(inventory.unresolvedRecordings)<<" unresolved references | "<<String(inventory.missingDependencyPatches)<<" patches with missing includes | "
             <<String(inventory.unsupportedOpcodes)<<" distinct unsupported opcodes\n"
             <<"Estimated unique media: "<<File::descriptionOfSizeInBytes(inventory.uniqueRecordingBytes)
