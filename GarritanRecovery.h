@@ -498,7 +498,7 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
                 }
                 catch (const std::exception& error)
                 {
-                    return Result::fail (source.getFileName() + ": " + String (error.what()));
+                    return Result::fail (requested.getFileName() + ": " + String (error.what()));
                 }
 
             },
