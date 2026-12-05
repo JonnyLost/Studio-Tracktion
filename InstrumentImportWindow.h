@@ -20,7 +20,7 @@ public:
 private:
     struct Task
     {
-        enum class Kind { scan, convert, relink };
+        enum class Kind { scan, convert, relink, verify };
         Progress progress;
         std::thread worker;
         std::atomic<bool> done { false };
@@ -47,6 +47,8 @@ private:
     void setGarritanMode(bool);
     void restoreProfile();
     void invalidateRecovery();
+    void chooseVerification();
+    void startVerification(const juce::File&,const juce::File&,juce::String,juce::String);
     juce::File profileSettings() const;
 
     juce::File catalog, externalRecovery, report, lastSource, lastSamples;
@@ -68,6 +70,6 @@ private:
     juce::ComboBox libraryProfile;
     juce::Label definitionPath,recordingPath,destinationPath;
     juce::TextButton chooseDefinitions{"Instrument Definitions..."},chooseRecordings{"Sample Recordings..."},
-        sameFolder{"Use Same Folder"},analyzeLibrary{"Analyze Library"},backToGeneral{"Other Importers"};
+        sameFolder{"Use Same Folder"},analyzeLibrary{"Analyze Library"},backToGeneral{"Other Importers"},advancedRecovery{"Verify Format..."};
 };
 }

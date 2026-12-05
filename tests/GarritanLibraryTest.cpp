@@ -295,6 +295,75 @@ int runLibraryTest()
         || restored.zones[0].file != restored.zones[1].file || ! restored.zones[0].mapping.sample)
         return fail ("offline relocated preset preserves deduplication, key range, loop and voice limit");
 
+    // G1.6: disjoint source trees, nested/case-folded includes, legacy
+    // paths, duplicate names, strict reference-based format family and
+    // library-wide physical sharing without changing G1 package layout.
+    const auto defs=sandbox.getChildFile("G16 Programs");
+    const auto recs=sandbox.getChildFile("G16 Recordings");
+    const auto dest=sandbox.getChildFile("G16 Content");
+    const auto nested=recs.getChildFile("Nested"),other=recs.getChildFile("Other");
+    const auto shared=defs.getChildFile("Common");
+    if(nested.createDirectory().failed()||other.createDirectory().failed()||shared.createDirectory().failed())
+        return fail("split fixture directories");
+    const auto a=nested.getChildFile("Tone_family.audio"),b=nested.getChildFile("Other_family.audio");
+    const auto unknown=nested.getChildFile("Unknown.audio"),duplicateName=other.getChildFile("Tone_family.audio");
+    std::vector<char> bytes(4000);
+    for(size_t i=0;i<bytes.size();i+=2){bytes[i]=char(0x19);bytes[i+1]=char(0x35);}
+    if(!a.replaceWithData(bytes.data(),bytes.size())||!a.copyFileTo(b)||!a.copyFileTo(unknown)||!a.copyFileTo(duplicateName))
+        return fail("split fixture raw files");
+    const auto reference=sandbox.getChildFile("Independent reference.wav");
+    {std::ifstream input(recovery::localPath(a),std::ios::binary);std::ofstream output(recovery::localPath(reference),std::ios::binary);
+        recovery::convert(input,output,bytes.size(),recovery::Pcm{16,2,44100,0,1000,false},recovered.cancelled);}
+    const auto patchA=defs.getChildFile("Steinway Piano.sfz"),patchB=defs.getChildFile("Alternate.sfz");
+    if(!shared.getChildFile("First.sfz").replaceWithText("#include \"base.sfz\"\n")||
+       !shared.getChildFile("Base.sfz").replaceWithText("#define $tone Tone_family.audio\n<global> polyphony=64\n")||
+       !patchA.replaceWithText("#include \"common/first.sfz\"\n<control> default_path=C:/OldInstall/Samples/Nested/\n<region> sample=$tone key=C4 loop_mode=loop_continuous loop_start=8 loop_end=999\n")||
+       !patchB.replaceWithText("<region> sample=Nested/Other_family.audio key=C4\n")||
+       !defs.getChildFile("Ambiguous.sfz").replaceWithText("<region> sample=Tone_family.audio\n")||
+       !defs.getChildFile("Unknown.sfz").replaceWithText("<region> sample=Unknown.audio\n")||
+       !defs.getChildFile("Missing.sfz").replaceWithText("<region> sample=missing.wav\n"))
+        return fail("split definitions");
+    Progress splitBefore;auto before=scan(defs,splitBefore,{},recs,dest,"GPO4");
+    if(!before.complete||!before.recoverySources||before.uniqueVerified!=0||before.samples.size()!=4||
+       before.discoveredDefinitions!=7||before.sharedFragments!=2)
+        return fail("independent roots and unverified format rejection");
+    const auto locations=sandbox.getChildFile("Profile settings.xml");
+    if(!recovery::saveLocations(locations,"GPO4",{defs,recs,dest})||
+       recovery::readLocations(locations,"GPO4").recordings!=recs||
+       recovery::readLocations(locations,"GPO5").recordings!=File())
+        return fail("profile location persistence");
+    auto& roots=*before.recoverySources;
+    if(recovery::verifyFamily(dest,roots,a,reference,"_family","Synthetic fixture: independently generated 16-bit stereo family.",recovered.cancelled).failed())
+        return fail("verify reference PCM family");
+    Progress splitAfter;auto after=scan(defs,splitAfter,{},recs,dest,"GPO4");
+    auto findSplit=[&](const File& file)->const Definition*{for(const auto& item:after.definitions)if(item.source.getFileName()==file.getFileName())return &item;return nullptr;};
+    const auto* aa=findSplit(patchA);const auto* bb=findSplit(patchB);
+    const auto* amb=findSplit(defs.getChildFile("Ambiguous.sfz"));
+    const auto* unverified=findSplit(defs.getChildFile("Unknown.sfz"));
+    if(!after.complete||!aa||!bb||!amb||!unverified||aa->compatibility!=Compatibility::supported||bb->compatibility!=Compatibility::supported||
+       amb->compatibility!=Compatibility::unsupported||unverified->compatibility!=Compatibility::unsupported||after.uniqueVerified!=2)
+        return fail("deterministic path and verified family resolution");
+    File first,second,again;
+    if(auto result=convert(after,*aa,dest,false,splitAfter,first);result.failed()){
+        std::fprintf(stderr,"%s\n",result.getErrorMessage().toRawUTF8());return fail("split raw conversion");}
+    if(convert(after,*bb,dest,false,splitAfter,second).failed()||
+       convert(after,*aa,dest,false,splitAfter,again).failed()||again!=first||
+       convert(after,*aa,recs.getChildFile("Forbidden"),false,splitAfter,unused).wasOk())
+        return fail("library-wide retry and destination protection");
+    sampler::Instrument one,two;
+    if(sampler::Plugin::preparePreset(first,{},one).failed()||sampler::Plugin::preparePreset(second,{},two).failed()||
+       one.zones.empty()||two.zones.empty()||!std::filesystem::equivalent(recovery::localPath(one.zones[0].file),recovery::localPath(two.zones[0].file),ec))
+        return fail("cross-instrument content deduplication");
+    if(first.getSiblingFile("Recipes").findChildFiles(File::findFiles,false,"*.pcm.xml").size()!=1)
+        return fail("generated checksum-bound local recipe");
+    const auto portable=sandbox.getChildFile("G16 portable package");
+    if(!first.getParentDirectory().copyDirectoryTo(portable)||
+       !defs.moveFileTo(sandbox.getChildFile("Offline G16 definitions"))||
+       !recs.moveFileTo(sandbox.getChildFile("Offline G16 samples")))
+        return fail("G1.6 portable copy");
+    sampler::Instrument offline;
+    if(sampler::Plugin::preparePreset(portable.getChildFile(first.getFileName()),{},offline).failed()||offline.zones.size()!=1)
+        return fail("G1.6 offline source reload");
     std::puts ("Garritan read-only inventory, sampler conversion, MIDI and memory sharing passed.");
     return 0;
 }

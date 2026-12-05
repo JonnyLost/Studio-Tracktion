@@ -128,6 +128,115 @@ struct Sources
         return chosen;
     }
 };
+inline File familyDirectory(const File& destination,const Sources& roots)
+{
+    return destination.getChildFile("Recovery Verification").getChildFile(profile(roots.profileID).id)
+        .getChildFile(digest(roots.samples.getFullPathName()));
+}
+struct FamilyEvidence { Pcm format; String rule, evidence, rawHash, wavHash; };
+// Local assertion scoped to a profile and the exact sample tree. No built-in
+// rule or filename suffix alone is evidence of a format.
+inline std::optional<FamilyEvidence> familyFormat(const File& destination,const Sources& roots,const File& recording)
+{
+    const auto folder=familyDirectory(destination,roots);
+    if(!inside(destination,folder)||!folder.isDirectory()||folder.isSymbolicLink())return {};
+    std::optional<FamilyEvidence> match;
+    int count=0;
+    for(const auto& entry:RangedDirectoryIterator(folder,false,"*.xml",File::findFiles,File::FollowSymlinks::no))
+    {
+        if(++count>128)throw std::runtime_error("Too many verified format rules; review local verification store.");
+        const auto file=entry.getFile();
+        if(!inside(destination,file)||file.getSize()>16384)continue;
+        auto xml=XmlDocument::parse(file);
+        if(!xml||!xml->hasTagName("VERIFIED_PCM_FAMILY")||xml->getStringAttribute("profile")!=roots.profileID||
+           xml->getStringAttribute("sampleRoot")!=roots.samples.getFullPathName())continue;
+        const auto suffix=xml->getStringAttribute("suffix"),evidence=xml->getStringAttribute("evidence");
+        const auto rawHash=xml->getStringAttribute("referenceRawSha256"),wavHash=xml->getStringAttribute("referenceWavSha256");
+        if(suffix.length()<3||!recording.getFileNameWithoutExtension().endsWithIgnoreCase(suffix))continue;
+        if(match)throw std::runtime_error("Multiple verified format families match this recording.");
+        if(evidence.trim().length()<12||rawHash.length()!=64||wavHash.length()!=64||
+           !rawHash.containsOnly("0123456789abcdef")||!wavHash.containsOnly("0123456789abcdef"))
+            throw std::runtime_error("Format family lacks reference-comparison evidence.");
+        const auto bits=xml->getIntAttribute("bits"),channels=xml->getIntAttribute("channels"),rate=xml->getIntAttribute("rate");
+        const auto text=xml->getStringAttribute("offset").toStdString();uint64_t start=0;
+        const auto parsed=std::from_chars(text.data(),text.data()+text.size(),start);
+        const auto order=xml->getStringAttribute("order");
+        if((bits!=16&&bits!=24)||(channels!=1&&channels!=2)||rate<8000||rate>384000||
+           parsed.ec!=std::errc()||parsed.ptr!=text.data()+text.size()||(order!="little"&&order!="big")||
+           recording.getSize()<=0||start>=uint64_t(recording.getSize()))throw std::runtime_error("Invalid verified family layout.");
+        const auto width=unsigned(channels*bits/8);const auto bytes=uint64_t(recording.getSize())-start;
+        if(bytes%width)throw std::runtime_error("Recording does not match verified family frame layout.");
+        match=FamilyEvidence{Pcm{unsigned(bits),unsigned(channels),unsigned(rate),start,bytes/width,order=="big"},file.getFileName(),evidence,rawHash,wavHash};
+    }
+    return match;
+}
+// Compare every sample byte against an independently known identical WAV.
+// The owner must independently establish the scope of the suffix; matching
+// one example does not prove that other recordings share the encoding.
+inline Result verifyFamily(const File& destination,const Sources& roots,const File& raw,const File& reference,
+                           String suffix,String evidence,const std::atomic<bool>& cancelled)
+{
+    try{
+        suffix=suffix.trim();evidence=evidence.trim();
+        if(!separateDestination(roots.definitions,destination)||!separateDestination(roots.samples,destination))
+            return Result::fail("Destination overlaps original source folders.");
+        if(!inside(roots.samples,raw)||!raw.existsAsFile()||raw.isSymbolicLink()||!raw.hasFileExtension("audio")||
+           !reference.existsAsFile()||!reference.hasFileExtension("wav;wave")||suffix.length()<3||suffix.length()>64||
+           !suffix.containsOnly("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")||
+           !raw.getFileNameWithoutExtension().endsWithIgnoreCase(suffix)||evidence.length()<12||evidence.length()>2048)
+            return Result::fail("Choose a raw recording, identical reference WAV, exact family suffix and independent scope evidence.");
+        std::ifstream w(localPath(reference),std::ios::binary),r(localPath(raw),std::ios::binary);
+        if(!w||!r||raw.getSize()<=0||reference.getSize()<=0)return Result::fail("Cannot read reference recordings.");
+        const auto f=inspect(w,uint64_t(reference.getSize()));const auto width=f.bits/8;
+        const auto payload=f.frames*f.channels*width;
+        if(payload>uint64_t(raw.getSize()))return Result::fail("Raw recording is shorter than reference PCM.");
+        const auto offset=uint64_t(raw.getSize())-payload;
+        const auto rawHash=checksum(raw,cancelled),wavHash=checksum(reference,cancelled);
+        r.seekg(0);char magic[4]{};read(r,magic,4);
+        if(std::string_view(magic,4)=="RIFF")return Result::fail("This recording already contains a WAV header; no raw family rule needed.");
+        const auto candidate=Pcm{f.bits,f.channels,f.rate,offset,f.frames,false};
+        inspect(r,uint64_t(raw.getSize()),candidate);
+        r.seekg(std::streamoff(offset));w.seekg(std::streamoff(f.offset));
+        std::array<char,65520> a{},b{};bool le=true,be=true;
+        for(uint64_t left=payload;left;){
+            if(cancelled.load())return Result::fail("Verification cancelled.");
+            auto n=size_t(std::min<uint64_t>(left,a.size()));read(r,a.data(),std::streamsize(n));read(w,b.data(),std::streamsize(n));
+            for(size_t i=0;i<n;i+=width)for(unsigned j=0;j<width;++j){
+                le=le&&a[i+j]==b[i+j];be=be&&a[i+j]==b[i+width-1-j];}
+            if(!le&&!be)return Result::fail("Reference PCM differs. No family verification was created.");
+            left-=n;
+        }
+        if(le==be)return Result::fail("Byte order is ambiguous. Use a representative reference with distinct sample bytes.");
+        if(checksum(raw,cancelled)!=rawHash||checksum(reference,cancelled)!=wavHash)return Result::fail("A reference changed during verification.");
+        const auto folder=familyDirectory(destination,roots);
+        if(!inside(destination,folder)||folder.createDirectory().failed())return Result::fail("Cannot create local verification store.");
+        auto target=folder.getChildFile(digest(suffix.toLowerCase())+".xml");
+        if(!inside(destination,target)||target.isSymbolicLink())return Result::fail("Unsafe verification target.");
+        XmlElement xml("VERIFIED_PCM_FAMILY");
+        xml.setAttribute("profile",roots.profileID);xml.setAttribute("sampleRoot",roots.samples.getFullPathName());
+        xml.setAttribute("suffix",suffix);xml.setAttribute("evidence",evidence);
+        xml.setAttribute("referenceRawSha256",rawHash);xml.setAttribute("referenceWavSha256",wavHash);
+        xml.setAttribute("bits",int(f.bits));xml.setAttribute("channels",int(f.channels));xml.setAttribute("rate",int(f.rate));
+        xml.setAttribute("offset",String(int64(offset)));xml.setAttribute("order",le?"little":"big");
+        TemporaryFile tmp(target);
+        if(cancelled.load()||!xml.writeTo(tmp.getFile())||!tmp.overwriteTargetFileWithTemporary())return Result::fail("Cannot save local verification rule.");
+        return Result::ok();
+    }catch(const std::exception& e){return Result::fail(String(e.what()));}
+}
+inline bool wavContainer(const File& file)
+{
+    std::ifstream input(localPath(file),std::ios::binary);char magic[4]{};
+    return bool(input.read(magic,4))&&std::string_view(magic,4)=="RIFF";
+}
+inline std::optional<Pcm> verifiedFormat(const File& library,const File& root,const File& recording,
+                                        const String& hash,const Sources* sources,std::optional<FamilyEvidence>& family)
+{
+    if(!recording.hasFileExtension("audio")||wavContainer(recording))return {};
+    const auto manual=recipePath(library,root,recording);
+    if(manual.existsAsFile())return recipe(manual,hash);
+    if(sources){family=familyFormat(library,*sources,recording);if(family)return family->format;}
+    return {};
+}
 struct Analysis
 {
     int regions = 0, supported = 0, unsupported = 0;
@@ -207,13 +316,16 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
 
             auto it=verifiedSamples.find(sample);
             if(it==verifiedSamples.end()){
-                const auto recipeFile=recipePath(library,sources?sources->samples:root,sample);
-                const auto verified=sample.hasFileExtension("audio")&&recipeFile.existsAsFile()?recipe(recipeFile,checksum(sample,cancelled)):std::nullopt;
+
+                std::optional<FamilyEvidence> family;
+                const auto verified=sample.hasFileExtension("audio")&&!wavContainer(sample)
+                    ? verifiedFormat(library,sources?sources->samples:root,sample,checksum(sample,cancelled),sources,family):std::nullopt;
                 std::ifstream input(localPath(sample),std::ios::binary);
                 if(!input)throw std::runtime_error("Could not open recording.");
                 const auto format=inspect(input,uint64_t(size),verified);
                 const auto bytes=std::max<int64>(size,int64(format.frames*format.channels*(format.bits/8))+45);
                 analysis.estimatedBytes+=bytes;analysis.verifiedFiles.emplace(sample,bytes);++analysis.supported;
+                if(family)analysis.issues.addIfNotAlreadyThere("Verified family: "+family->rule+" | "+family->evidence);
                 it=verifiedSamples.emplace(sample,format).first;
             }
             if(sources)for(const auto* key:{"offset","end","loop_start","loop_end"}){
@@ -260,7 +372,7 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
         };
         if (! permitted (definition)) return Result::fail ("The definition is outside the selected library.");
         const auto relativeDefinition = definition.getRelativePathFrom (sourceRoot);
-        const auto sourceIdentity=sources?String(profile(sources->profileID).id):sourceRoot.getFileName();
+        const auto sourceIdentity=sources?(sources->profileID=="CUSTOM"?String("CUSTOM/")+sourceRoot.getFileName():String(profile(sources->profileID).id)):sourceRoot.getFileName();
         const auto id = digest (sourceIdentity + "/" + relativeDefinition);
         const auto store = library.getChildFile ("Recovered");
         const auto parent = store.getChildFile (id);
@@ -283,7 +395,9 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
         std::map<File, String> definitions;
         std::map<File, File> mapped;
         std::map<String, File> recordings;
-        int64 sourceBytes = 0, installedBytes = 0;
+        int64 sourceBytes = 0, installedBytes = 0, sharedBytes=0;
+        int sharedCount=0;
+        const auto pool=store.getChildFile("Shared Recordings");
         sampler::Plugin::SfzRecovery recovery {
             allowPartial,
             [&] (const File& file)
@@ -314,8 +428,8 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
                     const auto relative = source.getRelativePathFrom (sources?sources->samples:sourceRoot);
                     std::ifstream input (localPath (source), std::ios::binary);
                     if (! input) throw std::runtime_error ("Could not read source recording.");
-                    const auto recipeFile = recipePath (library, sources?sources->samples:sourceRoot, source);
-                    const auto verified = source.hasFileExtension ("audio") ? recipe (recipeFile, sourceHash) : std::nullopt;
+                    std::optional<FamilyEvidence> family;
+                    const auto verified=verifiedFormat(library,sources?sources->samples:sourceRoot,source,sourceHash,sources,family);
                     const auto format = inspect (input, static_cast<std::uint64_t> (size), verified);
                     const auto candidate = media.getChildFile (String (static_cast<int> (mapped.size())) + ".wav");
                     {
@@ -332,7 +446,37 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
                     if (! unique && ! candidate.deleteFile())
                         throw std::runtime_error ("Could not discard the staged duplicate.");
                     sourceBytes += size;
-                    if (unique) installedBytes += output.getSize();
+
+                    if (unique) {
+                        installedBytes += output.getSize();
+                        // Preserve G1 portable package paths. Hard links share
+                        // the physical recording on supported filesystems.
+                        // Never remove from the append-only pool on cancellation.
+                        if(sources&&inside(library,pool)&&pool.createDirectory().wasOk()){
+                            const auto pooled=pool.getChildFile(outputHash+".wav");
+                            if(!inside(library,pooled)||pooled.isSymbolicLink())throw std::runtime_error("Unsafe shared recording path.");
+                            std::error_code ec;
+                            if(!pooled.exists())std::filesystem::create_hard_link(localPath(candidate),localPath(pooled),ec);
+                            else {
+                                if(!pooled.existsAsFile()||checksum(pooled,cancelled)!=outputHash)throw std::runtime_error("Shared recording is damaged; repair or choose another destination.");
+                                const auto linked=media.getChildFile(Uuid().toString()+".link");
+                                std::filesystem::create_hard_link(localPath(pooled),localPath(linked),ec);
+                                if(!ec){std::filesystem::rename(localPath(linked),localPath(candidate),ec);
+                                    if(!ec){++sharedCount;sharedBytes+=candidate.getSize();}else linked.deleteFile();}
+                            }
+                        }
+                    }
+                    if(family){
+                        const auto dir=stage.getChildFile("Recipes");
+                        if(dir.createDirectory().failed())throw std::runtime_error("Cannot create generated recipe folder.");
+                        XmlElement generated("VERIFIED_PCM");generated.setAttribute("sha256",sourceHash);
+                        generated.setAttribute("bits",int(format.bits));generated.setAttribute("channels",int(format.channels));
+                        generated.setAttribute("rate",int(format.rate));generated.setAttribute("order",format.bigEndian?"big":"little");
+                        generated.setAttribute("offset",String(int64(format.offset)));generated.setAttribute("frames",String(int64(format.frames)));
+                        generated.setAttribute("family",family->rule);generated.setAttribute("evidence",family->evidence);
+                        generated.setAttribute("referenceRawSha256",family->rawHash);generated.setAttribute("referenceWavSha256",family->wavHash);
+                        if(!generated.writeTo(dir.getChildFile(sourceHash+".pcm.xml")))throw std::runtime_error("Cannot save generated local recipe.");
+                    }
                     mapped.emplace (source, output);
                     auto* row = manifest.createNewChildElement ("RECORDING");
                     row->setAttribute ("source", relative);
@@ -345,6 +489,8 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
                     row->setAttribute ("frames", String (static_cast<int64> (format.frames)));
                     row->setAttribute ("offset", String (static_cast<int64> (format.offset)));
                     row->setAttribute ("byteOrder", format.bigEndian ? "big" : "little");
+                    if(family){row->setAttribute("familyRule",family->rule);row->setAttribute("verificationEvidence",family->evidence);
+                        row->setAttribute("referenceRawSha256",family->rawHash);row->setAttribute("referenceWavSha256",family->wavHash);}
                     return Result::ok();
                 }
                 catch (const std::exception& error)
@@ -383,7 +529,8 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
             + String (static_cast<int> (mapped.size())) + " recordings | "
             + String (static_cast<int> (mapped.size() - recordings.size())) + " duplicate recordings | "
             + File::descriptionOfSizeInBytes (sourceBytes) + " source | "
-            + File::descriptionOfSizeInBytes (installedBytes) + " installed\n"
+            + File::descriptionOfSizeInBytes (installedBytes) + " package media | "
+            + String(sharedCount)+" shared pool links reused ("+File::descriptionOfSizeInBytes(sharedBytes)+")\n"
             + finalFolder.getFullPathName() + "\n";
         if (! manifest.writeTo (stage.getChildFile ("Manifest.xml"))
             || ! stage.getChildFile ("Compatibility.txt").replaceWithText (summary + report))

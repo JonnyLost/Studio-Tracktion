@@ -35,7 +35,7 @@ ImportWindow::ImportWindow (File catalogDirectory, File externalRecoveryDirector
     for (Component* component : std::initializer_list<Component*> { &status, &results, &instruments,
          &choose, &recoverGarritan, &chooseInstrument, &builder, &resume, &locate, &relink, &convertOne,
          &batchConvert, &cancel, &reveal, &partial, &contentFolder, &libraryProfile, &definitionPath,&recordingPath,&destinationPath,
-         &chooseDefinitions,&chooseRecordings,&sameFolder,&analyzeLibrary,&backToGeneral })
+         &chooseDefinitions,&chooseRecordings,&sameFolder,&analyzeLibrary,&backToGeneral,&advancedRecovery })
         content.addAndMakeVisible (*component);
     setResizable (true, false);
     setResizeLimits (650, 520, 1100, 850);
@@ -59,6 +59,7 @@ ImportWindow::ImportWindow (File catalogDirectory, File externalRecoveryDirector
     sameFolder.onClick=[this]{recordingFolder=definitionFolder;invalidateRecovery();};
     analyzeLibrary.onClick=[this]{startScan(definitionFolder,false,recordingFolder,true);};
     backToGeneral.onClick=[this]{setGarritanMode(false);};
+    advancedRecovery.onClick=[this]{chooseVerification();};
     contentFolder.setTooltip ("Choose where Studio installs recovered Garritan instruments and recordings.");
     contentFolder.onClick = [this]
     {
@@ -131,7 +132,7 @@ void ImportWindow::resized()
         row({&libraryProfile,&backToGeneral});
         auto pathRow=[&](TextButton& button,Label& label){auto b=area.removeFromTop(height);button.setBounds(b.removeFromLeft(jmin(metrics.px(260),b.getWidth()/2)).reduced(2));label.setBounds(b.reduced(4,0));};
         pathRow(chooseDefinitions,definitionPath);pathRow(chooseRecordings,recordingPath);pathRow(contentFolder,destinationPath);
-        row({&sameFolder,&analyzeLibrary,&resume});row({&reveal,&cancel});
+        row({&sameFolder,&analyzeLibrary,&resume});row({&advancedRecovery,&reveal,&cancel});
     }else{
         row ({ &chooseInstrument, &choose, &builder, &resume });
         row ({ &recoverGarritan, &locate, &relink });
@@ -216,7 +217,7 @@ void ImportWindow::invalidateRecovery(){
 void ImportWindow::setGarritanMode(bool enabled){
     if(task)return;garritanMode=enabled;
     for(Component* c:std::initializer_list<Component*>{&libraryProfile,&definitionPath,&recordingPath,&destinationPath,&chooseDefinitions,&chooseRecordings,
-        &sameFolder,&analyzeLibrary,&backToGeneral})c->setVisible(enabled);
+        &sameFolder,&analyzeLibrary,&backToGeneral,&advancedRecovery})c->setVisible(enabled);
     for(Component* c:std::initializer_list<Component*>{&chooseInstrument,&choose,&builder,&recoverGarritan,&locate,&relink})c->setVisible(!enabled);
     convertOne.setButtonText(enabled?"Convert Selected Instruments":"Convert Selected");
     batchConvert.setButtonText(enabled?"Convert Entire Library":"Batch Convert");
@@ -227,6 +228,34 @@ void ImportWindow::setGarritanMode(bool enabled){
     else {inventory={};instruments.clear(dontSendNotification);report=File();lastSource=File();lastWasRecovery=false;
         results.setText("Choose an instrument, library folder, or a folder of recordings.",false);}
     resized();refreshButtons();
+}
+void ImportWindow::chooseVerification(){
+    if(task||!recordingFolder.isDirectory()||!definitionFolder.isDirectory())return;
+    choosePath("Select representative original .audio recording",false,[this](File raw){
+        if(!recovery::inside(recordingFolder,raw)||!raw.hasFileExtension("audio")){
+            status.setText("Select an .audio recording within the selected sample folder.",dontSendNotification);return;}
+        choosePath("Select independently known identical reference WAV",false,[this,raw](File wav){
+            auto* dialog=new AlertWindow("Verify a recording family",
+                "Only use an independently confirmed identical reference WAV. Studio compares every PCM byte. One sample cannot prove a family; enter independent evidence establishing the exact suffix and layout for this release.",MessageBoxIconType::WarningIcon,this);
+            dialog->addTextEditor("suffix","","Exact verified filename suffix (before .audio)");
+            dialog->addTextEditor("evidence","","Independent family/scope evidence");
+            dialog->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));dialog->addButton("Verify and save rule",1);
+            dialog->enterModalState(true,ModalCallbackFunction::create([safe=Component::SafePointer<ImportWindow>(this),window=Component::SafePointer<AlertWindow>(dialog),raw,wav](int answer){
+                if(safe&&window&&answer==1)safe->startVerification(raw,wav,window->getTextEditorContents("suffix"),window->getTextEditorContents("evidence"));
+            }),true);dialog->setVisible(true);
+        });
+    });
+}
+void ImportWindow::startVerification(const File& raw,const File& wav,String suffix,String evidence){
+    if(task)return;task=std::make_unique<Task>();auto* job=task.get();job->kind=Task::Kind::verify;
+    recovery::Sources roots;roots.definitions=definitionFolder;roots.samples=recordingFolder;roots.profileID=selectedProfile;
+    try{roots.definitions=recovery::localFile(std::filesystem::canonical(recovery::localPath(roots.definitions)));
+        roots.samples=recovery::localFile(std::filesystem::canonical(recovery::localPath(roots.samples)));}
+    catch(const std::exception& e){task.reset();status.setText(String(e.what()),dontSendNotification);return;}
+    job->worker=std::thread([job,roots,raw,wav,suffix,evidence,destination=recoveryDirectory()]{
+        auto r=recovery::verifyFamily(destination,roots,raw,wav,suffix,evidence,job->progress.cancelled);
+        job->error=r.getErrorMessage();job->done.store(true,std::memory_order_release);
+    });refreshButtons();startTimer(100);
 }
 void ImportWindow::startScan (const File& source, bool build, const File& sampleRoot, bool recover)
 {
@@ -295,7 +324,8 @@ void ImportWindow::startConversion (bool batch)
             {
                 if (job->progress.cancelled.load()) break;
                 const auto& item = job->inventory.definitions[static_cast<std::size_t> (i)];
-                if ((! batch && selectedRow != i) || ! eligible (item)) continue;
+                if (!batch&&selectedRow!=i)continue;
+                if(!eligible(item)){if(batch)job->failures.add(item.instrument.name+": skipped — "+String(reviewStatus(item)));continue;}
                 job->progress.instrumentPercent.store (0);
                 File output;
                 const auto target = item.managedRecovery ? recoveryDestination : destination;
@@ -313,12 +343,25 @@ void ImportWindow::startConversion (bool batch)
                     {
                         const auto details = output.getSiblingFile ("Compatibility.txt");
                         job->report = details;
-                        job->installed.add (item.instrument.name + "\n" + details.loadFileAsString().substring (0, 2500));
+                        job->installed.add (item.instrument.name + "\n" + details.loadFileAsString());
                     }
                 }
                 else if (! job->progress.cancelled.load())
                     job->failures.add (item.instrument.name + ": " + result.getErrorMessage());
                 ++job->progress.completed;
+            }
+            if(job->inventory.recoverySources){
+                const auto& roots=*job->inventory.recoverySources;
+                const auto folder=recoveryDestination.getChildFile("Recovery Reports").getChildFile(roots.profileID);
+                if(recovery::separateDestination(roots.definitions,recoveryDestination)&&recovery::separateDestination(roots.samples,recoveryDestination)
+                   &&recovery::inside(recoveryDestination,folder)&&folder.createDirectory().wasOk()){
+                    const auto path=folder.getNonexistentChildFile("Conversion report",".txt");
+                    const auto summary=String("Library: ")+recovery::profile(roots.profileID).name+"\n"+String(job->imported)
+                        +" installed, awaiting playback validation | "+String(job->failures.size())+" failed/skipped\n"
+                        +(job->progress.cancelled.load()?String("Cancelled; published instruments retained.\n"):String())
+                        +"\nInstalled\n"+job->installed.joinIntoString("\n\n")+"\nFailed or skipped\n"+job->failures.joinIntoString("\n");
+                    if(path.replaceWithText(summary))job->report=path;
+                }
             }
         }
         catch (const std::exception& e) { job->error = String::fromUTF8 (e.what()); }
@@ -409,6 +452,7 @@ void ImportWindow::timerCallback()
         status.setText (task->progress.cancelled.load() ? "Cancelling..."
             : task->kind == Task::Kind::scan ? "Scanned " + completed + " entries"
             : task->kind == Task::Kind::relink ? "Checking relocated samples..."
+            : task->kind == Task::Kind::verify ? "Comparing representative recordings..."
             : "Processed " + completed + " of " + String (task->total) + " instruments"
                 + (task->progress.instrumentPercent.load() > 0
                     ? " | current " + String (task->progress.instrumentPercent.load()) + "%" : String()), dontSendNotification);
@@ -417,6 +461,11 @@ void ImportWindow::timerCallback()
     stopTimer();
     auto finished = std::move (task);
     const auto cancelled = finished->progress.cancelled.load();
+    if(finished->kind==Task::Kind::verify){
+        const auto message=finished->error;invalidateRecovery();
+        results.setText(message.isEmpty()?"Reference matched. Local format rule saved. Analyze the library again.":message,false);
+        refreshButtons();return;
+    }
     if (finished->kind != Task::Kind::relink) inventory = std::move (finished->inventory);
     if (finished->kind == Task::Kind::scan)
     {
@@ -451,7 +500,7 @@ void ImportWindow::refreshButtons()
     const bool ready=definitionFolder.isDirectory()&&recordingFolder.isDirectory();
     for(auto* b:{&chooseDefinitions,&chooseRecordings,&backToGeneral})b->setEnabled(!task);
     libraryProfile.setEnabled(!task);sameFolder.setEnabled(!task&&definitionFolder.isDirectory());
-    analyzeLibrary.setEnabled(!task&&ready);
+    analyzeLibrary.setEnabled(!task&&ready);advancedRecovery.setEnabled(!task&&ready);
     resume.setEnabled (!task&&(garritanMode?ready:lastSource!=File()));
     instruments.setEnabled (! task);
     const auto* item = selected();
