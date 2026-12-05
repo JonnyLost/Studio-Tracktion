@@ -317,8 +317,8 @@ int runLibraryTest()
     const auto patchA=defs.getChildFile("Steinway Piano.sfz"),patchB=defs.getChildFile("Alternate.sfz");
     if(!shared.getChildFile("First.sfz").replaceWithText("#include \"base.sfz\"\n")||
        !shared.getChildFile("Base.sfz").replaceWithText("#define $tone Tone_family.audio\n<global> polyphony=64\n")||
-       !patchA.replaceWithText("#include \"common/first.sfz\"\n<control> default_path=C:/OldInstall/Samples/Nested/\n<region> sample=$tone key=C4 loop_mode=loop_continuous loop_start=8 loop_end=999\n")||
-       !patchB.replaceWithText("<region> sample=Nested/Other_family.audio key=C4\n")||
+       !patchA.replaceWithText("#include \"common/first.sfz\"\n<control> default_path=$sample_dir/Original Layout/Nested/\n<region> sample=$tone key=C4 loop_mode=loop_continuous loop_start=8 loop_end=999\n")||
+       !patchB.replaceWithText("<region> sample=C:/OldInstall/Samples/Nested/Other_family.audio key=C4\n")||
        !defs.getChildFile("Ambiguous.sfz").replaceWithText("<region> sample=Tone_family.audio\n")||
        !defs.getChildFile("Unknown.sfz").replaceWithText("<region> sample=Unknown.audio\n")||
        !defs.getChildFile("Missing.sfz").replaceWithText("<region> sample=missing.wav\n"))

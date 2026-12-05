@@ -872,7 +872,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 ? sfz::Resolver([&](const sfz::Path& path) {
                     const auto file=recovery->resolveDefinition(pathToFile(path));
                     return file==File()?sfz::Path{}:sfz::path(file.getFullPathName().toStdString());
-                }) : sfz::Resolver{});
+                }) : sfz::Resolver{}, recovery ? recovery->installationMacros : sfz::MacroBindings{});
     }
     catch (const std::exception& e) { return Result::fail ("Cannot parse SFZ: " + String (e.what())); }
     if (aborted()) return Result::fail ("Import cancelled.");

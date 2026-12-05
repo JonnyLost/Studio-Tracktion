@@ -105,6 +105,13 @@ struct Sources
     File definitions, samples;
     String profileID;
     std::map<String,std::vector<File>> recordings, dependencies;
+    // Garritan may supply $sample_dir through its original player. Bind only
+    // this known installation variable to the explicitly authorized root.
+    // Use a trailing separator for definitions that concatenate filenames.
+    sfz::MacroBindings installationMacros() const
+    {
+        return {{"$sample_dir", samples.getFullPathName().replaceCharacter('\\', '/').toStdString() + "/"}};
+    }
     File resolve(const File& requested,bool sample)const
     {
         const auto& root=sample?samples:definitions;
@@ -272,11 +279,13 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
         return std::string (static_cast<const char*> (bytes.getData()), bytes.getSize());
     }, sampler::maxZones, true, sources ? sfz::Resolver([&](const sfz::Path& p){
         try{return localPath(sources->resolve(localFile(p),false));}catch(...){return sfz::Path{};}
-    }) : sfz::Resolver{});
+    }) : sfz::Resolver{}, sources ? sources->installationMacros() : sfz::MacroBindings{});
     if (! document.error.empty())
     {
         analysis.issues.add (String (document.error));
         analysis.fragment=document.error=="No SFZ regions found.";
+        if(document.error.starts_with("Undefined SFZ macro:"))
+            analysis.issues.add("The original player may supply additional installation variables. Unknown variables remain unsupported; no sample mapping was guessed.");
         analysis.missingDependency=document.error.starts_with("Cannot read SFZ definition:")||document.error.starts_with("Missing or ambiguous SFZ dependency:");
         return analysis;
     }
@@ -504,7 +513,8 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
             },
             sources ? std::function<File(const File&)>([&](const File& path){
                 try{return sources->resolve(path,false);}catch(...){return File();}
-            }) : std::function<File(const File&)>{}
+            }) : std::function<File(const File&)>{},
+            sources ? sources->installationMacros() : sfz::MacroBindings{}
         };
         sampler::Instrument instrument;
         String report;

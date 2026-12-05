@@ -26,6 +26,7 @@ struct Document
 };
 using Loader = std::function<std::optional<std::string>(const Path&)>;
 using Resolver = std::function<Path(const Path&)>;
+using MacroBindings = std::map<std::string, std::string>;
 inline bool space (char c) { return std::isspace (static_cast<unsigned char> (c)) != 0; }
 inline bool ident (char c) { return std::isalnum (static_cast<unsigned char> (c)) != 0 || c == '_'; }
 inline std::string trim (std::string_view s)
@@ -116,9 +117,9 @@ inline Path samplePath (const Path& definition, const Opcodes& ops)
 class Parser
 {
 public:
-    Document parse (const Path& source, const Loader& load, int limit = 128, bool nestedRelative = false, Resolver resolver = {})
+    Document parse (const Path& source, const Loader& load, int limit = 128, bool nestedRelative = false, Resolver resolver = {}, MacroBindings initialMacros = {})
     {
-        doc = {}; defines.clear(); active.clear(); bytes = files = 0;
+        doc = {}; defines = std::move(initialMacros); active.clear(); bytes = files = 0;
         global.clear(); master.clear(); group.clear(); region.clear(); control.clear();
         section = Section::none; line = regionLine = 1; root = source.parent_path();
         relativeIncludes = nestedRelative; resolve = std::move(resolver);
