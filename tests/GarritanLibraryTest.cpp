@@ -333,6 +333,8 @@ int runLibraryTest()
        recovery::readLocations(locations,"GPO5").recordings!=File())
         return fail("profile location persistence");
     auto& roots=*before.recoverySources;
+    std::atomic<bool> verificationCancelled{true};
+    if(recovery::verifyFamily(dest,roots,a,reference,"_family","Synthetic fixture independently verified family scope.",verificationCancelled).wasOk())return fail("cancelled verification");
     if(recovery::verifyFamily(dest,roots,a,reference,"_family","Synthetic fixture: independently generated 16-bit stereo family.",recovered.cancelled).failed())
         return fail("verify reference PCM family");
     Progress splitAfter;auto after=scan(defs,splitAfter,{},recs,dest,"GPO4");
@@ -343,6 +345,8 @@ int runLibraryTest()
     if(!after.complete||!aa||!bb||!amb||!unverified||aa->compatibility!=Compatibility::supported||bb->compatibility!=Compatibility::supported||
        amb->compatibility!=Compatibility::unsupported||unverified->compatibility!=Compatibility::unsupported||after.uniqueVerified!=2)
         return fail("deterministic path and verified family resolution");
+    Progress stopSplit;stopSplit.cancelled.store(true);File cancelledPreset;
+    if(convert(after,*aa,dest,false,stopSplit,cancelledPreset).wasOk())return fail("cancelled split conversion");
     File first,second,again;
     if(auto result=convert(after,*aa,dest,false,splitAfter,first);result.failed()){
         std::fprintf(stderr,"%s\n",result.getErrorMessage().toRawUTF8());return fail("split raw conversion");}

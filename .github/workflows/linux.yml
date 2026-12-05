@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feature/studio-garritan-library-recovery-g1
+      - feature/studio-garritan-library-recovery-g16
       - integration/studio-0.2-complete-stage-instruments
       - feature/studio-stage-designer-usability
       - integration/studio-unified

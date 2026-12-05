@@ -753,7 +753,7 @@ var Inventory::manifest() const
         obj->setProperty("definitionRoot",recoverySources->definitions.getFullPathName());obj->setProperty("sampleRoot",recoverySources->samples.getFullPathName());
         obj->setProperty("discoveredDefinitions",discoveredDefinitions);obj->setProperty("sharedFragments",sharedFragments);
         obj->setProperty("uniqueVerifiedRecordings",uniqueVerified);obj->setProperty("unresolvedReferences",unresolvedRecordings);
-        obj->setProperty("unsupportedOpcodes",unsupportedOpcodes);obj->setProperty("estimatedUniqueBytes",int64(uniqueRecordingBytes));
+        obj->setProperty("unsupportedOpcodes",unsupportedOpcodes);obj->setProperty("patchesWithMissingDependencies",missingDependencyPatches);obj->setProperty("estimatedUniqueBytes",int64(uniqueRecordingBytes));
         obj->setProperty("estimatedSharedPathSavings",int64(estimatedSharedSavings));
     }
     return result;
@@ -814,6 +814,7 @@ static Inventory scanRecovery(const File& chosen,Progress& progress,const File& 
                 if(a.complete)item.compatibility=a.limited?Compatibility::partial:Compatibility::supported;
                 includes.insert(a.dependencies.begin(),a.dependencies.end());
                 if(a.fragment)fragments.insert(file);
+                if(a.missingDependency)++inventory.missingDependencyPatches;
                 unique.insert(a.verifiedFiles.begin(),a.verifiedFiles.end());repeatedBytes+=a.estimatedBytes;
                 unresolved.insert(a.unresolved.begin(),a.unresolved.end());opcodes.insert(a.unsupportedOpcodes.begin(),a.unsupportedOpcodes.end());
             }catch(const std::exception& e){item.issues.add(String(e.what()));}

@@ -173,11 +173,13 @@ inline std::optional<FamilyEvidence> familyFormat(const File& destination,const 
 // Compare every sample byte against an independently known identical WAV.
 // The owner must independently establish the scope of the suffix; matching
 // one example does not prove that other recordings share the encoding.
-inline Result verifyFamily(const File& destination,const Sources& roots,const File& raw,const File& reference,
+inline Result verifyFamily(const File& destination,const Sources& roots,const File& selectedRaw,const File& reference,
                            String suffix,String evidence,const std::atomic<bool>& cancelled)
 {
     try{
         suffix=suffix.trim();evidence=evidence.trim();
+        if(selectedRaw.isSymbolicLink())return Result::fail("Select an actual original recording, not a symlink.");
+        const auto raw=localFile(std::filesystem::canonical(localPath(selectedRaw)));
         if(!separateDestination(roots.definitions,destination)||!separateDestination(roots.samples,destination))
             return Result::fail("Destination overlaps original source folders.");
         if(!inside(roots.samples,raw)||!raw.existsAsFile()||raw.isSymbolicLink()||!raw.hasFileExtension("audio")||
@@ -246,7 +248,7 @@ struct Analysis
     std::map<File,int64> verifiedFiles;
     std::set<String> unresolved, unsupportedOpcodes;
     std::set<File> dependencies;
-    bool fragment=false;
+    bool fragment=false, missingDependency=false;
 };
 
 inline Analysis analyze (const File& root, const File& definition, const File& library, std::atomic<bool>& cancelled, const Sources* sources=nullptr)
@@ -275,6 +277,7 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
     {
         analysis.issues.add (String (document.error));
         analysis.fragment=document.error=="No SFZ regions found.";
+        analysis.missingDependency=document.error.starts_with("Cannot read SFZ definition:")||document.error.starts_with("Missing or ambiguous SFZ dependency:");
         return analysis;
     }
 
@@ -525,6 +528,7 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
         manifest.setAttribute ("presetSha256", SHA256 (target).toHexString());
         const auto finalFolder = parent.getChildFile (digest (manifest.toString (XmlElement::TextFormat().singleLine())));
         const auto finalPreset = finalFolder.getChildFile (target.getFileName());
+        if(!inside(library,finalFolder)||finalFolder.isSymbolicLink())return Result::fail("Unsafe recovery revision destination.");
         const auto summary = "Library: " + sourceIdentity + " | "
             + String (static_cast<int> (mapped.size())) + " recordings | "
             + String (static_cast<int> (mapped.size() - recordings.size())) + " duplicate recordings | "
@@ -545,7 +549,7 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
             {
                 if (cancelled.load()) return Result::fail ("Import cancelled.");
                 const auto previous = finalFolder.getChildFile (file.getRelativePathFrom (stage));
-                if (! previous.existsAsFile() || checksum (previous, cancelled) != hash)
+                if (! inside(library,previous)||previous.isSymbolicLink()||! previous.existsAsFile() || checksum (previous, cancelled) != hash)
                     return Result::fail ("Existing recovery revision has missing or changed recordings.");
             }
         }

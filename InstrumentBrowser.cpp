@@ -1,3 +1,4 @@
+#include "GarritanProfiles.h"
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "InstrumentBrowser.h"
 #include "InstrumentImportWindow.h"
@@ -332,7 +333,15 @@ void InstrumentBrowser::rebuildCatalog()
                 "Native preset using samples in the original library folder.", {}, true, false, false, -1, file });
         }
     std::map<String, File> recoveredInstruments;
-    for (const auto& root : { importedDirectory, externalRecoveryDirectory })
+    // Previously selected per-profile content roots are also registered,
+    // without a new source conversion. Offline roots are simply skipped.
+    std::set<File> recoveryRoots{importedDirectory,externalRecoveryDirectory};
+    const auto locations=importedDirectory.getSiblingFile("Garritan Import Locations.xml");
+    for(const auto& p:recovery::profiles){
+        const auto saved=recovery::readLocations(locations,p.id);
+        if(saved.destination!=File())recoveryRoots.insert(saved.destination);
+    }
+    for (const auto& root : recoveryRoots)
     {
         if (root == File()) continue;
         const auto recovered = root.getChildFile ("Recovered");
@@ -363,10 +372,17 @@ void InstrumentBrowser::rebuildCatalog()
             const auto family = library::suggestedFamily (sourceName);
             const auto name = sourceName.equalsIgnoreCase ("Steinway Piano")
                 ? String ("Concert Grand Piano") : sourceName;
+            String provenance=sourceName;
+            const auto manifest=latest.getSiblingFile("Manifest.xml");
+            if(manifest.existsAsFile()&&manifest.getSize()<8*1024*1024){
+                auto xml=XmlDocument::parse(manifest);
+                if(xml&&xml->hasTagName("STUDIO_RECOVERED_INSTRUMENT")&&xml->getStringAttribute("profile").isNotEmpty())
+                    provenance=String(recovery::profile(xml->getStringAttribute("profile")).name)+" / "+sourceName;
+            }
             entries.push_back ({ "recovered:" + id, name,
                 family == "Unclassified" ? String ("Imported Libraries") : family,
                 "Studio Sampler", "Studio | Recovered instrument",
-                "Recovered from " + sourceName + ". See Compatibility.txt alongside the preset.", {}, true,
+                "Recovered from " + provenance + ". See Compatibility.txt alongside the preset.", {}, true,
                 false, false, -1, latest });
             }
     std::stable_sort (entries.begin(), entries.end(), [] (const Entry& a, const Entry& b)

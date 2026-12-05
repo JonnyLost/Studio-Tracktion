@@ -28,7 +28,7 @@ struct Inventory
     juce::File root;
     juce::File selection;
     std::shared_ptr<recovery::Sources> recoverySources;
-    int discoveredDefinitions=0, sharedFragments=0, uniqueVerified=0, unresolvedRecordings=0, unsupportedOpcodes=0;
+    int discoveredDefinitions=0, sharedFragments=0, uniqueVerified=0, unresolvedRecordings=0, unsupportedOpcodes=0, missingDependencyPatches=0;
     int64_t uniqueRecordingBytes=0, estimatedSharedSavings=0;
     bool complete = false;
     int reused = 0;
