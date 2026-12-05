@@ -543,6 +543,45 @@ void InstrumentBrowser::rebuildTypes()
     rebuildResults();
 }
 
+bool InstrumentBrowser::reviewLibraryFilters()
+{
+    const auto oldCollection = collection;
+    const auto oldSource = sourceFilter, oldFamily = family, oldType = type, oldKey = selectedKey;
+    const auto oldSearch = search.getText();
+    const auto oldFavourites = favouritesOnly;
+    collection = Collection::instruments;
+    sourceFilter.clear(); family = "All Instruments"; type = "All Types";
+    search.setText ({}, false); favouritesOnly = false;
+    rebuildCatalog();
+    const int factory = sources.indexOf ("Studio Factory Sounds");
+    bool ok = factory > 0 && sources[0] == "All Libraries" && families[0] == "All Instruments";
+    if (factory > 0)
+    {
+        sourceView.setSelectedItemIndex (factory, dontSendNotification);
+        sourceView.onChange();
+        ok = ok && sourceFilter == "Studio Factory Sounds" && ! filtered.empty()
+            && std::all_of (filtered.begin(), filtered.end(), [this] (size_t i)
+               { return entries[i].source == "Studio Factory Sounds" && entries[i].key.startsWith ("studio-preset-"); });
+        const int synth = families.indexOf ("Synthesizers");
+        ok = ok && synth > 0;
+        if (synth > 0)
+        {
+            compactFamily.setSelectedItemIndex (synth, dontSendNotification);
+            compactFamily.onChange();
+            ok = ok && ! filtered.empty() && std::all_of (filtered.begin(), filtered.end(), [this] (size_t i)
+                { return entries[i].family == "Synthesizers" && entries[i].source == "Studio Factory Sounds"; });
+        }
+        search.setText ("studio-test-impossible-query-03218", false);
+        rebuildResults();
+        ok = ok && filtered.empty();
+    }
+    collection = oldCollection; sourceFilter = oldSource; family = oldFamily;
+    type = oldType; selectedKey = oldKey;
+    search.setText (oldSearch, false); favouritesOnly = oldFavourites;
+    rebuildCatalog();
+    return ok;
+}
+
 void InstrumentBrowser::rebuildResults()
 {
     ScopedValueSetter<bool> updating (refreshing, true);

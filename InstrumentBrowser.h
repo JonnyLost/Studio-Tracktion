@@ -49,6 +49,7 @@ public:
     void browseAppleEffects();
     void browseGeneralMidi();
     void appearanceChanged();
+    bool reviewLibraryFilters();
     int minimumContentHeight (int width) const;
     void resized() override;
     void paint (juce::Graphics&) override;

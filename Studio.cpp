@@ -9871,6 +9871,8 @@ int StudioView::runNativeProjectReview()
 
 int StudioView::runInterfaceReview (const File& output)
 {
+    if (! browser.reviewLibraryFilters())
+        { std::fprintf (stderr, "Instrument library source/family filter review failed\n"); return 1; }
     if (! studio::audioStartup::review())
         { std::fprintf (stderr, "Audio startup XML privacy review failed\n"); return 1; }
     // All vector assets must be drawable, including newly introduced variants.
