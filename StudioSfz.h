@@ -25,6 +25,8 @@ struct Document
     std::string error;
 };
 using Loader = std::function<std::optional<std::string>(const Path&)>;
+using Resolver = std::function<Path(const Path&)>;
+using MacroBindings = std::map<std::string, std::string>;
 inline bool space (char c) { return std::isspace (static_cast<unsigned char> (c)) != 0; }
 inline bool ident (char c) { return std::isalnum (static_cast<unsigned char> (c)) != 0 || c == '_'; }
 inline std::string trim (std::string_view s)
@@ -94,14 +96,54 @@ inline std::string get (const Opcodes& o, std::string_view key, std::string fall
     return found == o.end() ? fallback : found->second;
 }
 
+inline const std::set<std::string>& translatedOpcodes()
+{
+    static const std::set<std::string> supported {
+        "sample", "default_path", "lokey", "hikey", "pitch_keycenter", "lovel", "hivel",
+        "offset", "end", "loop_mode", "loop_start", "loop_end", "loop_crossfade", "loop_type",
+        "volume", "tune", "transpose", "pitch_keytrack", "pan", "amp_veltrack",
+        "ampeg_attack", "ampeg_decay", "ampeg_sustain", "ampeg_release",
+        "xfin_lovel", "xfin_hivel", "xfout_lovel", "xfout_hivel", "xf_velcurve",
+        "trigger", "seq_length", "seq_position", "sw_last", "sw_default", "sw_lokey", "sw_hikey",
+        "sw_label", "group_label", "region_label", "lochan", "hichan"
+    };    return supported;
+}
+
+// In the absence of any choke group or off_by/count relationship, group
+// zero and associated off-envelope settings cannot gate a region.
+inline bool neutralChoke(const Document& d)
+{
+    for(const auto& region:d.regions){
+        const auto& o=region.ops;
+        if(o.count("off_by")||o.count("count")||get(o,"group","0")!="0")return false;
+    }
+    return true;
+}
+inline bool recoveryOpcode(const std::string& key,const std::string& value,bool neutral)
+{
+    if(neutral&&(key=="group"||key=="off_mode"||key=="off_time"||key=="off_shape"||key=="off_curve"))return true;
+    if(key=="sustain_sw")return lower(value)=="on";
+    if(key=="amplitude"||key=="group_amplitude"||key=="ampeg_hold"||key=="bend_up"||key=="bend_down")return true;
+    if(key=="fil_type")return lower(value)=="lpf_1p";
+    if(key=="cutoff")return true;
+    if(key=="resonance")return number(value)==std::optional<double>(0.0);
+    return false;
+}
+
+inline Path samplePath (const Path& definition, const Opcodes& ops)
+{
+    return (definition.parent_path() / path (get (ops, "default_path")) / path (get (ops, "sample"))).lexically_normal();
+}
+
 class Parser
 {
 public:
-    Document parse (const Path& source, const Loader& load, int limit = 128)
+    Document parse (const Path& source, const Loader& load, int limit = 128, bool nestedRelative = false, Resolver resolver = {}, MacroBindings initialMacros = {})
     {
-        doc = {}; defines.clear(); active.clear(); bytes = files = 0;
+        doc = {}; defines = std::move(initialMacros); active.clear(); bytes = files = 0;
         global.clear(); master.clear(); group.clear(); region.clear(); control.clear();
         section = Section::none; line = regionLine = 1; root = source.parent_path();
+        relativeIncludes = nestedRelative; resolve = std::move(resolver);
         regionLimit = std::clamp (limit, 1, 4096);
         std::string flat;
         if (! expand (source.lexically_normal(), load, flat, 0)) return std::move (doc);
@@ -115,6 +157,8 @@ private:
     Section section = Section::none;
     Document doc;
     Path root;
+    bool relativeIncludes = false;
+    Resolver resolve;
     std::map<std::string, std::string> defines;
     std::set<Path> active;
     Opcodes control, global, master, group, region;
@@ -151,8 +195,10 @@ private:
         }
         return fail ("Recursive SFZ macro.");
     }
-    bool expand (const Path& source, const Loader& load, std::string& out, int depth)
+    bool expand (const Path& requested, const Loader& load, std::string& out, int depth)
     {
+        const auto source = resolve ? resolve(requested) : requested;
+        if(source.empty())return fail("Missing or ambiguous SFZ dependency: " + requested.string());
         if (depth >= 16 || ++files > 64 || active.count (source))
             return fail ("SFZ include cycle or include limit: " + source.string());
         const auto data = load (source);
@@ -205,7 +251,8 @@ private:
                 if (file.size() < 3 || file.front() != '"' || file.back() != '"')
                     return fail ("SFZ #include requires a quoted path.");
                 const auto target = path (file.substr (1, file.size() - 2));
-                if (! expand ((root / target).lexically_normal(), load, out, depth + 1)) return false;
+                const auto base = relativeIncludes ? source.parent_path() : root;
+                if (! expand ((base / target).lexically_normal(), load, out, depth + 1)) return false;
                 continue;
             }
             if (! row.empty() && row.front() == '#') return fail ("Unsupported SFZ preprocessor directive: " + row);
@@ -255,7 +302,9 @@ private:
             case Section::master: target = &master; break;
             case Section::group: target = &group; break;
             case Section::region: target = &region; break;
-            case Section::ignored: return;
+            case Section::ignored:
+                if (relativeIncludes) doc.warnings.insert ("Unsupported opcode in ignored header: " + key);
+                return;
             default: fail ("Opcode before SFZ header at line " + std::to_string (line)); return;
         }
         // 'key' is shorthand for three distinct inherited opcodes. Expand

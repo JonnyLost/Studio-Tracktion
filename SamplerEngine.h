@@ -52,6 +52,7 @@ struct SfzRegion
     bool enabled = false, sustainLoop = false, powerFade = true;
     float attack = 0, decay = 0, sustain = 1, release = 0.001f;
     float velocityTrack = 100, pan = 0;
+    float hold = 0, lowpassHz = 0; // Optional G1.7 imported region fields.
     int transpose = 0, keyTrack = 100;
     int fadeInLow = 0, fadeInHigh = 0, fadeOutLow = 127, fadeOutHigh = 127;
 };
@@ -137,7 +138,9 @@ private:
         std::uint64_t age = 0;
         bool down = false, oneShot = false, loop = false, muted = false;
         int end = 0, loopStart = 0, loopEnd = 0, blend = 0, folder = 0, previewFrames = 0;
-        enum Stage { attack, decay, sustain, release } stage = attack;
+        double holdFrames = 0;
+        float filterL = 0, filterR = 0;
+        enum Stage { attack, hold, decay, sustain, release } stage = attack;
     };
 
     struct Held { unsigned short mask = 0; unsigned char velocity = 0; bool pending = false; };

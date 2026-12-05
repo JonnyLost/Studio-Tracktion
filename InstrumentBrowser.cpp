@@ -1,3 +1,4 @@
+#include "GarritanProfiles.h"
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "InstrumentBrowser.h"
 #include "InstrumentImportWindow.h"
@@ -8,6 +9,7 @@
 #include "StudioInstrumentIcons.h"
 #include "StudioLibraryManager.h"
 #include <algorithm>
+#include <map>
 #include <optional>
 
 using namespace juce;
@@ -34,6 +36,8 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
     if (preferences != nullptr)
     {
         importedDirectory = preferences->getFile().getSiblingFile ("Imported Instruments");
+        const auto external = preferences->getValue ("studio.recoveryContentFolder");
+        if (File::isAbsolutePath (external)) externalRecoveryDirectory = File (external);
         preferredDetailsWidth = jlimit (180, 420, preferences->getIntValue ("studio.browserDetailsWidth", 258));
         const auto parsed = JSON::parse (preferences->getValue ("studio.browserFavourites", "[]"));
         if (auto* array = parsed.getArray())
@@ -134,9 +138,20 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
     {
         if (! importer)
         {
-            importer = std::make_unique<instrumentimport::ImportWindow> (importedDirectory);
+            importer = std::make_unique<instrumentimport::ImportWindow> (importedDirectory, externalRecoveryDirectory);
             importer->onCatalogChanged = [this] { rebuildCatalog(); };
+            importer->onRecoveryDirectoryChanged = [this] (const File& folder)
+            {
+                externalRecoveryDirectory = folder;
+                if (preferences)
+                {
+                    preferences->setValue ("studio.recoveryContentFolder", folder.getFullPathName());
+                    preferences->saveIfNeeded();
+                }
+                rebuildCatalog();
+            };
         }
+        rebuildCatalog();
         importer->setVisible (true);
         importer->toFront (true);
     };
@@ -317,6 +332,59 @@ void InstrumentBrowser::rebuildCatalog()
                 "Imported Libraries", "Studio Sampler", "Studio | Imported instrument",
                 "Native preset using samples in the original library folder.", {}, true, false, false, -1, file });
         }
+    std::map<String, File> recoveredInstruments;
+    // Previously selected per-profile content roots are also registered,
+    // without a new source conversion. Offline roots are simply skipped.
+    std::set<File> recoveryRoots{importedDirectory,externalRecoveryDirectory};
+    const auto locations=importedDirectory.getSiblingFile("Garritan Import Locations.xml");
+    for(const auto& p:recovery::profiles){
+        const auto saved=recovery::readLocations(locations,p.id);
+        if(saved.destination!=File())recoveryRoots.insert(saved.destination);
+    }
+    for (const auto& root : recoveryRoots)
+    {
+        if (root == File()) continue;
+        const auto recovered = root.getChildFile ("Recovered");
+        if (! recovered.isDirectory() || recovered.isSymbolicLink()) continue;
+        for (const auto& item : RangedDirectoryIterator (recovered, false, "*", File::findDirectories, File::FollowSymlinks::no))
+        {
+            const auto identity = item.getFile();
+            const auto id = identity.getFileName();
+            if (id.length() != 64 || ! id.containsOnly ("0123456789abcdef")) continue;
+            auto& latest = recoveredInstruments[id];
+            for (const auto& revision : RangedDirectoryIterator (identity, false, "*", File::findDirectories, File::FollowSymlinks::no))
+            {
+                const auto folder = revision.getFile();
+                const auto version = folder.getFileName();
+                if (version.length() != 64 || ! version.containsOnly ("0123456789abcdef")) continue;
+                for (const auto& preset : RangedDirectoryIterator (folder, false, "*.studiosampler",
+                        File::findFiles, File::FollowSymlinks::no))
+                    if (latest == File() || latest.getLastModificationTime() < preset.getFile().getLastModificationTime()
+                        || (latest.getLastModificationTime() == preset.getFile().getLastModificationTime() && latest < preset.getFile()))
+                        latest = preset.getFile();
+            }
+        }
+    }
+    for (const auto& [id, latest] : recoveredInstruments)
+        if (latest != File())
+        {
+            const auto sourceName = latest.getFileNameWithoutExtension();
+            const auto family = library::suggestedFamily (sourceName);
+            const auto name = sourceName.equalsIgnoreCase ("Steinway Piano")
+                ? String ("Concert Grand Piano") : sourceName;
+            String provenance=sourceName;
+            const auto manifest=latest.getSiblingFile("Manifest.xml");
+            if(manifest.existsAsFile()&&manifest.getSize()<8*1024*1024){
+                auto xml=XmlDocument::parse(manifest);
+                if(xml&&xml->hasTagName("STUDIO_RECOVERED_INSTRUMENT")&&xml->getStringAttribute("profile").isNotEmpty())
+                    provenance=String(recovery::profile(xml->getStringAttribute("profile")).name)+" / "+sourceName;
+            }
+            entries.push_back ({ "recovered:" + id, name,
+                family == "Unclassified" ? String ("Imported Libraries") : family,
+                "Studio Sampler", "Studio | Recovered instrument",
+                "Recovered from " + provenance + ". See Compatibility.txt alongside the preset.", {}, true,
+                false, false, -1, latest });
+            }
     std::stable_sort (entries.begin(), entries.end(), [] (const Entry& a, const Entry& b)
     {
         if (a.available != b.available) return a.available;
@@ -678,6 +746,7 @@ void InstrumentBrowser::appearanceChanged()
         list->getViewport()->setScrollBarThickness (m.scrollbar());
     search.setFont (uiFont (13.0f));
     search.applyFontToAllText (uiFont (13.0f));
+    if (importer) importer->appearanceChanged();
     resized();
     repaint();
 }

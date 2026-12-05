@@ -18,7 +18,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 4;
+constexpr int version = 5;
 constexpr auto maxPresetBytes = 8 * 1024 * 1024;
 
 float bounded (const XmlElement& xml, const char* key, float fallback, float min, float max)
@@ -30,7 +30,7 @@ float bounded (const XmlElement& xml, const char* key, float fallback, float min
 XmlElement encode (const Instrument& model, const File& base, bool project)
 {
     XmlElement xml (documentTag);
-    xml.setAttribute ("version", version);
+    xml.setAttribute ("version", std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?version:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -98,6 +98,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
             node.setAttribute ("sfz", true);
             node.setAttribute ("sfzAttack", f.attack); node.setAttribute ("sfzDecay", f.decay);
             node.setAttribute ("sfzSustain", f.sustain); node.setAttribute ("sfzRelease", f.release);
+            if(f.hold!=0)node.setAttribute("sfzHold",f.hold);
+            if(f.lowpassHz!=0)node.setAttribute("sfzLowpass",f.lowpassHz);
             node.setAttribute ("sfzSustainLoop", f.sustainLoop); node.setAttribute ("sfzPowerFade", f.powerFade);
             node.setAttribute ("sfzVelocityTrack", f.velocityTrack); node.setAttribute ("sfzPan", f.pan);
             node.setAttribute ("sfzTranspose", f.transpose); node.setAttribute ("sfzKeyTrack", f.keyTrack);
@@ -205,6 +207,8 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
             f.decay = bounded (*child, "sfzDecay", 0, 0, 100);
             f.sustain = bounded (*child, "sfzSustain", 1, 0, 1);
             f.release = bounded (*child, "sfzRelease", 0.001f, 0, 100);
+            f.hold=bounded(*child,"sfzHold",0,0,100);
+            f.lowpassHz=bounded(*child,"sfzLowpass",0,0,20000);
             f.sustainLoop = child->getBoolAttribute ("sfzSustainLoop");
             f.powerFade = child->getBoolAttribute ("sfzPowerFade", true);
             f.velocityTrack = bounded (*child, "sfzVelocityTrack", 100, -100, 100);
@@ -843,7 +847,8 @@ Result Plugin::prepareGuided (const GuidedBuild& options, const juce::Array<File
 }
 
 Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Instrument& next, String& report,
-                           std::atomic<bool>* cancelled, std::atomic<int>* progress)
+                           std::atomic<bool>* cancelled, std::atomic<int>* progress,
+                           const SfzRecovery* recovery)
 {
     const auto aborted = [&] { return cancelled && cancelled->load(); };
     if (aborted()) return Result::fail ("Import cancelled.");
@@ -862,38 +867,44 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             {
                 if (aborted()) return {};
                 const auto file = pathToFile (path);
-                if (! file.existsAsFile() || file.getSize() > 8 * 1024 * 1024) return {};
+                if ((recovery && ! recovery->permits (file)) || ! file.existsAsFile() || file.getSize() > 8 * 1024 * 1024) return {};
                 MemoryBlock bytes;
                 if (! file.loadFileAsData (bytes)) return {};
                 if (bytes.getSize() == 0) return std::string();
                 return std::string (static_cast<const char*> (bytes.getData()), bytes.getSize());
-            }, maxZones);
+            }, maxZones, recovery != nullptr, recovery && recovery->resolveDefinition
+                ? sfz::Resolver([&](const sfz::Path& path) {
+                    const auto file=recovery->resolveDefinition(pathToFile(path));
+                    return file==File()?sfz::Path{}:sfz::path(file.getFullPathName().toStdString());
+                }) : sfz::Resolver{}, recovery ? recovery->installationMacros : sfz::MacroBindings{});
     }
     catch (const std::exception& e) { return Result::fail ("Cannot parse SFZ: " + String (e.what())); }
     if (aborted()) return Result::fail ("Import cancelled.");
     if (! document.error.empty()) return Result::fail (String (document.error));
     Instrument converted;
+    std::map<std::string, std::string> classifications;
+    std::optional<int> polyphony;
+    std::optional<int> bend;
+    std::size_t bendRegions=0;
+    const bool neutralChoke=sfz::neutralChoke(document);
+    std::size_t polyphonyRegions = 0;
     converted.name = definition.getFileNameWithoutExtension().substring (0, 120);
     converted.settings.gainDb = 0;
     converted.groups.clear();
     std::set<std::string> warnings = std::move (document.warnings);
+    bool limitedHeader = false;
+    for (const auto& warning : warnings)
+        if (warning.starts_with ("Unsupported header") || warning.starts_with ("Unsupported opcode in ignored header"))
+            limitedHeader = true;
     std::map<std::string, int> groupIds;
     struct Sequence { int length = 0; std::map<int, int> positions; };
     std::map<std::string, Sequence> sequences;
     int playable = 0, missing = 0, omitted = 0, streamed = 0;
-    const std::set<std::string> supported {
-        "sample", "default_path", "lokey", "hikey", "pitch_keycenter", "lovel", "hivel",
-        "offset", "end", "loop_mode", "loop_start", "loop_end", "loop_crossfade", "loop_type",
-        "volume", "tune", "transpose", "pitch_keytrack", "pan", "amp_veltrack",
-        "ampeg_attack", "ampeg_decay", "ampeg_sustain", "ampeg_release",
-        "xfin_lovel", "xfin_hivel", "xfout_lovel", "xfout_hivel", "xf_velcurve",
-        "trigger", "seq_length", "seq_position", "sw_last", "sw_default", "sw_lokey", "sw_hikey",
-        "sw_label", "group_label", "region_label", "lochan", "hichan"
-    };
+    const auto& supported = sfz::translatedOpcodes();
     for (std::size_t n = 0; n < document.regions.size(); ++n)
     {
         if (aborted()) return Result::fail ("Import cancelled.");
-        if (progress) progress->store (static_cast<int> (100 * (n + 1) / document.regions.size()));
+        if (progress) progress->store (static_cast<int> (95 * n / document.regions.size()));
         const auto& o = document.regions[n].ops;
         std::string invalid;
         const auto prefix = "Region " + std::to_string (n + 1) + ": ";
@@ -925,11 +936,34 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         bool unsupportedCondition = false;
         for (const auto& [key, value] : o)
         {
-            if (supported.count (key)) continue;
+            if (key == "polyphony" && recovery)
+            {
+                const auto count = sfz::integer (value);
+                if (! count || *count < 1 || *count > maxVoices || (polyphony && *polyphony != *count))
+                    return Result::fail ("Variable or out-of-range SFZ polyphony cannot be mapped to Studio's instrument voice limit.");
+                polyphony = *count;
+                ++polyphonyRegions;
+                classifications[key] = "translated to instrument-wide voice limit";
+                continue;
+            }
+            if(recovery&&sfz::recoveryOpcode(key,value,neutralChoke)){
+                classifications[key]=(key=="group"||key.starts_with("off_"))?"inert: no choke relationships":"translated or approximated by native playback";
+                continue;
+            }
+            if (supported.count (key))
+            {
+                if (recovery)
+                    classifications[key] = key.ends_with ("_label") ? "display metadata"
+                        : key.starts_with ("ampeg_") || key == "pan" ? "approximation using native playback"
+                        : "handled by the native translator";
+                continue;
+            }
             if (key.rfind ("locc", 0) == 0 || key.rfind ("hicc", 0) == 0)
             {
                 const auto cc = sfz::integer (std::string_view (key).substr (4));
-                if (cc && *cc >= 0 && *cc < 120) { controllers.insert (*cc); continue; }
+                if (cc && *cc >= 0 && *cc < 120) { controllers.insert (*cc);
+                    if (recovery) classifications[key] = "translated to native controller gating";
+                    continue; }
                 unsupportedCondition = true;
             }
             // Never turn an unsupported gating condition into an always-on layer.
@@ -938,6 +972,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 || key == "group" || key == "off_by" || key == "off_mode" || key == "count")
                 unsupportedCondition = true;
             warn ("Unsupported opcode: " + key);
+            if (recovery) classifications[key] = "unsupported or requires investigation";
         }
         const auto trigger = sfz::lower (get ("trigger", "attack"));
         if (unsupportedCondition || (trigger != "attack" && trigger != "release")
@@ -965,6 +1000,24 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         x.attack = number ("ampeg_attack", 0, 0, 100); x.decay = number ("ampeg_decay", 0, 0, 100);
         x.sustain = number ("ampeg_sustain", 100, 0, 100) / 100;
         x.release = number ("ampeg_release", 0.001, 0, 100);
+        if(recovery){
+            if(has("bend_up")||has("bend_down")){
+                const int up=integer("bend_up",200,0,2400),down=integer("bend_down",-200,-2400,0);
+                if(up!=-down||(bend&&*bend!=up))return Result::fail("Asymmetric or region-dependent pitch bend is unsupported.");
+                bend=up;++bendRegions;
+            }
+            const float a=number("amplitude",100,.1,200)*.01f;
+            const float groupA=number("group_amplitude",100,.1,200)*.01f;
+            z.gainDb=std::clamp(z.gainDb+20.f*std::log10(a*groupA),-60.f,12.f);
+            x.hold=number("ampeg_hold",0,0,100);
+            if(sfz::lower(get("fil_type"))=="lpf_1p")x.lowpassHz=number("cutoff",20000,20,20000);
+            else if(has("cutoff")){
+                warnings.insert("Base cutoff not applied: unsupported filter type.");
+                classifications["cutoff"]="unsupported or requires investigation";
+            }
+            if(has("amplitude")||has("group_amplitude"))warnings.insert("Garritan amplitude percentages use native linear gain approximation.");
+            if(x.lowpassHz>0)warnings.insert("Base one-pole low-pass translated; proprietary cutoff modulation and EQ require further validation.");
+        }
         x.fadeInLow = integer ("xfin_lovel", 0, 0, 127); x.fadeInHigh = integer ("xfin_hivel", 0, 0, 127);
         x.fadeOutLow = integer ("xfout_lovel", 127, 0, 127); x.fadeOutHigh = integer ("xfout_hivel", 127, 0, 127);
         const auto curve = sfz::lower (get ("xf_velcurve", "power"));
@@ -1040,14 +1093,16 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
 
         try
         {
-            const auto samplePath = sfz::path (sampleName);
-            const auto base = sfz::path (definition.getParentDirectory().getFullPathName().toStdString());
-            const auto defaultPath = sfz::path (get ("default_path"));
-            // Absolute sample paths override default_path; relative paths
-            // resolve against the main SFZ definition, including includes.
-            entry.file = pathToFile ((base / defaultPath / samplePath).lexically_normal());
+            entry.file = pathToFile (sfz::samplePath (sfz::path (definition.getFullPathName().toStdString()), o));
         }
         catch (const std::exception&) { return Result::fail (String (prefix + "invalid sample path.")); }
+        if (recovery)
+        {
+            File installed;
+            if (auto result = recovery->installSample (entry.file, installed); result.failed())
+                return Result::fail (String (prefix) + result.getErrorMessage());
+            entry.file = installed;
+        }
         const auto reuse = [&] (const auto& e) { return currentSample (e, entry.file); };
         auto found = std::find_if (converted.zones.begin(), converted.zones.end(), reuse);
         if (found != converted.zones.end()) z.sample = found->mapping.sample;
@@ -1154,6 +1209,30 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         report += entry.file.getFileName() + ": root " + String (entry.mapping.root)
             + ", keys " + String (entry.mapping.low) + "-" + String (entry.mapping.high)
             + (entry.problem.isNotEmpty() ? " | " + entry.problem : String()) + "\n";
+    if (recovery)
+    {
+        if(bend){if(bendRegions!=document.regions.size())return Result::fail("Mixed default and explicit pitch bend is unsupported.");converted.settings.bendRange=float(*bend)/100.f;}
+        if (polyphony)
+        {
+            if (polyphonyRegions != document.regions.size())
+                return Result::fail ("Region-local polyphony cannot be mapped to Studio's instrument voice limit.");
+            converted.settings.polyphony = *polyphony;
+        }
+        if (missing != 0 || omitted != 0)
+            return Result::fail ("Incomplete instrument; no preset installed.\n" + report);
+        const bool limited = limitedHeader || std::any_of (classifications.begin(), classifications.end(), [] (const auto& entry)
+            { return entry.second == "unsupported or requires investigation"; });
+        if (limited && ! recovery->allowPartial)
+            return Result::fail ("Unsupported programming requires explicit approval.\n" + report);
+        if (limited)
+            report = "Imported with limitations. Review unsupported programming before use.\n" + report;
+        else
+            report = "Imported, awaiting playback validation.\n" + report;
+        report += "\nOpcode compatibility\n";
+        for (const auto& [key, status] : classifications)
+            report += String (key) + ": " + String (status) + "\n";
+    }
+    if (progress && ! recovery) progress->store (100);
     next = std::move (converted);
     return Result::ok();
 }
