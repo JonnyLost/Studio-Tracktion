@@ -752,7 +752,7 @@ var Inventory::manifest() const
         auto* obj=result.getDynamicObject();obj->setProperty("profile",recoverySources->profileID);
         obj->setProperty("definitionRoot",recoverySources->definitions.getFullPathName());obj->setProperty("sampleRoot",recoverySources->samples.getFullPathName());
         obj->setProperty("discoveredDefinitions",discoveredDefinitions);obj->setProperty("sharedFragments",sharedFragments);
-        obj->setProperty("uniqueVerifiedRecordings",uniqueVerified);obj->setProperty("unresolvedReferences",unresolvedRecordings);
+        obj->setProperty("uniqueVerifiedRecordings",uniqueVerified);obj->setProperty("auditionSupportedRecordings",auditionSupported);obj->setProperty("unresolvedReferences",unresolvedRecordings);
         obj->setProperty("unsupportedOpcodes",unsupportedOpcodes);obj->setProperty("patchesWithMissingDependencies",missingDependencyPatches);obj->setProperty("estimatedUniqueBytes",int64(uniqueRecordingBytes));
         obj->setProperty("estimatedSharedPathSavings",int64(estimatedSharedSavings));
     }
@@ -771,7 +771,7 @@ static Inventory scanRecovery(const File& chosen,Progress& progress,const File& 
         inventory.issues.add("Choose a destination separate from both original folders.");return inventory;}
     auto roots=std::make_shared<recovery::Sources>();roots->definitions=inventory.root;roots->samples=recordings;
     roots->profileID=recovery::profile(profileID).id;inventory.recoverySources=roots;
-    std::vector<File> patches;bool traversed=true;
+    std::vector<File> patches,bankFiles;bool traversed=true;
     auto walk=[&](const File& root,bool definitions,bool samples){
         std::error_code ec;fs::recursive_directory_iterator it(pathOf(root),fs::directory_options::none,ec),end;
         while(!ec&&it!=end&&!progress.cancelled.load()){
@@ -782,6 +782,7 @@ static Inventory scanRecovery(const File& chosen,Progress& progress,const File& 
                 if(definitions){
                     if(!file.hasFileExtension("audio;wav;wave"))roots->dependencies[file.getFileName().toLowerCase()].push_back(file);
                     if(inventory.selection.isDirectory()&&file.hasFileExtension("sfz;aria;ariax"))patches.push_back(file);
+                    if(file.getFileName().endsWithIgnoreCase(".bank.xml"))bankFiles.push_back(file);
                 }
                 if(samples&&file.hasFileExtension("audio;wav;wave")){
                     roots->recordings[file.getFileName().toLowerCase()].push_back(file);
@@ -799,7 +800,31 @@ static Inventory scanRecovery(const File& chosen,Progress& progress,const File& 
     std::sort(patches.begin(),patches.end());patches.erase(std::unique(patches.begin(),patches.end()),patches.end());
     inventory.discoveredDefinitions=int(patches.size());
     if(patches.size()>12000){inventory.issues.add("Definition count exceeds 12,000; select a smaller folder.");return inventory;}
-    std::map<File,int64> unique;std::set<String> unresolved,opcodes;std::set<File> includes,fragments;
+    // Discover banks only within the explicitly chosen definition tree.
+    // Standard programs take precedence over Notation; equally ranked
+    // conflicting bindings are blocked. Narrow folder users can still
+    // recover the exact previously inspected piano release.
+    if(bankFiles.size()>1024){inventory.issues.add("Too many bank files; choose a narrower definition folder.");return inventory;}
+    for(const auto& bank:bankFiles){
+        if(progress.cancelled.load())break;
+        try{
+            const auto hash=recovery::checksum(bank,progress.cancelled);
+            for(auto& program:recovery::readBank(bank)){
+                const auto path=(recovery::localPath(bank).parent_path()/sfz::path(program.path.toStdString())).lexically_normal();
+                const auto definition=recovery::localFile(path);
+                if(!recovery::inside(inventory.root,definition)||!definition.existsAsFile()||definition.isSymbolicLink())continue;
+                const int priority=program.priority;
+                auto it=roots->banks.find(definition);
+                if(it==roots->banks.end()||priority>it->second.program.priority)
+                    roots->banks[definition]={std::move(program),bank,hash,false};
+                else if(priority==it->second.program.priority&&(it->second.program.macros!=program.macros||it->second.program.name!=program.name))
+                    it->second.ambiguous=true;
+            }
+        }catch(const std::exception& e){inventory.issues.add(bank.getFileName()+": "+String(e.what()));}
+    }
+    try{roots->auditionAnchors=roots->checkAuditionAnchors(progress.cancelled);}
+    catch(const std::exception& e){inventory.issues.add("Piano reference checks: "+String(e.what()));}
+    std::map<File,int64> unique;std::set<String> unresolved,opcodes;std::set<File> includes,fragments,auditionFiles;
     int64 repeatedBytes=0;
     for(const auto& file:patches){
         if(progress.cancelled.load())break;
@@ -816,6 +841,7 @@ static Inventory scanRecovery(const File& chosen,Progress& progress,const File& 
                 if(a.fragment)fragments.insert(file);
                 if(a.missingDependency)++inventory.missingDependencyPatches;
                 unique.insert(a.verifiedFiles.begin(),a.verifiedFiles.end());repeatedBytes+=a.estimatedBytes;
+                auditionFiles.insert(a.auditionFiles.begin(),a.auditionFiles.end());
                 unresolved.insert(a.unresolved.begin(),a.unresolved.end());opcodes.insert(a.unsupportedOpcodes.begin(),a.unsupportedOpcodes.end());
             }catch(const std::exception& e){item.issues.add(String(e.what()));}
         }
@@ -824,7 +850,7 @@ static Inventory scanRecovery(const File& chosen,Progress& progress,const File& 
     std::erase_if(inventory.definitions,[&](const auto& item){
         if(fragments.count(item.source)&&includes.count(item.source)){++inventory.sharedFragments;return true;}return false;
     });
-    inventory.uniqueVerified=int(unique.size());inventory.unresolvedRecordings=int(unresolved.size());inventory.unsupportedOpcodes=int(opcodes.size());
+    inventory.auditionSupported=int(auditionFiles.size());inventory.uniqueVerified=int(unique.size())-inventory.auditionSupported;inventory.unresolvedRecordings=int(unresolved.size());inventory.unsupportedOpcodes=int(opcodes.size());
     for(const auto& [file,bytes]:unique){ignoreUnused(file);inventory.uniqueRecordingBytes+=bytes;}
     inventory.estimatedSharedSavings=std::max<int64>(0,repeatedBytes-inventory.uniqueRecordingBytes);
     inventory.issues.add("Profile: "+String(recovery::profile(roots->profileID).name)+" | release "+recovery::profile(roots->profileID).version);

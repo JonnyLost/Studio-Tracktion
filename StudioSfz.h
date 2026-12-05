@@ -109,6 +109,27 @@ inline const std::set<std::string>& translatedOpcodes()
     };    return supported;
 }
 
+// In the absence of any choke group or off_by/count relationship, group
+// zero and associated off-envelope settings cannot gate a region.
+inline bool neutralChoke(const Document& d)
+{
+    for(const auto& region:d.regions){
+        const auto& o=region.ops;
+        if(o.count("off_by")||o.count("count")||get(o,"group","0")!="0")return false;
+    }
+    return true;
+}
+inline bool recoveryOpcode(const std::string& key,const std::string& value,bool neutral)
+{
+    if(neutral&&(key=="group"||key=="off_mode"||key=="off_time"||key=="off_shape"||key=="off_curve"))return true;
+    if(key=="sustain_sw")return lower(value)=="on";
+    if(key=="amplitude"||key=="group_amplitude"||key=="ampeg_hold"||key=="bend_up"||key=="bend_down")return true;
+    if(key=="fil_type")return lower(value)=="lpf_1p";
+    if(key=="cutoff")return true;
+    if(key=="resonance")return number(value)==std::optional<double>(0.0);
+    return false;
+}
+
 inline Path samplePath (const Path& definition, const Opcodes& ops)
 {
     return (definition.parent_path() / path (get (ops, "default_path")) / path (get (ops, "sample"))).lexically_normal();

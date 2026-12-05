@@ -314,11 +314,37 @@ int runLibraryTest()
     const auto reference=sandbox.getChildFile("Independent reference.wav");
     {std::ifstream input(recovery::localPath(a),std::ios::binary);std::ofstream output(recovery::localPath(reference),std::ios::binary);
         recovery::convert(input,output,bytes.size(),recovery::Pcm{16,2,44100,0,1000,false},recovered.cancelled);}
+    // Synthetic bank, deliberately using the legacy literal '<' attribute
+    // syntax. Per-element settings override bank defaults.
+    const auto fixtureBankFile=defs.getChildFile("Fixture.bank.xml");
+    if(!fixtureBankFile.replaceWithText("<AriaBank vendor=\"Garritan\"><Define name=\"$midi_legato\" value=\"<midi> type=fixture\"/>"
+        "<Define name=\"$sustain_sw\" value=\"off\"/><Define name=\"$bend_up\" value=\"0\"/><Define name=\"$bend_down\" value=\"0\"/>"
+        "<AriaProgram name=\"Standard/Alternate\"><AriaElement path=\"Alternate.sfz\">"
+        "<Define name=\"$midi_legato\" value=\" \"/><Define name=\"$sustain_sw\" value=\"on\"/></AriaElement></AriaProgram></AriaBank>"))
+        return fail("bank fixture");
+    const auto parsedBanks=recovery::readBank(fixtureBankFile);
+    if(parsedBanks.size()!=1||parsedBanks[0].macros.at("$sustain_sw")!="on"||studio::sfz::trim(parsedBanks[0].macros.at("$midi_legato"))!="")
+        return fail("legacy bank macro overrides");
+    std::atomic<bool> signalCancelled{false};
+    std::ostringstream tone(std::ios::binary);
+    std::ostringstream noise(std::ios::binary);
+    uint32_t seed=19;
+    for(int i=0;i<30000;++i){
+        const int value=int(11000*std::sin(2*3.141592653589793*440*i/44100));
+        for(int c=0;c<2;++c){
+            recovery::writeLittle(tone,uint32_t(value)&65535u,2);
+            seed=seed*1664525u+1013904223u;recovery::writeLittle(noise,seed>>16,2);
+        }
+    }
+    std::istringstream pitched(tone.str(),std::ios::binary),random(noise.str(),std::ios::binary);
+    if(!recovery::pianoPcmSignal(pitched,30000,69,signalCancelled)||recovery::pianoPcmSignal(random,30000,69,signalCancelled)||
+       recovery::pianoPcmSignal(pitched,30000,81,signalCancelled))
+        return fail("bounded piano signal validation");
     const auto patchA=defs.getChildFile("Steinway Piano.sfz"),patchB=defs.getChildFile("Alternate.sfz");
     if(!shared.getChildFile("First.sfz").replaceWithText("#include \"base.sfz\"\n")||
        !shared.getChildFile("Base.sfz").replaceWithText("#define $tone Tone_family.audio\n<global> polyphony=64\n")||
        !patchA.replaceWithText("#include \"common/first.sfz\"\n<control> default_path=$sample_dir/Original Layout/Nested/\n<region> sample=$tone key=C4 loop_mode=loop_continuous loop_start=8 loop_end=999\n")||
-       !patchB.replaceWithText("<region> sample=C:/OldInstall/Samples/Nested/Other_family.audio key=C4\n")||
+       !patchB.replaceWithText("<global> group=0 off_mode=time sustain_sw=$sustain_sw bend_up=$bend_up bend_down=$bend_down\n<group> group_amplitude=50 ampeg_hold=0.2 fil_type=lpf_1p cutoff=1200 resonance=0\n$midi_legato\n<region> sample=C:/OldInstall/Samples/Nested/Other_family.audio key=C4\n")||
        !defs.getChildFile("Ambiguous.sfz").replaceWithText("<region> sample=Tone_family.audio\n")||
        !defs.getChildFile("Unknown.sfz").replaceWithText("<region> sample=Unknown.audio\n")||
        !defs.getChildFile("Missing.sfz").replaceWithText("<region> sample=missing.wav\n"))
@@ -358,6 +384,8 @@ int runLibraryTest()
     if(sampler::Plugin::preparePreset(first,{},one).failed()||sampler::Plugin::preparePreset(second,{},two).failed()||
        one.zones.empty()||two.zones.empty()||!std::filesystem::equivalent(recovery::localPath(one.zones[0].file),recovery::localPath(two.zones[0].file),ec))
         return fail("cross-instrument content deduplication");
+    if(two.settings.bendRange!=0||std::abs(two.zones[0].mapping.sfz.hold-.2f)>.001f||two.zones[0].mapping.sfz.lowpassHz!=1200||std::abs(two.zones[0].mapping.gainDb+6.0206f)>.01f)
+        return fail("native bank bend, hold, filter and group amplitude round trip");
     if(first.getSiblingFile("Recipes").findChildFiles(File::findFiles,false,"*.pcm.xml").size()!=1)
         return fail("generated checksum-bound local recipe");
     const auto portable=sandbox.getChildFile("G16 portable package");

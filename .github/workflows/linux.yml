@@ -6,6 +6,7 @@ on:
     branches:
       - feature/studio-garritan-library-recovery-g1
       - feature/studio-garritan-library-recovery-g16
+      - feature/studio-garritan-library-recovery-g17
       - integration/studio-0.2-complete-stage-instruments
       - feature/studio-stage-designer-usability
       - integration/studio-unified
