@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "InstrumentLibrary.h"
+#include "GarritanRecovery.h"
 #include "ComposerFiles.h"
 #include "InstrumentReaders.h"
 #include "SamplerMapping.h"
@@ -486,6 +487,8 @@ void analyse (const File& root, Definition& definition, Progress& progress, cons
 bool safeDestination (const Inventory& inventory, const File& directory)
 {
     if (directory == File() || inventory.root == File()) return false;
+    if(inventory.recoverySources&&(!recovery::separateDestination(inventory.recoverySources->definitions,directory)||
+        !recovery::separateDestination(inventory.recoverySources->samples,directory)))return false;
     const auto output = realPath (directory);
     const auto sourceParent = inventory.selection.existsAsFile() ? inventory.selection.getParentDirectory() : inventory.root;
     return output != File() && output != inventory.root && ! output.isAChildOf (inventory.root)
@@ -736,16 +739,129 @@ var Inventory::manifest() const
         instruments.add (object ({ { "source", item.source.getRelativePathFrom (root) }, { "variant", item.variant },
             { "name", item.instrument.name }, { "format", item.source.getFileExtension().substring (1).toLowerCase() },
             { "compatibility", statusName (item.compatibility) }, { "unresolved", strings (item.issues) },
-            { "estimatedDecodedBytes", static_cast<int64> (item.decodedBytes) }, { "regions", item.regions },
+            { "estimatedDecodedBytes", static_cast<int64> (item.decodedBytes) },
+            { "managedRecovery", item.managedRecovery }, { "estimatedInstallBytes", static_cast<int64> (item.recoveryBytes) },
+            { "recoveryRegions", item.recoveryRegions }, { "supportedRecordings", item.supportedRecordings },
+            { "unsupportedRecordings", item.unsupportedRecordings }, { "regions", item.regions },
             { "dependencies", dependencies }, { "groups", groups }, { "envelope", object ({ { "attack", s.attack }, { "decay", s.decay },
                 { "sustain", s.sustain }, { "release", s.release } }) } }));
     }
-    return object ({ { "schemaVersion", 2 }, { "library", root.getFileName() }, { "complete", complete },
+    auto result=object ({ { "schemaVersion", 2 }, { "library", root.getFileName() }, { "complete", complete },
         { "reusedDefinitions", reused }, { "instruments", instruments }, { "samples", samples }, { "unresolved", strings (issues) } });
+    if(recoverySources){
+        auto* obj=result.getDynamicObject();obj->setProperty("profile",recoverySources->profileID);
+        obj->setProperty("definitionRoot",recoverySources->definitions.getFullPathName());obj->setProperty("sampleRoot",recoverySources->samples.getFullPathName());
+        obj->setProperty("discoveredDefinitions",discoveredDefinitions);obj->setProperty("sharedFragments",sharedFragments);
+        obj->setProperty("uniqueVerifiedRecordings",uniqueVerified);obj->setProperty("auditionSupportedRecordings",auditionSupported);obj->setProperty("unresolvedReferences",unresolvedRecordings);
+        obj->setProperty("unsupportedOpcodes",unsupportedOpcodes);obj->setProperty("patchesWithMissingDependencies",missingDependencyPatches);obj->setProperty("estimatedUniqueBytes",int64(uniqueRecordingBytes));
+        obj->setProperty("estimatedSharedPathSavings",int64(estimatedSharedSavings));
+    }
+    return result;
 }
 
-Inventory scan (const File& chosen, Progress& progress, const File& indexDirectory, const File& sampleRoot)
+// Recovery indexes two independently authorized trees once.
+static Inventory scanRecovery(const File& chosen,Progress& progress,const File& sampleRoot,const File& destination,const String& profileID)
 {
+    Inventory inventory;inventory.selection=realPath(chosen);
+    inventory.root=inventory.selection.isDirectory()?inventory.selection:inventory.selection.getParentDirectory();
+    const auto recordings=sampleRoot==File()?inventory.root:realPath(sampleRoot);
+    if(!inventory.root.isDirectory()||!recordings.isDirectory()||!inventory.selection.exists()){
+        inventory.issues.add("Select existing instrument definition and sample recording folders.");return inventory;}
+    if(!recovery::separateDestination(inventory.root,destination)||!recovery::separateDestination(recordings,destination)){
+        inventory.issues.add("Choose a destination separate from both original folders.");return inventory;}
+    auto roots=std::make_shared<recovery::Sources>();roots->definitions=inventory.root;roots->samples=recordings;
+    roots->profileID=recovery::profile(profileID).id;inventory.recoverySources=roots;
+    std::vector<File> patches,bankFiles;bool traversed=true;
+    auto walk=[&](const File& root,bool definitions,bool samples){
+        std::error_code ec;fs::recursive_directory_iterator it(pathOf(root),fs::directory_options::none,ec),end;
+        while(!ec&&it!=end&&!progress.cancelled.load()){
+            if(++progress.completed>200000){inventory.issues.add("Scan stopped at 200,000 entries; select a smaller library folder.");traversed=false;break;}
+            const auto type=it->symlink_status(ec);if(ec)break;
+            if(fs::is_regular_file(type)){
+                const auto file=fileOf(it->path());
+                if(definitions){
+                    if(!file.hasFileExtension("audio;wav;wave"))roots->dependencies[file.getFileName().toLowerCase()].push_back(file);
+                    if(inventory.selection.isDirectory()&&file.hasFileExtension("sfz;aria;ariax"))patches.push_back(file);
+                    if(file.getFileName().endsWithIgnoreCase(".bank.xml"))bankFiles.push_back(file);
+                }
+                if(samples&&file.hasFileExtension("audio;wav;wave")){
+                    roots->recordings[file.getFileName().toLowerCase()].push_back(file);
+                    inventory.samples.add(object({{"path",file.getRelativePathFrom(recordings)},{"format",file.getFileExtension()},
+                        {"fileBytes",file.getSize()},{"candidateForNativeDecode",true}}));
+                }
+            }
+            it.increment(ec);
+        }
+        if(ec){traversed=false;inventory.issues.add("Unreadable source entry: "+String(ec.message()));}
+    };
+    walk(inventory.root,true,recordings==inventory.root);
+    if(recordings!=inventory.root)walk(recordings,false,true);
+    if(inventory.selection.existsAsFile())patches.push_back(inventory.selection);
+    std::sort(patches.begin(),patches.end());patches.erase(std::unique(patches.begin(),patches.end()),patches.end());
+    inventory.discoveredDefinitions=int(patches.size());
+    if(patches.size()>12000){inventory.issues.add("Definition count exceeds 12,000; select a smaller folder.");return inventory;}
+    // Discover banks only within the explicitly chosen definition tree.
+    // Standard programs take precedence over Notation; equally ranked
+    // conflicting bindings are blocked. Narrow folder users can still
+    // recover the exact previously inspected piano release.
+    if(bankFiles.size()>1024){inventory.issues.add("Too many bank files; choose a narrower definition folder.");return inventory;}
+    for(const auto& bank:bankFiles){
+        if(progress.cancelled.load())break;
+        try{
+            const auto hash=recovery::checksum(bank,progress.cancelled);
+            for(auto& program:recovery::readBank(bank)){
+                const auto path=(recovery::localPath(bank).parent_path()/sfz::path(program.path.toStdString())).lexically_normal();
+                const auto definition=recovery::localFile(path);
+                if(!recovery::inside(inventory.root,definition)||!definition.existsAsFile()||definition.isSymbolicLink())continue;
+                const int priority=program.priority;
+                auto it=roots->banks.find(definition);
+                if(it==roots->banks.end()||priority>it->second.program.priority)
+                    roots->banks[definition]={std::move(program),bank,hash,false};
+                else if(priority==it->second.program.priority&&(it->second.program.macros!=program.macros||it->second.program.name!=program.name))
+                    it->second.ambiguous=true;
+            }
+        }catch(const std::exception& e){inventory.issues.add(bank.getFileName()+": "+String(e.what()));}
+    }
+    try{roots->auditionAnchors=roots->checkAuditionAnchors(progress.cancelled);}
+    catch(const std::exception& e){inventory.issues.add("Piano reference checks: "+String(e.what()));}
+    std::map<File,int64> unique;std::set<String> unresolved,opcodes;std::set<File> includes,fragments,auditionFiles;
+    int64 repeatedBytes=0;
+    for(const auto& file:patches){
+        if(progress.cancelled.load())break;
+        Definition item;item.source=file;item.instrument.name=file.getFileNameWithoutExtension().substring(0,120);
+        if(!file.hasFileExtension("sfz")){item.compatibility=Compatibility::originalPlayer;item.issues.add("Opaque original player definition; native translation not established.");}
+        else {
+            item.managedRecovery=true;
+            try{
+                const auto a=recovery::analyze(inventory.root,file,destination,progress.cancelled,roots.get());
+                item.issues=a.issues;item.recoveryRegions=a.regions;item.recoveryBytes=a.estimatedBytes;
+                item.supportedRecordings=a.supported;item.unsupportedRecordings=a.unsupported;
+                if(a.complete)item.compatibility=a.limited?Compatibility::partial:Compatibility::supported;
+                includes.insert(a.dependencies.begin(),a.dependencies.end());
+                if(a.fragment)fragments.insert(file);
+                if(a.missingDependency)++inventory.missingDependencyPatches;
+                unique.insert(a.verifiedFiles.begin(),a.verifiedFiles.end());repeatedBytes+=a.estimatedBytes;
+                auditionFiles.insert(a.auditionFiles.begin(),a.auditionFiles.end());
+                unresolved.insert(a.unresolved.begin(),a.unresolved.end());opcodes.insert(a.unsupportedOpcodes.begin(),a.unsupportedOpcodes.end());
+            }catch(const std::exception& e){item.issues.add(String(e.what()));}
+        }
+        inventory.definitions.push_back(std::move(item));
+    }
+    std::erase_if(inventory.definitions,[&](const auto& item){
+        if(fragments.count(item.source)&&includes.count(item.source)){++inventory.sharedFragments;return true;}return false;
+    });
+    inventory.auditionSupported=int(auditionFiles.size());inventory.uniqueVerified=int(unique.size())-inventory.auditionSupported;inventory.unresolvedRecordings=int(unresolved.size());inventory.unsupportedOpcodes=int(opcodes.size());
+    for(const auto& [file,bytes]:unique){ignoreUnused(file);inventory.uniqueRecordingBytes+=bytes;}
+    inventory.estimatedSharedSavings=std::max<int64>(0,repeatedBytes-inventory.uniqueRecordingBytes);
+    inventory.issues.add("Profile: "+String(recovery::profile(roots->profileID).name)+" | release "+recovery::profile(roots->profileID).version);
+    inventory.issues.add("Raw encoding is never inferred from library name or filename.");
+    inventory.complete=traversed&&!progress.cancelled.load();
+    return inventory;
+}
+Inventory scan (const File& chosen, Progress& progress, const File& indexDirectory, const File& sampleRoot, const File& recoveryDirectory,const String& profileID)
+{
+    if(recoveryDirectory!=File()&&(sampleRoot!=File()||profileID.isNotEmpty()))
+        return scanRecovery(chosen,progress,sampleRoot,recoveryDirectory,profileID);
     if (chosen.existsAsFile() && chosen.hasFileExtension (pcm))
         return proposeSampleFolder (chosen, progress);
     Inventory inventory;
@@ -764,7 +880,7 @@ Inventory scan (const File& chosen, Progress& progress, const File& indexDirecto
         return inventory;
     }
     const auto files = discover (inventory, progress);
-    const auto cached = readIndex (inventory, indexDirectory);
+    const auto cached = recoveryDirectory == File() ? readIndex (inventory, indexDirectory) : decltype (readIndex (inventory, indexDirectory)) {};
     for (const auto& file : files.definitions)
     {
         if (progress.cancelled.load()) break;
@@ -788,7 +904,23 @@ Inventory scan (const File& chosen, Progress& progress, const File& indexDirecto
                 Definition item;
                 item.source = file;
                 item.instrument.name = file.getFileNameWithoutExtension().substring (0, 120);
-                if (file.hasFileExtension ("sfz")) analyse (inventory.root, item, progress, locate);
+                if (file.hasFileExtension ("sfz") && recoveryDirectory != File())
+                {
+                    item.managedRecovery = true;
+                    try
+                    {
+                        const auto result = recovery::analyze (inventory.root, file, recoveryDirectory, progress.cancelled);
+                        item.issues = result.issues;
+                        item.recoveryBytes = result.estimatedBytes;
+                        item.recoveryRegions = result.regions;
+                        item.supportedRecordings = result.supported;
+                        item.unsupportedRecordings = result.unsupported;
+                        if (result.complete)
+                            item.compatibility = result.limited ? Compatibility::partial : Compatibility::supported;
+                    }
+                    catch (const std::exception& error) { item.issues.add (String (error.what())); }
+                }
+                else if (file.hasFileExtension ("sfz")) analyse (inventory.root, item, progress, locate);
                 else if (file.hasFileExtension ("studiosampler"))
                 {
                     if (file.getSize() <= 2 * 1024 * 1024 && sampler::readInstrumentDocument (
@@ -978,6 +1110,14 @@ Result convert (const Inventory& inventory, const Definition& definition, const 
     if (! canConvert (definition.compatibility, allowPartial))
         return Result::fail ("Review the inventory. This definition is not enabled for conversion.");
     if (! safeDestination (inventory, directory)) return Result::fail ("Preset destination overlaps the source library.");
+    if (definition.managedRecovery)
+    {
+        recovery::Installation installed;
+        const auto result = recovery::install (inventory.root, definition.source, directory, installed,
+            allowPartial, progress.cancelled, &progress.instrumentPercent,inventory.recoverySources.get());
+        if (result.wasOk()) output = installed.preset;
+        return result;
+    }
     auto model = definition.instrument;
     for (auto& entry : model.zones)
     {

@@ -115,7 +115,7 @@ private:
                      favourite { "Favorite" }, favouritesFilter { "Favorites" };
     juce::TextButton ariaTools { "ARIA..." };
     juce::TextButton importLibrary { "Import Instruments..." };
-    juce::File importedDirectory;
+    juce::File importedDirectory, externalRecoveryDirectory;
     std::unique_ptr<instrumentimport::ImportWindow> importer;
     juce::Rectangle<int> art, detailPanel;
     const Entry* selected() const;

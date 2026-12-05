@@ -782,6 +782,7 @@ target_sources(Studio PRIVATE Studio.cpp OstinatoCore.h OstinatoLibrary.h Ostina
     SamplerEngine.cpp StudioSampler.cpp SamplerEditor.cpp
     InstrumentReaders.cpp InstrumentReaders.h SampleSources.h
     InstrumentLibrary.cpp InstrumentLibrary.h InstrumentImportWindow.cpp InstrumentImportWindow.h
+    GarritanAudio.h GarritanRecovery.h GarritanProfiles.h GarritanBank.h
     StudioSoundFont.cpp SoundFontEditor.cpp StudioObsidian.cpp ObsidianEditor.cpp StudioSynth.cpp SynthEditor.cpp InstrumentWorkspace.cpp InstrumentPerformance.cpp AtelierInstrumentEditor.cpp AtelierInstrumentEditor.h
     SpatialStage.cpp SpatialStage.h SpatialPublication.h SpatialModel.h SpatialState.h SpatialReverb.cpp SpatialReverb.h SpatialRouting.cpp SpatialRouting.h
     StudioReverbEffect.cpp StudioReverbEffect.h StudioSpatialEffect.cpp StudioSpatialEffect.h SpatialSource.h SpatialBinaural.h SpatialEarlyReflections.h
@@ -800,7 +801,7 @@ target_compile_definitions(Studio PRIVATE
 target_link_libraries(Studio PRIVATE
     StudioSoundFontEngine StudioNativeSynth ObsidianData StudioSynthData StudioEnvironmentsAssets StudioStageAssets Threads::Threads
     tracktion::tracktion_core tracktion::tracktion_engine tracktion::tracktion_graph
-    juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils)
+    juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils juce::juce_cryptography)
 if(APPLE)
     enable_language(OBJCXX)
     target_sources(Studio PRIVATE macos/StudioDocuments.mm macos/StudioWeather.mm macos/StudioListening.mm macos/StudioAudioPermission.mm assets/StudioDocument.icns)
@@ -999,6 +1000,11 @@ if(BUILD_TESTING)
     target_link_libraries(StudioSamplerPerformanceTests PRIVATE Threads::Threads)
     add_test(NAME StudioSamplerPerformance COMMAND StudioSamplerPerformanceTests)
     set_tests_properties(StudioSamplerPerformance PROPERTIES TIMEOUT 60)
+
+    add_executable(StudioGarritanAudioTests tests/GarritanAudioTests.cpp)
+    target_compile_features(StudioGarritanAudioTests PRIVATE cxx_std_20)
+    target_compile_options(StudioGarritanAudioTests PRIVATE -UNDEBUG)
+    add_test(NAME StudioGarritanAudio COMMAND StudioGarritanAudioTests)
 
     add_executable(StudioSfzParserTests tests/SfzParserTests.cpp)
     target_compile_features(StudioSfzParserTests PRIVATE cxx_std_20)
