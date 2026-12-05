@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "GarritanAudio.h"
+#include "GarritanProfiles.h"
 #include "StudioSampler.h"
 #include "StudioSfz.h"
 #include <juce_cryptography/juce_cryptography.h>
@@ -83,15 +84,181 @@ inline File recipePath (const File& library, const File& root, const File& sourc
         .getChildFile (source.getRelativePathFrom (root) + ".pcm.xml");
 }
 
+// Frozen index of the explicitly selected roots. Do not probe arbitrary paths.
+inline bool inside(const File& root,const File& file)
+{
+    if(root==File()||file==File())return false;
+    const auto rp=localPath(root).lexically_normal(), fp=localPath(file).lexically_normal();
+    if(!contains(rp,fp))return false;
+    std::error_code ec;const auto rc=std::filesystem::weakly_canonical(rp,ec);if(ec)return false;
+    const auto fc=std::filesystem::weakly_canonical(fp,ec);return !ec&&contains(rc,fc);
+}
+inline bool separateDestination(const File& source,const File& destination)
+{
+    if(source==File()||destination==File())return false;
+    std::error_code ec;auto a=std::filesystem::weakly_canonical(localPath(source),ec);if(ec)return false;
+    auto b=std::filesystem::weakly_canonical(localPath(destination),ec);if(ec)return false;
+    return !contains(a,b)&&!contains(b,a);
+}
+struct Sources
+{
+    File definitions, samples;
+    String profileID;
+    std::map<String,std::vector<File>> recordings, dependencies;
+    // Garritan may supply $sample_dir through its original player. Bind only
+    // this known installation variable to the explicitly authorized root.
+    // Use a trailing separator for definitions that concatenate filenames.
+    sfz::MacroBindings installationMacros() const
+    {
+        return {{"$sample_dir", samples.getFullPathName().replaceCharacter('\\', '/').toStdString() + "/"}};
+    }
+    File resolve(const File& requested,bool sample)const
+    {
+        const auto& root=sample?samples:definitions;
+        const auto& index=sample?recordings:dependencies;
+        if(inside(root,requested)&&requested.existsAsFile()&&!requested.isSymbolicLink())return requested;
+        const auto found=index.find(requested.getFileName().toLowerCase());
+        if(found==index.end())throw std::runtime_error(sample?"Missing recording in selected sample folder.":"Missing SFZ dependency.");
+        auto parts=[](const File& f){return StringArray::fromTokens(f.getFullPathName().replaceCharacter('\\','/').toLowerCase(),"/","");};
+        const auto wanted=parts(requested);
+        int best=0;File chosen;bool tied=false;
+        for(const auto& file:found->second)
+        {
+            if(!inside(root,file)||!file.existsAsFile()||file.isSymbolicLink())continue;
+            const auto candidate=parts(file);int n=0;
+            while(n<wanted.size()&&n<candidate.size()&&wanted[wanted.size()-1-n]==candidate[candidate.size()-1-n])++n;
+            if(n>best){best=n;chosen=file;tied=false;}
+            else if(n==best)tied=true;
+        }
+        if(chosen==File())throw std::runtime_error(sample?"Missing recording in selected sample folder.":"Missing SFZ dependency.");
+        if(tied)throw std::runtime_error(sample?"Ambiguous recording filename/path; choose a narrower sample folder.":"Ambiguous SFZ dependency.");
+        return chosen;
+    }
+};
+inline File familyDirectory(const File& destination,const Sources& roots)
+{
+    return destination.getChildFile("Recovery Verification").getChildFile(profile(roots.profileID).id)
+        .getChildFile(digest(roots.samples.getFullPathName()));
+}
+struct FamilyEvidence { Pcm format; String rule, evidence, rawHash, wavHash; };
+// Local assertion scoped to a profile and the exact sample tree. No built-in
+// rule or filename suffix alone is evidence of a format.
+inline std::optional<FamilyEvidence> familyFormat(const File& destination,const Sources& roots,const File& recording)
+{
+    const auto folder=familyDirectory(destination,roots);
+    if(!inside(destination,folder)||!folder.isDirectory()||folder.isSymbolicLink())return {};
+    std::optional<FamilyEvidence> match;
+    int count=0;
+    for(const auto& entry:RangedDirectoryIterator(folder,false,"*.xml",File::findFiles,File::FollowSymlinks::no))
+    {
+        if(++count>128)throw std::runtime_error("Too many verified format rules; review local verification store.");
+        const auto file=entry.getFile();
+        if(!inside(destination,file)||file.getSize()>16384)continue;
+        auto xml=XmlDocument::parse(file);
+        if(!xml||!xml->hasTagName("VERIFIED_PCM_FAMILY")||xml->getStringAttribute("profile")!=roots.profileID||
+           xml->getStringAttribute("sampleRoot")!=roots.samples.getFullPathName())continue;
+        const auto suffix=xml->getStringAttribute("suffix"),evidence=xml->getStringAttribute("evidence");
+        const auto rawHash=xml->getStringAttribute("referenceRawSha256"),wavHash=xml->getStringAttribute("referenceWavSha256");
+        if(suffix.length()<3||!recording.getFileNameWithoutExtension().endsWithIgnoreCase(suffix))continue;
+        if(match)throw std::runtime_error("Multiple verified format families match this recording.");
+        if(evidence.trim().length()<12||rawHash.length()!=64||wavHash.length()!=64||
+           !rawHash.containsOnly("0123456789abcdef")||!wavHash.containsOnly("0123456789abcdef"))
+            throw std::runtime_error("Format family lacks reference-comparison evidence.");
+        const auto bits=xml->getIntAttribute("bits"),channels=xml->getIntAttribute("channels"),rate=xml->getIntAttribute("rate");
+        const auto text=xml->getStringAttribute("offset").toStdString();uint64_t start=0;
+        const auto parsed=std::from_chars(text.data(),text.data()+text.size(),start);
+        const auto order=xml->getStringAttribute("order");
+        if((bits!=16&&bits!=24)||(channels!=1&&channels!=2)||rate<8000||rate>384000||
+           parsed.ec!=std::errc()||parsed.ptr!=text.data()+text.size()||(order!="little"&&order!="big")||
+           recording.getSize()<=0||start>=uint64_t(recording.getSize()))throw std::runtime_error("Invalid verified family layout.");
+        const auto width=unsigned(channels*bits/8);const auto bytes=uint64_t(recording.getSize())-start;
+        if(bytes%width)throw std::runtime_error("Recording does not match verified family frame layout.");
+        match=FamilyEvidence{Pcm{unsigned(bits),unsigned(channels),unsigned(rate),start,bytes/width,order=="big"},file.getFileName(),evidence,rawHash,wavHash};
+    }
+    return match;
+}
+// Compare every sample byte against an independently known identical WAV.
+// The owner must independently establish the scope of the suffix; matching
+// one example does not prove that other recordings share the encoding.
+inline Result verifyFamily(const File& destination,const Sources& roots,const File& selectedRaw,const File& reference,
+                           String suffix,String evidence,const std::atomic<bool>& cancelled)
+{
+    try{
+        suffix=suffix.trim();evidence=evidence.trim();
+        if(selectedRaw.isSymbolicLink())return Result::fail("Select an actual original recording, not a symlink.");
+        const auto raw=localFile(std::filesystem::canonical(localPath(selectedRaw)));
+        if(!separateDestination(roots.definitions,destination)||!separateDestination(roots.samples,destination))
+            return Result::fail("Destination overlaps original source folders.");
+        if(!inside(roots.samples,raw)||!raw.existsAsFile()||raw.isSymbolicLink()||!raw.hasFileExtension("audio")||
+           !reference.existsAsFile()||!reference.hasFileExtension("wav;wave")||suffix.length()<3||suffix.length()>64||
+           !suffix.containsOnly("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")||
+           !raw.getFileNameWithoutExtension().endsWithIgnoreCase(suffix)||evidence.length()<12||evidence.length()>2048)
+            return Result::fail("Choose a raw recording, identical reference WAV, exact family suffix and independent scope evidence.");
+        std::ifstream w(localPath(reference),std::ios::binary),r(localPath(raw),std::ios::binary);
+        if(!w||!r||raw.getSize()<=0||reference.getSize()<=0)return Result::fail("Cannot read reference recordings.");
+        const auto f=inspect(w,uint64_t(reference.getSize()));const auto width=f.bits/8;
+        const auto payload=f.frames*f.channels*width;
+        if(payload>uint64_t(raw.getSize()))return Result::fail("Raw recording is shorter than reference PCM.");
+        const auto offset=uint64_t(raw.getSize())-payload;
+        const auto rawHash=checksum(raw,cancelled),wavHash=checksum(reference,cancelled);
+        r.seekg(0);char magic[4]{};read(r,magic,4);
+        if(std::string_view(magic,4)=="RIFF")return Result::fail("This recording already contains a WAV header; no raw family rule needed.");
+        const auto candidate=Pcm{f.bits,f.channels,f.rate,offset,f.frames,false};
+        inspect(r,uint64_t(raw.getSize()),candidate);
+        r.seekg(std::streamoff(offset));w.seekg(std::streamoff(f.offset));
+        std::array<char,65520> a{},b{};bool le=true,be=true;
+        for(uint64_t left=payload;left;){
+            if(cancelled.load())return Result::fail("Verification cancelled.");
+            auto n=size_t(std::min<uint64_t>(left,a.size()));read(r,a.data(),std::streamsize(n));read(w,b.data(),std::streamsize(n));
+            for(size_t i=0;i<n;i+=width)for(unsigned j=0;j<width;++j){
+                le=le&&a[i+j]==b[i+j];be=be&&a[i+j]==b[i+width-1-j];}
+            if(!le&&!be)return Result::fail("Reference PCM differs. No family verification was created.");
+            left-=n;
+        }
+        if(le==be)return Result::fail("Byte order is ambiguous. Use a representative reference with distinct sample bytes.");
+        if(checksum(raw,cancelled)!=rawHash||checksum(reference,cancelled)!=wavHash)return Result::fail("A reference changed during verification.");
+        const auto folder=familyDirectory(destination,roots);
+        if(!inside(destination,folder)||folder.createDirectory().failed())return Result::fail("Cannot create local verification store.");
+        auto target=folder.getChildFile(digest(suffix.toLowerCase())+".xml");
+        if(!inside(destination,target)||target.isSymbolicLink())return Result::fail("Unsafe verification target.");
+        XmlElement xml("VERIFIED_PCM_FAMILY");
+        xml.setAttribute("profile",roots.profileID);xml.setAttribute("sampleRoot",roots.samples.getFullPathName());
+        xml.setAttribute("suffix",suffix);xml.setAttribute("evidence",evidence);
+        xml.setAttribute("referenceRawSha256",rawHash);xml.setAttribute("referenceWavSha256",wavHash);
+        xml.setAttribute("bits",int(f.bits));xml.setAttribute("channels",int(f.channels));xml.setAttribute("rate",int(f.rate));
+        xml.setAttribute("offset",String(int64(offset)));xml.setAttribute("order",le?"little":"big");
+        TemporaryFile tmp(target);
+        if(cancelled.load()||!xml.writeTo(tmp.getFile())||!tmp.overwriteTargetFileWithTemporary())return Result::fail("Cannot save local verification rule.");
+        return Result::ok();
+    }catch(const std::exception& e){return Result::fail(String(e.what()));}
+}
+inline bool wavContainer(const File& file)
+{
+    std::ifstream input(localPath(file),std::ios::binary);char magic[4]{};
+    return bool(input.read(magic,4))&&std::string_view(magic,4)=="RIFF";
+}
+inline std::optional<Pcm> verifiedFormat(const File& library,const File& root,const File& recording,
+                                        const String& hash,const Sources* sources,std::optional<FamilyEvidence>& family)
+{
+    if(!recording.hasFileExtension("audio")||wavContainer(recording))return {};
+    const auto manual=recipePath(library,root,recording);
+    if(manual.existsAsFile())return recipe(manual,hash);
+    if(sources){family=familyFormat(library,*sources,recording);if(family)return family->format;}
+    return {};
+}
 struct Analysis
 {
     int regions = 0, supported = 0, unsupported = 0;
     int64 estimatedBytes = 0;
     bool complete = false, limited = false;
     StringArray issues;
+    std::map<File,int64> verifiedFiles;
+    std::set<String> unresolved, unsupportedOpcodes;
+    std::set<File> dependencies;
+    bool fragment=false, missingDependency=false;
 };
 
-inline Analysis analyze (const File& root, const File& definition, const File& library, std::atomic<bool>& cancelled)
+inline Analysis analyze (const File& root, const File& definition, const File& library, std::atomic<bool>& cancelled, const Sources* sources=nullptr)
 {
     Analysis analysis;
     const auto selectedRoot = localPath (root).lexically_normal();
@@ -104,15 +271,22 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
     const auto document = sfz::Parser().parse (path, [&] (const sfz::Path& dependency) -> std::optional<std::string>
     {
         if (cancelled.load() || ! permitted (dependency)) return {};
+        if(dependency!=path)analysis.dependencies.insert(localFile(dependency));
         const auto file = localFile (dependency);
         MemoryBlock bytes;
         if (! file.existsAsFile() || file.getSize() > 8 * 1024 * 1024 || ! file.loadFileAsData (bytes)) return {};
         if (bytes.isEmpty()) return std::string();
         return std::string (static_cast<const char*> (bytes.getData()), bytes.getSize());
-    }, sampler::maxZones, true);
+    }, sampler::maxZones, true, sources ? sfz::Resolver([&](const sfz::Path& p){
+        try{return localPath(sources->resolve(localFile(p),false));}catch(...){return sfz::Path{};}
+    }) : sfz::Resolver{}, sources ? sources->installationMacros() : sfz::MacroBindings{});
     if (! document.error.empty())
     {
         analysis.issues.add (String (document.error));
+        analysis.fragment=document.error=="No SFZ regions found.";
+        if(document.error.starts_with("Undefined SFZ macro:"))
+            analysis.issues.add("The original player may supply additional installation variables. Unknown variables remain unsupported; no sample mapping was guessed.");
+        analysis.missingDependency=document.error.starts_with("Cannot read SFZ definition:")||document.error.starts_with("Missing or ambiguous SFZ dependency:");
         return analysis;
     }
 
@@ -123,7 +297,8 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
             analysis.limited = true;
     }
     analysis.regions = static_cast<int> (document.regions.size());
-    std::set<sfz::Path> visited;
+    std::map<File,Pcm> verifiedSamples;
+    std::set<String> failedSamples;
     for (const auto& region : document.regions)
     {
         if (cancelled.load()) return analysis;
@@ -134,33 +309,49 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
             if (! sfz::translatedOpcodes().count (key) && key != "polyphony" && (! cc || *cc < 0 || *cc >= 120))
             {
                 analysis.issues.addIfNotAlreadyThere ("Unsupported or unverified opcode: " + String (key));
+                analysis.unsupportedOpcodes.insert(String(key));
                 analysis.limited = true;
             }
         }
         const auto samplePath = sfz::samplePath (path, region.ops);
-        if (! visited.insert (samplePath).second) continue;
+
         try
         {
-            const auto sample = localFile (samplePath);
-            if (sfz::get (region.ops, "sample").empty() || ! permitted (samplePath) || ! sample.existsAsFile())
+            if(sfz::get(region.ops,"sample").empty())throw std::runtime_error("Missing sample opcode.");
+            const auto sample = sources ? sources->resolve(localFile(samplePath),true) : localFile(samplePath);
+            if ((!sources&&!permitted(samplePath)) || ! sample.existsAsFile())
                 throw std::runtime_error ("Missing recording or path outside the original library.");
             if (! sample.hasFileExtension ("audio;wav;wave")) throw std::runtime_error ("Unsupported recovery recording extension.");
             const auto size = sample.getSize();
             if (size <= 0 || static_cast<std::uint64_t> (size) > UINT32_MAX)
                 throw std::runtime_error ("Empty recording or RIFF size limit exceeded.");
-            const auto recipeFile = recipePath (library, root, sample);
-            const auto verified = sample.hasFileExtension ("audio") && recipeFile.existsAsFile()
-                ? recipe (recipeFile, checksum (sample, cancelled)) : std::nullopt;
-            std::ifstream input (samplePath, std::ios::binary);
-            if (! input) throw std::runtime_error ("Could not open recording.");
-            const auto format = inspect (input, static_cast<std::uint64_t> (size), verified);
-            analysis.estimatedBytes += static_cast<int64> (format.frames * format.channels * (format.bits / 8)) + 45;
-            analysis.estimatedBytes += std::max<int64> (0, size - static_cast<int64> (format.frames * format.channels * (format.bits / 8)));
-            ++analysis.supported;
+
+            auto it=verifiedSamples.find(sample);
+            if(it==verifiedSamples.end()){
+
+                std::optional<FamilyEvidence> family;
+                const auto verified=sample.hasFileExtension("audio")&&!wavContainer(sample)
+                    ? verifiedFormat(library,sources?sources->samples:root,sample,checksum(sample,cancelled),sources,family):std::nullopt;
+                std::ifstream input(localPath(sample),std::ios::binary);
+                if(!input)throw std::runtime_error("Could not open recording.");
+                const auto format=inspect(input,uint64_t(size),verified);
+                const auto bytes=std::max<int64>(size,int64(format.frames*format.channels*(format.bits/8))+45);
+                analysis.estimatedBytes+=bytes;analysis.verifiedFiles.emplace(sample,bytes);++analysis.supported;
+                if(family)analysis.issues.addIfNotAlreadyThere("Verified family: "+family->rule+" | "+family->evidence);
+                it=verifiedSamples.emplace(sample,format).first;
+            }
+            if(sources)for(const auto* key:{"offset","end","loop_start","loop_end"}){
+                const auto text=sfz::get(region.ops,key);
+                if(text.empty())continue;
+                const auto n=sfz::integer(text);
+                if(!n||*n<0||uint64_t(*n)>=it->second.frames)throw std::runtime_error("SFZ offset/loop endpoint is outside verified recording.");
+            }
         }
         catch (const std::exception& error)
         {
-            ++analysis.unsupported;
+            const auto key=localFile(samplePath).getFullPathName();
+            if(failedSamples.insert(key).second)++analysis.unsupported;
+            analysis.unresolved.insert(key);
             analysis.issues.addIfNotAlreadyThere (localFile (samplePath).getFileName() + ": " + String (error.what()));
         }
     }
@@ -175,10 +366,13 @@ struct Installation
 };
 
 inline Result install (const File& sourceRoot, const File& definition, const File& library,
-                       Installation& installed, bool allowPartial, std::atomic<bool>& cancelled, std::atomic<int>* progress)
+                       Installation& installed, bool allowPartial, std::atomic<bool>& cancelled, std::atomic<int>* progress,
+                       const Sources* sources=nullptr)
 {
     try
     {
+        if(sources&&(!separateDestination(sources->definitions,library)||!separateDestination(sources->samples,library)))
+            return Result::fail("Destination overlaps original definition or recording folder.");
         const auto canonicalRoot = std::filesystem::canonical (localPath (sourceRoot));
         const auto destination = std::filesystem::weakly_canonical (localPath (library));
         if (contains (canonicalRoot, destination))
@@ -190,11 +384,13 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
         };
         if (! permitted (definition)) return Result::fail ("The definition is outside the selected library.");
         const auto relativeDefinition = definition.getRelativePathFrom (sourceRoot);
-        const auto id = digest (sourceRoot.getFileName() + "/" + relativeDefinition);
+        const auto sourceIdentity=sources?(sources->profileID=="CUSTOM"?String("CUSTOM/")+sourceRoot.getFileName():String(profile(sources->profileID).id)):sourceRoot.getFileName();
+        const auto id = digest (sourceIdentity + "/" + relativeDefinition);
         const auto store = library.getChildFile ("Recovered");
         const auto parent = store.getChildFile (id);
         const auto stage = parent.getChildFile (".import-" + Uuid().toString());
-        if (contains (canonicalRoot, std::filesystem::weakly_canonical (localPath (stage))))
+        if (!inside(library,stage)||contains (canonicalRoot, std::filesystem::weakly_canonical (localPath (stage)))
+            ||(sources&&inside(sources->samples,stage)))
             return Result::fail ("The managed content folder resolves inside the original library.");
         sampler::BankImportMedia transaction;
         const auto media = stage.getChildFile ("Samples");
@@ -204,13 +400,16 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
         XmlElement manifest ("STUDIO_RECOVERED_INSTRUMENT");
         manifest.setAttribute ("version", 1);
         manifest.setAttribute ("id", id);
-        manifest.setAttribute ("library", sourceRoot.getFileName());
+        manifest.setAttribute ("library", sourceIdentity);
+        if(sources){manifest.setAttribute("profile",sources->profileID);manifest.setAttribute("profileVersion",profile(sources->profileID).version);}
         manifest.setAttribute ("definition", relativeDefinition);
         manifest.setAttribute ("permissions", "Local recovery only; redistribution permission unverified.");
         std::map<File, String> definitions;
         std::map<File, File> mapped;
         std::map<String, File> recordings;
-        int64 sourceBytes = 0, installedBytes = 0;
+        int64 sourceBytes = 0, installedBytes = 0, sharedBytes=0;
+        int sharedCount=0;
+        const auto pool=store.getChildFile("Shared Recordings");
         sampler::Plugin::SfzRecovery recovery {
             allowPartial,
             [&] (const File& file)
@@ -220,16 +419,17 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
                 definitions.try_emplace (file, SHA256 (file).toHexString());
                 return true;
             },
-            [&] (const File& source, File& output) -> Result
+            [&] (const File& requested, File& output) -> Result
             {
                 try
                 {
+                    const auto source=sources?sources->resolve(requested,true):requested;
                     if (const auto found = mapped.find (source); found != mapped.end())
                     {
                         output = found->second;
                         return Result::ok();
                     }
-                    if (! permitted (source) || ! source.existsAsFile())
+                    if ((!sources&&!permitted(source)) || (sources&&!inside(sources->samples,source)) || ! source.existsAsFile())
                         throw std::runtime_error ("Missing recording or path outside the selected library.");
                     if (! source.hasFileExtension ("audio;wav;wave"))
                         throw std::runtime_error ("Unsupported recovery recording extension.");
@@ -237,11 +437,11 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
                     if (size <= 0 || static_cast<std::uint64_t> (size) > UINT32_MAX)
                         throw std::runtime_error ("Empty recording or RIFF size limit exceeded.");
                     const auto sourceHash = checksum (source, cancelled);
-                    const auto relative = source.getRelativePathFrom (sourceRoot);
+                    const auto relative = source.getRelativePathFrom (sources?sources->samples:sourceRoot);
                     std::ifstream input (localPath (source), std::ios::binary);
                     if (! input) throw std::runtime_error ("Could not read source recording.");
-                    const auto recipeFile = recipePath (library, sourceRoot, source);
-                    const auto verified = source.hasFileExtension ("audio") ? recipe (recipeFile, sourceHash) : std::nullopt;
+                    std::optional<FamilyEvidence> family;
+                    const auto verified=verifiedFormat(library,sources?sources->samples:sourceRoot,source,sourceHash,sources,family);
                     const auto format = inspect (input, static_cast<std::uint64_t> (size), verified);
                     const auto candidate = media.getChildFile (String (static_cast<int> (mapped.size())) + ".wav");
                     {
@@ -258,7 +458,37 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
                     if (! unique && ! candidate.deleteFile())
                         throw std::runtime_error ("Could not discard the staged duplicate.");
                     sourceBytes += size;
-                    if (unique) installedBytes += output.getSize();
+
+                    if (unique) {
+                        installedBytes += output.getSize();
+                        // Preserve G1 portable package paths. Hard links share
+                        // the physical recording on supported filesystems.
+                        // Never remove from the append-only pool on cancellation.
+                        if(sources&&inside(library,pool)&&pool.createDirectory().wasOk()){
+                            const auto pooled=pool.getChildFile(outputHash+".wav");
+                            if(!inside(library,pooled)||pooled.isSymbolicLink())throw std::runtime_error("Unsafe shared recording path.");
+                            std::error_code ec;
+                            if(!pooled.exists())std::filesystem::create_hard_link(localPath(candidate),localPath(pooled),ec);
+                            else {
+                                if(!pooled.existsAsFile()||checksum(pooled,cancelled)!=outputHash)throw std::runtime_error("Shared recording is damaged; repair or choose another destination.");
+                                const auto linked=media.getChildFile(Uuid().toString()+".link");
+                                std::filesystem::create_hard_link(localPath(pooled),localPath(linked),ec);
+                                if(!ec){std::filesystem::rename(localPath(linked),localPath(candidate),ec);
+                                    if(!ec){++sharedCount;sharedBytes+=candidate.getSize();}else linked.deleteFile();}
+                            }
+                        }
+                    }
+                    if(family){
+                        const auto dir=stage.getChildFile("Recipes");
+                        if(dir.createDirectory().failed())throw std::runtime_error("Cannot create generated recipe folder.");
+                        XmlElement generated("VERIFIED_PCM");generated.setAttribute("sha256",sourceHash);
+                        generated.setAttribute("bits",int(format.bits));generated.setAttribute("channels",int(format.channels));
+                        generated.setAttribute("rate",int(format.rate));generated.setAttribute("order",format.bigEndian?"big":"little");
+                        generated.setAttribute("offset",String(int64(format.offset)));generated.setAttribute("frames",String(int64(format.frames)));
+                        generated.setAttribute("family",family->rule);generated.setAttribute("evidence",family->evidence);
+                        generated.setAttribute("referenceRawSha256",family->rawHash);generated.setAttribute("referenceWavSha256",family->wavHash);
+                        if(!generated.writeTo(dir.getChildFile(sourceHash+".pcm.xml")))throw std::runtime_error("Cannot save generated local recipe.");
+                    }
                     mapped.emplace (source, output);
                     auto* row = manifest.createNewChildElement ("RECORDING");
                     row->setAttribute ("source", relative);
@@ -271,13 +501,20 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
                     row->setAttribute ("frames", String (static_cast<int64> (format.frames)));
                     row->setAttribute ("offset", String (static_cast<int64> (format.offset)));
                     row->setAttribute ("byteOrder", format.bigEndian ? "big" : "little");
+                    if(family){row->setAttribute("familyRule",family->rule);row->setAttribute("verificationEvidence",family->evidence);
+                        row->setAttribute("referenceRawSha256",family->rawHash);row->setAttribute("referenceWavSha256",family->wavHash);}
                     return Result::ok();
                 }
                 catch (const std::exception& error)
                 {
-                    return Result::fail (source.getFileName() + ": " + String (error.what()));
+                    return Result::fail (requested.getFileName() + ": " + String (error.what()));
                 }
-            }
+
+            },
+            sources ? std::function<File(const File&)>([&](const File& path){
+                try{return sources->resolve(path,false);}catch(...){return File();}
+            }) : std::function<File(const File&)>{},
+            sources ? sources->installationMacros() : sfz::MacroBindings{}
         };
         sampler::Instrument instrument;
         String report;
@@ -293,7 +530,7 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
             row->setAttribute ("sha256", hash);
         }
         instrument.sourceInstrument = relativeDefinition;
-        instrument.sourceLibrary = sourceRoot.getFileName();
+        instrument.sourceLibrary = sourceIdentity;
         const auto pickedName = File::createLegalFileName (definition.getFileNameWithoutExtension()).substring (0, 100);
         const auto target = stage.getChildFile (pickedName + ".studiosampler");
         if (auto result = sampler::Plugin::writeConvertedPreset (instrument, target); result.failed()) return result;
@@ -301,11 +538,13 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
         manifest.setAttribute ("presetSha256", SHA256 (target).toHexString());
         const auto finalFolder = parent.getChildFile (digest (manifest.toString (XmlElement::TextFormat().singleLine())));
         const auto finalPreset = finalFolder.getChildFile (target.getFileName());
-        const auto summary = "Library: " + sourceRoot.getFileName() + " | "
+        if(!inside(library,finalFolder)||finalFolder.isSymbolicLink())return Result::fail("Unsafe recovery revision destination.");
+        const auto summary = "Library: " + sourceIdentity + " | "
             + String (static_cast<int> (mapped.size())) + " recordings | "
             + String (static_cast<int> (mapped.size() - recordings.size())) + " duplicate recordings | "
             + File::descriptionOfSizeInBytes (sourceBytes) + " source | "
-            + File::descriptionOfSizeInBytes (installedBytes) + " installed\n"
+            + File::descriptionOfSizeInBytes (installedBytes) + " package media | "
+            + String(sharedCount)+" shared pool links reused ("+File::descriptionOfSizeInBytes(sharedBytes)+")\n"
             + finalFolder.getFullPathName() + "\n";
         if (! manifest.writeTo (stage.getChildFile ("Manifest.xml"))
             || ! stage.getChildFile ("Compatibility.txt").replaceWithText (summary + report))
@@ -320,7 +559,7 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
             {
                 if (cancelled.load()) return Result::fail ("Import cancelled.");
                 const auto previous = finalFolder.getChildFile (file.getRelativePathFrom (stage));
-                if (! previous.existsAsFile() || checksum (previous, cancelled) != hash)
+                if (! inside(library,previous)||previous.isSymbolicLink()||! previous.existsAsFile() || checksum (previous, cancelled) != hash)
                     return Result::fail ("Existing recovery revision has missing or changed recordings.");
             }
         }
