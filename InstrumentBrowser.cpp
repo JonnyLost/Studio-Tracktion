@@ -24,6 +24,22 @@ bool isAria (const PluginDescription& plugin)
         || (plugin.manufacturerName.containsIgnoreCase ("Garritan") && plugin.name.containsIgnoreCase ("ARIA"));
 }
 
+// Source and format are metadata, not competing musical families.
+String browserFamily (const String& family)
+{
+    if (family.equalsIgnoreCase ("Keys") || family.equalsIgnoreCase ("Keyboards") || family.equalsIgnoreCase ("Pianos"))
+        return "Keyboards & Pianos";
+    if (family.equalsIgnoreCase ("Strings") || family.equalsIgnoreCase ("Orchestral Strings"))
+        return "Strings";
+    if (family.equalsIgnoreCase ("Chromatic Percussion") || family.equalsIgnoreCase ("Percussion"))
+        return "Percussion";
+    if (family.equalsIgnoreCase ("Synth") || family.equalsIgnoreCase ("Synth Sounds") || family.equalsIgnoreCase ("Synth Effects") || family.equalsIgnoreCase ("Synth Pads"))
+        return "Synthesizers";
+    if (family.equalsIgnoreCase ("Studio") || family.equalsIgnoreCase ("Audio Units") || family.equalsIgnoreCase ("Apple Sounds") || family.equalsIgnoreCase ("SoundFonts"))
+        return "Instrument Engines & Plug-ins";
+    return family;
+}
+
 void drawInstrument (Graphics& g, Rectangle<float> bounds, const String& name, const String& family, bool effect, Colour colour)
 {
     drawInstrumentIcon(g,bounds,effect?InstrumentIcon::effect:instrumentIcon(name,family),colour);
@@ -385,6 +401,23 @@ void InstrumentBrowser::rebuildCatalog()
                 "Recovered from " + provenance + ". See Compatibility.txt alongside the preset.", {}, true,
                 false, false, -1, latest });
             }
+    for (auto& entry : entries)
+    {
+        if (! entry.effect)
+        {
+            // Classify playable SoundFont programs by their name when possible.
+            // Do not classify an unknown recording as a different instrument.
+            if (entry.sfProgram >= 0)
+            {
+                const auto suggested = library::suggestedFamily (entry.name);
+                if (entry.sfBank == 128) entry.family = "Percussion";
+                else if (suggested != "Unclassified" && suggested.isNotEmpty()) entry.family = suggested;
+            }
+            if (entry.key == "missing-aria" || (entry.patch == nullptr && isAria (entry.plugin)))
+                entry.family = "Instrument Engines & Plug-ins";
+            entry.family = browserFamily (entry.family);
+        }
+    }
     std::stable_sort (entries.begin(), entries.end(), [] (const Entry& a, const Entry& b)
     {
         if (a.available != b.available) return a.available;
@@ -398,6 +431,8 @@ void InstrumentBrowser::rebuildCatalog()
             )
             families.addIfNotAlreadyThere (entry.family);
     families.sortNatural();
+    families.removeString ("All Instruments");
+    families.insert (0, "All Instruments");
     if (! families.contains (family) || family.isEmpty()) family = "All Instruments";
     {
         ScopedValueSetter<bool> updating (refreshing, true);
@@ -797,7 +832,7 @@ void InstrumentBrowser::resized()
     if (programs.isVisible()) programs.setBounds (actions.removeFromLeft (actions.getWidth()/2).reduced (1));
     favourite.setBounds (actions.reduced (1));
     if (twoColumns)
-        familyList.setBounds (area.removeFromLeft (area.getWidth() * 42 / 100).reduced (1));
+        familyList.setBounds (area.removeFromLeft (area.getWidth() * 46 / 100).reduced (1));
     else compactFamily.setBounds (area.removeFromTop (m.control (27)));
     resultList.setBounds (area.reduced (1));
     detailPanel = artwork;

@@ -1461,7 +1461,9 @@ public:
 
     void paintOverChildren (Graphics& g) override
     {
-        if (edit == nullptr || editor == nullptr || ruler.isEmpty())
+        // The Desk is an opaque foreground view; parent overlays must not paint across it.
+        if (environmentWelcome.isVisible() || environmentWelcome.journalOpenInStudio()
+            || edit == nullptr || editor == nullptr || ruler.isEmpty())
             return;
         const auto area = Rectangle<int> (ruler.getX(), timeline.getY(),
                                           ruler.getWidth(), timeline.getHeight());
@@ -3565,7 +3567,7 @@ private:
         if (midiKeyboardWindow != nullptr)
             midiKeyboardWindow->panel.setSelectedInstrument (name);
 
-        std::bitset<128> activity;
+        studio::KeyboardActivitySnapshot activity;
         studio::KeyboardPerformanceValues liveControls;
         studio::KeyboardPerformanceValues playbackControls;
         if (selected != nullptr)
@@ -3582,15 +3584,15 @@ private:
                 observedInspectorValues = shared;
             }
             keyboardInputActivity.watch (*edit, nextId, engine.getDeviceManager(), channel);
-            activity = keyboardInputActivity.snapshot();
+            activity = keyboardInputActivity.detailedSnapshot();
             liveControls = keyboardInputActivity.consumePerformance();
 
             auto& transport = edit->getTransport();
             if (transport.isPlaying() || transport.isRecording())
             {
                 const auto position = transport.getPosition();
-                activity |= studio::keyboardPlaybackNotes (*selected, position,
-                                                            lastKeyboardPlaybackPosition);
+                activity.merge (studio::keyboardPlaybackActivity (*selected, position,
+                                                            lastKeyboardPlaybackPosition));
                 playbackControls = studio::keyboardPlaybackPerformance (*selected, position, displayedPreviewChannel);
                 lastKeyboardPlaybackPosition = position;
             }
@@ -10004,6 +10006,16 @@ int StudioView::runInterfaceReview (const File& output)
     deskButton.onClick();
     if (! environmentWelcome.isVisible() || edit.get() != navigationEdit || workspace != navigationWorkspace)
         return fail ("Desk navigation changed the current edit");
+    // Parent paint-over-children must not leak arrangement ticks onto the Desk.
+    {
+        Image overlay (Image::ARGB, jmax (1, getWidth()), jmax (1, getHeight()), true);
+        Graphics graphics (overlay);
+        paintOverChildren (graphics);
+        for (int y = 0; y < overlay.getHeight(); ++y)
+            for (int x = 0; x < overlay.getWidth(); ++x)
+                if (overlay.getPixelAt (x, y).getAlpha() != 0)
+                    return fail ("Arrangement overlay leaked onto Composer's Desk");
+    }
     environmentWelcome.dismiss();
     if (isShowing())
     {
