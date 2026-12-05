@@ -107,6 +107,7 @@ public:
         bool allowPartial = false;
         std::function<bool(const juce::File&)> permits;
         std::function<juce::Result(const juce::File&, juce::File&)> installSample;
+        std::function<juce::File(const juce::File&)> resolveDefinition;
     };
     static juce::Result prepareSfz (const juce::File&, const Instrument& cache, Instrument&, juce::String& report,
                                    std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr,

@@ -2,6 +2,8 @@
 #pragma once
 #include "StudioSampler.h"
 
+namespace studio::recovery { struct Sources; }
+
 namespace studio::instrumentimport
 {
 enum class Compatibility { supported, partial, originalPlayer, unsupported };
@@ -25,6 +27,9 @@ struct Inventory
 {
     juce::File root;
     juce::File selection;
+    std::shared_ptr<recovery::Sources> recoverySources;
+    int discoveredDefinitions=0, sharedFragments=0, uniqueVerified=0, unresolvedRecordings=0, unsupportedOpcodes=0;
+    int64_t uniqueRecordingBytes=0, estimatedSharedSavings=0;
     bool complete = false;
     int reused = 0;
     juce::String listingFingerprint;
@@ -42,7 +47,8 @@ struct Progress
 
 bool canConvert (Compatibility, bool allowPartial);
 Inventory scan (const juce::File& selection, Progress&, const juce::File& indexDirectory = {},
-                const juce::File& sampleRoot = {}, const juce::File& recoveryDirectory = {});
+                const juce::File& sampleRoot = {}, const juce::File& recoveryDirectory = {},
+                const juce::String& profileID = {});
 Inventory proposeSampleFolder (const juce::File&, Progress&);
 juce::Result relinkPreset (const juce::File& preset, const juce::File& originalRoot,
                          const juce::File& newRoot, const juce::File& catalog,

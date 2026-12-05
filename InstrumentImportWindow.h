@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "InstrumentLibrary.h"
+#include "GarritanProfiles.h"
 #include <thread>
 
 namespace studio::instrumentimport
@@ -43,9 +44,15 @@ private:
     const Definition* selected() const;
     juce::File recoveryDirectory() const;
     void setRecoveryDirectory (const juce::File&);
+    void setGarritanMode(bool);
+    void restoreProfile();
+    void invalidateRecovery();
+    juce::File profileSettings() const;
 
     juce::File catalog, externalRecovery, report, lastSource, lastSamples;
-    bool lastWasBuilder = false, lastWasRecovery = false;
+    bool lastWasBuilder = false, lastWasRecovery = false, garritanMode=false;
+    juce::File definitionFolder,recordingFolder;
+    juce::String selectedProfile{"GPO4"};
     Inventory inventory;
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<Task> task;
@@ -58,5 +65,9 @@ private:
         relink { "Relink Studio Preset" }, convertOne { "Convert Selected" }, batchConvert { "Batch Convert" },
         cancel { "Cancel" }, reveal { "View Compatibility Report" }, contentFolder { "Content Folder" };
     juce::ToggleButton partial { "Approve partial mappings" };
+    juce::ComboBox libraryProfile;
+    juce::Label definitionPath,recordingPath,destinationPath;
+    juce::TextButton chooseDefinitions{"Instrument Definitions..."},chooseRecordings{"Sample Recordings..."},
+        sameFolder{"Use Same Folder"},analyzeLibrary{"Analyze Library"},backToGeneral{"Other Importers"};
 };
 }

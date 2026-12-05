@@ -25,6 +25,7 @@ struct Document
     std::string error;
 };
 using Loader = std::function<std::optional<std::string>(const Path&)>;
+using Resolver = std::function<Path(const Path&)>;
 inline bool space (char c) { return std::isspace (static_cast<unsigned char> (c)) != 0; }
 inline bool ident (char c) { return std::isalnum (static_cast<unsigned char> (c)) != 0 || c == '_'; }
 inline std::string trim (std::string_view s)
@@ -115,12 +116,12 @@ inline Path samplePath (const Path& definition, const Opcodes& ops)
 class Parser
 {
 public:
-    Document parse (const Path& source, const Loader& load, int limit = 128, bool nestedRelative = false)
+    Document parse (const Path& source, const Loader& load, int limit = 128, bool nestedRelative = false, Resolver resolver = {})
     {
         doc = {}; defines.clear(); active.clear(); bytes = files = 0;
         global.clear(); master.clear(); group.clear(); region.clear(); control.clear();
         section = Section::none; line = regionLine = 1; root = source.parent_path();
-        relativeIncludes = nestedRelative;
+        relativeIncludes = nestedRelative; resolve = std::move(resolver);
         regionLimit = std::clamp (limit, 1, 4096);
         std::string flat;
         if (! expand (source.lexically_normal(), load, flat, 0)) return std::move (doc);
@@ -135,6 +136,7 @@ private:
     Document doc;
     Path root;
     bool relativeIncludes = false;
+    Resolver resolve;
     std::map<std::string, std::string> defines;
     std::set<Path> active;
     Opcodes control, global, master, group, region;
@@ -171,8 +173,10 @@ private:
         }
         return fail ("Recursive SFZ macro.");
     }
-    bool expand (const Path& source, const Loader& load, std::string& out, int depth)
+    bool expand (const Path& requested, const Loader& load, std::string& out, int depth)
     {
+        const auto source = resolve ? resolve(requested) : requested;
+        if(source.empty())return fail("Missing or ambiguous SFZ dependency: " + requested.string());
         if (depth >= 16 || ++files > 64 || active.count (source))
             return fail ("SFZ include cycle or include limit: " + source.string());
         const auto data = load (source);

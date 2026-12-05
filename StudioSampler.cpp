@@ -868,7 +868,11 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 if (! file.loadFileAsData (bytes)) return {};
                 if (bytes.getSize() == 0) return std::string();
                 return std::string (static_cast<const char*> (bytes.getData()), bytes.getSize());
-            }, maxZones, recovery != nullptr);
+            }, maxZones, recovery != nullptr, recovery && recovery->resolveDefinition
+                ? sfz::Resolver([&](const sfz::Path& path) {
+                    const auto file=recovery->resolveDefinition(pathToFile(path));
+                    return file==File()?sfz::Path{}:sfz::path(file.getFullPathName().toStdString());
+                }) : sfz::Resolver{});
     }
     catch (const std::exception& e) { return Result::fail ("Cannot parse SFZ: " + String (e.what())); }
     if (aborted()) return Result::fail ("Import cancelled.");
