@@ -69,6 +69,7 @@ private:
         juce::String patchStatus {};
         int sfBank=-1,sfProgram=-1;
         juce::String sfFingerprint;
+        juce::String source; // display provenance, independent of family and playback format
     };
 
     struct Rows final : juce::ListBoxModel
@@ -98,7 +99,8 @@ private:
     const aria::Catalog* ariaCatalog = nullptr;
     std::vector<Entry> entries;
     std::vector<size_t> filtered;
-    juce::StringArray families, types;
+    juce::StringArray families, types, sources;
+    juce::String sourceFilter;
     juce::String family, type, selectedKey, targetName, targetRestriction, statusMessage, hostedAppleIdentifier;
     enum class Collection { instruments, appleSounds, appleEffects };
     Collection collection = Collection::instruments;
@@ -107,7 +109,7 @@ private:
     int currentGmProgram = -1;
     Rows familyRows { *this, Rows::families }, typeRows { *this, Rows::types }, resultRows { *this, Rows::results };
     juce::ListBox familyList, typeList, resultList;
-    juce::ComboBox compactFamily, compactType, libraryView;
+    juce::ComboBox compactFamily, compactType, libraryView, sourceView;
     juce::TextEditor search;
     juce::Label detailsTitle, instrumentName, vendor, explanation, status, count;
     juce::TextButton close { "Hide" }, manage { "Plug-ins..." }, load { "Load on Selected Track" }, add { "Add as New Track" },
@@ -120,6 +122,10 @@ private:
     juce::Rectangle<int> art, detailPanel;
     const Entry* selected() const;
     void rebuildCatalog();
+    void rebuildSources();
+    void rebuildFamilies();
+    bool matchesCollection (const Entry&) const;
+    bool matchesSource (const Entry&) const;
     void rebuildTypes();
     void rebuildResults();
     void updateDetails();
