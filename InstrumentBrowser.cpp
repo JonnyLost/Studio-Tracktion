@@ -28,7 +28,7 @@ bool isAria (const PluginDescription& plugin)
 String browserFamily (const String& family)
 {
     if (family.equalsIgnoreCase ("Keys") || family.equalsIgnoreCase ("Keyboards") || family.equalsIgnoreCase ("Pianos"))
-        return "Keyboards & Pianos";
+        return "Keyboards";
     if (family.equalsIgnoreCase ("Strings") || family.equalsIgnoreCase ("Orchestral Strings"))
         return "Strings";
     if (family.equalsIgnoreCase ("Chromatic Percussion") || family.equalsIgnoreCase ("Percussion"))
@@ -36,7 +36,7 @@ String browserFamily (const String& family)
     if (family.equalsIgnoreCase ("Synth") || family.equalsIgnoreCase ("Synth Sounds") || family.equalsIgnoreCase ("Synth Effects") || family.equalsIgnoreCase ("Synth Pads"))
         return "Synthesizers";
     if (family.equalsIgnoreCase ("Studio") || family.equalsIgnoreCase ("Audio Units") || family.equalsIgnoreCase ("Apple Sounds") || family.equalsIgnoreCase ("SoundFonts"))
-        return "Instrument Engines & Plug-ins";
+        return "Engines & Plug-ins";
     return family;
 }
 
@@ -412,9 +412,10 @@ void InstrumentBrowser::rebuildCatalog()
                 const auto suggested = library::suggestedFamily (entry.name);
                 if (entry.sfBank == 128) entry.family = "Percussion";
                 else if (suggested != "Unclassified" && suggested.isNotEmpty()) entry.family = suggested;
+                else entry.family = "Other Sounds";
             }
             if (entry.key == "missing-aria" || (entry.patch == nullptr && isAria (entry.plugin)))
-                entry.family = "Instrument Engines & Plug-ins";
+                entry.family = "Engines & Plug-ins";
             entry.family = browserFamily (entry.family);
         }
     }
@@ -689,7 +690,7 @@ String InstrumentBrowser::Rows::getNameForRow (int row)
         return entry.name + ", " + entry.vendor + ", " + entry.patchStatus;
     return (browser.favouriteKeys.contains (entry.key) ? "Favorite: " : String())
              + entry.name + ", " + entry.type + ", " + (entry.available ? "available"
-             : entry.family == "Studio" ? "planned" : "unavailable");
+             : entry.key.startsWith ("studio-") ? "planned" : "unavailable");
 }
 
 void InstrumentBrowser::Rows::paintListBoxItem (int row, Graphics& g, int w, int h, bool selectedRow)
@@ -720,11 +721,11 @@ void InstrumentBrowser::Rows::paintListBoxItem (int row, Graphics& g, int w, int
         && entry.plugin.createIdentifierString() == browser.hostedAppleIdentifier
         && entry.gmProgram == browser.currentGmProgram;
     g.setColour (activeGm ? colours::focus : entry.available ? colours::signal
-                           : entry.family == "Studio" ? colours::secondary : colours::warning);
+                           : entry.key.startsWith ("studio-") ? colours::secondary : colours::warning);
     g.drawFittedText (entry.type + " | " + (activeGm ? "Selected on track"
                     : entry.patch != nullptr ? entry.patchStatus
                     : entry.effect ? "Insert Effect"
-                    : entry.available ? "Available" : entry.family == "Studio" ? "Planned" : "Unavailable"),
+                    : entry.available ? "Available" : entry.key.startsWith ("studio-") ? "Planned" : "Unavailable"),
                       bounds, Justification::centredLeft, 1, 1.0f);
 }
 
