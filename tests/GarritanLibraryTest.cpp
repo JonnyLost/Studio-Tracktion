@@ -316,13 +316,13 @@ int runLibraryTest()
         recovery::convert(input,output,bytes.size(),recovery::Pcm{16,2,44100,0,1000,false},recovered.cancelled);}
     // Synthetic bank, deliberately using the legacy literal '<' attribute
     // syntax. Per-element settings override bank defaults.
-    const auto bank=defs.getChildFile("Fixture.bank.xml");
-    if(!bank.replaceWithText("<AriaBank vendor=\"Garritan\"><Define name=\"$midi_legato\" value=\"<midi> type=fixture\"/>"
+    const auto fixtureBankFile=defs.getChildFile("Fixture.bank.xml");
+    if(!fixtureBankFile.replaceWithText("<AriaBank vendor=\"Garritan\"><Define name=\"$midi_legato\" value=\"<midi> type=fixture\"/>"
         "<Define name=\"$sustain_sw\" value=\"off\"/><Define name=\"$bend_up\" value=\"0\"/><Define name=\"$bend_down\" value=\"0\"/>"
         "<AriaProgram name=\"Standard/Alternate\"><AriaElement path=\"Alternate.sfz\">"
         "<Define name=\"$midi_legato\" value=\" \"/><Define name=\"$sustain_sw\" value=\"on\"/></AriaElement></AriaProgram></AriaBank>"))
         return fail("bank fixture");
-    const auto parsedBanks=recovery::readBank(bank);
+    const auto parsedBanks=recovery::readBank(fixtureBankFile);
     if(parsedBanks.size()!=1||parsedBanks[0].macros.at("$sustain_sw")!="on"||studio::sfz::trim(parsedBanks[0].macros.at("$midi_legato"))!="")
         return fail("legacy bank macro overrides");
     std::atomic<bool> signalCancelled{false};
