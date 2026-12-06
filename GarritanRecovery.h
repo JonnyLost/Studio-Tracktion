@@ -417,8 +417,27 @@ inline Result saveAudition(const AuditionReview& review,const std::atomic<bool>&
         xml.setAttribute("definitionRoot",roots.definitions.getFullPathName());xml.setAttribute("definition",review.definition.getRelativePathFrom(roots.definitions));
         xml.setAttribute("definitionSha256",review.definitionHash);
         const auto& layout=review.selected;
-        xml.setAttribute("bits",int(layout.bits));xml.setAttribute("channels",int(layout.channels));xml.setAttribute("rate",int(layout.rate));
-        xml.setAttribute("order",layout.bigEndian?"big":"little");
+        // Preserve earlier approvals for other exact files in this definition.
+        // A changed recording can be reviewed again without revoking unaffected
+        // recordings, including a different individually approved layout.
+        if(target.existsAsFile()&&target.getSize()<2*1024*1024){
+            auto previous=XmlDocument::parse(target);
+            if(previous&&previous->hasTagName("OWNER_AUDITION_PCM")
+               &&previous->getStringAttribute("profile")==roots.profileID
+               &&previous->getStringAttribute("sampleRoot")==roots.samples.getFullPathName()
+               &&previous->getStringAttribute("definitionRoot")==roots.definitions.getFullPathName()
+               &&previous->getStringAttribute("definition")==review.definition.getRelativePathFrom(roots.definitions)
+               &&previous->getStringAttribute("definitionSha256")==review.definitionHash){
+                std::set<String> replaced;
+                for(const auto& [file,minimum]:review.recordings){ignoreUnused(minimum);replaced.insert(file.getRelativePathFrom(roots.samples));}
+                std::set<String> retained;
+                for(auto* entry:previous->getChildIterator()){
+                    const auto path=entry->getStringAttribute("path");
+                    if(entry->hasTagName("RECORDING")&&!replaced.count(path)&&retained.insert(path).second)
+                        xml.addChildElement(new XmlElement(*entry));
+                }
+            }
+        }
         for(const auto& [file,minimum]:review.recordings){
             const auto it=review.hashes.find(file);
             if(it==review.hashes.end()||checksum(file,cancelled)!=it->second)return Result::fail("Recording changed after preview: "+file.getFileName());
@@ -427,6 +446,8 @@ inline Result saveAudition(const AuditionReview& review,const std::atomic<bool>&
             auto* entry=xml.createNewChildElement("RECORDING");
             entry->setAttribute("path",file.getRelativePathFrom(roots.samples));entry->setAttribute("sha256",it->second);
             entry->setAttribute("frames",String(int64(p->frames)));
+            entry->setAttribute("bits",int(layout.bits));entry->setAttribute("channels",int(layout.channels));
+            entry->setAttribute("rate",int(layout.rate));entry->setAttribute("order",layout.bigEndian?"big":"little");
         }
         TemporaryFile temp(target);
         if(cancelled.load()||!xml.writeTo(temp.getFile())||cancelled.load()||!temp.overwriteTargetFileWithTemporary())
@@ -446,11 +467,11 @@ inline std::optional<FamilyEvidence> approvedAudition(const File& library,const 
        ||xml->getStringAttribute("definitionRoot")!=roots.definitions.getFullPathName()
        ||xml->getStringAttribute("definition")!=definition.getRelativePathFrom(roots.definitions)
        ||xml->getStringAttribute("definitionSha256")!=checksum(definition,cancelled))return {};
-    const auto order=xml->getStringAttribute("order");
-    if(order!="little"&&order!="big")return {};
-    const Pcm layout{unsigned(xml->getIntAttribute("bits")),unsigned(xml->getIntAttribute("channels")),unsigned(xml->getIntAttribute("rate")),0,0,order=="big"};
     for(auto* entry:xml->getChildIterator())if(entry->hasTagName("RECORDING")&&entry->getStringAttribute("path")==recording.getRelativePathFrom(roots.samples)){
         if(entry->getStringAttribute("sha256")!=hash)return {};
+        const auto order=entry->getStringAttribute("order");
+        if(order!="little"&&order!="big")return {};
+        const Pcm layout{unsigned(entry->getIntAttribute("bits")),unsigned(entry->getIntAttribute("channels")),unsigned(entry->getIntAttribute("rate")),0,0,order=="big"};
         const auto p=checkAuditionRecording(roots,recording,1,layout,cancelled);
         if(!p||entry->getStringAttribute("frames")!=String(int64(p->frames)))return {};
         return FamilyEvidence{*p,"Owner-approved raw audition",
