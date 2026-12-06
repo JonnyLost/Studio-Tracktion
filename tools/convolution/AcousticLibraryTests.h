@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include "AcousticLibrary.h"
+#include "AcousticRegistry.h"
 
 static void acousticLibraryTests()
 {
@@ -56,8 +56,20 @@ static void acousticLibraryTests()
     auto manifest=lib::manifest(root).loadFileAsString();
     require(!manifest.contains(workspace.getFullPathName()),"no absolute source path in manifest");
     lib::Catalog restored;require(lib::read(root,restored).wasOk()&&restored.id==lid&&restored.presets.size()==2,"reload");
+    const auto registryFile=workspace.getChildFile("Registry.xml");
+    lib::Registry roots;
+    require(lib::registerRoot(registryFile,root,roots).wasOk()&&roots.size()==1,"register library");
+    require(lib::browse(roots,"Hall").size()==2,"browse registered spaces");
+    lib::Registry reread;require(lib::readRegistry(registryFile,reread).wasOk()&&reread[0].id==lid,"persist registered roots");
     auto moved=workspace.getChildFile("External SSD simulation");
     require(root.moveFileTo(moved),"relocate acoustic library");root=moved;
+    juce::StringArray offline;
+    require(lib::browse(roots,{}, {}, {},false,&offline).empty()&&offline.size()==1,"offline roots retained");
+    require(lib::registerRoot(registryFile,root,roots).failed(),"relocation requires explicit approval");
+    require(lib::registerRoot(registryFile,root,roots,true).wasOk(),"register relocated library");
+    juce::File resolved;
+    require(lib::resolve(roots,{lid,first},resolved).wasOk()&&resolved==root,"resolve relocated stable reference");
+    require(lib::browse(roots,"Hall").size()==2,"browse relocated library");
     lib::Preset loaded;Impulse ir;
     require(lib::load(root,{lid,second},loaded,ir).wasOk()&&loaded.room.mapping==Mapping{3,2,1,0},"load moved library by stable IDs");
     require(lib::load(root,{juce::Uuid().toString(),second},loaded,ir).failed(),"wrong library rejected");
@@ -84,5 +96,6 @@ static void acousticLibraryTests()
     require(lib::read(root,restored).failed()&&restored.id==lid,"reject path traversal");
     require(mf.replaceWithText(safe),"restore manifest");
     require(lib::read(root,restored).wasOk(),"manifest recovery");
+    require(lib::unregisterRoot(registryFile,lid,roots).wasOk()&&roots.empty()&&lib::manifest(root).existsAsFile(),"unregister retains resources");
     std::cout<<"PASS: acoustic library import, deduplication, metadata, search, relocation, artwork, audition, missing/corrupt repair and manifest validation\n";
 }

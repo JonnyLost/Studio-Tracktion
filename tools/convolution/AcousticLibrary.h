@@ -4,6 +4,7 @@
 #include "RoomTransition.h"
 #include <juce_cryptography/juce_cryptography.h>
 #include <set>
+#include <limits>
 #include <vector>
 
 namespace studio::acoustics::library
@@ -288,7 +289,7 @@ inline Result importWave(const File& root,const File& source,Preset proposed,Cat
     if(auto r=stageCopy(source,audioDir(root),maxAudio,stage);r.failed())return r;
     Impulse ir;if(auto r=readWave(stage,ir);r.failed())return r;
     if(auto r=digest(stage,maxAudio,proposed.audioHash);r.failed())return r;
-    proposed.id=juce::Uuid().toString();proposed.revision=1;proposed.artworkHash={};
+    proposed.id=juce::Uuid().toString();proposed.revision=1;proposed.artworkHash=String();
     proposed.channels=ir.samples.getNumChannels();proposed.frames=ir.samples.getNumSamples();proposed.rate=ir.rate;
     if(proposed.source.trim().isEmpty())proposed.source=source.getFileName();
     if(!validMetadata(proposed))return Result::fail("Invalid metadata or explicit IR channel mapping required");

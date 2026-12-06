@@ -85,7 +85,9 @@ Missing and corrupted audio can be repaired with an exact checksum match.
 Full validation, catalog operations, and offline audition are off audio thread.
 The preview accepts an arbitrary stereo buffer and returns rendered audio plus
 tail; playback/monitor gain and UI are deferred to Stage integration.
-No built-in venue recordings, live library browser, persistent multi-root
-registration, package export wizard, backup or content redistribution.
-Relocation is supported by reopening a moved root with unchanged library UUID;
-a future root registry will map UUIDs to local paths.
+No built-in venue recordings, live GUI library browser, package export wizard,
+backup or content redistribution. A separate machine-local versioned registry
+maps UUIDs to local roots, retains offline roots, supports explicit relocation,
+searches across registered libraries, validates root identity, and unregisters
+without deleting content. All registry operations require a serialized writer.
+Only available libraries participate in browsing; offline roots are reported.
