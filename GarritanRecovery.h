@@ -585,6 +585,7 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
     }
     std::map<File,Pcm> verifiedSamples;
     std::set<String> failedSamples;
+    bool invalidCc1=false;
     for (const auto& region : document.regions)
     {
         if (cancelled.load()) return analysis;
@@ -596,6 +597,7 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
             }
         }catch(const std::exception& e){
             analysis.limited=true;
+            invalidCc1=true;
             analysis.issues.addIfNotAlreadyThere("CC1 mapping requires investigation: "+String(e.what()));
         }
         for (const auto& [key, value] : region.ops)
@@ -664,7 +666,7 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
             analysis.issues.addIfNotAlreadyThere (localFile (samplePath).getFileName() + ": " + String (error.what()));
         }
     }
-    analysis.complete = ! cancelled.load() && analysis.supported > 0 && analysis.unsupported == 0;
+    analysis.complete = ! cancelled.load() && !invalidCc1 && analysis.supported > 0 && analysis.unsupported == 0;
     return analysis;
 }
 
