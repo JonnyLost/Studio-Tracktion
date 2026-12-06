@@ -86,11 +86,13 @@ struct Group
 bool validGroup (const Group&) noexcept;
 float velocityWeight (const Zone&, int velocity) noexcept;
 
+enum class PedalMode { sustain=0, disabled=1, legato=2 };
 struct Settings
 {
     float attack = 0.005f, decay = 0.12f, sustain = 1.0f, release = 0.12f;
     float gainDb = -9, semitones = 0, bendRange = 2;
     int polyphony = 32;
+    PedalMode pedalMode = PedalMode::sustain;
 };
 
 struct Bank
@@ -168,10 +170,10 @@ private:
     bool groupMatches (const Group&, int channel) const noexcept;
     bool controlNote (int channel, int note, bool on) noexcept;
     void releaseSamples (int source, int channel, int note) noexcept;
-    void playZones (int source, int channel, int note, int velocity, bool releasing, unsigned short mask) noexcept;
+    void playZones (int source, int channel, int note, int velocity, bool releasing, unsigned short mask, bool legato = false) noexcept;
     void start (int source, int channel, int note, int velocity) noexcept;
     void stop (int source, int channel, int note) noexcept;
     void release (Voice&) noexcept;
-    void trigger (const Zone&, int source, int channel, int note, int velocity, bool releasing = false, int first = -1, int end = -1, bool direct = false) noexcept;
+    void trigger (const Zone&, int source, int channel, int note, int velocity, bool releasing = false, int first = -1, int end = -1, bool direct = false, bool legato = false) noexcept;
 };
 }
