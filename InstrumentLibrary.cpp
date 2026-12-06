@@ -822,8 +822,9 @@ static Inventory scanRecovery(const File& chosen,Progress& progress,const File& 
             }
         }catch(const std::exception& e){inventory.issues.add(bank.getFileName()+": "+String(e.what()));}
     }
-    try{roots->auditionAnchors=roots->checkAuditionAnchors(progress.cancelled);}
-    catch(const std::exception& e){inventory.issues.add("Piano reference checks: "+String(e.what()));}
+    for(const auto& rule:recovery::auditionRules)
+        try{if(roots->checkAuditionAnchors(rule.family,progress.cancelled))roots->auditionAnchors.insert(rule.family);}
+        catch(const std::exception& e){inventory.issues.add(String(rule.rule)+" reference checks: "+String(e.what()));}
     std::map<File,int64> unique;std::set<String> unresolved,opcodes;std::set<File> includes,fragments,auditionFiles;
     int64 repeatedBytes=0;
     for(const auto& file:patches){

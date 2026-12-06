@@ -340,6 +340,21 @@ int runLibraryTest()
     if(!recovery::pianoPcmSignal(pitched,30000,69,signalCancelled)||recovery::pianoPcmSignal(random,30000,69,signalCancelled)||
        recovery::pianoPcmSignal(pitched,30000,81,signalCancelled))
         return fail("bounded piano signal validation");
+    using AF=recovery::AuditionFamily;
+    if(recovery::auditionPitch(AF::celesta,"ClstaA4_0002102C")!=69||
+       recovery::auditionPitch(AF::celesta,"ClstaF#4_0002102C")!=66||
+       recovery::auditionPitch(AF::celesta,"ClstaC7_0002102C")!=96||
+       recovery::auditionPitch(AF::celesta,"ClstaC#7_0002102C")!=97||
+       recovery::auditionPitch(AF::celesta,"ClstaC8_0002102C")||
+       recovery::auditionPitch(AF::celesta,"Piano_f_A4_0002102C")||
+       recovery::auditionPitch(AF::celesta,"ClstaA4_0002182C")||
+       recovery::auditionPitch(AF::none,"ClstaA4_0002102C")||
+       recovery::auditionPitch(AF::steinway,"Piano_f_A4_0002102C")!=69)
+        return fail("scope-specific recording pitch validation");
+    recovery::Sources noAnchors;noAnchors.profileID="GPO4";
+    if(noAnchors.checkAuditionAnchors(AF::celesta,signalCancelled)||
+       noAnchors.checkAuditionAnchors(AF::steinway,signalCancelled))
+        return fail("missing audition evidence must not enable decoding");
     const auto patchA=defs.getChildFile("Steinway Piano.sfz"),patchB=defs.getChildFile("Alternate.sfz");
     if(!shared.getChildFile("First.sfz").replaceWithText("#include \"base.sfz\"\n")||
        !shared.getChildFile("Base.sfz").replaceWithText("#define $tone Tone_family.audio\n<global> polyphony=64\n")||

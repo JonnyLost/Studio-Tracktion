@@ -101,6 +101,50 @@ inline bool separateDestination(const File& source,const File& destination)
     auto b=std::filesystem::weakly_canonical(localPath(destination),ec);if(ec)return false;
     return !contains(a,b)&&!contains(b,a);
 }
+// Audition evidence is scoped to inspected source definitions and recordings,
+// never a blanket assertion about all .audio files or a shared suffix.
+enum class AuditionFamily { none, steinway, celesta };
+struct AuditionRule
+{
+    AuditionFamily family;
+    const char* definition;
+    const char* definitionHash;
+    const char* rule;
+    std::array<std::pair<const char*,const char*>,3> anchors;
+    int minNote, maxNote;
+};
+inline constexpr std::array<AuditionRule,2> auditionRules{{
+    {AuditionFamily::steinway,"Steinway Piano.sfz","98d174597196f8bf173ef9b0a090db14c86ce500e75c7a330684d069d47d96b3",
+     "GPO4-Steinway-audition-v1", {{
+        {"piano_f_a0_0002102c.audio","11aed61730f24c416a1d36a1a224c12fbf8428646ec3e9da56c2d8d0bb77a8b1"},
+        {"piano_f_a4_0002102c.audio","350277880cc8f8b2e9c559d0401fc444136b66c9db7b2b24852ad0167c60b587"},
+        {"piano_f_a7_0002102c.audio","b5eb511480d2c5f025c0a4aa74de14008f6d1211fbaf43a6b219d7cec472c95c"}
+     }},21,108},
+    {AuditionFamily::celesta,"Celesta.sfz","92a6e32ce4964f1c24f00f7cba29a4f1ba26f59fbc9873db3714344785c0b725",
+     "GPO4-Celesta-audition-v1", {{
+        {"clstaa4_0002102c.audio","aa862ba3bb1aa4126c7e0cf6b92deeb9ec255ba3538ee02ec7ba02fc2c61e02a"},
+        {"clstag5_0002102c.audio","365e6eb0be145207907968a028f648b0ec6b69a5380f35f7ab7782dba3d6418b"},
+        {"clstac7_0002102c.audio","d71d34ac6af804a8e4b958db8825c9697b76a625a0592a5e54f44c2ab1f53e89"}
+     }},62,97}
+}};
+inline const AuditionRule* auditionRule(AuditionFamily family)
+{
+    for(const auto& rule:auditionRules)if(rule.family==family)return &rule;
+    return nullptr;
+}
+inline std::optional<int> auditionPitch(AuditionFamily family,const String& stem)
+{
+    const auto* rule=auditionRule(family);
+    if(!rule||!stem.endsWithIgnoreCase("_0002102C"))return {};
+    int prefix=0;
+    if(family==AuditionFamily::steinway&&(stem.startsWithIgnoreCase("Piano_f_")||stem.startsWithIgnoreCase("Piano_m_")))prefix=8;
+    else if(family==AuditionFamily::celesta&&stem.startsWithIgnoreCase("Clsta"))prefix=5;
+    if(prefix==0||stem.length()<=prefix+9)return {};
+    const auto note=sfz::note(stem.substring(prefix,stem.length()-9).toStdString());
+    if(!note||*note<rule->minNote||*note>rule->maxNote)return {};
+    return note;
+}
+
 struct Sources
 {
     File definitions, samples;
@@ -111,15 +155,22 @@ struct Sources
     // Use a trailing separator for definitions that concatenate filenames.
     struct BankBinding { BankProgram program; File source; String hash; bool ambiguous=false; };
     std::map<File,BankBinding> banks;
-    bool auditionAnchors=false;
+    std::set<AuditionFamily> auditionAnchors;
     // Exact fingerprint of the owner-inspected original SFZ; no original
     // definition or audio is embedded. Standard settings are factual bank
     // metadata from the inspected release, not a universal Garritan default.
     bool inspectedSteinway(const File& definition)const
     {
-        return profileID=="GPO4"&&definition.getFileName().equalsIgnoreCase("Steinway Piano.sfz")
-            &&inside(definitions,definition)&&definition.getSize()>0&&definition.getSize()<8*1024*1024
-            &&SHA256(definition).toHexString()=="98d174597196f8bf173ef9b0a090db14c86ce500e75c7a330684d069d47d96b3";
+        return inspectedFamily(definition)==AuditionFamily::steinway;
+    }
+    AuditionFamily inspectedFamily(const File& definition)const
+    {
+        if(profileID!="GPO4"||!inside(definitions,definition)||definition.isSymbolicLink()
+            ||definition.getSize()<=0||definition.getSize()>=8*1024*1024)return AuditionFamily::none;
+        for(const auto& rule:auditionRules)
+            if(definition.getFileName().equalsIgnoreCase(rule.definition)
+                &&SHA256(definition).toHexString()==rule.definitionHash)return rule.family;
+        return AuditionFamily::none;
     }
     sfz::MacroBindings installationMacros(const File& definition)const
     {
@@ -145,15 +196,11 @@ struct Sources
         if(inspectedSteinway(definition))return "GPO4 inspected Steinway release — Standard bank settings (exact SFZ fingerprint).";
         return {};
     }
-    bool checkAuditionAnchors(const std::atomic<bool>& cancelled)const
+    bool checkAuditionAnchors(AuditionFamily family,const std::atomic<bool>& cancelled)const
     {
-        if(profileID!="GPO4")return false;
-        static constexpr std::array<std::pair<const char*,const char*>,3> anchors{{
-            {"piano_f_a0_0002102c.audio","11aed61730f24c416a1d36a1a224c12fbf8428646ec3e9da56c2d8d0bb77a8b1"},
-            {"piano_f_a4_0002102c.audio","350277880cc8f8b2e9c559d0401fc444136b66c9db7b2b24852ad0167c60b587"},
-            {"piano_f_a7_0002102c.audio","b5eb511480d2c5f025c0a4aa74de14008f6d1211fbaf43a6b219d7cec472c95c"}
-        }};
-        for(const auto& [name,hash]:anchors){
+        const auto* rule=auditionRule(family);
+        if(profileID!="GPO4"||!rule)return false;
+        for(const auto& [name,hash]:rule->anchors){
             const auto it=recordings.find(String(name));
             if(it==recordings.end()||it->second.size()!=1)return false;
             const auto& f=it->second.front();
@@ -288,29 +335,28 @@ inline bool wavContainer(const File& file)
 }
 inline std::optional<Pcm> verifiedFormat(const File& library,const File& root,const File& recording,
                                         const String& hash,const Sources* sources,std::optional<FamilyEvidence>& family,
-                                        bool auditionScope,const std::atomic<bool>& cancelled)
+                                        AuditionFamily auditionScope,const std::atomic<bool>& cancelled)
 {
     if(!recording.hasFileExtension("audio")||wavContainer(recording))return {};
     const auto manual=recipePath(library,root,recording);
     if(manual.existsAsFile())return recipe(manual,hash);
     if(sources){family=familyFormat(library,*sources,recording);if(family)return family->format;}
-    if(auditionScope&&sources&&inside(sources->samples,recording)){
-        const auto name=recording.getFileNameWithoutExtension();
-        if((name.startsWith("Piano_f_")||name.startsWith("Piano_m_"))&&name.endsWith("_0002102C")){
-            const auto noteText=name.substring(8,name.length()-9).toStdString();
-            const auto midi=sfz::note(noteText);
+    if(auditionScope!=AuditionFamily::none&&sources&&inside(sources->samples,recording)){
+        const auto* rule=auditionRule(auditionScope);
+        const auto midi=auditionPitch(auditionScope,recording.getFileNameWithoutExtension());
+        if(rule&&midi){
             const auto size=recording.getSize();
-            if(!midi||*midi<21||*midi>108||size<=0||size>64*1024*1024||size%4)
-                throw std::runtime_error("Piano candidate has invalid note or frame layout.");
+            if(size<=0||size>64*1024*1024||size%4!=0)
+                throw std::runtime_error("Pitched candidate has invalid PCM frame layout.");
             const Pcm candidate{16,2,44100,0,uint64_t(size/4),false};
             std::ifstream input(localPath(recording),std::ios::binary);
-            if(!input)throw std::runtime_error("Cannot read piano candidate.");
+            if(!input)throw std::runtime_error("Cannot read pitched candidate.");
             inspect(input,uint64_t(size),candidate);
             if(!pianoPcmSignal(input,candidate.frames,*midi,cancelled))
-                throw std::runtime_error("Piano candidate failed pitch/byte-order signal check; independent verification required.");
-            family=FamilyEvidence{candidate,"GPO4-Steinway-audition-v1",
+                throw std::runtime_error("Pitched candidate failed pitch/byte-order signal check; independent verification required.");
+            family=FamilyEvidence{candidate,rule->rule,
                 "Exact inspected SFZ and three owner-auditioned source hashes; per-file frame/pitch/byte-order checks. Not independent reference verification.",
-                "350277880cc8f8b2e9c559d0401fc444136b66c9db7b2b24852ad0167c60b587","",true};
+                rule->anchors[1].second,"",true};
             return candidate;
         }
     }
@@ -339,7 +385,8 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
         return contains (selectedRoot, path) && contains (base, std::filesystem::weakly_canonical (path));
     };
     const auto path = localPath (definition);
-    const bool auditionScope=sources&&sources->auditionAnchors&&sources->inspectedSteinway(definition);
+    auto auditionScope=sources?sources->inspectedFamily(definition):AuditionFamily::none;
+    if(sources&&!sources->auditionAnchors.count(auditionScope))auditionScope=AuditionFamily::none;
     if(sources){
         const auto bank=sources->bankDescription(definition);
         if(bank.isNotEmpty())analysis.issues.add("Bank: "+bank);
@@ -463,7 +510,8 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
                 && contains (canonicalRoot, std::filesystem::weakly_canonical (localPath (file)));
         };
         if (! permitted (definition)) return Result::fail ("The definition is outside the selected library.");
-        const bool auditionScope=sources&&sources->inspectedSteinway(definition)&&sources->checkAuditionAnchors(cancelled);
+        auto auditionScope=sources?sources->inspectedFamily(definition):AuditionFamily::none;
+        if(sources&&!sources->checkAuditionAnchors(auditionScope,cancelled))auditionScope=AuditionFamily::none;
         const auto relativeDefinition = definition.getRelativePathFrom (sourceRoot);
         const auto sourceIdentity=sources?(sources->profileID=="CUSTOM"?String("CUSTOM/")+sourceRoot.getFileName():String(profile(sources->profileID).id)):sourceRoot.getFileName();
         const auto id = digest (sourceIdentity + "/" + relativeDefinition);
