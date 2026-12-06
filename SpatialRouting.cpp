@@ -230,7 +230,7 @@ public:
     {
         const std::lock_guard lock (transitionMutex);
         pendingSelection.clear(); pendingMessage.clear(); selectionMatches.store (false);
-        blockLimit = std::clamp (int (info.blockSize), 1, acoustics::maxBlockSize);
+        blockLimit = std::clamp (int (info.blockSizeSamples), 1, acoustics::maxBlockSize);
         acceptedRevision = 1; // Odd revisions are never accepted by the reader.
         const auto revision = revisionNumber.load();
         auto initial = readPublishedPlan();
