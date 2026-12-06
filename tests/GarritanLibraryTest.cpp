@@ -128,6 +128,29 @@ int runLibraryTest()
         browser.setLoadContext (true, "Test Track", {});
         File selected;
         browser.loadImportedSampler = [&] (const File& file, bool addNew) { if (addNew) selected = file; };
+        ComboBox* sourceView = nullptr;
+        ListBox* resultList = nullptr;
+        for (auto* component : browser.getChildren())
+        {
+            if (auto* box = dynamic_cast<ComboBox*> (component); box != nullptr
+                && box->getNumItems() == 5 && box->getItemText(0) == "Native Studio"
+                && box->getItemText(4) == "All Sources (Legacy)") sourceView = box;
+            if (auto* list = dynamic_cast<ListBox*> (component); list != nullptr
+                && list->getName() == "Instrument results") resultList = list;
+        }
+        if (sourceView == nullptr || resultList == nullptr || sourceView->getSelectedId() != 1)
+            return fail ("Native Studio is the default browser source");
+        const auto contains = [&] (const String& name)
+        {
+            for (int row = 0; row < resultList->getModel()->getNumRows(); ++row)
+                if (resultList->getModel()->getNameForRow(row).contains(name)) return true;
+            return false;
+        };
+        if (contains("Synthetic Violin") || !contains("Studio Sampler"))
+            return fail ("default native browser hides legacy presets but retains Studio Sampler");
+        sourceView->setSelectedId(5, sendNotificationSync);
+        if (!contains("Synthetic Violin"))
+            return fail ("legacy source view restores imported native presets");
         for (auto* component : browser.getChildren())
             if (auto* results = dynamic_cast<ListBox*> (component); results != nullptr && results->getName() == "Instrument results")
                 for (int row = 0; row < results->getModel()->getNumRows(); ++row)
@@ -136,6 +159,10 @@ int runLibraryTest()
             if (auto* add = dynamic_cast<TextButton*> (component); add != nullptr
                 && add->getButtonText() == "Add as New Track" && add->isEnabled()) add->onClick();
         if (selected != preset) return fail ("native preset is registered and selectable in the Instrument Browser");
+        sourceView->setSelectedId(1, sendNotificationSync);
+        if (contains("Synthetic Violin") || !contains("Studio Sampler"))
+            return fail ("switching back restores clean native browser");
+
     }
 
     sampler::Instrument instrument;
