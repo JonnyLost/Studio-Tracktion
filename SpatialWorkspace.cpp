@@ -7,6 +7,7 @@
 #include "StudioStageData.h"
 #include "StudioReverbEffect.h"
 #include "StageConvolution.h"
+#include "tools/convolution/FactorySpaces.h"
 
 using namespace juce;
 namespace te = tracktion;
@@ -1138,34 +1139,46 @@ void SpatialWorkspace::showAcousticSpaces (bool useHybrid)
     info.setText (useHybrid ? "Hybrid: physical early reflections + IR tail" : "Convolution: full wet impulse response", dontSendNotification);
     auto& search = panel->make<TextEditor>();
     search.setTextToShowWhenEmpty ("Search registered acoustic spaces", colours::secondary);
+    auto& category = panel->make<ComboBox>();
+    category.addItem ("All acoustic categories", 1);
+    const auto categories = lib::categories();
+    for (int i = 0; i < categories.size(); ++i) category.addItem (categories[i], i + 2);
+    category.setSelectedId (1, dontSendNotification);
+    auto& collection = panel->make<ComboBox>();
+    collection.addItemList ({"All collections", "Factory", "Recovered", "User"}, 1);
+    collection.setSelectedId (1, dontSendNotification);
     auto& list = panel->make<ComboBox>();
     auto& details = panel->make<Label>();
     auto& delay = panel->make<SpatialField> ("IR pre-delay", 0, 250, 1, " ms");
     auto& split = panel->make<SpatialField> ("Hybrid handoff", 40, 180, 1, " ms");
     split.set (hybrid::defaultSplitMs); split.setEnabled (useHybrid);
     auto& use = panel->make<TextButton> (useHybrid ? "Apply selected hybrid room" : "Apply selected convolution room");
+    auto& factoryPack = panel->make<TextButton> ("Install / repair 16 Studio Original Spaces");
     auto& demo = panel->make<TextButton> ("Create synthetic true-stereo demo");
     auto& import = panel->make<TextButton> ("Import wet-only WAV");
     auto& registerFolder = panel->make<TextButton> ("Register / relocate library folder");
     const SafePointer<SpatialWorkspace> safe (this);
     auto* project = edit;
     auto rows = std::make_shared<std::vector<lib::LocatedPreset>>();
-    auto refresh = [rows, &search, &list, &details, &use, &delay]
+    auto refresh = [rows, &search, &category, &collection, &list, &details, &use, &delay]
     {
         lib::Registry registry; juce::StringArray offline;
         const auto result = lib::readRegistry (lib::defaultRegistry(), registry);
-        *rows = result.wasOk() ? lib::browse (registry, search.getText(), {}, {}, false, &offline)
+        const auto group = category.getSelectedId() > 1 ? category.getText() : String();
+        const auto set = collection.getSelectedId() > 1 ? collection.getText().toLowerCase() : String();
+        *rows = result.wasOk() ? lib::browse (registry, search.getText(), group, set, false, &offline)
                                : std::vector<lib::LocatedPreset>();
         list.clear (dontSendNotification);
         for (size_t i = 0; i < rows->size(); ++i)
-            list.addItem (convolution::displayName ((*rows)[i].preset) + " | " + lib::layoutName ((*rows)[i].preset.room.layout), int (i + 1));
+            list.addItem (convolution::displayName ((*rows)[i].preset) + " | " + lib::originName ((*rows)[i].preset.origin), int (i + 1));
         list.setTextWhenNothingSelected ("Choose acoustic space");
         use.setEnabled (false);
-        details.setText (result.failed() ? result.getErrorMessage() : rows->empty() ? "Create demo or import a WAV"
+        details.setText (result.failed() ? result.getErrorMessage() : rows->empty() ? "Install original spaces, import, or change filters"
             : String (int (rows->size())) + " spaces; " + String (offline.size()) + " offline libraries", dontSendNotification);
         delay.set (0);
     };
     search.onTextChange = refresh;
+    category.onChange = refresh; collection.onChange = refresh;
     list.onChange = [rows, &list, &details, &delay, &use]
     {
         const auto index = list.getSelectedId() - 1;
@@ -1174,6 +1187,7 @@ void SpatialWorkspace::showAcousticSpaces (bool useHybrid)
         const double seconds = double (p.frames) / p.rate;
         details.setText (String (seconds, 2) + " s | " + String (p.rate / 1000, 1) + " kHz | " +
             (seconds <= 4. ? lib::originName (p.origin) : String ("Exceeds preview limit")), dontSendNotification);
+        details.setTooltip (p.description + "\n" + p.applications + "\n" + p.source + "\n" + p.license);
         delay.set (p.room.preSeconds * 1000);
         use.setEnabled (seconds <= 4.);
     };
@@ -1190,6 +1204,20 @@ void SpatialWorkspace::showAcousticSpaces (bool useHybrid)
         if (r.wasOk() && ! project->getTransport().isPlaying()) safe->roomGraphic.setImpulse ({});
         safe->setStatus (r.failed() ? r.getErrorMessage() : String());
         safe->finish();panel->dismiss();
+    };
+    factoryPack.onClick = [safe, project, refresh, &search, &category, &collection, &details]
+    {
+        if (safe == nullptr || safe->edit != project || ! safe->editable) return;
+        if (project->getTransport().isPlaying() || project->getTransport().isRecording())
+        { details.setText ("Stop transport before installing factory spaces.", dontSendNotification); return; }
+        acoustics::factory::InstallReport report;
+        const auto r = acoustics::factory::install (acoustics::factory::root(), lib::defaultRegistry(), report);
+        search.setText (String(), false); category.setSelectedId (1, dontSendNotification);
+        collection.setSelectedId (2, dontSendNotification); refresh();
+        const auto status = r.failed() ? r.getErrorMessage() : String (report.added) + " added, "
+            + String (report.retained) + " retained, " + String (report.repaired) + " repaired";
+        details.setText (status, dontSendNotification);
+        safe->setStatus (status);
     };
     demo.onClick = [safe, project, refresh]
     {
