@@ -74,6 +74,8 @@ struct Zone
     int loopStart = 0, loopEnd = 0, group = 0; // End is exclusive, group zero layers.
     int folder = 0, loopCrossfade = -1; // -1 preserves legacy 64-frame smoothing.
     int fadeIn = 0, fadeOut = 0; // Velocity steps inside the zone range.
+    int chokeGroup=0, offBy=0; // Independent of articulation folder and sequence.
+    float chokeSeconds=.01f; // Native timed linear fade; zero uses a one-frame cutoff.
     std::shared_ptr<const Sample> sample;
     SfzRegion sfz;
 };
@@ -167,6 +169,8 @@ private:
         float lastOutputL=0, lastOutputR=0, exitL=0, exitR=0;
         int exitFrames=0, exitTotal=0;
         bool orchestral=false, authoredLegato=false;
+        int chokeGroup=0, offBy=0;
+        float chokeSeconds=.01f;
         enum Stage { attack, hold, decay, sustain, release } stage = attack;
     };
 
