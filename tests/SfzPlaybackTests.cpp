@@ -179,5 +179,36 @@ int main()
     }
     if(left[200]<.25f)return 1; // physical tail still plays
     std::puts ("G1.11: legato overlap, minimum release fade, recorded tail CC1 and loop-exit continuity passed.");
+    // G1.12: sample the CC21 release at note-off, including initial default
+    // and live controller override. Original CC64 groups select authored
+    // offsets without a second generic attack or overlap compensation.
+    engine.panic();
+    sustainZone.sample=body;sustainZone.loopStart=0;sustainZone.loopEnd=2048;
+    sustainZone.loopCrossfade=0;sustainZone.sfz.sustainLoop=false;
+    sustainZone.sfz.release=0;sustainZone.sfz.cc21ReleaseEnabled=true;
+    sustainZone.sfz.cc21Default=62;
+    for(int i=0;i<128;++i)sustainZone.sfz.cc21ReleaseSeconds[i]=.02f+.1f*float(i)/127;
+    block(0x90,60,100);block(0x80,60,0);
+    if(left[250]<.4f)return 1;
+    for(int i=0;i<16;++i)block();
+    if(engine.activeVoices()!=0)return 1;
+    engine.panic();block(0x90,60,100);block(0xb0,21,127);
+    block(0x80,60,0);for(int i=0;i<16;++i)block();
+    if(engine.activeVoices()!=1)return 1;
+    for(int i=0;i<10;++i)block();
+    if(engine.activeVoices()!=0)return 1;
+    engine.panic();sustainZone.sfz.cc21ReleaseEnabled=false;
+    bank.groups.clear();
+    Group normalGroup;normalGroup.id=1;normalGroup.trigger=GroupTrigger::controller;normalGroup.controller=64;normalGroup.ccHigh=64;
+    Group legatoGroup=normalGroup;legatoGroup.id=2;legatoGroup.ccLow=65;legatoGroup.ccHigh=127;
+    bank.groups={normalGroup,legatoGroup};
+    sustainZone.folder=1;sustainZone.sample=sample;sustainZone.loopEnd=2048;
+    Zone authored=sustainZone;authored.folder=2;authored.start=128;authored.gainDb=-6;
+    bank.zones.push_back(authored);
+    block(0xb0,64,127);block(0x90,60,100);
+    if(std::abs(left[10]-.25f*std::pow(10.f,-6.f/20.f))>1e-5f)return 1;
+    block(0x90,62,100);block();
+    if(std::abs(left[250]-.5f*std::pow(10.f,-6.f/20.f))>1e-5f)return 1;
+    std::puts ("G1.12: CC21 release timing and authored CC64 group treatment passed.");
     std::puts ("SFZ playback: velocity curves, keyswitch defaults, pan, and sustain-loop release passed.");
 }
