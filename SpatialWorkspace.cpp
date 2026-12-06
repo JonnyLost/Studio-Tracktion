@@ -8,6 +8,7 @@
 #include "StudioReverbEffect.h"
 #include "StageConvolution.h"
 #include "tools/convolution/FactorySpaces.h"
+#include "tools/convolution/MeasuredSpaces.h"
 
 using namespace juce;
 namespace te = tracktion;
@@ -1156,6 +1157,8 @@ void SpatialWorkspace::showAcousticSpaces (bool useHybrid)
     auto& factoryPack = panel->make<TextButton> ("Install / repair 16 Studio Original Spaces");
     auto& demo = panel->make<TextButton> ("Create synthetic true-stereo demo");
     auto& import = panel->make<TextButton> ("Import wet-only WAV");
+    auto& measuredImport = panel->make<TextButton> ("Prepare measured acoustic WAV");
+    auto& measuredSources = panel->make<TextButton> ("Measured sources / Detmold dataset");
     auto& registerFolder = panel->make<TextButton> ("Register / relocate library folder");
     const SafePointer<SpatialWorkspace> safe (this);
     auto* project = edit;
@@ -1280,6 +1283,85 @@ void SpatialWorkspace::showAcousticSpaces (bool useHybrid)
                 if (r.wasOk()) r = lib::importWave (lib::defaultRoot(), file, p, c, id);
                 safe->setStatus (r.failed() ? r.getErrorMessage() : String ("Imported; reopen Acoustic Spaces to select the room."));
             }), true);
+        });
+    };
+    measuredSources.onClick = [] { URL ("https://zenodo.org/records/4116247").launchInDefaultBrowser(); };
+    measuredImport.onClick = [safe, project, panel]
+    {
+        if (safe == nullptr || safe->edit != project || ! safe->editable) return;
+        if (project->getTransport().isPlaying() || project->getTransport().isRecording())
+        {safe->setStatus ("Stop transport before preparing measured audio.");return;}
+        panel->dismiss();
+        auto chooser = std::make_shared<FileChooser> ("Choose original measured standard WAV", File(), "*.wav");
+        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
+            [safe, project, chooser] (const FileChooser& fc)
+        {
+            if (safe == nullptr || safe->edit != project || ! safe->editable) return;
+            const auto file=fc.getResult();if (! file.existsAsFile()) return;
+            acoustics::Impulse ir;
+            if (auto r=acoustics::readWave(file,ir);r.failed()) {safe->setStatus(r.getErrorMessage());return;}
+            const auto analysis=acoustics::measured::analyse(ir);
+            const int channels=ir.samples.getNumChannels();
+            auto* dialog=new AlertWindow ("Prepare Measured Space",
+                String (channels)+" channels | "+String(analysis.seconds,3)+" s | strongest sample at "
+                +String(analysis.strongestMs,2)+" ms (not a verified direct arrival). Use measurement documentation. "
+                "One shared origin and direct-removal end for all paths. Do not import B-format as true stereo.",
+                MessageBoxIconType::NoIcon);
+            dialog->addTextEditor("name",file.getFileNameWithoutExtension(),"Space / position");
+            dialog->addTextEditor("author",{},"Measurement authors");
+            dialog->addTextEditor("url",{},"HTTPS source documentation");
+            dialog->addTextEditor("capture",{},"Capture / receiver / source ID");
+            dialog->addComboBox("category",lib::categories(),"Category");
+            dialog->getComboBoxComponent("category")->setSelectedId(1,dontSendNotification);
+            dialog->addComboBox("rights",{"Unverified - do not import","CC BY 4.0","CC0 1.0"},"Verified reuse license");
+            dialog->addComboBox("kind",{"Select source preparation","Raw - remove direct sound","Already wet-only"},"Source type");
+            dialog->addTextEditor("origin","0","Common time origin (ms)");
+            dialog->addTextEditor("end","0","Direct sound end (ms)");
+            if(channels==2)dialog->addComboBox("layout",{"Select documented layout","Single source / stereo receiver","Independent stereo paths"},"Channel layout");
+            if(channels==4)
+                for(const auto* path:{"LL","LR","RL","RR"})
+                    dialog->addComboBox(path,{"Choose documented matrix channel","Channel 1","Channel 2","Channel 3","Channel 4"},path);
+            dialog->addButton("Confirm rights and prepare",1);
+            dialog->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));
+            dialog->enterModalState(true,ModalCallbackFunction::create([safe,project,dialog,file,channels](int result)
+            {
+                if(result!=1||safe==nullptr||safe->edit!=project||!safe->editable)return;
+                if(project->getTransport().isPlaying()||project->getTransport().isRecording())
+                {safe->setStatus("Stop transport before preparing measured audio.");return;}
+                namespace measured=acoustics::measured;
+                measured::Credit credit;
+                credit.name=dialog->getTextEditorContents("name").trim();
+                credit.author=dialog->getTextEditorContents("author").trim();
+                credit.url=dialog->getTextEditorContents("url").trim();
+                credit.measurement=dialog->getTextEditorContents("capture").trim();
+                credit.category=dialog->getComboBoxComponent("category")->getText();
+                credit.license=dialog->getComboBoxComponent("rights")->getText();
+                credit.verified=dialog->getComboBoxComponent("rights")->getSelectedId()>1;
+                const int kind=dialog->getComboBoxComponent("kind")->getSelectedId();
+                measured::Preparation preparation;
+                const auto origin=dialog->getTextEditorContents("origin").trim(),end=dialog->getTextEditorContents("end").trim();
+                if(kind<2||origin.isEmpty()||end.isEmpty()||!origin.containsOnly("0123456789.")||!end.containsOnly("0123456789.")
+                   ||origin.countOccurrencesOf(".")>1||end.countOccurrencesOf(".")>1)
+                {safe->setStatus("Choose source type and valid millisecond values.");return;}
+                preparation.alreadyWet=kind==3;
+                preparation.originMs=origin.getDoubleValue();preparation.directEndMs=end.getDoubleValue();
+                if(channels==1)preparation.layout=acoustics::Layout::dualMono;
+                else if(channels==2)
+                {
+                    const auto layout=dialog->getComboBoxComponent("layout")->getSelectedId();
+                    if(layout<2){safe->setStatus("Choose the documented stereo layout.");return;}
+                    preparation.layout=layout==2?acoustics::Layout::monoToStereo:acoustics::Layout::stereo;
+                }
+                else
+                {
+                    preparation.layout=acoustics::Layout::trueStereo;
+                    const std::array<const char*,4> paths{"LL","LR","RL","RR"};
+                    for(int i=0;i<4;++i)preparation.mapping[size_t(i)]=dialog->getComboBoxComponent(paths[size_t(i)])->getSelectedId()-2;
+                }
+                lib::Catalog catalog;String id;
+                const auto r=measured::import(measured::root(),lib::defaultRegistry(),file,credit,preparation,catalog,id);
+                safe->setStatus(r.failed()?r.getErrorMessage():String("Measured space prepared; original archived. Reopen Acoustic Spaces."));
+            }),true);
         });
     };
     registerFolder.onClick = [safe, project, panel]

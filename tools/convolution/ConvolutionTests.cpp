@@ -111,12 +111,13 @@ static void wavTests()
 #include "ConvolutionExtendedTests.h"
 #include "AcousticLibraryTests.h"
 #include "FactorySpacesTests.h"
+#include "MeasuredSpacesTests.h"
 int main(int argc,char** argv)
 {
     try
     {
         if(argc==2 && std::string_view(argv[1])=="--bench"){benchmark();return 0;}
-        wavTests();controlsAndValidation();roomTransitions();workerLoaderAndAccounting();resampling();acousticLibraryTests();factorySpacesTests();
+        wavTests();controlsAndValidation();roomTransitions();workerLoaderAndAccounting();resampling();acousticLibraryTests();factorySpacesTests();measuredSpacesTests();
         for(double rate:{44100.,48000.,96000.})
             for(auto layout:{Layout::dualMono,Layout::monoToStereo,Layout::stereo,Layout::trueStereo})
                 reference(rate,layout);
