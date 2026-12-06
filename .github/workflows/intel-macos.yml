@@ -7,6 +7,7 @@ on:
       - feature/studio-garritan-library-recovery-g1
       - feature/studio-garritan-library-recovery-g16
       - feature/studio-garritan-library-recovery-g17
+      - feature/studio-garritan-library-recovery-g18
       - integration/studio-0.2-complete-stage-instruments
       - feature/studio-stage-designer-usability
       - integration/studio-unified
@@ -170,7 +171,7 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 55
     env:
-      STUDIO_CONFIG: ${{ (github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g1' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g17' || github.head_ref == 'feature/studio-garritan-library-recovery-g17' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g16' || github.head_ref == 'feature/studio-garritan-library-recovery-g16' || github.ref == 'refs/heads/integration/studio-0.2-m44-consolidated' || (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability' || github.ref == 'refs/heads/integration/studio-unified')) && 'Release' || 'Debug' }}
+      STUDIO_CONFIG: ${{ (github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g1' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g18' || github.head_ref == 'feature/studio-garritan-library-recovery-g18' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g17' || github.head_ref == 'feature/studio-garritan-library-recovery-g17' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g16' || github.head_ref == 'feature/studio-garritan-library-recovery-g16' || github.ref == 'refs/heads/integration/studio-0.2-m44-consolidated' || (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability' || github.ref == 'refs/heads/integration/studio-unified')) && 'Release' || 'Debug' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -385,6 +386,8 @@ jobs:
             name=Studio-G16-Intel
           elif [[ "$GITHUB_REF_NAME" == "feature/studio-garritan-library-recovery-g17" || "$GITHUB_HEAD_REF" == "feature/studio-garritan-library-recovery-g17" ]]; then
             name=Studio-G17-Intel
+          elif [[ "$GITHUB_REF_NAME" == "feature/studio-garritan-library-recovery-g18" || "$GITHUB_HEAD_REF" == "feature/studio-garritan-library-recovery-g18" ]]; then
+            name=Studio-G18-Intel
           fi
           ditto -c -k --sequesterRsrc --keepParent "build/Studio_artefacts/$STUDIO_CONFIG/Studio.app" "$RUNNER_TEMP/$name.zip"
           echo "name=$name" >> "$GITHUB_OUTPUT"
