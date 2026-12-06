@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(StudioConvolutionChecks LANGUAGES C CXX)
+project(StudioConvolutionChecks VERSION 0.1.0 LANGUAGES C CXX)
 enable_testing()
 set(JUCE_ROOT "" CACHE PATH "Studio-pinned JUCE checkout")
 if(NOT EXISTS "${JUCE_ROOT}/CMakeLists.txt")
