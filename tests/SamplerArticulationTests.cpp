@@ -96,6 +96,17 @@ int main()
         x.on(); check(x.render()==.25f,"high-id sequence first");x.off();x.render();
         x.on();check(x.render()==.5f,"high-id sequence second");
     }
+    {
+        Rig x; auto victim=Zone{}, incoming=Zone{};
+        victim.sample=sample(.25f); victim.low=victim.high=victim.root=60;
+        victim.oneShot=true; victim.chokeGroup=2; victim.offBy=1; victim.chokeSeconds=.01f;
+        incoming.sample=sample(.5f); incoming.low=incoming.high=incoming.root=61;incoming.chokeGroup=1;
+        x.b.zones={victim,incoming};x.use();x.on(60);check(x.render()==.25f,"choke victim sounds");
+        x.on(61,127,1);check(x.render()==.75f,"other MIDI channel does not choke");
+        x.off(61,1);x.render();x.on(61);const auto first=x.render();
+        check(first>.5f&&first<.75f,"timed choke begins a gradual fade");
+        check(x.render(512)==.5f,"timed choke silences victim within duration");
+    }
     // Complementary linear velocity ramps sum to one across their overlap.
     Zone soft, loud; soft.soft = 1; soft.hard = 95; soft.fadeOut = 32; loud.soft = 64; loud.hard = 127; loud.fadeIn = 32;
     for (int v = 64; v <= 95; ++v) check (std::abs (velocityWeight (soft, v) + velocityWeight (loud, v) - 1) < .00001f, "complementary velocity crossfade");
