@@ -14,10 +14,11 @@
 namespace studio::sampler {
 constexpr int modLfos=4, modEnvelopes=2, modPoints=4, modRoutes=16;
 enum ModParam { modAttack, modDecay, modSustain, modRelease, modPitch, modVolume, modAmplitude,
-    modLfoBase, modEgBase=modLfoBase+modLfos*3, modTimbreBase=modEgBase+modEnvelopes*10, modCutoff=modTimbreBase+9, modResonance, modPan, modWidth, modDrive, modTimbreLfoBase, modParamCount=modTimbreLfoBase+modLfos*3 };
+    modLfoBase, modEgBase=modLfoBase+modLfos*3, modTimbreBase=modEgBase+modEnvelopes*10, modCutoff=modTimbreBase+9, modCutoffCents, modPan, modWidth, modDrive, modFilterResonance, modTimbreLfoBase, modEqOffsetBase=modTimbreLfoBase+modLfos*3, modParamCount=modEqOffsetBase+3 };
 constexpr int lfoParam(int i,int p){return modLfoBase+i*3+p;} // Hz, cents, dB
 constexpr int egParam(int i,int p){return modEgBase+i*10+p;} // times 0..3, levels 4..7, cents, percent
 constexpr int eqParam(int band,int p){return modTimbreBase+band*3+p;} // Hz or cents offset, bandwidth octaves, dB
+constexpr int eqOffsetParam(int band){return modEqOffsetBase+band;}
 constexpr int eqLfoParam(int lfo,int band){return modTimbreLfoBase+lfo*3+band;}
 constexpr bool continuousMod(int target){return (target>=modPitch&&target<modEgBase)||target>=modTimbreBase;}
 struct ModRoute {
