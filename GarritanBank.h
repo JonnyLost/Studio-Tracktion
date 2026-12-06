@@ -48,6 +48,8 @@ inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStand
     auto xml=juce::XmlDocument::parse(juce::String::fromUTF8(escaped.data(),int(escaped.size())));
     if(!xml||!xml->hasTagName("AriaBank")||!xml->getStringAttribute("vendor").equalsIgnoreCase("Garritan"))
         throw std::runtime_error("Not a readable Garritan AriaBank.");
+    if(strictStandard&&!xml->getStringAttribute("product").equalsIgnoreCase("Personal Orchestra 4"))
+        throw std::runtime_error("NL4 requires original Personal Orchestra 4 Standard bank metadata.");
     auto collect=[](const juce::XmlElement& e,sfz::MacroBindings macros){
         for(auto* child:e.getChildIterator())if(child->hasTagName("Define")){
             auto key=child->getStringAttribute("name").toStdString();
