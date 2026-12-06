@@ -181,6 +181,67 @@ void mappingAndStealing()
              && h.engine.activeVoices() == 2, "then steal oldest active voice");
 }
 
+void modulation()
+{
+    auto h=std::make_unique<Harness>(); // Expanded fixed voice state is heap-owned here.
+    Zone z;z.sample=tone();z.sfz.enabled=true;z.sfz.velocityTrack=0;z.sfz.attack=z.sfz.decay=z.sfz.release=0;
+    auto& p=z.sfz.mod;p.active=true;
+    const auto route=[&](int target,int source,float depth,int initial=0,float smooth=0){
+        auto& r=p.routes[p.count++];r.target=target;r.source=source;r.depth=depth;r.initial=initial;r.smoothMs=smooth;
+        for(int i=0;i<128;++i)r.curve[i]=static_cast<std::int16_t>(std::lround(i*32767./127));
+    };
+    route(modAttack,131,.02f);
+    route(modRelease,102,.04f);
+    route(modVolume,22,6,0,20);
+    h->bank.zones={z};h->use();h->on();
+    require(std::abs(h->render(240).back()-.25f)<.002f,"velocity-latched attack duration");
+    require(h->render(800).back()>.99f,"attack reaches sustain");
+    h->cc(22,127);
+    const float early=h->render(64).back();
+    require(early>1&&early<1.2,"live gain smoothing prevents jump");
+    require(h->render(4800).back()>1.95f,"controller gain approaches target");
+    h->cc(102,127);h->off();
+    require(h->render(480).back()>1.4f,"note-off reads current release route");
+    require(h->render(1600).back()==0,"modulated release terminates");
+    // Voice-local channel pressure drives pitch while a note sounds.
+    h->engine.panic();z.sample=tone(1,48000,true);p={};p.active=true;
+    route(modPitch,129,1200);
+    h->bank.zones={z};++h->bank.sampleRevision;h->use();h->on();
+    require(std::abs(frequency(h->render(4800))-440)<15,"unmodulated pitch");
+    h->engine.midi(0xd0,127,0);
+    require(std::abs(frequency(h->render(4800))-880)<15,"live channel pressure pitch");
+    // Flexible amplitude envelope and pitch LFO on a constant tone.
+    h->engine.panic();z.sample=tone(.5f);p={};p.active=true;
+    p.egs[0].count=3;p.egs[0].sustain=1;p.base[egParam(0,0)]=0;
+    p.base[egParam(0,1)]=.01f;p.base[egParam(0,2)]=.02f;
+    p.base[egParam(0,4)]=0;p.base[egParam(0,5)]=1;p.base[egParam(0,6)]=0;p.base[egParam(0,9)]=100;
+    z.sfz.release=.1f;h->bank.zones={z};++h->bank.sampleRevision;h->use();h->on();
+    require(std::abs(h->render(240).back()-.75f)<.005f,"multi-point amplitude envelope ramps");
+    require(h->render(500).back()>.99f,"flex envelope holds at sustain point");
+    h->off();require(h->render(960).back()<.5f,"flex release moves to final point while ADSR releases");
+    // Sine LFO tremolo at a programmable rate; independent of the mod wheel.
+    h->engine.panic();p={};p.active=true;p.lfos[0].enabled=true;p.lfos[0].wave=1;
+    p.base[lfoParam(0,0)]=5;p.base[lfoParam(0,2)]=6;z.sfz.release=0;
+    h->bank.zones={z};++h->bank.sampleRevision;h->use();h->on();
+    const auto trem=h->render(9600);
+    require(*std::max_element(trem.begin(),trem.end())>.98f&&*std::min_element(trem.begin(),trem.end())<.26f,"programmable tremolo");
+    // Signed note interval, not a 0-127 MIDI CC: a new note glides from the previous pitch.
+    h->engine.panic();auto ramp=tone();for(std::size_t i=0;i<ramp->left.size();++i)ramp->left[i]=float(i)/24000;
+    z.sample=ramp;z.sfz.keyTrack=0;p={};p.active=true;p.egs[0].count=2;p.egs[0].sustain=1;
+    p.base[egParam(0,4)]=-1;p.base[egParam(0,5)]=0;p.base[egParam(0,1)]=.02f;
+    route(egParam(0,8),140,100);
+    h->bank.zones={z};++h->bank.sampleRevision;h->use();h->on(60);
+    const auto normal=h->render(256).back();h->off(60);h->render(32);h->on(72);
+    const auto glide=h->render(256).back();
+    require(glide>normal*.45f&&glide<normal*.8f,"upward portamento begins below target pitch");
+    h->off(72);h->render(32);h->on(60);
+    require(h->render(256).back()>normal*1.5f,"downward portamento begins above target pitch");
+    // Deterministic native random waveform stays bounded and reproduces seed.
+    ModLfo l;l.enabled=true;l.wave=-1;ModLfoState a,b;a.reset(l,123);b.reset(l,123);
+    for(int i=0;i<1000;++i){auto x=a.tick(l,20,48000),y=b.tick(l,20,48000);require(x==y&&x>=-1&&x<=1,"bounded deterministic random LFO");}
+    std::cout<<"NL3.2 modulation: event envelopes, smoothing, aftertouch, tremolo, interval glides and deterministic LFO passed.\\n";
+}
+
 void loopsAndOneShots()
 {
     Harness h;
@@ -211,6 +272,7 @@ int main()
     envelopeAndPitch();
     mappingAndStealing();
     loopsAndOneShots();
+    modulation();
     {
         Harness h;
         auto sample = tone();
