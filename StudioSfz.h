@@ -282,7 +282,7 @@ inline bool neutralChoke(const Document& d)
      if(musicalDynamics&&(amp||db)&&level[127]>0&&
         level[127]-level[1]>1e-8*std::max(1.0,level[127])&&
         std::is_sorted(level.begin(),level.end())){
-         const double peak=level[127],low=level[1],range=peak-low;
+         const double peak=std::min(level[127],16.0),low=level[1],range=level[127]-low;
          const double ppp=peak*(2.0/128.0);
          for(int i=0;i<128;++i){
              const double t=std::clamp((level[std::max(1,i)]-low)/range,0.0,1.0);
