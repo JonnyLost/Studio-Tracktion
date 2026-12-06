@@ -19,7 +19,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 11;
+constexpr int version = 12;
 constexpr auto maxPresetBytes = 40 * 1024 * 1024; // Bounded expanded v10 modulation payload.
 
 float bounded (const XmlElement& xml, const char* key, float fallback, float min, float max)
@@ -36,7 +36,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     const bool extended=model.zones.size()>1024||model.groups.size()>16||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.folder>=16||e.mapping.group>16||e.mapping.chokeGroup>0||e.mapping.offBy>0;})||std::any_of(model.groups.begin(),model.groups.end(),[](const auto& g){const auto& p=g.playback;return g.id>=16||p.keyHigh!=-1||p.switchLow!=-1||p.switchHigh!=-1||p.releaseKey||p.extraCcCount>0;});
     const bool modulation=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.mod.active;});
     const bool timbre=model.sourceStageHint.has_value()||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.timbre.active()||hasTimbreMod(e.mapping.sfz.mod);});
-    xml.setAttribute ("version", timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool nl41=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){const auto& z=e.mapping;return z.sfz.sourceBend||z.sfz.sourceGainDb!=0||z.sequenceLength>0||(z.loop&&z.loopStart<z.start);});
+    xml.setAttribute ("version", nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -107,6 +108,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         node.setAttribute ("loopStart", z.loopStart);
         node.setAttribute ("loopEnd", z.loopEnd);
         node.setAttribute ("group", z.group);
+        if(z.sequenceLength){node.setAttribute("sequenceLength",z.sequenceLength);node.setAttribute("sequencePosition",z.sequencePosition);}
         if(z.chokeGroup||z.offBy){
             node.setAttribute("chokeGroup",z.chokeGroup);node.setAttribute("offBy",z.offBy);node.setAttribute("chokeSeconds",z.chokeSeconds);
         }
@@ -116,6 +118,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         {
             const auto& f = z.sfz;
             node.setAttribute ("sfz", true);
+            if(f.sourceBend){node.setAttribute("sourceBendUp",f.bendUpCents);node.setAttribute("sourceBendDown",f.bendDownCents);}
+            if(f.sourceGainDb!=0)node.setAttribute("sourceGainDb",f.sourceGainDb);
             if(f.mod.active)node.setAttribute("modProgram",String(encodeMod(f.mod)));
             if(f.timbre.active()){
                 int flags=0;
@@ -266,6 +270,13 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
         z.loopStart = child->getIntAttribute ("loopStart");
         z.loopEnd = child->getIntAttribute ("loopEnd");
         z.group = child->getIntAttribute ("group");
+        if(child->hasAttribute("sequenceLength")||child->hasAttribute("sequencePosition")){
+            const auto length=sfz::integer(child->getStringAttribute("sequenceLength").toStdString());
+            const auto position=sfz::integer(child->getStringAttribute("sequencePosition").toStdString());
+            if(xml->getIntAttribute("version")<12||!length||!position||*length<2||*length>100||*position<1||*position>*length||z.group<1)return Result::fail("Invalid explicit sequence position.");
+            z.sequenceLength=*length;z.sequencePosition=*position;
+        }
+        if(z.loop&&z.loopStart<z.start&&xml->getIntAttribute("version")<12)return Result::fail("Playback inside loop requires native sampler version 12.");
         if(child->hasAttribute("chokeGroup")||child->hasAttribute("offBy")||child->hasAttribute("chokeSeconds")){
             if(xml->getIntAttribute("version")<9)return Result::fail("Choke mapping requires native sampler version 9.");
             const auto group=sfz::integer(child->getStringAttribute("chokeGroup","0").toStdString());
@@ -279,6 +290,16 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
         if (child->getBoolAttribute ("sfz"))
         {
             auto& f = z.sfz; f.enabled = true;
+            if(child->hasAttribute("sourceBendUp")||child->hasAttribute("sourceBendDown")){
+                const auto up=sfz::integer(child->getStringAttribute("sourceBendUp").toStdString()),down=sfz::integer(child->getStringAttribute("sourceBendDown").toStdString());
+                if(xml->getIntAttribute("version")<12||!up||!down||*up<0||*up>2400||*down>0||*down< -2400)return Result::fail("Invalid source pitch bend.");
+                f.sourceBend=true;f.bendUpCents=*up;f.bendDownCents=*down;
+            }
+            if(child->hasAttribute("sourceGainDb")){
+                const auto gain=sfz::number(child->getStringAttribute("sourceGainDb").toStdString());
+                if(xml->getIntAttribute("version")<12||!gain||*gain<0||*gain>48)return Result::fail("Invalid source gain.");
+                f.sourceGainDb=float(*gain);
+            }
             if(child->hasAttribute("modProgram")){
                 if(xml->getIntAttribute("version")<10||!decodeMod(child->getStringAttribute("modProgram").toStdString(),f.mod))return Result::fail("Invalid native modulation program.");
             }
@@ -1009,6 +1030,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     std::map<std::string, std::string> classifications;
     std::optional<int> polyphony;
     std::optional<int> bend;
+    bool uniformBend=true;
+    float extraHeadroom=0;
     std::size_t bendRegions=0;
     const bool neutralChoke=sfz::neutralChoke(document);
     const bool fluteFallback=recovery&&recovery->fluteDynamicsFallback&&!sfz::hasCc1Gain(document);
@@ -1043,7 +1066,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     }
     if(sourceEffects.userEq)warnings.insert("Source instrument-level EQ module controls 1200-1204 are separate from per-region EQ; user EQ module not emulated.");
     std::map<std::string, int> groupIds;
-    struct Sequence { int length = 0; std::map<int, int> positions; };
+    struct Sequence { int length = 0; std::map<int, std::vector<int>> positions; };
     std::map<std::string, Sequence> sequences;
     int playable = 0, missing = 0, omitted = 0, streamed = 0;
     const auto& supported = sfz::translatedOpcodes();
@@ -1165,8 +1188,9 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         z.root = note ("pitch_keycenter", 60);
         z.low = note ("lokey", 0); z.high = note ("hikey", 127);
         z.soft = std::max (1, integer ("lovel", 1, 0, 127)); z.hard = integer ("hivel", 127, 1, 127);
-        z.gainDb = number ("volume", 0, -60, 12); z.cents = number ("tune", 0, -100, 100);
+        z.gainDb = number ("volume", 0, -60, 12); z.cents = number ("tune", 0, recovery?-2400:-100, recovery?2400:100);
         x.transpose = integer ("transpose", 0, -48, 48); x.keyTrack = integer ("pitch_keytrack", 100, 0, 200);
+        if(recovery&&std::abs(z.cents)>100){const int semis=int(z.cents/100);x.transpose+=semis;z.cents-=100*semis;}
         x.pan = number ("pan", 0, -100, 100); x.velocityTrack = number ("amp_veltrack", 100, -100, 100);
         x.attack = number ("ampeg_attack", 0, 0, 100); x.decay = number ("ampeg_decay", 0, 0, 100);
         x.sustain = number ("ampeg_sustain", 100, 0, 100) / 100;
@@ -1174,8 +1198,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         if(recovery){
             if(has("bend_up")||has("bend_down")){
                 const int up=integer("bend_up",200,0,2400),down=integer("bend_down",-200,-2400,0);
-                if(up!=-down||(bend&&*bend!=up))return Result::fail("Asymmetric or region-dependent pitch bend is unsupported.");
-                bend=up;++bendRegions;
+                if(up!=-down||(bend&&*bend!=up))uniformBend=false;
+                bend=up;++bendRegions;x.sourceBend=true;x.bendUpCents=up;x.bendDownCents=down;
             }
             sfz::Cc1Gain cc1;
             try{cc1=sfz::cc1Gain(document,o,fluteFallback,true,recovery->fluteDynamicsFallback);}
@@ -1199,9 +1223,12 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                     if(release.approximate)limitedHeader=true;
                 }
             }catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
-            const float a=cc1.amplitudeMapped?1.f:number("amplitude",100,.1,200)*.01f;
-            const float groupA=number("group_amplitude",100,.1,200)*.01f;
-            z.gainDb=std::clamp(z.gainDb+20.f*std::log10(a*groupA),-60.f,12.f);
+            const float a=cc1.amplitudeMapped?1.f:number("amplitude",100,.1,2000)*.01f;
+            const float groupA=number("group_amplitude",100,.1,2000)*.01f;
+            const float authored=z.gainDb+20.f*std::log10(a*groupA);
+            z.gainDb=std::clamp(authored,-60.f,12.f);
+            x.sourceGainDb=std::max(0.f,authored-12.f);
+            extraHeadroom=std::max(extraHeadroom,x.sourceGainDb);
             x.hold=number("ampeg_hold",0,0,100);
             if(!x.timbre.lowpass&&sfz::lower(get("fil_type"))=="lpf_1p")x.lowpassHz=number("cutoff",20000,20,20000);
             else if(!x.timbre.lowpass&&has("cutoff")){
@@ -1357,8 +1384,9 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 + ":" + std::to_string (z.soft) + ":" + std::to_string (z.hard) + ":" + std::to_string (sequenceLength);
             auto& sequence = sequences[sequenceKey];
             sequence.length = sequenceLength;
-            if (! sequence.positions.emplace (sequencePosition, static_cast<int> (converted.zones.size())).second)
-                return Result::fail (String (prefix + "duplicate round-robin position; overlapping sequence layers are not supported."));
+            auto& layers=sequence.positions[sequencePosition];
+            if(!recovery&&!layers.empty())return Result::fail(String(prefix+"duplicate round-robin position; overlapping sequence layers require recovery."));
+            layers.push_back(static_cast<int>(converted.zones.size()));
         }
         converted.zones.push_back (std::move (entry));
     }
@@ -1381,12 +1409,15 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         if (static_cast<int> (sequence.positions.size()) != sequence.length)
             return Result::fail ("Incomplete SFZ round-robin sequence. No instrument was replaced.");
         ++rr;
-        for (const auto& [position, index] : sequence.positions)
+        const bool layered=std::any_of(sequence.positions.begin(),sequence.positions.end(),[](const auto& slot){return slot.second.size()>1;});
+        for (const auto& [position, layers] : sequence.positions)
+        for(const auto index:layers)
         {
             auto& entry = converted.zones[static_cast<std::size_t> (index)];
             if (! entry.mapping.sample)
                 return Result::fail ("Round-robin sequence contains an unavailable sample. Relink the source before importing.");
             entry.mapping.group = rr;
+            if(layered){entry.mapping.sequenceLength=sequence.length;entry.mapping.sequencePosition=position;}
             sequenced.insert (index);
             ordered.push_back (std::move (entry));
         }
@@ -1397,6 +1428,18 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             if (! sequenced.count (i)) ordered.push_back (std::move (converted.zones[static_cast<std::size_t> (i)]));
         converted.zones = std::move (ordered);
         warnings.insert ("Round robin uses Studio's sequence-group counter; complex SFZ region counters are not emulated.");
+    }
+    if(recovery&&bend){
+        if(uniformBend&&bendRegions==document.regions.size()){
+            converted.settings.bendRange=float(*bend)/100.f;
+            for(auto& e:converted.zones)e.mapping.sfz.sourceBend=false;
+        }else{
+            warnings.insert("Source asymmetric or region-dependent pitch bend retained in native per-region cents.");
+        }
+    }
+    if(extraHeadroom>0){
+        converted.settings.gainDb=-extraHeadroom;
+        warnings.insert("High source group amplitude retained above the legacy zone slider; common instrument attenuation "+std::to_string(extraHeadroom)+" dB preserves relative gains. Adjust mixer gain after audition.");
     }
     warnings.insert ("Studio uses native linear ADSR and stereo balance; exact SFZ-player envelope/pan curves and CC behavior can differ.");
     warnings.insert ("WAV forward-loop metadata is read; implicit AIFF loop markers are not converted.");
@@ -1436,7 +1479,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             + (entry.problem.isNotEmpty() ? " | " + entry.problem : String()) + "\n";
     if (recovery)
     {
-        if(bend){if(bendRegions!=document.regions.size())return Result::fail("Mixed default and explicit pitch bend is unsupported.");converted.settings.bendRange=float(*bend)/100.f;}
+
         if (polyphony)
         {
             if (polyphonyRegions != document.regions.size())
