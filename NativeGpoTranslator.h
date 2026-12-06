@@ -143,7 +143,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
         XmlElement report("STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope","Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("conversionReportSha256",reportHash);
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision","NL4.1");report.setAttribute("conversionReportSha256",reportHash);
         report.setAttribute("sourceRoot",in.installation.getFullPathName());report.setAttribute("wavRoot",in.wavs.getFullPathName());
         report.setAttribute("bankCount",summary.banks);report.setAttribute("programCount",summary.programs);
         report.setAttribute("reviewCandidatesApproved",allowReviewCandidates);
@@ -183,6 +183,45 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                     dependencies.emplace(f,studio::recovery::checksum(f,cancelled));return true;
                 };
                 recovery.resolveDefinition=[&](const File& f){return resolve(defs,definitionIndex,studio::recovery::localPath(f));};
+                // Two owner-inspected definitions reference an absent curve 12.
+                // Only use the exact local release and two agreeing companion
+                // definitions; never synthesize a curve or modify a source file.
+                const bool altoMissingCurve=
+                    (definitionHash=="b60fec3a3c931eacf42f830507f59c621d781038b2ce26e2254f38cb56cd6602"&&p.definition.getFileName()=="Alto Flute Plr2.sfz")
+                    ||(definitionHash=="c78d14247bb8631b9ea22b1a5502af9aec6b0780ea3b6b547663e94c05c83224"&&p.definition.getFileName()=="Alto Flute Solo.sfz");
+                if(allowReviewCandidates&&altoMissingCurve&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")){
+                    recovery.reviewSourceRepair=[&](sfz::Document& d)->Result{
+                        try{
+                            require(!d.curves.count(12)&&!d.ambiguousCurves.count(12),"Expected missing alto flute curve, not a conflicting curve.");
+                            const std::array<std::pair<const char*,const char*>,2> donors{{
+                                {"Alto Flute Plr1.sfz","f0fe3600e1e7ed490315dce0a6d438330e10ec4caa4d97d0634e5dc55d5"},
+                                {"Alto Flute Plr3.sfz","d4d3baf84e447016b03a77a2dd317563b1b3e2413ed97c966ff874a9c9c991ed"}}};
+                            std::optional<sfz::Opcodes> sharedCurve;
+                            for(const auto& [name,hash]:donors){
+                                const auto donor=recovery.resolveDefinition(p.definition.getSiblingFile(name));
+                                require(recovery.permits(donor)&&studio::recovery::checksum(donor,cancelled)==hash,"Alto flute companion differs from inspected source.");
+                                const auto parsed=sfz::Parser().parse(studio::recovery::localPath(donor),
+                                    [&](const sfz::Path& path)->std::optional<std::string>{
+                                        const auto file=studio::recovery::localFile(path);
+                                        if(cancelled.load()||!recovery.permits(file)||file.getSize()>8*1024*1024)return {};
+                                        MemoryBlock bytes;if(!file.loadFileAsData(bytes))return {};
+                                        return std::string(static_cast<const char*>(bytes.getData()),bytes.getSize());
+                                    },sampler::maxZones,true,[&](const sfz::Path& path){return studio::recovery::localPath(recovery.resolveDefinition(studio::recovery::localFile(path)));},macros);
+                                require(parsed.error.empty()&&!parsed.ambiguousCurves.count(12)&&parsed.curves.count(12),"Companion curve missing or ambiguous.");
+                                const auto& curve=parsed.curves.at(12);
+                                require(curve.size()==129,"Companion curve does not contain all 128 points.");
+                                bool approx=false;const auto values=sfz::cc1Curve(parsed,12,approx);(void)values;
+                                require(!approx&&(!sharedCurve||*sharedCurve==curve),"Alto flute companion curves disagree.");
+                                sharedCurve=curve;
+                            }
+                            require(sharedCurve.has_value(),"No agreed companion curve.");
+                            d.curves.emplace(12,*sharedCurve);
+                            d.warnings.insert("NL4.1 review-only repair: missing alto flute portamento curve 12 recovered from identical, checksum-verified local Plr1 and Plr3 definitions. Inferred intended association; compare with original player.");
+                            row->setAttribute("sourceRepair","Missing curve 12 from matching local alto flute companions");
+                            return Result::ok();
+                        }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
+                    };
+                }
                 std::set<String> programRecordings;
                 recovery.installSample=[&](const File& requested,File& installed)->Result{
                     try{
@@ -210,7 +249,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 for(const auto& [file,hash]:dependencies)require(studio::recovery::checksum(file,cancelled)==hash,"SFZ dependency changed during translation.");
                 require(studio::recovery::checksum(p.bank,cancelled)==p.bankHash,"Bank changed during translation.");
                 instrument.name=p.entry.name.fromLastOccurrenceOf("/",false,false).substring(0,120);
-                instrument.sourceInstrument=id;instrument.sourceLibrary="GPO4 Standard - NL4 review";
+                instrument.sourceInstrument=id;instrument.sourceLibrary="GPO4 Standard - NL4.1 review";
                 const auto target=summary.directory.getChildFile(studio::recovery::digest(id).substring(0,16)+".studiosampler");
                 const auto saved=sampler::Plugin::writeConvertedPreset(instrument,target);
                 if(saved.failed())throw std::runtime_error(saved.getErrorMessage().toStdString());
