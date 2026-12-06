@@ -343,8 +343,13 @@ void Engine::playZones (int source, int channel, int note, int velocity, bool re
         for(auto& v:voices){
             if(!v.sample||v.source!=source||v.channel!=channel||v.offBy!=id)continue;
             v.down=false;
+            const bool alreadyReleasing=v.stage==Voice::release;
+            const float previousStep=v.releaseStep;
             release(v);
-            v.releaseStep=std::max(v.releaseStep,float(v.level/std::max(1.0,double(v.chokeSeconds)*outputRate)));
+            const float chokeStep=float(v.level/std::max(1.0,double(v.chokeSeconds)*outputRate));
+            // A timed choke overrides the ordinary note-off envelope.
+            // Never prolong an existing release or restart its fade.
+            v.releaseStep=alreadyReleasing?std::max(previousStep,chokeStep):chokeStep;
         }
     }
     for(std::size_t i=0;i<selected;++i)
