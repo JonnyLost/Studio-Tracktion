@@ -6,6 +6,7 @@
 #include "SpatialState.h"
 #include "SpatialPublication.h"
 #include "StageConvolution.h"
+#include <mutex>
 #include <atomic>
 #include <bit>
 
@@ -227,6 +228,9 @@ public:
 
     void initialise (const te::PluginInitialisationInfo& info) override
     {
+        const std::lock_guard lock (transitionMutex);
+        pendingSelection.clear(); pendingMessage.clear(); selectionMatches.store (false);
+        blockLimit = std::clamp (int (info.blockSize), 1, acoustics::maxBlockSize);
         acceptedRevision = 1; // Odd revisions are never accepted by the reader.
         const auto revision = revisionNumber.load();
         auto initial = readPublishedPlan();
@@ -254,11 +258,12 @@ public:
                     auto core = std::make_unique<acoustics::Core>();
                     auto controls = selection.preset.controls;
                     // A shared return must never emit the dry input.
-                    if (core->prepare (ir, info.sampleRate, acoustics::maxBlockSize,
+                    if (core->prepare (ir, info.sampleRate, blockLimit,
                          selection.preset.room.layout, selection.preset.room.mapping,
                          selection.preset.room.preSeconds, controls, acoustics::Output::wetReturn))
                     {
-                        convolver = std::move (core);
+                        convolver = std::make_unique<acoustics::RoomTransition> (info.sampleRate, blockLimit, std::move (core));
+                        selectionMatches.store (true);
                         preparedRevision.store (generation);
                         convState.store (1);
                     }
@@ -275,12 +280,16 @@ public:
         meterTime = (float) (0.30 * jmax (8000.0, info.sampleRate));
         inputPeak.store (0.0f);
         wetPeak.store (0.0f);
-        bytes.store (reverb.allocatedBytes());
+        baseBytes = reverb.allocatedBytes();
+        bytes.store (baseBytes + (convolver ? convolver->wrapperSampleBytes() : 0));
     }
 
     void deinitialise() override
     {
-        convolver.reset(); preparedRevision.store (0); convState.store (0);
+        const std::lock_guard lock (transitionMutex);
+        pendingSelection.clear(); pendingMessage.clear();
+        convolver.reset(); preparedRevision.store (0); convState.store (0); selectionMatches.store (false);
+        bytes.store (baseBytes);
         inputPeak.store (0.0f);
         wetPeak.store (0.0f);
     }
@@ -308,7 +317,7 @@ public:
             const auto count = context.bufferNumSamples;
             auto* l = buffer->getWritePointer (0, start);
             auto* r = buffer->getNumChannels() > 1 ? buffer->getWritePointer (1, start) : nullptr;
-            const auto ready = convolver && preparedRevision.load() == selectionRevision.load() && r != nullptr;
+            const auto ready = convolver && selectionMatches.load (std::memory_order_acquire) && r != nullptr;
             if (! ready)
             {
                 // Fail closed: never leak the dry send or substitute another room.
@@ -326,8 +335,9 @@ public:
                     r[i] = std::isfinite (r[i]) ? std::clamp (r[i], -16.f, 16.f) : 0.f;
                     peaks.input = std::max ({ peaks.input, std::abs (l[i]), std::abs (r[i]) });
                 }
-                for (int offset = 0; offset < count; offset += acoustics::maxBlockSize)
-                    convolver->process (l + offset, r + offset, std::min (acoustics::maxBlockSize, count - offset));
+                for (int offset = 0; offset < count; offset += blockLimit)
+                    convolver->process (l + offset, r + offset, std::min (blockLimit, count - offset));
+                bytes.store (baseBytes + convolver->wrapperSampleBytes(), std::memory_order_relaxed);
                 auto safeWet = [] (float x)
                 {
                     if (! std::isfinite (x)) return 0.f;
@@ -362,20 +372,44 @@ public:
     std::size_t memoryBytes() const { return bytes.load(); }
 
     bool isBypassed() const { return bypassed.load(); }
+    Result requestLive (const String& encoded)
+    {
+        const std::lock_guard lock (transitionMutex);
+        if (! convolver || ! selectionMatches.load() || pendingSelection.isNotEmpty())
+            return Result::fail ("Room is not ready or another change is pending.");
+        convolution::Selection previous, next;
+        if (! convolution::decode (lastSelection, previous) || ! convolution::decode (encoded, next)
+            || previous.hybrid != next.hybrid || (next.hybrid && previous.splitMs != next.splitMs))
+            return Result::fail ("Stop transport to change processing mode or hybrid handoff.");
+        const auto phase = convolver->status();
+        using P = acoustics::RoomTransition::Phase;
+        if (phase != P::idle && phase != P::failed)
+            return Result::fail ("Previous room tail is still draining.");
+        const auto registry = convolution::registryLocation();
+        const acoustics::RoomTransition::Settings settings { next.preset.room.layout, next.preset.room.mapping,
+            next.preset.room.preSeconds, next.preset.controls };
+        pendingActivation = convolver->activationCount();
+        if (! convolver->requestLoader ([next, registry] (acoustics::Impulse& ir) { return convolution::load (next, ir, registry); }, settings))
+            return Result::fail ("Room change is busy.");
+        pendingSelection = encoded; pendingMessage = "Loading next impulse - current room remains active";
+        startTimer (50);
+        return Result::ok();
+    }
     String convolutionStatus() const
     {
         if (! wantsConvolution.load()) return "Algorithmic";
         const String mode = wantsHybrid.load() ? "Hybrid" : "Convolution";
+        if (pendingMessage.isNotEmpty()) return mode + " | " + pendingMessage;
         if (convState.load() == 2) return mode + " unavailable - check library or IR";
-        if (convState.load() == 1 && preparedRevision.load() == selectionRevision.load()) return mode + " ready";
+        if (convState.load() == 1 && selectionMatches.load()) return mode + " ready";
         return mode + " pending - reload room while stopped";
     }
 
     void setCheck (bool enable)
     {
         checkEnabled.store (enable && ! isBypassed());
-        if (checkEnabled.load()) startTimer (15000);
-        else stopTimer();
+        if (checkEnabled.load()) { checkDeadline = Time::getMillisecondCounterHiRes() + 15000.; startTimer (50); }
+        else if (pendingSelection.isEmpty()) stopTimer();
     }
 
     RoomSignal getSignal (bool reachesMaster) const
@@ -398,7 +432,15 @@ private:
     float meterTime = 14400.0f;
     RoomReverb reverb;
     RoomPlan currentPlan;
-    std::unique_ptr<acoustics::Core> convolver;
+    std::unique_ptr<acoustics::RoomTransition> convolver;
+    std::mutex transitionMutex; // graph lifecycle and message-thread requests only
+    int blockLimit = 256;
+    std::size_t baseBytes = 0;
+    String pendingSelection, pendingMessage;
+    unsigned pendingActivation = 0;
+    double checkDeadline = 0;
+    bool liveCommit = false;
+    std::atomic<bool> selectionMatches {false};
     SmoothedValue<float> convLeft, convRight;
     String lastSelection; // settings-thread only
     std::atomic<bool> wantsConvolution { false }, wantsHybrid { false };
@@ -406,7 +448,46 @@ private:
     std::atomic<int> convState { 0 };
     SceneListener listener;
 
-    void timerCallback() override { setCheck (false); }
+    void timerCallback() override
+    {
+        if (checkEnabled.load() && Time::getMillisecondCounterHiRes() >= checkDeadline) setCheck (false);
+        String accepted;
+        {
+            const std::lock_guard lock (transitionMutex);
+            if (convolver && pendingSelection.isNotEmpty())
+            {
+                using P = acoustics::RoomTransition::Phase;
+                if (! selectionMatches.load())
+                {
+                    pendingSelection.clear();
+                    pendingMessage = "Selection changed externally - stop and reapply";
+                }
+                else if (convolver->status() == P::failed)
+                {
+                    pendingSelection.clear();
+                    pendingMessage = "Previous room retained: " + convolver->lastError();
+                }
+                else if (convolver->activationCount() != pendingActivation)
+                {
+                    accepted = pendingSelection; pendingSelection.clear(); pendingMessage.clear();
+                }
+            }
+        }
+        if (accepted.isNotEmpty())
+        {
+            // Persist only after the render thread has adopted a validated engine.
+            // Mode and hybrid split remain identical, so no source-plan discontinuity.
+            auto scene = edit.state.getChildWithName (sceneType);
+            auto& undo = edit.getUndoManager();
+            undo.beginNewTransaction ("Change live acoustic space");
+            liveCommit = true;
+            scene.setProperty (convolution::selectionProperty, accepted, &undo);
+            scene.setProperty (convolution::lastSelectionProperty, accepted, &undo);
+            liveCommit = false;
+            undo.beginNewTransaction();
+        }
+        if (pendingSelection.isEmpty() && ! checkEnabled.load()) stopTimer();
+    }
 
     void valueTreePropertyChanged (ValueTree& tree, const Identifier& p) override
     {
@@ -425,6 +506,7 @@ private:
         if (selection != lastSelection)
         {
             lastSelection = selection;
+            if (! liveCommit) selectionMatches.store (false);
             ++selectionRevision;
             convolution::Selection parsed;
             wantsHybrid.store (convolution::decode (selection, parsed) && parsed.hybrid);
@@ -537,16 +619,40 @@ class RoomSendPlugin final : public te::AuxSendPlugin
 {
 public:
     static constexpr const char* xmlTypeName = "studioRoomSendV1";
-    explicit RoomSendPlugin (te::PluginCreationInfo info) : AuxSendPlugin (info)
+    explicit RoomSendPlugin (te::PluginCreationInfo info) : AuxSendPlugin (info),
+        listener (edit.state, [this] (const ValueTree& node)
+        {
+            const auto owner = state.getParent();
+            if (isSceneAcousticChange (node) || node == owner || (node.hasType (seatType) && node.getParent() == owner))
+                publishBalance();
+        })
     {
-        publishGain();
+        publishGain(); publishBalance();
     }
+    float studioWetBalance() const noexcept override { return balance.load (std::memory_order_relaxed); }
     String getName() const override { return "Studio Room Send"; }
     String getPluginType() override { return xmlTypeName; }
     String getVendor() override { return "Studio"; }
     void setSpatialGain (float db) { state.setProperty (sendGainProperty, db, getUndoManager()); }
 
 private:
+    std::atomic<float> balance {0.f};
+    SceneListener listener;
+    void publishBalance()
+    {
+        const auto scene = edit.state.getChildWithName (sceneType);
+        const auto owner = state.getParent();
+        if (! isPhysicalScene (scene) || ! convolution::selected (scene) || ! owner.hasType (te::IDs::TRACK))
+        { balance.store (0.f); return; }
+        const auto room = readRoom (scene.getChildWithName (roomType));
+        const auto seat = readPhysicalSeat (owner.getChildWithName (seatType), room).position;
+        const Position receiver { (float) scene.getProperty ("listenerX", 0.f), (float) scene.getProperty ("listenerDepth", .08f) };
+        const auto a = stage::sourcePoint (room, seat, 1.2f), b = stage::receiverPoint (room, receiver, 1.4f);
+        // Modest balance of the existing stereo excitation; no extra distance gain,
+        // no mono collapse, and no changes to the dry or legacy algorithmic paths.
+        const auto x = (a.x - b.x) / std::max (1., early::length (a,b));
+        balance.store (float (std::clamp (x, -1., 1.)) * .65f, std::memory_order_relaxed);
+    }
     void publishGain()
     {
         const float db = bounded ((float) state.getProperty (sendGainProperty, -24.0f), -70, 0, -24);
@@ -900,13 +1006,18 @@ void updateReturn (te::Edit& edit, Room settings)
 
 Result setStageConvolution (te::Edit& edit, const String& selection)
 {
-    if (! stopped (edit)) return Result::fail ("Stop the transport to change acoustic processing.");
     const auto scene = edit.state.getChildWithName (sceneType);
     if (! isPhysicalScene (scene) || findReturn (edit).room == nullptr)
         return Result::fail ("Enable Physical Stage audio on a track first.");
     for (auto* track : te::getAudioTracks (edit))
         if (hasStageSource (*track) && track->isFrozen (te::Track::anyFreeze))
             return Result::fail ("Unfreeze Stage tracks before changing acoustic processing.");
+    if (! stopped (edit))
+    {
+        if (edit.getTransport().isRecording() || selection.isEmpty())
+            return Result::fail ("Stop transport to change processing mode or while recording.");
+        return findReturn (edit).room->requestLive (selection);
+    }
     if (selection.isNotEmpty())
     {
         convolution::Selection checked;
@@ -978,7 +1089,7 @@ std::optional<ResourceReport> resourceReport (te::Edit& edit)
             + (usesPhysicalStage (edit) ? " | " + String (qualityNames[(size_t) readRoom (active).shape.quality])
                                        : String (" | 8-line spatial reverb"));
         if (convolution::selected (edit.state.getChildWithName (sceneType)))
-            description << " | " << target.room->convolutionStatus() << " (IR memory not included)";
+            description << " | " << target.room->convolutionStatus() << " | Known buffers only; JUCE FFT/queue excluded";
         if (readRoom (active).bypass) description << " | Bypassed";
        #if TRACKTION_ENABLE_PLUGIN_CPU_MEASUREMENT
         const auto cpu = bytes > 0 && edit.getTransport().isPlayContextActive()

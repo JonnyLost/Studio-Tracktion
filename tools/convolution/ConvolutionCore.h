@@ -216,6 +216,9 @@ public:
     bool prepared() const noexcept { return bool(s); }
     int latencySamples() const noexcept { return 0; } // non-uniform zero-latency configuration
     int tailSamples() const noexcept { return s ? s->tail : 0; }
+    // Exact logical wrapper sample payload, excluding JUCE FFT/queue internals and allocator overhead.
+    std::size_t wrapperSampleBytes() const noexcept
+    { return s ? sizeof(float)*(std::size_t(4)*s->maximum+s->delay[0].capacity()+s->delay[1].capacity()) : 0; }
     void setControls(Controls c) noexcept { if(s) s->controls(c,false); }
     void reset() noexcept
     {

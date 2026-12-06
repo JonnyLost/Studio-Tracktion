@@ -6,6 +6,7 @@
 #include <mutex>
 #include <thread>
 #include <chrono>
+#include <functional>
 
 namespace studio::acoustics
 {
@@ -22,6 +23,7 @@ public:
         Layout layout = Layout::stereo;
         Mapping mapping {-1,-1,-1,-1};
         float preSeconds = 0;
+        Controls controls {};
     };
 private:
     struct Job
@@ -30,10 +32,13 @@ private:
         Impulse impulse;
         Settings settings;
         bool fromFile = false;
+        std::function<juce::Result(Impulse&)> loader;
     };
     const double rate;
     const int maximum, fadeLength;
     std::atomic<Phase> phase {Phase::idle};
+    std::atomic<std::size_t> coreBytes {0};
+    std::atomic<unsigned> activations {0};
     std::atomic<Core*> published {nullptr}, retired {nullptr};
     static_assert(std::atomic<Core*>::is_always_lock_free);
     static_assert(std::atomic<Phase>::is_always_lock_free);
@@ -61,13 +66,16 @@ private:
         {
             if (auto* done = retired.exchange(nullptr, std::memory_order_acq_rel))
             {
+                coreBytes.fetch_sub(done->wrapperSampleBytes(),std::memory_order_relaxed);
                 delete done;
                 phase.store(Phase::idle, std::memory_order_release);
             }
             std::unique_ptr<Job> next;
             {
                 std::unique_lock lock(mutex);
-                wake.wait_for(lock, std::chrono::milliseconds(2), [&] { return stopping || bool(job); });
+                const auto p=phase.load(std::memory_order_acquire);
+                if(p==Phase::idle||p==Phase::failed) wake.wait(lock,[&]{return stopping||bool(job);});
+                else wake.wait_for(lock,std::chrono::milliseconds(20),[&]{return stopping||bool(job);});
                 if (stopping) return;
                 next = std::move(job);
             }
@@ -76,7 +84,12 @@ private:
             std::unique_ptr<Core> prepared;
             try
             {
-                if (next->fromFile)
+                if(next->loader)
+                {
+                    auto result=next->loader(next->impulse);
+                    if(result.failed()) failure=result.getErrorMessage();
+                }
+                else if (next->fromFile)
                 {
                     auto result = readWave(next->file, next->impulse);
                     if (result.failed()) failure = result.getErrorMessage();
@@ -86,7 +99,7 @@ private:
                     prepared = std::make_unique<Core>();
                     auto s = next->settings;
                     if (!prepared->prepare(next->impulse, rate, maximum, s.layout,
-                                           s.mapping, s.preSeconds, {}, Output::wetReturn))
+                                           s.mapping, s.preSeconds, s.controls, Output::wetReturn))
                         failure = "Cannot prepare impulse or channel mapping";
                 }
             }
@@ -100,6 +113,7 @@ private:
             else
             {
                 // Publish a complete matrix, not independently updated paths.
+                coreBytes.fetch_add(prepared->wrapperSampleBytes(),std::memory_order_relaxed);
                 published.store(prepared.release(), std::memory_order_release);
                 phase.store(Phase::ready, std::memory_order_release);
             }
@@ -117,12 +131,15 @@ private:
         return true;
     }
 public:
-    explicit RoomTransition(double deviceRate, int block)
+    explicit RoomTransition(double deviceRate, int block, std::unique_ptr<Core> initial = {})
         : rate(deviceRate), maximum(checkBlock(deviceRate,block)),
           fadeLength(std::max(1,int(std::llround(deviceRate*.05)))),
           previous(2,maximum)
     {
+        coreBytes.store(initial?initial->wrapperSampleBytes():0);
+        current=initial.get();fadePosition=fadeLength;
         worker = std::thread([this] { run(); });
+        initial.release();
     }
     ~RoomTransition()
     {
@@ -150,6 +167,17 @@ public:
         next->impulse = std::move(impulse); next->settings = settings;
         return submit(std::move(next));
     }
+    bool requestLoader(std::function<juce::Result(Impulse&)> loader, Settings settings)
+    {
+        if(!loader)return false;
+        auto next=std::make_unique<Job>();next->loader=std::move(loader);next->settings=settings;
+        return submit(std::move(next));
+    }
+    unsigned activationCount() const noexcept { return activations.load(std::memory_order_acquire); }
+    std::size_t wrapperSampleBytes() const noexcept
+    {return sizeof(float)*std::size_t(2)*maximum+coreBytes.load(std::memory_order_relaxed);}
+    // Owner serializes with process; no ownership changes or file operations.
+    void reset() noexcept {if(current)current->reset();if(old)old->reset();}
     Phase status() const noexcept { return phase.load(std::memory_order_acquire); }
     juce::String lastError()
     {
@@ -172,6 +200,7 @@ public:
             {
                 old=current; current=next; fadePosition=0;
                 drainRemaining=old?old->tailSamples():0;
+                activations.fetch_add(1,std::memory_order_release);
                 phase.store(Phase::fading,std::memory_order_release);
             }
         }
