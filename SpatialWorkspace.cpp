@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SpatialWorkspace.h"
 #include "SpatialRouting.h"
+#include "StudioSampler.h"
 #include "StudioMixing.h"
 #include "StudioUI.h"
 #include "Seating/SeatingAtlas.h"
@@ -30,6 +31,17 @@ void populate (ComboBox& combo, const Items& names, int selected = 1)
     int index = 1;
     for (auto* name : names) combo.addItem (name, index++);
     combo.setSelectedId (selected, dontSendNotification);
+}
+
+std::optional<std::array<float,2>> sourceStagePosition(te::AudioTrack& track)
+{
+    std::optional<std::array<float,2>> hint;
+    int samplers=0;
+    for(auto* plugin:track.pluginList)
+        if(auto* native=dynamic_cast<studio::sampler::Plugin*>(plugin)){
+            ++samplers;hint=native->instrument().sourceStageHint;
+        }
+    return samplers==1?hint:std::nullopt;
 }
 
 Section inferSection (te::AudioTrack& track)
@@ -1145,6 +1157,8 @@ void SpatialWorkspace::showAtlas()
     auto& roles = panel->make<ComboBox>();
     auto& target = panel->make<Label>();
     auto& place = panel->make<TextButton> ("Place track at selected role");
+    auto& sourcePlace = panel->make<TextButton> ("Use source instrument position");
+    sourcePlace.setTooltip("Use imported pan/depth as a suggested native seat. Room and microphones are unchanged; Stage audio remains in its existing state.");
     auto& save = panel->make<TextButton> ("Save a copy of this layout");
     auto& recall = panel->make<TextButton> ("Load a saved layout");
     auto& clear = panel->make<TextButton> ("Clear selected track placement");
@@ -1197,6 +1211,19 @@ void SpatialWorkspace::showAtlas()
     };
     const SafePointer<SpatialWorkspace> safe (this);
     auto* project = edit;
+    auto* sourceTrack=lookup(id);
+    sourcePlace.setEnabled(sourceTrack&&!sourceTrack->isFrozen(te::Track::anyFreeze)&&sourceStagePosition(*sourceTrack).has_value());
+    sourcePlace.onClick=[safe,project,panel,id]{
+        if(safe==nullptr||safe->edit!=project||!safe->editable)return;
+        auto* track=safe->lookup(id);
+        if(!track||track->isFrozen(te::Track::anyFreeze))return;
+        const auto hint=sourceStagePosition(*track);if(!hint)return;
+        auto seat=readSeat(track->state.getChildWithName(seatType),inferSection(*track));
+        seat.position=validPosition({(*hint)[0],(*hint)[1]});
+        safe->begin("Apply source instrument Stage position");
+        safe->setSeat(*track,seat);
+        safe->finish();panel->dismiss();
+    };
     place.onClick = [safe, project, panel, matches, &layouts, &roles, id]
     {
         if (safe == nullptr || safe->edit != project || ! safe->editable) return;
