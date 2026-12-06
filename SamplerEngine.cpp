@@ -98,6 +98,8 @@ bool validMapping (const Zone& z) noexcept
             && std::isfinite (z.sfz.decay) && z.sfz.decay >= 0 && z.sfz.decay <= 100
             && std::isfinite (z.sfz.sustain) && z.sfz.sustain >= 0 && z.sfz.sustain <= 1
             && std::isfinite (z.sfz.release) && z.sfz.release >= 0 && z.sfz.release <= 100
+            && std::isfinite(z.sfz.hold) && z.sfz.hold>=0 && z.sfz.hold<=100
+            && std::isfinite(z.sfz.lowpassHz) && (z.sfz.lowpassHz==0 || (z.sfz.lowpassHz>=20 && z.sfz.lowpassHz<=20000))
             && std::isfinite (z.sfz.velocityTrack) && z.sfz.velocityTrack >= -100 && z.sfz.velocityTrack <= 100
             && std::isfinite (z.sfz.pan) && z.sfz.pan >= -100 && z.sfz.pan <= 100
             && z.sfz.transpose >= -48 && z.sfz.transpose <= 48 && z.sfz.keyTrack >= 0 && z.sfz.keyTrack <= 200
@@ -187,6 +189,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     voice->down = ! releasing;
     voice->age = ++age;
     voice->sfz = zone.sfz;
+    voice->holdFrames=zone.sfz.enabled?zone.sfz.hold*outputRate:0;
     float velocityGain = static_cast<float> (velocity) / 127;
     if (zone.sfz.enabled)
     {
@@ -378,6 +381,8 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
         const float sustainLevel = v.sfz.enabled ? v.sfz.sustain : settings.sustain;
         const auto voiceAttack = v.sfz.enabled ? static_cast<float> (1 / std::max (1.0, v.sfz.attack * outputRate)) : attackStep;
         const auto voiceDecay = v.sfz.enabled ? static_cast<float> ((1 - sustainLevel) / std::max (1.0, v.sfz.decay * outputRate)) : decayStep;
+        const float filterAlpha=v.sfz.enabled&&v.sfz.lowpassHz>0
+            ? float(1-std::exp(-2*std::numbers::pi*std::min(double(v.sfz.lowpassHz),outputRate*.45)/outputRate)):1.f;
         const float panL = v.sfz.enabled ? 1.0f - std::max (0.0f, v.sfz.pan / 100.0f) : 1.0f;
         const float panR = v.sfz.enabled ? 1.0f + std::min (0.0f, v.sfz.pan / 100.0f) : 1.0f;
         const float gain = v.velocityGain * instrumentGain * channel.volume * channel.expression;
@@ -412,7 +417,10 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
             {
                 case Voice::attack:
                     v.level = std::min (1.0f, v.level + voiceAttack);
-                    if (v.level >= 1) v.stage = Voice::decay;
+                    if (v.level >= 1) v.stage = v.holdFrames>0?Voice::hold:Voice::decay;
+                    break;
+                case Voice::hold:
+                    if(--v.holdFrames<=0)v.stage=Voice::decay;
                     break;
                 case Voice::decay:
                     v.level = std::max (sustainLevel, v.level - voiceDecay);
@@ -486,6 +494,7 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
                 l = v.lastLeft * level * v.streamGain;
                 r = v.lastRight * level * v.streamGain;
             }
+            if(filterAlpha<1.f){v.filterL+=filterAlpha*(l-v.filterL);v.filterR+=filterAlpha*(r-v.filterR);l=v.filterL;r=v.filterR;}
             l *= panL; r *= panR;
             left[i] += right != nullptr ? l : (l + r) * 0.5f;
             if (right != nullptr) right[i] += r;

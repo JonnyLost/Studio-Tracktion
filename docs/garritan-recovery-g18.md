@@ -1,0 +1,7 @@
+# G1.8 — First extension of audition-supported recovery
+
+Extends the accepted Unified G1.7 Steinway workflow to the owner-inspected GPO4 Celesta, with a reusable scoped evidence registry. Exact definition fingerprints, three source fingerprints per family, sample-name pitch checks, PCM frame/byte-order/pitch checks, existing SFZ endpoint validation, explicit partial approval and generated audition-supported recipes. No sample data or original SFZ content committed. No universal rule for .audio or suffix 0002102C. Unknown formats remain blocked. The Celesta uses the actual bank found under the selected GPO4 installation; no guessed macro defaults. Current native unsupported/approximate ARIA behavior remains visible in reports, including sustain-off if requested by bank, proprietary envelopes, EQ and effects. Full automatic family discovery beyond these two inspected instruments, automatic installation layout selection and orchestral controller/keyswitch translation remain future work.
+
+Owner auditioned three Celesta samples and confirmed sound. Expected 29 unique recordings/29 regions, 49 MIDI keys 60–108, polyphony 32; actual full-folder conversion and playback not yet tested. The original sources are never modified. Existing Steinway scope preserved.
+
+The SFZ decimal parser now supports bounded scientific notation (the inspected Celesta attack parameter is written in exponent notation). Regression tests cover valid, malformed and out-of-range exponents and an actual native mapping fixture. No change to existing envelope math.

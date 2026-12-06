@@ -1,0 +1,519 @@
+{
+  "format": "studio.radio.catalog",
+  "version": 1,
+  "source": "JWC Radio 3.6.2 / starter selection",
+  "stations": [
+    {
+      "id": "cinemix",
+      "name": "CINEMIX",
+      "genre": "Soundtracks",
+      "description": "The spirit of soundtracks",
+      "streams": [
+        "https://kathy.torontocast.com:1825/stream"
+      ],
+      "homepage": "https://cinemix.us/"
+    },
+    {
+      "id": "sst",
+      "name": "StreamingSoundtracks",
+      "genre": "Soundtracks",
+      "description": "Film, game and television scores",
+      "streams": [
+        "https://streamingsoundtracks.com/live"
+      ],
+      "homepage": "https://streamingsoundtracks.com/"
+    },
+    {
+      "id": "rp-main",
+      "name": "Radio Paradise",
+      "genre": "Eclectic",
+      "description": "Listener-supported eclectic radio",
+      "streams": [
+        "https://stream.radioparadise.com/aac-320"
+      ],
+      "homepage": "https://radioparadise.com/"
+    },
+    {
+      "id": "classic-fm-movies",
+      "name": "Classic FM Movies",
+      "genre": "Soundtracks",
+      "description": "Classic and contemporary music written for film",
+      "streams": [
+        "https://media-ssl.musicradio.com/ClassicFM-M-Movies"
+      ],
+      "homepage": "https://www.globalplayer.com/live/classicfm-movies/uk/"
+    },
+    {
+      "id": "klassik-film",
+      "name": "Klassik Radio Movie",
+      "genre": "Soundtracks",
+      "description": "Orchestral film themes and cinematic favorites",
+      "streams": [
+        "https://stream.klassikradio.de/movie/mp3-192",
+        "https://stream.klassikradio.de/filmklassiker/mp3-192"
+      ],
+      "homepage": "https://www.klassikradio.de/"
+    },
+    {
+      "id": "jazz24",
+      "name": "Jazz24",
+      "genre": "Jazz & Lounge",
+      "description": "Continuous, commercial-free jazz from KNKX",
+      "streams": [
+        "https://knkx-live-a.edge.audiocdn.com/6285_128k",
+        "https://knkx-live-a.edge.audiocdn.com/6285_64k"
+      ],
+      "homepage": "https://www.jazz24.org/listening"
+    },
+    {
+      "id": "wbgo",
+      "name": "WBGO Jazz 88",
+      "genre": "Jazz & Lounge",
+      "description": "New York's respected home for jazz",
+      "streams": [
+        "https://ais-sa8.cdnstream1.com/3629_128.mp3",
+        "https://ais-sa8.cdnstream1.com/3629_64.aac"
+      ],
+      "homepage": "https://www.wbgo.org/"
+    },
+    {
+      "id": "john-williams",
+      "name": "John Williams Radio",
+      "genre": "Artist Radio",
+      "description": "Iconic film scores by John Williams",
+      "streams": [
+        "https://drive.uber.radio/uber-app/crjohnwilliams/icecast.audio"
+      ],
+      "homepage": "https://you.radio/station/classical-john-williams"
+    },
+    {
+      "id": "broadcast-wyso",
+      "name": "WYSO 91.3",
+      "genre": "Live Radio",
+      "description": "Yellow Springs / Dayton · Public radio, music and local culture",
+      "streams": [
+        "https://playerservices.streamtheworld.com/api/livestream-redirect/WYSOFM.mp3",
+        "https://playerservices.streamtheworld.com/api/livestream-redirect/WYSOFMAAC.aac"
+      ],
+      "homepage": "https://www.wyso.org/"
+    },
+    {
+      "id": "broadcast-kxt",
+      "name": "KXT 91.7",
+      "genre": "Live Radio",
+      "description": "Dallas / Fort Worth · Alternative and local music",
+      "streams": [
+        "https://kera-ice.streamguys1.com/kxtlive128"
+      ],
+      "homepage": "https://kxt.org/"
+    },
+    {
+      "id": "broadcast-wrti",
+      "name": "WRTI 90.1",
+      "genre": "Live Radio",
+      "description": "Philadelphia · Classical by day and jazz by night",
+      "streams": [
+        "https://wrti-live.streamguys1.com/classical-mp3"
+      ],
+      "homepage": "https://www.wrti.org/"
+    },
+    {
+      "id": "broadcast-wqxr",
+      "name": "WQXR 105.9",
+      "genre": "Live Radio",
+      "description": "New York · Classical music radio",
+      "streams": [
+        "https://stream.wqxr.org/wqxr-web",
+        "https://stream.wqxr.org/wqxr"
+      ],
+      "homepage": "https://www.wqxr.org/"
+    },
+    {
+      "id": "secretagent",
+      "name": "Secret Agent",
+      "genre": "Soundtracks",
+      "description": "Spy scores and stylish intrigue",
+      "streams": [
+        "https://ice5.somafm.com/secretagent-128-mp3",
+        "https://ice2.somafm.com/secretagent-128-mp3"
+      ],
+      "homepage": "https://somafm.com/secretagent/"
+    },
+    {
+      "id": "groovesalad",
+      "name": "Groove Salad",
+      "genre": "Electronic",
+      "description": "Downtempo beats and ambient grooves",
+      "streams": [
+        "https://ice5.somafm.com/groovesalad-128-mp3",
+        "https://ice2.somafm.com/groovesalad-128-mp3"
+      ],
+      "homepage": "https://somafm.com/groovesalad/"
+    },
+    {
+      "id": "dronezone",
+      "name": "Drone Zone",
+      "genre": "Electronic",
+      "description": "Deep ambient space music",
+      "streams": [
+        "https://ice5.somafm.com/dronezone-128-mp3",
+        "https://ice2.somafm.com/dronezone-128-mp3"
+      ],
+      "homepage": "https://somafm.com/dronezone/"
+    },
+    {
+      "id": "exclusive-andreabocelli",
+      "name": "Andrea Bocelli Radio",
+      "genre": "Classical Artists",
+      "description": "All Andrea Bocelli, all the time",
+      "streams": [
+        "https://streaming.exclusive.radio/er/andreabocelli/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "exclusive-beethoven",
+      "name": "Beethoven Radio",
+      "genre": "Classical Artists",
+      "description": "All Beethoven, all the time",
+      "streams": [
+        "https://streaming.exclusive.radio/er/beethoven/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "exclusive-brahms",
+      "name": "Brahms Radio",
+      "genre": "Classical Artists",
+      "description": "All Brahms, all the time",
+      "streams": [
+        "https://streaming.exclusive.radio/er/brahms/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "exclusive-chopin",
+      "name": "Chopin Radio",
+      "genre": "Classical Artists",
+      "description": "All Chopin, all the time",
+      "streams": [
+        "https://streaming.exclusive.radio/er/chopin/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "exclusive-debussy",
+      "name": "Debussy Radio",
+      "genre": "Classical Artists",
+      "description": "All Debussy, all the time",
+      "streams": [
+        "https://streaming.exclusive.radio/er/debussy/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "exclusive-gershwin",
+      "name": "Gershwin Radio",
+      "genre": "Classical Artists",
+      "description": "All Gershwin, all the time",
+      "streams": [
+        "https://streaming.exclusive.radio/er/gershwin/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "exclusive-liszt",
+      "name": "Liszt Radio",
+      "genre": "Classical Artists",
+      "description": "All Liszt, all the time",
+      "streams": [
+        "https://streaming.exclusive.radio/er/liszt/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "exclusive-mozart",
+      "name": "Mozart Radio",
+      "genre": "Classical Artists",
+      "description": "All Mozart, all the time",
+      "streams": [
+        "https://streaming.exclusive.radio/er/mozart/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "exclusive-ravel",
+      "name": "Ravel Radio",
+      "genre": "Classical Artists",
+      "description": "All Ravel, all the time",
+      "streams": [
+        "https://streaming.exclusive.radio/er/ravel/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "exclusive-ralphvaughanwilliams",
+      "name": "Ralph Vaughan Williams Radio",
+      "genre": "Classical Artists",
+      "description": "All Ralph Vaughan Williams, all the time",
+      "streams": [
+        "https://streaming.exclusive.radio/er/ralphvaughanwilliams/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "exclusive-schubert",
+      "name": "Schubert Radio",
+      "genre": "Classical Artists",
+      "description": "All Schubert, all the time",
+      "streams": [
+        "https://streaming.exclusive.radio/er/schubert/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "exclusive-shostakovich",
+      "name": "Shostakovich Radio",
+      "genre": "Classical Artists",
+      "description": "All Shostakovich, all the time",
+      "streams": [
+        "https://streaming.exclusive.radio/er/shostakovich/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "exclusive-sibelius",
+      "name": "Sibelius Radio",
+      "genre": "Classical Artists",
+      "description": "All Sibelius, all the time",
+      "streams": [
+        "https://streaming.exclusive.radio/er/sibelius/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "exclusive-strauss",
+      "name": "Strauss Radio",
+      "genre": "Classical Artists",
+      "description": "All Strauss, all the time",
+      "streams": [
+        "https://streaming.exclusive.radio/er/strauss/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "exclusive-stravinsky",
+      "name": "Stravinsky Radio",
+      "genre": "Classical Artists",
+      "description": "All Stravinsky, all the time",
+      "streams": [
+        "https://streaming.exclusive.radio/er/stravinsky/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "exclusive-tchaikovsky",
+      "name": "Tchaikovsky Radio",
+      "genre": "Classical Artists",
+      "description": "All Tchaikovsky, all the time",
+      "streams": [
+        "https://streaming.exclusive.radio/er/tchaikovsky/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "exclusive-verdi",
+      "name": "Verdi Radio",
+      "genre": "Classical Artists",
+      "description": "All Verdi, all the time",
+      "streams": [
+        "https://streaming.exclusive.radio/er/verdi/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "exclusive-vivaldi",
+      "name": "Vivaldi Radio",
+      "genre": "Classical Artists",
+      "description": "All Vivaldi, all the time",
+      "streams": [
+        "https://streaming.exclusive.radio/er/vivaldi/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "fm181-classical",
+      "name": "Classical Music",
+      "genre": "Classical",
+      "description": "Essential classical works",
+      "streams": [
+        "https://listen.181fm.com/181-classical_128k.mp3",
+        "https://listen.181fm.com/181-classical_64k.aac"
+      ],
+      "homepage": "https://player.181fm.com/?station=181-classical"
+    },
+    {
+      "id": "fm181-classicalguitar",
+      "name": "Classical Guitar",
+      "genre": "Classical",
+      "description": "Classical guitar performances",
+      "streams": [
+        "https://listen.181fm.com/181-classicalguitar_128k.mp3",
+        "https://listen.181fm.com/181-classicalguitar_64k.aac"
+      ],
+      "homepage": "https://player.181fm.com/?station=181-classicalguitar"
+    },
+    {
+      "id": "fm181-xkkountry",
+      "name": "Christmas Kountry",
+      "genre": "Christmas",
+      "description": "Contemporary country Christmas",
+      "streams": [
+        "https://listen.181fm.com/181-xkkountry_128k.mp3",
+        "https://listen.181fm.com/181-xkkountry_64k.aac"
+      ],
+      "homepage": "https://player.181fm.com/?station=181-xkkountry"
+    },
+    {
+      "id": "fm181-xtraditional",
+      "name": "Christmas Classics",
+      "genre": "Christmas",
+      "description": "Traditional Christmas favorites",
+      "streams": [
+        "https://listen.181fm.com/181-xtraditional_128k.mp3",
+        "https://listen.181fm.com/181-xtraditional_64k.aac"
+      ],
+      "homepage": "https://player.181fm.com/?station=181-xtraditional"
+    },
+    {
+      "id": "fm181-xoldies",
+      "name": "Christmas Oldies",
+      "genre": "Christmas",
+      "description": "Holiday oldies",
+      "streams": [
+        "https://listen.181fm.com/181-xoldies_128k.mp3",
+        "https://listen.181fm.com/181-xoldies_64k.aac"
+      ],
+      "homepage": "https://player.181fm.com/?station=181-xoldies"
+    },
+    {
+      "id": "fm181-xcountry",
+      "name": "Christmas Country",
+      "genre": "Christmas",
+      "description": "Country Christmas songs",
+      "streams": [
+        "https://listen.181fm.com/181-xcountry_128k.mp3",
+        "https://listen.181fm.com/181-xcountry_64k.aac"
+      ],
+      "homepage": "https://player.181fm.com/?station=181-xcountry"
+    },
+    {
+      "id": "fm181-xpower",
+      "name": "Christmas Power",
+      "genre": "Christmas",
+      "description": "Current holiday pop",
+      "streams": [
+        "https://listen.181fm.com/181-xpower_128k.mp3",
+        "https://listen.181fm.com/181-xpower_64k.aac"
+      ],
+      "homepage": "https://player.181fm.com/?station=181-xpower"
+    },
+    {
+      "id": "fm181-xhighway",
+      "name": "Christmas Highway",
+      "genre": "Christmas",
+      "description": "Country holiday road songs",
+      "streams": [
+        "https://listen.181fm.com/181-xhighway_128k.mp3",
+        "https://listen.181fm.com/181-xhighway_64k.aac"
+      ],
+      "homepage": "https://player.181fm.com/?station=181-xhighway"
+    },
+    {
+      "id": "fm181-xmix",
+      "name": "Christmas Mix",
+      "genre": "Christmas",
+      "description": "A broad holiday mix",
+      "streams": [
+        "https://listen.181fm.com/181-xmix_128k.mp3",
+        "https://listen.181fm.com/181-xmix_64k.aac"
+      ],
+      "homepage": "https://player.181fm.com/?station=181-xmix"
+    },
+    {
+      "id": "fm181-xfun",
+      "name": "Christmas Fun",
+      "genre": "Christmas",
+      "description": "Playful holiday favorites",
+      "streams": [
+        "https://listen.181fm.com/181-xfun_128k.mp3",
+        "https://listen.181fm.com/181-xfun_64k.aac"
+      ],
+      "homepage": "https://player.181fm.com/?station=181-xfun"
+    },
+    {
+      "id": "fm181-xkids",
+      "name": "Christmas Kids",
+      "genre": "Christmas",
+      "description": "Holiday music for families",
+      "streams": [
+        "https://listen.181fm.com/181-xkids_128k.mp3",
+        "https://listen.181fm.com/181-xkids_64k.aac"
+      ],
+      "homepage": "https://player.181fm.com/?station=181-xkids"
+    },
+    {
+      "id": "fm181-xblender",
+      "name": "Christmas Blender",
+      "genre": "Christmas",
+      "description": "An eclectic holiday blend",
+      "streams": [
+        "https://listen.181fm.com/181-xblender_128k.mp3",
+        "https://listen.181fm.com/181-xblender_64k.aac"
+      ],
+      "homepage": "https://player.181fm.com/?station=181-xblender"
+    },
+    {
+      "id": "fm181-xstandards",
+      "name": "Christmas Standards",
+      "genre": "Christmas",
+      "description": "Classic vocal holiday standards",
+      "streams": [
+        "https://listen.181fm.com/181-xstandards_128k.mp3",
+        "https://listen.181fm.com/181-xstandards_64k.aac"
+      ],
+      "homepage": "https://player.181fm.com/?station=181-xstandards"
+    },
+    {
+      "id": "fm181-xspirit",
+      "name": "Christmas Spirit",
+      "genre": "Christmas",
+      "description": "Inspirational Christmas music",
+      "streams": [
+        "https://listen.181fm.com/181-xspirit_128k.mp3",
+        "https://listen.181fm.com/181-xspirit_64k.aac"
+      ],
+      "homepage": "https://player.181fm.com/?station=181-xspirit"
+    },
+    {
+      "id": "exclusive-specialty-classical",
+      "name": "Classical Radio",
+      "genre": "Classical",
+      "description": "A broad classical mix",
+      "streams": [
+        "https://streaming.exclusive.radio/er/classical/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    },
+    {
+      "id": "exclusive-specialty-movieandtvthemes",
+      "name": "Movie & TV Themes",
+      "genre": "Soundtracks",
+      "description": "Themes from film and television",
+      "streams": [
+        "https://streaming.exclusive.radio/er/movieandtvthemes/icecast.audio"
+      ],
+      "homepage": "https://play.exclusive.radio/"
+    }
+  ]
+}

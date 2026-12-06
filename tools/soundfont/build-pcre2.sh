@@ -5,12 +5,7 @@ set -eu
 base=${1:?Pass the SoundFont dependency directory}
 shift
 source_dir="$base/pcre2-source"
-if [ ! -d "$source_dir/.git" ]; then
-    git init "$source_dir"
-    git -C "$source_dir" fetch --depth 1 https://github.com/PCRE2Project/pcre2.git f454e231fe5006dd7ff8f4693fd2b8eb94333429
-    git -C "$source_dir" checkout --detach FETCH_HEAD
-fi
-[ "$(git -C "$source_dir" rev-parse HEAD)" = f454e231fe5006dd7ff8f4693fd2b8eb94333429 ]
+sh "$(dirname "$0")/fetch-pinned.sh" "$source_dir" https://github.com/PCRE2Project/pcre2.git f454e231fe5006dd7ff8f4693fd2b8eb94333429
 git -C "$source_dir" submodule update --init --depth 1
 cmake -S "$source_dir" -B "$base/pcre2-build" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$base/install" -DBUILD_SHARED_LIBS=ON -DBUILD_STATIC_LIBS=OFF \

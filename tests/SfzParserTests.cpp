@@ -51,6 +51,10 @@ int main()
     assert (note ("G9") == 127 && ! note ("G#9") && ! note ("60garbage"));
     assert (integer ("+12") == 12 && ! integer ("10.2") && ! integer ("9999999999999"));
     assert (number ("-.5") == -0.5 && ! number ("nan") && ! number ("1.2.3"));
+    assert (number ("6.02385e-009") && std::abs (*number ("6.02385e-009") - 6.02385e-9) < 1e-18);
+    assert (number ("1.5E+2") == 150 && number ("-2e1") == -20);
+    assert (! number ("e-9") && ! number ("1e") && ! number ("1e+-2")
+            && ! number ("1e2e3") && ! number ("1e99999") && ! number ("1e2junk"));
     assert (path ("foo\\bar.wav").generic_string() == "foo/bar.wav");
     assert (! parser.parse (main, load, 2).error.empty());
     fixtures[main] = "#include \"main.sfz\"\n";
@@ -69,5 +73,26 @@ int main()
     d = parser.parse (main, load);
     assert (d.error.empty() && d.regions.size() == 1 && get (d.regions[0].ops, "sample") == "hello world.wav");
     assert (get (d.regions[0].ops, "loop_mode") == "one_shot");
+    fixtures[main] = "#include \"parts/notes.inc\"\n";
+    fixtures["/library/parts/notes.inc"] = "#include \"nested/mapping.inc\"\n";
+    fixtures["/library/parts/nested/mapping.inc"] = "<region> sample=fixture.wav key=C4";
+    assert (parser.parse (main, load, 128, true).regions.size() == 1);
+    fixtures["/library/parts/nested/mapping.inc"] = "#include \"../notes.inc\"\n";
+    assert (! parser.parse (main, load, 128, true).error.empty());
+    // Installation macros are opt-in and scoped to a single parse.
+    const MacroBindings installed {{"$sample_dir", "/External Disk/Recorded Samples/"}};
+    fixtures[main] = "<control> default_path=$sample_dir\n<region> sample=Steinway/Long A4.audio key=A4\n";
+    d = parser.parse(main,load,128,true,{},installed);
+    assert(d.error.empty() && d.regions.size()==1);
+    assert(samplePath(main,d.regions[0].ops)==path("/External Disk/Recorded Samples/Steinway/Long A4.audio"));
+    fixtures[main] = "<region> sample=\"$sample_dir/Long A4.audio\"\n";
+    d = parser.parse(main,load,128,true,{},installed);
+    assert(d.error.empty() && samplePath(main,d.regions[0].ops)==path("/External Disk/Recorded Samples/Long A4.audio"));
+    assert(!parser.parse(main,load).error.empty());
+    fixtures[main] = "<region> sample=$unrecognized/fixture.wav\n";
+    assert(!parser.parse(main,load,128,true,{},installed).error.empty());
+    fixtures[main] = "#define $sample_dir /Library/Explicit\n<region> sample=$sample_dir/fixture.wav\n";
+    d = parser.parse(main,load,128,true,{},installed);
+    assert(d.error.empty() && samplePath(main,d.regions[0].ops)==path("/Library/Explicit/fixture.wav"));
     std::puts ("SFZ parser: inheritance, includes, macros, spaces, MIDI notes, aliases and malformed input passed.");
 }
