@@ -372,6 +372,17 @@ inline Cc21Release cc21Release(const Document& d,const Opcodes& o)
     }
     return result;
 }
+// NL3.1: known GPO4 timed choke family. Do not silently accept other
+// proprietary shapes, modes or controller-driven group relationships.
+inline bool timedChokeOpcode(const std::string& key,const std::string& value)
+{
+    if(key=="group"||key=="off_by"){const auto v=integer(value);return v&&*v>=0;}
+    if(key=="off_mode")return lower(value)=="time";
+    if(key=="off_time"){const auto v=number(value);return v&&*v>=0&&*v<=100;}
+    if(key=="off_shape")return number(value)==std::optional<double>(0.0);
+    if(key=="off_curve")return integer(value)==std::optional<int>(10);
+    return false;
+}
 inline bool recoveryOpcode(const std::string& key,const std::string& value,bool neutral)
 {
     if(cc1GainOpcode(key)||cc21ReleaseOpcode(key))return true;
