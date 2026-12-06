@@ -146,6 +146,9 @@ private:
         int end = 0, loopStart = 0, loopEnd = 0, blend = 0, folder = 0, previewFrames = 0;
         double holdFrames = 0;
         float filterL = 0, filterR = 0;
+        float lastOutputL=0, lastOutputR=0, exitL=0, exitR=0;
+        int exitFrames=0, exitTotal=0;
+        bool orchestral=false;
         enum Stage { attack, hold, decay, sustain, release } stage = attack;
     };
 
@@ -170,10 +173,10 @@ private:
     bool groupMatches (const Group&, int channel) const noexcept;
     bool controlNote (int channel, int note, bool on) noexcept;
     void releaseSamples (int source, int channel, int note) noexcept;
-    void playZones (int source, int channel, int note, int velocity, bool releasing, unsigned short mask, bool legato = false) noexcept;
+    void playZones (int source, int channel, int note, int velocity, bool releasing, unsigned short mask, bool legato = false, float inheritedReleaseGain = -1) noexcept;
     void start (int source, int channel, int note, int velocity) noexcept;
     void stop (int source, int channel, int note) noexcept;
     void release (Voice&) noexcept;
-    void trigger (const Zone&, int source, int channel, int note, int velocity, bool releasing = false, int first = -1, int end = -1, bool direct = false, bool legato = false) noexcept;
+    void trigger (const Zone&, int source, int channel, int note, int velocity, bool releasing = false, int first = -1, int end = -1, bool direct = false, bool legato = false, float inheritedReleaseGain = -1) noexcept;
 };
 }
