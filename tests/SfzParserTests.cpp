@@ -51,6 +51,19 @@ int main()
     assert (note ("G9") == 127 && ! note ("G#9") && ! note ("60garbage"));
     assert (integer ("+12") == 12 && ! integer ("10.2") && ! integer ("9999999999999"));
     assert (number ("-.5") == -0.5 && ! number ("nan") && ! number ("1.2.3"));
+    // Garritan bank/SFZ envelope values may use signed exponent notation.
+    const auto celestaAttack = number ("6.02385e-009");
+    if (! celestaAttack || std::abs (*celestaAttack - 6.02385e-9) > 1e-20
+        || number ("+2.5E+2") != 250.0 || number ("-1.25e-2") != -0.0125
+        || number ("0e-009") != 0.0 || ! number (".5e1")
+        || number ("1e") || number ("1e+") || number ("1e--2")
+        || number ("e-9") || number ("1e2e3") || number ("1e2Hz")
+        || number ("1e309") || number ("9e308") || number ("1e-999999")
+        || integer ("1e2"))
+    {
+        std::fputs ("Scientific notation regression failed.\n", stderr);
+        return 1;
+    }
     assert (path ("foo\\bar.wav").generic_string() == "foo/bar.wav");
     assert (! parser.parse (main, load, 2).error.empty());
     fixtures[main] = "#include \"main.sfz\"\n";
