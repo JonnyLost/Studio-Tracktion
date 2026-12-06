@@ -130,5 +130,22 @@ int main()
     for (int i = 0; i < 100; ++i) { r.use(); r.on (24); r.on (60 + i % 12); r.cc (1, i % 128); r.render(); r.off (60 + i % 12); }
     r.e.panic(); guard = false;
     check (allocations == 0, "audio operations must not allocate");
+    // Exercise the new modulation path with active continuous routing, a
+    // flexible envelope and per-voice oscillator under the allocation guard.
+    Zone modZone=loop;modZone.sfz.enabled=true;modZone.sfz.velocityTrack=0;
+    auto& program=modZone.sfz.mod;program.active=true;program.count=1;
+    program.routes[0].source=22;program.routes[0].target=lfoParam(0,1);program.routes[0].depth=50;program.routes[0].smoothMs=100;
+    for(int i=0;i<128;++i)program.routes[0].curve[i]=static_cast<std::int16_t>(i*32767/127);
+    program.lfos[0].enabled=true;program.base[lfoParam(0,0)]=5;
+    program.egs[0].count=2;program.egs[0].sustain=1;program.base[egParam(0,1)]=.1f;
+    program.base[egParam(0,4)]=-1;program.base[egParam(0,8)]=50;
+    r.b.groups.clear();r.b.zones={modZone};++r.b.sampleRevision;r.use();
+    guard=true;
+    for(int n=48;n<64;++n)r.on(n);
+    for(int i=0;i<64;++i){r.use();r.cc(22,i*2);r.render();}
+    for(int n=48;n<64;++n)r.off(n);
+    r.render();r.e.panic();guard=false;
+    check(allocations==0,"active native modulation must not allocate on the audio thread");
+
     std::cout << "Keyswitch/CC groups, mute/solo, releases, crossfades and allocation-free rendering passed.\n";
 }
