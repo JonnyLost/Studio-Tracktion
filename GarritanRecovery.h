@@ -621,6 +621,11 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
         try{
             const auto modulation=sfz::translateModulation(document,region.ops);
             modulationKeys=modulation.consumed;
+            if(modulation.timbre.active())analysis.issues.addIfNotAlreadyThere("Per-region native timbre: EQ, filter and supported controller/LFO destinations mapped; bounded approximation requires playback comparison.");
+            const auto effects=sfz::sourceEffects(document);
+            if(effects.stageHint)analysis.issues.addIfNotAlreadyThere("Source Stage pan/depth can be applied as an optional native seat. Proprietary mic/room settings not emulated.");
+            if(effects.userEq){analysis.limited=true;analysis.issues.addIfNotAlreadyThere("Instrument-level ARIA EQ controls 1200-1204 remain unsupported, separate from mapped region EQ.");}
+
             for(const auto& warning:modulation.warnings){analysis.issues.addIfNotAlreadyThere(String(warning));analysis.limited=true;}
         }catch(const std::exception& e){
             invalidCc1=true;analysis.limited=true;
