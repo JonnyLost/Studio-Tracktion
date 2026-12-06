@@ -45,7 +45,7 @@ struct TimbreState {
             const float slew=ready?float(-std::expm1(-16/(rate*.003))):1.f;
             const auto move=[&](float& old,float target){old+=slew*(target-old);};
             for(int i=0;i<3;++i)if(t.eqEnabled[i]){
-                const float base=values[eqParam(i,0)],freq=t.eqCents[i]?base*std::exp2(std::clamp(eqLfo[i],-14400.f,14400.f)/1200):base+eqLfo[i];
+                const float base=values[eqParam(i,0)],offset=values[eqOffsetParam(i)]+eqLfo[i],freq=t.eqCents[i]?base*std::exp2(std::clamp(offset,-14400.f,14400.f)/1200):base+offset;
                 move(prevFreq[i],std::clamp(freq,10.f,float(rate*.45)));
                 move(prevBw[i],std::clamp(values[eqParam(i,1)],.01f,6.f));
                 move(prevGain[i],std::clamp(values[eqParam(i,2)],-60.f,24.f));
@@ -56,10 +56,10 @@ struct TimbreState {
             }
             if(t.lowpass){
                 // Base cutoff is Hz; modulation value supplied in cents.
-                const float hz=std::clamp(values[modCutoff]*std::exp2(std::clamp(values[modResonance],-14400.f,14400.f)/1200),10.f,float(rate*.45));
+                const float hz=std::clamp(values[modCutoff]*std::exp2(std::clamp(values[modCutoffCents],-14400.f,14400.f)/1200),10.f,float(rate*.45));
                 move(prevCut,hz);
                 alpha=float(-std::expm1(-2*std::numbers::pi*prevCut/rate));
-                if(t.lowpass==4){lp[0].set(prevCut,1.847759f,0,rate);lp[1].set(prevCut,.765367f,0,rate);}
+                if(t.lowpass==4){move(prevRes,std::clamp(values[modFilterResonance],0.f,12.f));lp[0].set(prevCut,1.847759f,0,rate);lp[1].set(prevCut,.765367f*std::pow(10.f,-prevRes/20),0,rate);}
             }
             if(t.panWidth){move(pan,std::clamp(values[modPan],-100.f,100.f)*.01f);move(width,std::clamp(values[modWidth],0.f,200.f)*.01f);}
             if(t.saturation)move(drive,std::clamp(values[modDrive],0.f,1.f));
