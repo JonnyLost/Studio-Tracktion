@@ -18,7 +18,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 5;
+constexpr int version = 6;
 constexpr auto maxPresetBytes = 8 * 1024 * 1024;
 
 float bounded (const XmlElement& xml, const char* key, float fallback, float min, float max)
@@ -30,7 +30,8 @@ float bounded (const XmlElement& xml, const char* key, float fallback, float min
 XmlElement encode (const Instrument& model, const File& base, bool project)
 {
     XmlElement xml (documentTag);
-    xml.setAttribute ("version", std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?version:4);
+    const bool cc1=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.cc1GainEnabled;});
+    xml.setAttribute ("version", cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -100,6 +101,12 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
             node.setAttribute ("sfzSustain", f.sustain); node.setAttribute ("sfzRelease", f.release);
             if(f.hold!=0)node.setAttribute("sfzHold",f.hold);
             if(f.lowpassHz!=0)node.setAttribute("sfzLowpass",f.lowpassHz);
+            if(f.cc1GainEnabled){
+                StringArray gain;
+                for(auto v:f.cc1Gain)gain.add(String(v,8));
+                node.setAttribute("sfzCC1Default",f.cc1Default);
+                node.setAttribute("sfzCC1Gain",gain.joinIntoString(","));
+            }
             node.setAttribute ("sfzSustainLoop", f.sustainLoop); node.setAttribute ("sfzPowerFade", f.powerFade);
             node.setAttribute ("sfzVelocityTrack", f.velocityTrack); node.setAttribute ("sfzPan", f.pan);
             node.setAttribute ("sfzTranspose", f.transpose); node.setAttribute ("sfzKeyTrack", f.keyTrack);
@@ -209,6 +216,20 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
             f.release = bounded (*child, "sfzRelease", 0.001f, 0, 100);
             f.hold=bounded(*child,"sfzHold",0,0,100);
             f.lowpassHz=bounded(*child,"sfzLowpass",0,0,20000);
+            if(child->hasAttribute("sfzCC1Gain")){
+                if(xml->getIntAttribute("version")<6)return Result::fail("CC1 gain requires Studio Sampler schema 6.");
+                const auto raw=child->getStringAttribute("sfzCC1Gain");
+                if(raw.length()>4096)return Result::fail("Oversized CC1 gain table.");
+                const auto fields=StringArray::fromTokens(raw,",","");
+                const auto initial=sfz::integer(child->getStringAttribute("sfzCC1Default").toStdString());
+                if(fields.size()!=128||!initial||*initial<0||*initial>127)return Result::fail("Invalid CC1 gain table or default.");
+                f.cc1GainEnabled=true;f.cc1Default=*initial;
+                for(int i=0;i<128;++i){
+                    const auto gain=sfz::number(fields[i].toStdString());
+                    if(!gain||*gain<0||*gain>16)return Result::fail("Invalid CC1 gain value.");
+                    f.cc1Gain[static_cast<std::size_t>(i)]=static_cast<float>(*gain);
+                }
+            }
             f.sustainLoop = child->getBoolAttribute ("sfzSustainLoop");
             f.powerFade = child->getBoolAttribute ("sfzPowerFade", true);
             f.velocityTrack = bounded (*child, "sfzVelocityTrack", 100, -100, 100);
@@ -887,6 +908,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     std::optional<int> bend;
     std::size_t bendRegions=0;
     const bool neutralChoke=sfz::neutralChoke(document);
+    const bool fluteFallback=recovery&&recovery->fluteDynamicsFallback&&!sfz::hasCc1Gain(document);
     std::size_t polyphonyRegions = 0;
     converted.name = definition.getFileNameWithoutExtension().substring (0, 120);
     converted.settings.gainDb = 0;
@@ -1006,7 +1028,17 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 if(up!=-down||(bend&&*bend!=up))return Result::fail("Asymmetric or region-dependent pitch bend is unsupported.");
                 bend=up;++bendRegions;
             }
-            const float a=number("amplitude",100,.1,200)*.01f;
+            sfz::Cc1Gain cc1;
+            try{cc1=sfz::cc1Gain(document,o,fluteFallback);}
+            catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
+            if(cc1.active){
+                x.cc1GainEnabled=true;x.cc1Default=cc1.initial;x.cc1Gain=cc1.gain;
+                warnings.insert(fluteFallback
+                    ?"GPO4 Flute Solo Vib: approved fallback CC1 linear dynamics (3–100% gain, not original ARIA curve)."
+                    :"CC1 amplitude/volume/crossfade translated to continuous native gain; 5 ms smoothing.");
+                if(cc1.approximate&&!fluteFallback)warnings.insert("CC1 built-in curve shape or gain limit approximated; compare with original player.");
+            }
+            const float a=cc1.amplitudeMapped?1.f:number("amplitude",100,.1,200)*.01f;
             const float groupA=number("group_amplitude",100,.1,200)*.01f;
             z.gainDb=std::clamp(z.gainDb+20.f*std::log10(a*groupA),-60.f,12.f);
             x.hold=number("ampeg_hold",0,0,100);
@@ -1017,6 +1049,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             }
             if(has("amplitude")||has("group_amplitude"))warnings.insert("Garritan amplitude percentages use native linear gain approximation.");
             if(x.lowpassHz>0)warnings.insert("Base one-pole low-pass translated; proprietary cutoff modulation and EQ require further validation.");
+            if(fluteFallback)classifications["Studio CC1 fallback"]="approximate owner-requested dynamics for exact GPO4 Flute Solo Vib bank program";
         }
         x.fadeInLow = integer ("xfin_lovel", 0, 0, 127); x.fadeInHigh = integer ("xfin_hivel", 0, 0, 127);
         x.fadeOutLow = integer ("xfout_lovel", 127, 0, 127); x.fadeOutHigh = integer ("xfout_hivel", 127, 0, 127);
