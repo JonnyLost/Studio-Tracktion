@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <algorithm>
+#include <array>
+#include <stdexcept>
 #include <charconv>
 #include <cmath>
 #include <cctype>
@@ -21,6 +23,8 @@ struct Region { Opcodes ops; int line = 0; };
 struct Document
 {
     std::vector<Region> regions;
+    std::map<int,Opcodes> curves;
+    std::set<int> ambiguousCurves;
     std::set<std::string> warnings;
     std::string error;
 };
@@ -143,8 +147,139 @@ inline bool neutralChoke(const Document& d)
     }
     return true;
 }
+
+ // G1.9: bounded translation of source-defined CC1 gain. A lookup table
+ // contains linear amplitude factors; it is prepared off the audio thread.
+ inline bool cc1GainOpcode(const std::string& key)
+ {
+     static const std::set<std::string> keys{
+         "amplitude_oncc1","amplitude_cc1","amplitude_curvecc1",
+         "volume_oncc1","volume_cc1","gain_oncc1","gain_cc1","volume_curvecc1",
+         "xfin_locc1","xfin_hicc1","xfout_locc1","xfout_hicc1","xf_cccurve",
+         "set_cc1","set_hdcc1"
+     };
+     return keys.count(key)!=0;
+ }
+ inline bool hasCc1Gain(const Opcodes& o)
+ {
+     for(const auto* k:{"amplitude_oncc1","amplitude_cc1","volume_oncc1","volume_cc1",
+                      "gain_oncc1","gain_cc1","xfin_locc1","xfin_hicc1","xfout_locc1","xfout_hicc1"})
+         if(o.count(k))return true;
+     return false;
+ }
+ inline bool hasCc1Gain(const Document& d)
+ {
+     return std::any_of(d.regions.begin(),d.regions.end(),[](const auto& r){return hasCc1Gain(r.ops);});
+ }
+ struct Cc1Gain
+ {
+     bool active=false, amplitudeMapped=false, approximate=false;
+     int initial=0;
+     std::array<float,128> gain{};
+ };
+ inline std::array<double,128> cc1Curve(const Document& d,int id,bool& approximate)
+ {
+     std::array<double,128> values{};
+     if(id>=0&&id<=6){
+         for(int i=0;i<128;++i){
+             const double t=double(i)/127;
+             switch(id){
+                 case 0: values[i]=t;break;
+                 case 1: values[i]=2*t-1;break;
+                 case 2: values[i]=1-t;break;
+                 case 3: values[i]=1-2*t;break;
+                 case 4: values[i]=t*t;approximate=true;break;
+                 case 5: values[i]=std::sqrt(t);approximate=true;break;
+                 case 6: values[i]=std::sqrt(1-t);approximate=true;break;
+             }
+         }
+         return values;
+     }
+     const auto it=d.curves.find(id);
+     if(it==d.curves.end()||d.ambiguousCurves.count(id))
+         throw std::runtime_error("Missing or ambiguous CC1 curve "+std::to_string(id));
+     std::map<int,double> points{{0,0},{127,1}};
+     std::set<int> seen;
+     for(const auto& [key,value]:it->second){
+         if(key=="curve_index")continue;
+         const auto index=key.starts_with("v")?integer(std::string_view(key).substr(1)):std::nullopt;
+         const auto v=number(value);
+         if(!index||*index<0||*index>127||!v||*v < -1||*v > 1||!seen.insert(*index).second)
+             throw std::runtime_error("Unsupported CC1 curve point: "+key);
+         points[*index]=*v;
+     }
+     for(auto lo=points.begin(),hi=std::next(lo);hi!=points.end();++lo,++hi)
+         for(int i=lo->first;i<=hi->first;++i)
+             values[i]=lo->second+(hi->second-lo->second)*double(i-lo->first)/double(hi->first-lo->first);
+     return values;
+ }
+ inline Cc1Gain cc1Gain(const Document& d,const Opcodes& o,bool fallback)
+ {
+     Cc1Gain result;
+     result.active=hasCc1Gain(o)||fallback;
+     if(!result.active)return result;
+     auto val=[&](const char* key,double def,double low,double high){
+         if(!o.count(key))return def;
+         auto v=number(get(o,key));
+         if(!v||*v<low||*v>high)throw std::runtime_error(std::string("Invalid CC1 mapping: ")+key);
+         return *v;
+     };
+     auto whole=[&](const char* key,int def,int low,int high){
+         if(!o.count(key))return def;
+         auto v=integer(get(o,key));
+         if(!v||*v<low||*v>high)throw std::runtime_error(std::string("Invalid CC1 mapping: ")+key);
+         return *v;
+     };
+     auto depth=[&](std::initializer_list<const char*> aliases,double low,double high){
+         std::optional<double> result;
+         for(auto key:aliases)if(o.count(key)){
+             auto v=val(key,0,low,high);
+             if(result&&*result!=v)throw std::runtime_error("Conflicting CC1 modulation aliases.");
+             result=v;
+         }
+         return result;
+     };
+     result.initial=whole("set_cc1",fallback?96:0,0,127);
+     if(o.count("set_hdcc1")){
+         const auto hd=int(std::lround(127*val("set_hdcc1",0,0,1)));
+         if(o.count("set_cc1")&&hd!=result.initial)throw std::runtime_error("Conflicting CC1 defaults.");
+         result.initial=hd;
+     }
+     if(fallback){
+         result.approximate=true;
+         for(int i=0;i<128;++i)result.gain[i]=float(0.03+0.97*double(i)/127);
+         return result;
+     }
+     const auto amp=depth({"amplitude_oncc1","amplitude_cc1"},-100,100);
+     const auto db=depth({"volume_oncc1","volume_cc1","gain_oncc1","gain_cc1"},-144,48);
+     result.amplitudeMapped=amp.has_value();
+     const auto ac=cc1Curve(d,amp?whole("amplitude_curvecc1",0,0,254):0,result.approximate);
+     const auto vc=cc1Curve(d,db?whole("volume_curvecc1",0,0,254):0,result.approximate);
+     const double base=amp?val("amplitude",100,0,200)/100:1;
+     const bool fadeIn=o.count("xfin_locc1")||o.count("xfin_hicc1");
+     const bool fadeOut=o.count("xfout_locc1")||o.count("xfout_hicc1");
+     const int il=whole("xfin_locc1",0,0,127),ih=whole("xfin_hicc1",127,0,127);
+     const int ol=whole("xfout_locc1",0,0,127),oh=whole("xfout_hicc1",127,0,127);
+     if(il>ih||ol>oh)throw std::runtime_error("Reversed CC1 crossfade endpoints.");
+     const auto fadeCurve=lower(get(o,"xf_cccurve","power"));
+     if((fadeIn||fadeOut)&&fadeCurve!="gain"&&fadeCurve!="power")
+         throw std::runtime_error("Unsupported CC1 crossfade curve.");
+     auto ramp=[](int i,int low,int high){return high==low?(i>=high?1.0:0.0):std::clamp(double(i-low)/double(high-low),0.0,1.0);};
+     for(int i=0;i<128;++i){
+         const double a=std::max(0.0,base+(amp?*amp*.01*ac[i]:0));
+         const double boost=db?std::pow(10.0,*db*vc[i]/20.0):1;
+         double fade=(fadeIn?ramp(i,il,ih):1)*(fadeOut?1-ramp(i,ol,oh):1);
+         if(fadeCurve=="power")fade=std::sqrt(fade);
+         const double gain=a*boost*fade;
+         if(gain>16)result.approximate=true;
+         result.gain[i]=float(std::clamp(gain,0.0,16.0));
+     }
+     return result;
+ }
+
 inline bool recoveryOpcode(const std::string& key,const std::string& value,bool neutral)
 {
+    if(cc1GainOpcode(key))return true;
     if(neutral&&(key=="group"||key=="off_mode"||key=="off_time"||key=="off_shape"||key=="off_curve"))return true;
     if(key=="sustain_sw")return lower(value)=="on";
     if(key=="amplitude"||key=="group_amplitude"||key=="ampeg_hold"||key=="bend_up"||key=="bend_down")return true;
@@ -165,7 +300,7 @@ public:
     Document parse (const Path& source, const Loader& load, int limit = 128, bool nestedRelative = false, Resolver resolver = {}, MacroBindings initialMacros = {})
     {
         doc = {}; defines = std::move(initialMacros); active.clear(); bytes = files = 0;
-        global.clear(); master.clear(); group.clear(); region.clear(); control.clear();
+        global.clear(); master.clear(); group.clear(); region.clear(); control.clear(); curve.clear();
         section = Section::none; line = regionLine = 1; root = source.parent_path();
         relativeIncludes = nestedRelative; resolve = std::move(resolver);
         regionLimit = std::clamp (limit, 1, 4096);
@@ -177,7 +312,7 @@ public:
         return std::move (doc);
     }
 private:
-    enum class Section { none, control, global, master, group, region, ignored };
+    enum class Section { none, control, global, master, group, region, curve, ignored };
     Section section = Section::none;
     Document doc;
     Path root;
@@ -185,7 +320,7 @@ private:
     Resolver resolve;
     std::map<std::string, std::string> defines;
     std::set<Path> active;
-    Opcodes control, global, master, group, region;
+    Opcodes control, global, master, group, region, curve;
     int line = 1, regionLine = 1, regionLimit = 128, files = 0;
     std::size_t bytes = 0;
     static constexpr std::size_t maxBytes = 8 * 1024 * 1024;
@@ -293,6 +428,17 @@ private:
     }
     void finish()
     {
+        if (section == Section::curve && doc.error.empty())
+        {
+            const auto id = integer (get (curve, "curve_index"));
+            if (id && *id >= 7 && *id <= 254)
+            {
+                if (! doc.curves.emplace (*id, curve).second) doc.ambiguousCurves.insert (*id);
+            }
+            else doc.warnings.insert ("Unsupported or invalid custom curve index.");
+            curve.clear(); section = Section::none;
+            return;
+        }
         if (section != Section::region || ! doc.error.empty()) return;
         if (static_cast<int> (doc.regions.size()) >= regionLimit)
         { fail ("SFZ exceeds Studio's region limit (" + std::to_string (regionLimit) + "). No partial instrument imported."); return; }
@@ -310,6 +456,7 @@ private:
         else if (name == "master") { section = Section::master; master.clear(); group.clear(); }
         else if (name == "group") { section = Section::group; group.clear(); }
         else if (name == "region") { section = Section::region; region.clear(); regionLine = line; }
+        else if (name == "curve") { section = Section::curve; curve.clear(); doc.warnings.insert ("Unsupported header <curve> outside supported CC1 gain mappings"); doc.warnings.insert ("Unsupported header <curve>"); }
         else { section = Section::ignored; doc.warnings.insert ("Unsupported header <" + name + ">"); }
     }
     void assign (std::string key, std::string value)
@@ -326,6 +473,7 @@ private:
             case Section::master: target = &master; break;
             case Section::group: target = &group; break;
             case Section::region: target = &region; break;
+            case Section::curve: target = &curve; break;
             case Section::ignored:
                 if (relativeIncludes) doc.warnings.insert ("Unsupported opcode in ignored header: " + key);
                 return;
