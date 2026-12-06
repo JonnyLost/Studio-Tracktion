@@ -4,6 +4,8 @@
 #include "GarritanProfiles.h"
 #include <thread>
 
+namespace studio::recovery { struct AuditionReview; }
+
 namespace studio::instrumentimport
 {
 class ImportWindow final : public juce::DocumentWindow, private juce::Timer
@@ -20,11 +22,12 @@ public:
 private:
     struct Task
     {
-        enum class Kind { scan, convert, relink, verify };
+        enum class Kind { scan, convert, relink, verify, auditionProbe, auditionPreview, auditionSave };
         Progress progress;
         std::thread worker;
         std::atomic<bool> done { false };
         Inventory inventory;
+        std::shared_ptr<recovery::AuditionReview> audition;
         juce::File report;
         juce::String error;
         juce::StringArray failures, installed;
@@ -48,6 +51,12 @@ private:
     void restoreProfile();
     void invalidateRecovery();
     void chooseVerification();
+    void chooseReferenceVerification();
+    void startAuditionReview();
+    void showAuditionChoices(std::shared_ptr<recovery::AuditionReview>);
+    void startAuditionPreview(std::shared_ptr<recovery::AuditionReview>,int,unsigned);
+    void showAuditionApproval(std::shared_ptr<recovery::AuditionReview>);
+    void startAuditionSave(std::shared_ptr<recovery::AuditionReview>);
     void startVerification(const juce::File&,const juce::File&,juce::String,juce::String);
     juce::File profileSettings() const;
 
@@ -70,6 +79,6 @@ private:
     juce::ComboBox libraryProfile;
     juce::Label definitionPath,recordingPath,destinationPath;
     juce::TextButton chooseDefinitions{"Instrument Definitions..."},chooseRecordings{"Sample Recordings..."},
-        sameFolder{"Use Same Folder"},analyzeLibrary{"Analyze Library"},backToGeneral{"Other Importers"},advancedRecovery{"Verify Format..."};
+        sameFolder{"Use Same Folder"},analyzeLibrary{"Analyze Library"},backToGeneral{"Other Importers"},advancedRecovery{"Review Audio Format..."};
 };
 }
