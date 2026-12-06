@@ -1026,6 +1026,9 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     catch (const std::exception& e) { return Result::fail ("Cannot parse SFZ: " + String (e.what())); }
     if (aborted()) return Result::fail ("Import cancelled.");
     if (! document.error.empty()) return Result::fail (String (document.error));
+    if(recovery&&recovery->allowPartial&&recovery->reviewSourceRepair){
+        if(auto repaired=recovery->reviewSourceRepair(document);repaired.failed())return repaired;
+    }
     Instrument converted;
     std::map<std::string, std::string> classifications;
     std::optional<int> polyphony;
