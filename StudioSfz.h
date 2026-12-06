@@ -2,6 +2,8 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <iterator>
+#include <initializer_list>
 #include <stdexcept>
 #include <charconv>
 #include <cmath>
@@ -456,7 +458,7 @@ private:
         else if (name == "master") { section = Section::master; master.clear(); group.clear(); }
         else if (name == "group") { section = Section::group; group.clear(); }
         else if (name == "region") { section = Section::region; region.clear(); regionLine = line; }
-        else if (name == "curve") { section = Section::curve; curve.clear(); doc.warnings.insert ("Unsupported header <curve> outside supported CC1 gain mappings"); doc.warnings.insert ("Unsupported header <curve>"); }
+        else if (name == "curve") { section = Section::curve; curve.clear(); doc.warnings.insert ("Unsupported header <curve>"); }
         else { section = Section::ignored; doc.warnings.insert ("Unsupported header <" + name + ">"); }
     }
     void assign (std::string key, std::string value)
