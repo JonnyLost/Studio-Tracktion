@@ -26,6 +26,7 @@ struct Document
 {
     std::vector<Region> regions;
     std::map<int,Opcodes> curves;
+    std::vector<Opcodes> effects; // Audit metadata, never execute vendor DSP.
     std::set<int> ambiguousCurves;
     bool legacyLegato=false;
     std::set<std::string> warnings;
@@ -564,7 +565,9 @@ private:
         else if (name == "group") { section = Section::group; group.clear(); }
         else if (name == "region") { section = Section::region; region.clear(); regionLine = line; }
         else if (name == "curve") { section = Section::curve; curve.clear(); doc.warnings.insert ("Unsupported header <curve>"); }
-        else { section = Section::ignored; ignoredHeader=name; doc.warnings.insert ("Unsupported header <" + name + ">"); }
+        else { section = Section::ignored; ignoredHeader=name; doc.warnings.insert ("Unsupported header <" + name + ">");
+            if(name=="effect"&&doc.effects.size()<64)doc.effects.emplace_back();
+        }
     }
     void assign (std::string key, std::string value)
     {
@@ -582,6 +585,8 @@ private:
             case Section::region: target = &region; break;
             case Section::curve: target = &curve; break;
             case Section::ignored:
+                if(ignoredHeader=="effect"&&!doc.effects.empty()&&doc.effects.size()<64)
+                    doc.effects.back()[key]=value;
                 if(ignoredHeader=="midi"&&key=="type"&&trim(value)=="com.Garritan.Legacy.MIDI.Legato")
                     doc.legacyLegato=true;
                 if (relativeIncludes) doc.warnings.insert ("Unsupported opcode in ignored header: " + key);
