@@ -61,6 +61,41 @@ int main()
     r.e.panic(); r.cc (20, 12); r.cc (64, 127); r.on(); r.render(); r.off();
     check (r.render() == .25f, "pedal delays release sample"); r.cc (64, 0); check (r.render() == .125f, "pedal lift fires release sample");
     r.e.panic(); r.on(); r.render(); r.cc (120, 0); check (r.render() == 0, "all sound off clears release history"); r.off(); check (r.render() == 0, "no release resurrection after panic");
+    // NL3.1: range keyswitch AND two controller conditions, high group ids,
+    // and separate release_key / pedal-delayed release events.
+    {
+        Rig x;
+        Group attack; attack.id=64; attack.trigger=GroupTrigger::keyswitch; attack.key=24; attack.keyHigh=26;
+        attack.switchLow=24; attack.switchHigh=28; attack.switchDefault=-1;
+        attack.extraCcCount=2; attack.extraCc[0]={1,64,127}; attack.extraCc[1]={20,10,40};
+        auto keyRelease=attack; keyRelease.id=100; keyRelease.releaseTrigger=true; keyRelease.releaseKey=true;
+        auto pedalRelease=attack; pedalRelease.id=127; pedalRelease.releaseTrigger=true;
+        Zone a; a.folder=64; a.sample=sample(.25f); a.low=a.high=60;
+        Zone k=a; k.folder=100; k.sample=sample(.125f); k.end=128;
+        Zone p=a; p.folder=127; p.sample=sample(.5f); p.end=128;
+        x.b.groups={attack,keyRelease,pedalRelease}; x.b.zones={a,k,p}; x.use();
+        x.on(25); x.off(25); x.cc(1,100); x.cc(20,0); x.on(); check(x.render()==0,"combined CC rejects unmatched condition"); x.off();
+        x.cc(20,20); x.on(28); x.off(28); x.on(); check(x.render()==0,"unused switch within domain deselects range"); x.off();
+        x.on(25); x.off(25); x.cc(64,127); x.on(); check(x.render()==.25f,"range switch AND controller gates");
+        x.on(28); x.off(28); x.cc(20,0); x.off(); check(x.render()==.375f,"physical key release retains original strike and ignores sustain");
+        x.off(); check(x.render()==.25f,"repeated key-up does not retrigger key release");
+        x.cc(64,0); check(x.render()==.5f,"high-id release fires once at pedal lift");
+        x.render(128); x.cc(64,0); check(x.render()==0,"repeated pedal lift has no release");
+        Group invalid=attack; invalid.keyHigh=23; check(!validGroup(invalid),"invalid range rejected");
+        invalid=attack; invalid.extraCc[0].controller=128; check(!validGroup(invalid),"invalid CC rejected");
+        invalid=attack; invalid.releaseKey=true; check(!validGroup(invalid),"key release must also be a release trigger");
+        x.e.panic(); x.b.groups.clear(); x.b.zones.assign(1189,a); 
+        for(auto& z:x.b.zones){z.folder=0;z.low=z.high=61;}
+        x.b.zones.back().low=x.b.zones.back().high=60;
+        ++x.b.sampleRevision; x.use(); check(x.b.indexed&&x.b.noteZones[60].size()==1,"large instrument builds complete index");
+        x.on(); check(x.render()==.25f,"region beyond old limit plays");
+        x.e.panic();
+        // Independent sequence id beyond old sixteen-group ceiling.
+        x.b.zones={a,a}; for(auto& z:x.b.zones){z.folder=0;z.group=128;}
+        x.b.zones[1].sample=sample(.5f); ++x.b.sampleRevision;x.use();
+        x.on(); check(x.render()==.25f,"high-id sequence first");x.off();x.render();
+        x.on();check(x.render()==.5f,"high-id sequence second");
+    }
     // Complementary linear velocity ramps sum to one across their overlap.
     Zone soft, loud; soft.soft = 1; soft.hard = 95; soft.fadeOut = 32; loud.soft = 64; loud.hard = 127; loud.fadeIn = 32;
     for (int v = 64; v <= 95; ++v) check (std::abs (velocityWeight (soft, v) + velocityWeight (loud, v) - 1) < .00001f, "complementary velocity crossfade");
