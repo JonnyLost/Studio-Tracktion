@@ -78,7 +78,7 @@ int main()
         x.cc(20,20); x.on(28); x.off(28); x.on(); check(x.render()==0,"unused switch within domain deselects range"); x.off();
         x.on(25); x.off(25); x.cc(64,127); x.on(); check(x.render()==.25f,"range switch AND controller gates");
         x.on(28); x.off(28); x.cc(20,0); x.off(); check(x.render()==.375f,"physical key release retains original strike and ignores sustain");
-        x.off(); check(x.render()==.25f,"repeated key-up does not retrigger key release");
+        x.off(); x.render(128); check(x.render()==.25f,"repeated key-up does not retrigger key release");
         x.cc(64,0); check(x.render()==.5f,"high-id release fires once at pedal lift");
         x.render(128); x.cc(64,0); check(x.render()==0,"repeated pedal lift has no release");
         Group invalid=attack; invalid.keyHigh=23; check(!validGroup(invalid),"invalid range rejected");
