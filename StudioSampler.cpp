@@ -1036,7 +1036,10 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 warnings.insert(fluteFallback
                     ?"GPO4 Flute Solo Vib: approved fallback CC1 linear dynamics (3–100% gain, not original ARIA curve)."
                     :"CC1 amplitude/volume/crossfade translated to continuous native gain; 5 ms smoothing.");
-                if(cc1.approximate&&!fluteFallback)warnings.insert("CC1 built-in curve shape or gain limit approximated; compare with original player.");
+                if(cc1.approximate){
+                    limitedHeader=true; // Explicit approval for fallback or approximate source curves.
+                    if(!fluteFallback)warnings.insert("CC1 built-in curve shape or gain limit approximated; compare with original player.");
+                }
             }
             const float a=cc1.amplitudeMapped?1.f:number("amplitude",100,.1,200)*.01f;
             const float groupA=number("group_amplitude",100,.1,200)*.01f;
