@@ -1142,7 +1142,7 @@ void SpatialWorkspace::showAcousticSpaces()
         list.setTextWhenNothingSelected ("Choose acoustic space");
         use.setEnabled (false);
         details.setText (result.failed() ? result.getErrorMessage() : rows->empty() ? "Create demo or import a WAV"
-            : String (rows->size()) + " spaces; " + String (offline.size()) + " offline libraries", dontSendNotification);
+            : String (int (rows->size())) + " spaces; " + String (offline.size()) + " offline libraries", dontSendNotification);
         delay.set (0);
     };
     search.onTextChange = refresh;
@@ -1208,6 +1208,7 @@ void SpatialWorkspace::showAcousticSpaces()
                 "Use a wet-only IR without a direct impulse. Confirm the mapping from its documentation.", MessageBoxIconType::NoIcon);
             dialog->addTextEditor ("name", file.getFileNameWithoutExtension(), "Name");
             dialog->addComboBox ("category", lib::categories(), "Category");
+            dialog->getComboBoxComponent ("category")->setSelectedId (lib::categories().size(), dontSendNotification);
             if (channels == 2) dialog->addComboBox ("layout", {"Stereo independent channels","Mono to stereo"}, "Layout");
             if (channels == 4)
                 for (const auto* path : {"LL","LR","RL","RR"})
@@ -1604,6 +1605,9 @@ void SpatialWorkspace::syncRooms()
     applyRoom.setEnabled (editable);
     roomOptions.setEnabled (editable && isPhysicalScene (scene()) && ! convolution::selected (scene()));
     acousticSpaces.setEnabled (editable && isPhysicalScene (scene()));
+    preDelay.setEnabled (! convolution::selected (scene()));
+    early.setEnabled (! convolution::selected (scene()));
+    for (auto& band : decay) band.setEnabled (! convolution::selected (scene()));
     const auto current = active.isValid() ? nameOf (active) : String ("Chamber Hall");
     roomStatus.setText (edit == nullptr ? "Open or create a project to apply a room." : ! supported()
         ? "This project uses a newer spatial state version."

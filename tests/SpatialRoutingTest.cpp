@@ -2,6 +2,7 @@
 #include "../ComposerBounce.h"
 #include "../SpatialRouting.h"
 #include "../SpatialState.h"
+#include "../StageConvolution.h"
 #include "../StudioSpatialEffect.h"
 #include "../StudioReverbEffect.h"
 #include <limits>
@@ -641,6 +642,68 @@ Result verifyPhysicalStage()
     const auto offlineRms = energyDb (span, 1);
     if (std::abs (liveRms - offlineRms) > 1.2f)
         return Result::fail ("offline and hosted Stage RMS diverged: " + juce::String (liveRms) + " vs " + juce::String (offlineRms));
+
+    // C5: a local synthetic true-stereo library and separate project snapshot.
+    // Never read or write the product owner's actual registry during this test.
+    namespace lib = acoustics::library;
+    const auto scratch = juce::File::getSpecialLocation (juce::File::tempDirectory)
+        .getNonexistentChildFile ("studio-c5-hosted", "");
+    struct Cleanup
+    {
+        juce::File folder;
+        ~Cleanup() { convolution::testRegistryOverride = juce::File(); folder.deleteRecursively(); }
+    } cleanup { scratch };
+    if (auto status = scratch.createDirectory(); status.failed()) return status;
+    const auto libraryRoot = scratch.getChildFile ("Spaces");
+    lib::Catalog library;
+    if (auto status = lib::create (libraryRoot, "C5 hosted test", library); status.failed()) return status;
+    juce::String demoId;
+    if (auto status = convolution::makeDemo (libraryRoot, library, demoId); status.failed()) return status;
+    lib::Registry roots;
+    convolution::testRegistryOverride = scratch.getChildFile ("Registry.xml");
+    if (auto status = lib::registerRoot (convolution::testRegistryOverride, libraryRoot, roots); status.failed()) return status;
+    const auto* demo = lib::find (library, demoId);
+    if (! demo) return Result::fail ("C5 demo identity");
+    const convolution::Selection selection { { library.id, demoId }, *demo };
+    const auto encoded = convolution::encode (selection);
+    if (auto status = setStageConvolution (*edit, encoded); status.failed()) return status;
+    const auto convolved = device.capture (*edit);
+    if (! convolved.room || convolved.room->wetPeak < .0001f
+        || ! std::isfinite (energyDb (convolved.output, 1))
+        || energyDb (convolved.output, 1, &expected.output) < -80.f)
+        return Result::fail ("C5 shared convolution must render a distinct wet field");
+    mics.getChild (0).setProperty ("mute", true, nullptr);
+    mics.getChild (1).setProperty ("mute", true, nullptr);
+    const auto convMuted = device.capture (*edit);
+    if (energyDb (convMuted.output, 0) > -100.f || energyDb (convMuted.output, 1) > -100.f)
+        return Result::fail ("C5 convolution must respect microphone mute");
+    mics.getChild (0).setProperty ("mute", false, nullptr);
+    mics.getChild (1).setProperty ("mute", false, nullptr);
+    const auto convProject = scratch.getChildFile ("Convolution.tracktionedit");
+    if (! te::EditFileOperations (*edit).writeToFile (convProject, false))
+        return Result::fail ("C5 save project");
+    {
+        auto copy = te::loadEditFromFile (engine, convProject);
+        if (! copy || copy->state.getChildWithName (sceneType)[convolution::selectionProperty].toString() != encoded)
+            return Result::fail ("C5 reopen selection");
+        const auto recalled = device.capture (*copy);
+        if (! recalled.room || recalled.room->wetPeak < .0001f
+            || energyDb (recalled.output, 1, &convolved.output) > -70.f)
+            return Result::fail ("C5 recalled convolution audio");
+    }
+    const auto media = lib::audioFile (libraryRoot, *demo);
+    const auto movedMedia = scratch.getChildFile ("missing.wav");
+    if (! media.moveFileTo (movedMedia)) return Result::fail ("C5 missing fixture setup");
+    const auto missing = device.capture (*edit);
+    if (! missing.room || missing.room->wetPeak > .000001f)
+        return Result::fail ("C5 missing IR must fail closed");
+    if (! movedMedia.moveFileTo (media)) return Result::fail ("C5 restore fixture");
+    if (auto status = setStageConvolution (*edit, {}); status.failed()) return status;
+    const auto restoredAlgorithmic = device.capture (*edit);
+    if (energyDb (restoredAlgorithmic.output, 1, &expected.output) > -75.f)
+        return Result::fail ("C5 algorithmic restoration changed accepted audio");
+    std::printf ("C5 hosted convolution: wet peak %.6f, recall, microphone mute, missing-resource silence, algorithmic restoration passed.\n",
+                 double (convolved.room->wetPeak));
 
     auto effect = edit->getPluginCache().createNewPlugin (ReverbPlugin::xmlTypeName, {});
     auto* reverb = dynamic_cast<ReverbPlugin*> (effect.get());

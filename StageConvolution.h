@@ -37,7 +37,17 @@ inline bool decode(const String& raw,Selection& dest)
     if(double(s.preset.frames)/s.preset.rate>4.0)return false;
     dest=std::move(s);return true;
 }
-inline Result load(const Selection& s,acoustics::Impulse& ir,const File& registryFile=lib::defaultRegistry())
+#if STUDIO_SPATIAL_TESTS
+inline File testRegistryOverride;
+#endif
+inline File registryLocation()
+{
+   #if STUDIO_SPATIAL_TESTS
+    if(testRegistryOverride!=File())return testRegistryOverride;
+   #endif
+    return lib::defaultRegistry();
+}
+inline Result load(const Selection& s,acoustics::Impulse& ir,const File& registryFile=registryLocation())
 {
     lib::Registry roots;if(auto r=lib::readRegistry(registryFile,roots);r.failed())return r;
     for(const auto& entry:roots)if(entry.id==s.ref.libraryId)

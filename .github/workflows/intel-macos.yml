@@ -376,6 +376,7 @@ jobs:
       - name: Package C5 Intel preview
         if: startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-')
         run: |
+          export STUDIO_ICON_FILE="$PWD/build/StudioIcon/Studio.png"
           tools/package-intel-studio.sh build/Studio_artefacts/Release/Studio.app "$RUNNER_TEMP/Studio-C5-Intel.zip"
           shasum -a 256 "$RUNNER_TEMP/Studio-C5-Intel.zip" > "$RUNNER_TEMP/Studio-C5-Intel.sha256"
       - uses: actions/upload-artifact@v4
