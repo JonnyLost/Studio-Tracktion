@@ -247,20 +247,22 @@ xfin_lovel=20 xfin_hivel=80 xf_velcurve=gain
         return Result::fail("persist extended SFZ conditions");
     const auto modFile=directory.getChildFile("Modulated SFZ.sfz");
     if(!modFile.replaceWithText(R"sfz(
+<effect> type=com.Garritan.Stage.Effect.First vendor_specific=1|2|3|4|5|6|7|8|9|10|.25|.8
 <control> default_path=SFZ test samples set_cc22=64
 <region> sample=Long note C4.wav key=C4 ampeg_attack_oncc131=.02 lfo06_wave=1 lfo06_freq=5 lfo06_pitch_oncc22=40 lfo06_pitch_smoothcc22=100
 eg07_level0=-1 eg07_time0=0 eg07_level1=0 eg07_time1=.05 eg07_sustain=1 eg07_pitch_oncc140=100
+eq1_freq=3000 eq1_bw=4 eq1_gain=-12 eq1_gain_oncc1=18
 )sfz"))return Result::fail("write modulated SFZ fixture");
     Instrument modded;String modReport;
     if(auto result=Plugin::prepareSfz(modFile,sampler.instrument(),modded,modReport);result.failed())return result;
-    if(modded.zones.size()!=1||!modded.zones[0].mapping.sfz.mod.active||modded.zones[0].mapping.sfz.mod.count!=3)
+    if(modded.zones.size()!=1||!modded.zones[0].mapping.sfz.mod.active||modded.zones[0].mapping.sfz.mod.count!=4||!modded.sourceStageHint||!modded.zones[0].mapping.sfz.timbre.eqEnabled[0])
         return Result::fail("native SFZ modulation import");
     const auto savedMod=encodeMod(modded.zones[0].mapping.sfz.mod);
     sampler.commitImport(modded);
     const auto modPreset=directory.getChildFile("Modulated.studiosampler");
     if(sampler.savePreset(modPreset).failed()||sampler.loadPreset(modPreset).failed()||sampler.instrument().zones.size()!=1
-        ||encodeMod(sampler.instrument().zones[0].mapping.sfz.mod)!=savedMod)
-        return Result::fail("native version 10 modulation preset roundtrip");
+        ||encodeMod(sampler.instrument().zones[0].mapping.sfz.mod)!=savedMod||!sampler.instrument().sourceStageHint||!sampler.instrument().zones[0].mapping.sfz.timbre.eqEnabled[0])
+        return Result::fail("native version 11 timbre and Stage hint preset roundtrip");
     std::atomic<bool> cancel { true };
     Instrument cancelled; String cancelledReport;
     if (Plugin::prepareSfz (definition, sampler.instrument(), cancelled, cancelledReport, &cancel).wasOk())
