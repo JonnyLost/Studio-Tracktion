@@ -19,7 +19,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 10;
+constexpr int version = 11;
 constexpr auto maxPresetBytes = 40 * 1024 * 1024; // Bounded expanded v10 modulation payload.
 
 float bounded (const XmlElement& xml, const char* key, float fallback, float min, float max)
@@ -35,12 +35,14 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     const bool expression=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){const auto& f=e.mapping.sfz;return f.cc21ReleaseEnabled||f.cc1SmoothMs!=5.f;});
     const bool extended=model.zones.size()>1024||model.groups.size()>16||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.folder>=16||e.mapping.group>16||e.mapping.chokeGroup>0||e.mapping.offBy>0;})||std::any_of(model.groups.begin(),model.groups.end(),[](const auto& g){const auto& p=g.playback;return g.id>=16||p.keyHigh!=-1||p.switchLow!=-1||p.switchHigh!=-1||p.releaseKey||p.extraCcCount>0;});
     const bool modulation=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.mod.active;});
-    xml.setAttribute ("version", modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool timbre=model.sourceStageHint.has_value()||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.timbre.active()||hasTimbreMod(e.mapping.sfz.mod);});
+    xml.setAttribute ("version", timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
     if (model.sourceLibrary.isNotEmpty()) xml.setAttribute ("sourceLibrary", model.sourceLibrary);
     if (model.sourceInstrument.isNotEmpty()) xml.setAttribute ("sourceInstrument", model.sourceInstrument);
+    if(model.sourceStageHint){xml.setAttribute("sourceStageX",(*model.sourceStageHint)[0]);xml.setAttribute("sourceStageDepth",(*model.sourceStageHint)[1]);}
     const auto& s = model.settings;
     xml.setAttribute ("attack", s.attack);
     xml.setAttribute ("decay", s.decay);
@@ -115,6 +117,12 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
             const auto& f = z.sfz;
             node.setAttribute ("sfz", true);
             if(f.mod.active)node.setAttribute("modProgram",String(encodeMod(f.mod)));
+            if(f.timbre.active()){
+                int flags=0;
+                for(int i=0;i<3;++i){if(f.timbre.eqEnabled[i])flags|=1<<i;if(f.timbre.eqCents[i])flags|=1<<(i+3);}
+                if(f.timbre.panWidth)flags|=64;if(f.timbre.saturation)flags|=128;
+                node.setAttribute("timbreFlags",flags);node.setAttribute("timbreLowpass",f.timbre.lowpass);
+            }
             node.setAttribute ("sfzAttack", f.attack); node.setAttribute ("sfzDecay", f.decay);
             node.setAttribute ("sfzSustain", f.sustain); node.setAttribute ("sfzRelease", f.release);
             if(f.hold!=0)node.setAttribute("sfzHold",f.hold);
@@ -154,6 +162,12 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
     model.dirty = xml->getBoolAttribute ("dirty");
     model.sourceLibrary = xml->getStringAttribute ("sourceLibrary");
     model.sourceInstrument = xml->getStringAttribute ("sourceInstrument");
+    if(xml->hasAttribute("sourceStageX")||xml->hasAttribute("sourceStageDepth")){
+        const auto x=sfz::number(xml->getStringAttribute("sourceStageX").toStdString());
+        const auto depth=sfz::number(xml->getStringAttribute("sourceStageDepth").toStdString());
+        if(xml->getIntAttribute("version")<11||!x||!depth||*x< -1||*x>1||*depth<0||*depth>1)return Result::fail("Invalid source Stage position.");
+        model.sourceStageHint=std::array<float,2>{float(*x),float(*depth)};
+    }
     auto& s = model.settings;
     s.attack = bounded (*xml, "attack", s.attack, 0, 10);
     s.decay = bounded (*xml, "decay", s.decay, 0, 10);
@@ -268,6 +282,15 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
             if(child->hasAttribute("modProgram")){
                 if(xml->getIntAttribute("version")<10||!decodeMod(child->getStringAttribute("modProgram").toStdString(),f.mod))return Result::fail("Invalid native modulation program.");
             }
+            if(child->hasAttribute("timbreFlags")||child->hasAttribute("timbreLowpass")){
+                const auto flags=sfz::integer(child->getStringAttribute("timbreFlags").toStdString());
+                const auto lowpass=sfz::integer(child->getStringAttribute("timbreLowpass").toStdString());
+                if(xml->getIntAttribute("version")<11||!flags||*flags<0||*flags>255||!lowpass)return Result::fail("Invalid native timbre configuration.");
+                for(int i=0;i<3;++i){f.timbre.eqEnabled[i]=(*flags&(1<<i))!=0;f.timbre.eqCents[i]=(*flags&(1<<(i+3)))!=0;}
+                f.timbre.panWidth=(*flags&64)!=0;f.timbre.saturation=(*flags&128)!=0;f.timbre.lowpass=*lowpass;
+                if(!validTimbre(f.timbre)||!f.mod.active)return Result::fail("Invalid native timbre program.");
+            }
+            if(xml->getIntAttribute("version")<11&&hasTimbreMod(f.mod))return Result::fail("Timbre modulation requires schema 11.");
             f.attack = bounded (*child, "sfzAttack", 0, 0, 100);
             f.decay = bounded (*child, "sfzDecay", 0, 0, 100);
             f.sustain = bounded (*child, "sfzSustain", 1, 0, 1);
@@ -1012,6 +1035,13 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     for (const auto& warning : warnings)
         if (warning.starts_with ("Unsupported header") || warning.starts_with ("Unsupported opcode in ignored header"))
             limitedHeader = true;
+    const auto sourceEffects=sfz::sourceEffects(document);
+    converted.sourceStageHint=sourceEffects.stageHint;
+    if(sourceEffects.stageHint){
+        warnings.insert("Source Stage pan/depth retained as an optional normalized native seat. Use Stage > Atlas > Use source instrument position; no automatic room, microphone or routing changes.");
+        if(recovery)classifications["Source Stage"]="native seat hint only; proprietary microphone/room effect not reproduced";
+    }
+    if(sourceEffects.userEq)warnings.insert("Source instrument-level EQ module controls 1200-1204 are separate from per-region EQ; user EQ module not emulated.");
     std::map<std::string, int> groupIds;
     struct Sequence { int length = 0; std::map<int, int> positions; };
     std::map<std::string, Sequence> sequences;
@@ -1130,6 +1160,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         }
         auto& x = z.sfz;
         x.mod=std::move(modulation.program);
+        x.timbre=modulation.timbre;
         z.root = note ("pitch_keycenter", 60);
         z.low = note ("lokey", 0); z.high = note ("hikey", 127);
         z.soft = std::max (1, integer ("lovel", 1, 0, 127)); z.hard = integer ("hivel", 127, 1, 127);
@@ -1171,8 +1202,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             const float groupA=number("group_amplitude",100,.1,200)*.01f;
             z.gainDb=std::clamp(z.gainDb+20.f*std::log10(a*groupA),-60.f,12.f);
             x.hold=number("ampeg_hold",0,0,100);
-            if(sfz::lower(get("fil_type"))=="lpf_1p")x.lowpassHz=number("cutoff",20000,20,20000);
-            else if(has("cutoff")){
+            if(!x.timbre.lowpass&&sfz::lower(get("fil_type"))=="lpf_1p")x.lowpassHz=number("cutoff",20000,20,20000);
+            else if(!x.timbre.lowpass&&has("cutoff")){
                 warnings.insert("Base cutoff not applied: unsupported filter type.");
                 classifications["cutoff"]="unsupported or requires investigation";
             }
