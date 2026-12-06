@@ -419,7 +419,7 @@ int runLibraryTest()
         return bool(out.flush());
     };
     if(!makeTone(rawOne,440)||!makeTone(rawTwo,660)||
-       !reviewPatch.replaceWithText("<region> sample=Note A.audio key=A4 loop_mode=loop_continuous loop_start=100 loop_end=15000\n<region> sample=Note B.audio key=E5\n")||
+       !reviewPatch.replaceWithText("<region> sample=Note A.audio key=A4 ampeg_attack=6.02385e-009 loop_mode=loop_continuous loop_start=100 loop_end=15000\n<region> sample=Note B.audio key=E5 ampeg_attack=6.02385e-009\n")||
        !unrelatedPatch.replaceWithText("<region> sample=Note A.audio key=A4\n"))
         return fail("audition fixture data");
     Progress reviewBeforeProgress;auto reviewBefore=scan(reviewDefs,reviewBeforeProgress,{},reviewSamples,reviewDest,"GPO4");
