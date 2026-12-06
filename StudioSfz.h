@@ -27,6 +27,7 @@ struct Document
     std::vector<Region> regions;
     std::map<int,Opcodes> curves;
     std::set<int> ambiguousCurves;
+    bool legacyLegato=false;
     std::set<std::string> warnings;
     std::string error;
 };
@@ -301,11 +302,39 @@ inline bool neutralChoke(const Document& d)
      return result;
  }
 
+// 0 = ordinary sustain, 1 = disabled, 2 = CC64 manual legato.
+// Explicit source sustain switches win. Mixed switches are reported separately.
+struct PedalMapping { int mode=0; bool mixed=false, approximate=false; };
+inline PedalMapping pedalMapping(const Document& d,const MacroBindings& macros,bool knownFlute)
+{
+    auto macro=[&](const char* key){
+        auto it=macros.find(key);return it==macros.end()?std::string{}:trim(it->second);
+    };
+    const auto bankSwitch=lower(macro("$sustain_sw"));
+    const auto bankLegato=macro("$midi_legato");
+    const auto cc=macro("$legato_cc");
+    const bool marked=d.legacyLegato||bankLegato.find("com.Garritan.Legacy.MIDI.Legato")!=std::string::npos;
+    bool on=false,off=false,unspecified=false;
+    for(const auto& region:d.regions){
+        auto value=lower(get(region.ops,"sustain_sw",bankSwitch));
+        if(value=="on")on=true;
+        else if(value=="off")off=true;
+        else unspecified=true;
+    }
+    if(on&&(off||unspecified))return {0,true,false};
+    if(off&&unspecified)return {0,true,false};
+    if(on)return {};
+    // Do not map notation banks that explicitly use another controller.
+    if(!cc.empty()&&cc!="64")return {off?1:0,false,false};
+    if((off&&marked)||knownFlute||(d.legacyLegato&&!on))
+        return {2,false,true};
+    return {off?1:0,false,false};
+}
 inline bool recoveryOpcode(const std::string& key,const std::string& value,bool neutral)
 {
     if(cc1GainOpcode(key))return true;
     if(neutral&&(key=="group"||key=="off_mode"||key=="off_time"||key=="off_shape"||key=="off_curve"))return true;
-    if(key=="sustain_sw")return lower(value)=="on";
+    if(key=="sustain_sw")return lower(value)=="on"||lower(value)=="off";
     if(key=="amplitude"||key=="group_amplitude"||key=="ampeg_hold"||key=="bend_up"||key=="bend_down")return true;
     if(key=="fil_type")return lower(value)=="lpf_1p";
     if(key=="cutoff")return true;
@@ -324,7 +353,7 @@ public:
     Document parse (const Path& source, const Loader& load, int limit = 128, bool nestedRelative = false, Resolver resolver = {}, MacroBindings initialMacros = {})
     {
         doc = {}; defines = std::move(initialMacros); active.clear(); bytes = files = 0;
-        global.clear(); master.clear(); group.clear(); region.clear(); control.clear(); curve.clear();
+        global.clear(); master.clear(); group.clear(); region.clear(); control.clear(); curve.clear(); ignoredHeader.clear();
         section = Section::none; line = regionLine = 1; root = source.parent_path();
         relativeIncludes = nestedRelative; resolve = std::move(resolver);
         regionLimit = std::clamp (limit, 1, 4096);
@@ -345,6 +374,7 @@ private:
     std::map<std::string, std::string> defines;
     std::set<Path> active;
     Opcodes control, global, master, group, region, curve;
+    std::string ignoredHeader;
     int line = 1, regionLine = 1, regionLimit = 128, files = 0;
     std::size_t bytes = 0;
     static constexpr std::size_t maxBytes = 8 * 1024 * 1024;
@@ -481,7 +511,7 @@ private:
         else if (name == "group") { section = Section::group; group.clear(); }
         else if (name == "region") { section = Section::region; region.clear(); regionLine = line; }
         else if (name == "curve") { section = Section::curve; curve.clear(); doc.warnings.insert ("Unsupported header <curve>"); }
-        else { section = Section::ignored; doc.warnings.insert ("Unsupported header <" + name + ">"); }
+        else { section = Section::ignored; ignoredHeader=name; doc.warnings.insert ("Unsupported header <" + name + ">"); }
     }
     void assign (std::string key, std::string value)
     {
@@ -499,6 +529,8 @@ private:
             case Section::region: target = &region; break;
             case Section::curve: target = &curve; break;
             case Section::ignored:
+                if(ignoredHeader=="midi"&&key=="type"&&trim(value)=="com.Garritan.Legacy.MIDI.Legato")
+                    doc.legacyLegato=true;
                 if (relativeIncludes) doc.warnings.insert ("Unsupported opcode in ignored header: " + key);
                 return;
             default: fail ("Opcode before SFZ header at line " + std::to_string (line)); return;
