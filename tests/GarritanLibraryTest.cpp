@@ -529,8 +529,8 @@ int runLibraryTest()
            ||em.zones.size()!=1||fm.zones.size()!=1||pm.zones.size()!=1)
             return fail("CC1 native preset reload");
         const auto& e=em.zones[0].mapping.sfz;const auto& f=fm.zones[0].mapping.sfz;
-        if(!e.cc1GainEnabled||e.cc1Default!=64||std::abs(e.cc1Gain[64]-.6f)>1e-5f
-           ||!f.cc1GainEnabled||f.cc1Default!=96||std::abs(f.cc1Gain[0]-.03f)>1e-5f
+        if(!e.cc1GainEnabled||e.cc1Default!=64||std::abs(e.cc1Gain[0]-2.f/128)>1e-5f||std::abs(e.cc1Gain[1]-2.f/128)>1e-5f||std::abs(e.cc1Gain[127]-1.f)>1e-5f
+           ||!f.cc1GainEnabled||f.cc1Default!=96||std::abs(f.cc1Gain[0]-2.f/128)>1e-5f||std::abs(f.cc1Gain[1]-2.f/128)>1e-5f||std::abs(f.cc1Gain[127]-1.f)>1e-5f
            ||pm.zones[0].mapping.sfz.cc1GainEnabled)
             return fail("CC1 gain serialization and unaffected Celesta");
     }
