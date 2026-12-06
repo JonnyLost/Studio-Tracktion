@@ -135,7 +135,7 @@ inline const std::set<std::string>& translatedOpcodes()
         "volume", "tune", "transpose", "pitch_keytrack", "pan", "amp_veltrack",
         "ampeg_attack", "ampeg_decay", "ampeg_sustain", "ampeg_release",
         "xfin_lovel", "xfin_hivel", "xfout_lovel", "xfout_hivel", "xf_velcurve",
-        "trigger", "seq_length", "seq_position", "sw_last", "sw_default", "sw_lokey", "sw_hikey",
+        "trigger", "seq_length", "seq_position", "sw_last", "sw_lolast", "sw_hilast", "sw_default", "sw_lokey", "sw_hikey",
         "sw_label", "group_label", "region_label", "lochan", "hichan"
     };    return supported;
 }
