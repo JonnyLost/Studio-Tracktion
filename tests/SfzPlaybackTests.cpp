@@ -84,5 +84,20 @@ int main()
     engine.panic();mapped.cc1GainEnabled=false;
     engine.use(bank);engine.midi(0xb0,1,0);engine.midi(0x90,60,100);render();
     if(std::abs(left[200]-.5f)>1e-6f){std::fprintf(stderr,"Unmapped CC1 legacy response: %g\n",double(left[200]));return 1;}
+    // G1.10: musical dynamics never silence the sounding note at wheel minimum.
+    engine.panic();mapped.cc1GainEnabled=true;mapped.cc1Default=127;
+    for(int i=0;i<128;++i)mapped.cc1Gain[std::size_t(i)]=float(std::max(1,i)+1)/128;
+    block(0x90,60,100);
+    if(std::abs(left[200]-.5f)>1e-6f)return 1;
+    block(0xb0,1,0);for(int i=0;i<16;++i)block();
+    const float ppp=left[200];
+    if(std::abs(ppp-.5f*2.f/128)>1e-5f||ppp<=0)return 1;
+    block(0xb0,1,1);for(int i=0;i<16;++i)block();
+    if(std::abs(left[200]-ppp)>1e-5f)return 1;
+    block(0xb0,1,127);for(int i=0;i<16;++i)block();
+    if(std::abs(left[200]-.5f)>1e-5f)return 1;
+    // Channel volume and expression can still intentionally mute the note.
+    block(0xb0,11,0);if(left[200]!=0)return 1;
+    std::puts ("G1.10: ppp floor, fff ceiling, held-note dynamics and independent mute passed.");
     std::puts ("SFZ playback: velocity curves, keyswitch defaults, pan, and sustain-loop release passed.");
 }
