@@ -102,6 +102,7 @@ private:
     juce::String family, type, selectedKey, targetName, targetRestriction, statusMessage, hostedAppleIdentifier;
     enum class Collection { instruments, appleSounds, appleEffects };
     Collection collection = Collection::instruments;
+    bool nativeOnly = true; // Native-library rebuild workspace; other sources remain accessible.
     bool canCreate = false, samplerOnTarget = false, synthOnTarget = false;
     bool canInsertEffect = false, refreshing = false, compact = false;
     int currentGmProgram = -1;
