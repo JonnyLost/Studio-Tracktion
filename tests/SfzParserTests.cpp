@@ -132,5 +132,23 @@ int main()
     try{cc1Gain(d,Opcodes{{"amplitude_cc1","100"},{"amplitude_curvecc1","42"}},false);}
     catch(const std::runtime_error&){rejectedCurve=true;}
     if(!rejectedCurve)return 1;
+    // Source-bank sustain/legato selection: explicit source overrides,
+    // CC64 vs notation CC68, and no broad instrument-name heuristic.
+    MacroBindings legatoBank{{"$sustain_sw","off"},{"$midi_legato","<midi> type=com.Garritan.Legacy.MIDI.Legato"},{"$legato_cc","64"}};
+    fixtures[main]="<global> sustain_sw=$sustain_sw\n<region> sample=flute.wav key=C4\n$midi_legato\n";
+    d=parser.parse(main,load,128,true,{},legatoBank);
+    if(!d.error.empty()||!d.legacyLegato||pedalMapping(d,legatoBank,false).mode!=2)return 1;
+    legatoBank["$legato_cc"]="68";
+    if(pedalMapping(d,legatoBank,false).mode!=1)return 1;
+    fixtures[main]="<global> sustain_sw=on\n<region> sample=piano.wav key=C4\n";
+    d=parser.parse(main,load);
+    if(pedalMapping(d,legatoBank,true).mode!=0)return 1;
+    fixtures[main]="<region> sample=one.wav sustain_sw=off\n<region> sample=two.wav sustain_sw=on\n";
+    d=parser.parse(main,load);
+    if(!pedalMapping(d,{},false).mixed)return 1;
+    fixtures[main]="<region> sample=flute.wav sustain_sw=off\n";
+    d=parser.parse(main,load);
+    if(pedalMapping(d,{},false).mode!=1||pedalMapping(d,{},true).mode!=2)return 1;
+    std::puts ("G1.10: source pedal mode, CC64 legato, keyboard sustain and mixed mapping tests passed.");
     std::puts ("SFZ parser: inheritance, includes, macros, spaces, MIDI notes, aliases and malformed input passed.");
 }
