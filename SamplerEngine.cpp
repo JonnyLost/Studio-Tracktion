@@ -109,6 +109,7 @@ bool validMapping (const Zone& z) noexcept
         && z.soft >= 1 && z.soft <= z.hard && z.hard <= 127 && z.group >= 0 && z.group <= maxGroups
         && z.folder >= 0 && z.folder < maxGroups && z.loopCrossfade >= -1 && z.loopCrossfade <= 1000000
         && z.fadeIn >= 0 && z.fadeIn <= 127 && z.fadeOut >= 0 && z.fadeOut <= 127
+        && z.chokeGroup>=0&&z.offBy>=0&&std::isfinite(z.chokeSeconds)&&z.chokeSeconds>=0&&z.chokeSeconds<=100
         && (! z.sfz.enabled || (std::isfinite (z.sfz.attack) && z.sfz.attack >= 0 && z.sfz.attack <= 100
             && std::isfinite (z.sfz.decay) && z.sfz.decay >= 0 && z.sfz.decay <= 100
             && std::isfinite (z.sfz.sustain) && z.sfz.sustain >= 0 && z.sfz.sustain <= 1
@@ -252,6 +253,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
         voice->sfz.attack=std::max(.003f,voice->sfz.attack);
     }
     voice->folder = zone.folder;
+    voice->chokeGroup=zone.chokeGroup;voice->offBy=zone.offBy;voice->chokeSeconds=zone.chokeSeconds;
     const auto trackedNote = (note - zone.root) * (zone.sfz.enabled ? zone.sfz.keyTrack * 0.01 : 1.0);
     voice->baseStep = zone.sample->rate / outputRate * pitchRatio (trackedNote + zone.cents * 0.01 + (zone.sfz.enabled ? zone.sfz.transpose : 0));
     voice->oneShot = zone.oneShot || releasing;
@@ -324,13 +326,29 @@ void Engine::playZones (int source, int channel, int note, int velocity, bool re
         for(auto i:bank->noteZones[static_cast<std::size_t>(note)])consider(bank->zones[i]);
     else
         for(const auto& z:bank->zones)consider(z);
+    // Resolve the sequence selection first; choke only existing voices, not
+    // other layers of the same incoming strike. IDs are independent of folders.
+    std::size_t selected=0;
     for(std::size_t i=0;i<used;++i)
     {
         const auto& z=*eligible[i];
         const auto group=static_cast<std::size_t>(z.group);
         if(group==0||index[group]++==roundRobin[group]%count[group])
-            trigger(z,source,channel,note,velocity,releasing,-1,-1,false,legato,inheritedReleaseGain);
+            eligible[selected++]=&z;
     }
+    for(std::size_t i=0;i<selected;++i)
+    {
+        const auto id=eligible[i]->chokeGroup;
+        if(id<=0)continue;
+        for(auto& v:voices){
+            if(!v.sample||v.source!=source||v.channel!=channel||v.offBy!=id)continue;
+            v.down=false;
+            release(v);
+            v.releaseStep=std::max(v.releaseStep,float(v.level/std::max(1.0,double(v.chokeSeconds)*outputRate)));
+        }
+    }
+    for(std::size_t i=0;i<selected;++i)
+        trigger(*eligible[i],source,channel,note,velocity,releasing,-1,-1,false,legato,inheritedReleaseGain);
 
     for (std::size_t group = 1; group < roundRobin.size(); ++group)
         if (count[group] != 0)
