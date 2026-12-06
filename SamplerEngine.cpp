@@ -162,7 +162,7 @@ void Engine::release (Voice& voice) noexcept
     if (voice.sfz.enabled && voice.sfz.sustainLoop) voice.loop = false;
 }
 
-void Engine::trigger (const Zone& zone, int source, int channel, int note, int velocity, bool releasing, int firstOverride, int endOverride, bool direct) noexcept
+void Engine::trigger (const Zone& zone, int source, int channel, int note, int velocity, bool releasing, int firstOverride, int endOverride, bool direct, bool legato) noexcept
 {
     if (! zone.sample || zone.sample->frameCount() < 2 || zone.start < 0 || zone.start >= zone.sample->frameCount()
         || zone.end < 0 || (zone.end && (zone.end <= zone.start || zone.end > zone.sample->frameCount()))) return;
@@ -213,6 +213,17 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     voice->loopStart = zone.loopStart;
     voice->loopEnd = zone.loopEnd;
     voice->blend = std::min (zone.loopCrossfade < 0 ? 64 : zone.loopCrossfade, (zone.loopEnd - zone.loopStart) / 4);
+    // Manual legato is an attack approximation, not a sustain latch or
+    // monophonic choke. Limit the offset to the actual playable range and
+    // avoid skipping across a loop boundary; retain a short anti-click ramp.
+    if(legato && !releasing && !voice->oneShot && voice->sfz.enabled){
+        const auto limit=voice->loop?std::min(voice->end,voice->loopEnd):voice->end;
+        const auto available=std::max(0,limit-static_cast<int>(voice->position)-2);
+        const auto skip=std::min(available/4,int(std::clamp(zone.sample->rate*.020,0.0,15360.0)));
+        voice->position+=skip;
+        voice->sfz.attack=.005f;
+        voice->holdFrames=0;
+    }
     if (firstOverride >= 0 && endOverride > firstOverride && endOverride <= frames)
     { voice->position = firstOverride; voice->end = endOverride; voice->loop = false; voice->oneShot = true; }
     if (source != 0) voice->previewFrames = static_cast<int> (outputRate * 0.045);
@@ -233,10 +244,11 @@ void Engine::start (int source, int channel, int note, int velocity) noexcept
     strike = {}; strike.velocity = static_cast<unsigned char> (velocity);
     for (const auto& g : bank->groups)
         if (g.releaseTrigger && groupMatches (g, channel) && audible (g.id)) strike.mask |= static_cast<unsigned short> (1u << g.id);
-    playZones (source, channel, note, velocity, false, strike.mask);
+    const bool legato=source==0&&settings.pedalMode==PedalMode::legato&&channels[static_cast<std::size_t>(channel)].pedal;
+    playZones (source, channel, note, velocity, false, strike.mask, legato);
 }
 
-void Engine::playZones (int source, int channel, int note, int velocity, bool releasing, unsigned short mask) noexcept
+void Engine::playZones (int source, int channel, int note, int velocity, bool releasing, unsigned short mask, bool legato) noexcept
 {
     std::array<unsigned, maxGroups + 1> count {}, index {};
     const auto matches = [=, this] (const Zone& z)
@@ -269,7 +281,7 @@ void Engine::playZones (int source, int channel, int note, int velocity, bool re
         const auto& z=*eligible[i];
         const auto group=static_cast<std::size_t>(z.group);
         if(group==0||index[group]++==roundRobin[group]%count[group])
-            trigger(z,source,channel,note,velocity,releasing);
+            trigger(z,source,channel,note,velocity,releasing,-1,-1,false,legato);
     }
 
     for (std::size_t group = 1; group < roundRobin.size(); ++group)
@@ -289,13 +301,14 @@ void Engine::stop (int source, int channel, int note) noexcept
 {
     if (controlNote (channel, note, false)) return;
     auto& strike = held[static_cast<std::size_t> (source)][static_cast<std::size_t> (channel)][static_cast<std::size_t> (note)];
-    if (source == 0 && channels[static_cast<std::size_t> (channel)].pedal) strike.pending = true;
+    const bool sustain=source==0&&settings.pedalMode==PedalMode::sustain&&channels[static_cast<std::size_t>(channel)].pedal;
+    if (sustain) strike.pending = true;
     else releaseSamples (source, channel, note);
     for (auto& voice : voices)
         if (voice.sample && voice.source == source && voice.channel == channel && voice.note == note && ! voice.oneShot)
         {
             voice.down = false;
-            if (voice.previewFrames <= 0 && (source != 0 || ! channels[static_cast<std::size_t> (channel)].pedal))
+            if (voice.previewFrames <= 0 && !sustain)
                 release (voice);
         }
 }
