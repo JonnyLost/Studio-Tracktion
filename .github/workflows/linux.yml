@@ -10,6 +10,7 @@ on:
       - feature/studio-garritan-library-recovery-g18
       - feature/studio-garritan-library-recovery-g19
       - feature/studio-garritan-library-recovery-g110
+      - feature/studio-garritan-library-recovery-g111
       - integration/studio-0.2-complete-stage-instruments
       - feature/studio-stage-designer-usability
       - integration/studio-unified
