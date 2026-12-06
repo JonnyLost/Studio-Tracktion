@@ -5,6 +5,11 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <string>
+#include <sstream>
+#include <locale>
+#include <limits>
+#include <iomanip>
 
 namespace studio::sampler {
 constexpr int modLfos=4, modEnvelopes=2, modPoints=4, modRoutes=16;
@@ -19,7 +24,7 @@ struct ModRoute {
     std::array<std::int16_t,128> curve{};
 };
 struct ModLfo { bool enabled=false; int wave=1; float phase=0, delay=0, fade=0; };
-struct ModEg { int count=0,sustain=-1; std::array<float,modPoints> shape{}; };
+struct ModEg { int count=0,sustain=-1; std::array<float,modPoints> shape{}; std::array<bool,modPoints> hasCurve{}; std::array<std::array<std::int16_t,128>,modPoints> curves{}; };
 struct ModProgram {
     bool active=false;
     std::array<float,modParamCount> base{};
@@ -97,7 +102,8 @@ struct ModEgState {
             if(seconds==0){value=start=dest;point=next;progress=0;continue;}
             const float t=float(std::min(1.,progress/(seconds*rate)));
             const float shape=e.shape[next];
-            const float x=shape==0?t:shape>0?std::pow(t,1+shape):1-std::pow(1-t,1-shape);
+            float x=shape==0?t:shape>0?std::pow(t,1+shape):1-std::pow(1-t,1-shape);
+            if(e.hasCurve[next]){const float at=std::clamp(x,0.f,1.f)*127;const int k=int(at);x=std::clamp(std::lerp(float(e.curves[next][k]),float(e.curves[next][std::min(127,k+1)]),at-k)/32767.f,0.f,1.f);}
             value=std::lerp(start,dest,x);progress+=1;
             if(progress>seconds*rate){value=start=dest;point=next;progress=0;}
             return value;
@@ -105,4 +111,38 @@ struct ModEgState {
         return value;
     }
 };
+// Writer-thread portable codec. Compact signed curve samples use fixed-size hex,
+// avoiding large decimal tables and locale-dependent conversions.
+inline std::string modEncodeCurve(const std::array<std::int16_t,128>& curve){
+    constexpr char digits[]="0123456789abcdef";std::string s; s.reserve(512);
+    for(auto v:curve){const auto u=static_cast<std::uint16_t>(int(v)+32768);for(int shift=12;shift>=0;shift-=4)s+=digits[(u>>shift)&15];}
+    return s;
+}
+inline bool modDecodeCurve(const std::string& s,std::array<std::int16_t,128>& curve){
+    if(s.size()!=512)return false;
+    for(int i=0;i<128;++i){unsigned v=0;for(int j=0;j<4;++j){char ch=s[i*4+j];int n=ch>='0'&&ch<='9'?ch-'0':ch>='a'&&ch<='f'?ch-'a'+10:-1;if(n<0)return false;v=v*16+unsigned(n);}if(v==0)return false;curve[i]=static_cast<std::int16_t>(int(v)-32768);}
+    return true;
+}
+inline std::string encodeMod(const ModProgram& p){
+    if(!p.active||!validMod(p))return {};
+    std::ostringstream s;s.imbue(std::locale::classic());s<<std::setprecision(std::numeric_limits<float>::max_digits10)<<1<<' '<<p.count;
+    for(float v:p.base)s<<' '<<v;
+    for(const auto& l:p.lfos)s<<' '<<int(l.enabled)<<' '<<l.wave<<' '<<l.phase<<' '<<l.delay<<' '<<l.fade;
+    for(const auto& e:p.egs){s<<' '<<e.count<<' '<<e.sustain;for(int j=0;j<modPoints;++j)s<<' '<<e.shape[j]<<' '<<(e.hasCurve[j]?modEncodeCurve(e.curves[j]):"-");}
+    for(int i=0;i<p.count;++i){const auto& r=p.routes[i];s<<' '<<r.target<<' '<<r.source<<' '<<r.initial<<' '<<r.depth<<' '<<r.smoothMs<<' '<<modEncodeCurve(r.curve);}
+    return s.str();
+}
+inline bool decodeMod(const std::string& str,ModProgram& out){
+    if(str.empty()||str.size()>32768)return false;
+    std::istringstream s(str);s.imbue(std::locale::classic());ModProgram p;int version=0;
+    if(!(s>>version>>p.count)||version!=1||p.count<0||p.count>modRoutes)return false;
+    p.active=true;
+    for(auto& v:p.base)if(!(s>>v))return false;
+    for(auto& l:p.lfos){int enabled=0;if(!(s>>enabled>>l.wave>>l.phase>>l.delay>>l.fade)||(enabled!=0&&enabled!=1))return false;l.enabled=enabled!=0;}
+    for(auto& e:p.egs){if(!(s>>e.count>>e.sustain))return false;for(int j=0;j<modPoints;++j){std::string token;if(!(s>>e.shape[j]>>token))return false;if(token!="-"){if(!modDecodeCurve(token,e.curves[j]))return false;e.hasCurve[j]=true;}}}
+    for(int i=0;i<p.count;++i){auto& r=p.routes[i];std::string curve;if(!(s>>r.target>>r.source>>r.initial>>r.depth>>r.smoothMs>>curve)||!modDecodeCurve(curve,r.curve))return false;}
+    std::string trailing;if(s>>trailing)return false;
+    if(!validMod(p))return false;out=p;return true;
+}
+
 }
