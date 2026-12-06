@@ -457,6 +457,7 @@ void SpatialWorkspace::setEdit (te::Edit* next)
     selectedMic.clear();
     statusMessage.clear();
     lastRoomStamp.clear(); lastMicStamp.clear();
+    lastAcousticLayout = -1; roomGraphic.setImpulse ({});
     tracks.clear();
     trackListRows.clear();
     dragSession = next == nullptr ? String() : Uuid().toString();
@@ -1118,10 +1119,12 @@ void SpatialWorkspace::chooseAcousticMode (int mode)
 {
     if (! editable || edit == nullptr || ! isPhysicalScene (scene())) return;
     convolution::Selection selection;
-    const bool hasIR = convolution::decode (scene()[convolution::selectionProperty].toString(), selection);
+    const bool hasIR = convolution::decode (scene()[convolution::selectionProperty].toString(), selection)
+        || convolution::decode (scene()[convolution::lastSelectionProperty].toString(), selection);
     if (mode != 0 && ! hasIR) { showAcousticSpaces (mode == 2); return; }
     if (mode != 0) selection.hybrid = mode == 2;
     const auto status = setStageConvolution (*edit, mode == 0 ? String() : convolution::encode (selection));
+    if (status.wasOk()) roomGraphic.setImpulse ({});
     setStatus (status.failed() ? status.getErrorMessage() : stageConvolutionStatus (*edit));
     finish();
 }
@@ -1184,6 +1187,7 @@ void SpatialWorkspace::showAcousticSpaces (bool useHybrid)
         selection.preset.room.preSeconds = delay.get() * .001f;
         selection.hybrid = useHybrid; selection.splitMs = split.get();
         const auto r = setStageConvolution (*project, convolution::encode (selection));
+        if (r.wasOk()) safe->roomGraphic.setImpulse ({});
         safe->setStatus (r.failed() ? r.getErrorMessage() : stageConvolutionStatus (*project));
         safe->finish();panel->dismiss();
     };
@@ -1266,7 +1270,8 @@ void SpatialWorkspace::showAcousticSpaces (bool useHybrid)
     };
     refresh();
     convolution::Selection active;
-    if (convolution::decode (scene()[convolution::selectionProperty].toString(), active))
+    if (convolution::decode (scene()[convolution::selectionProperty].toString(), active)
+        || convolution::decode (scene()[convolution::lastSelectionProperty].toString(), active))
     {
         for (size_t i = 0; i < rows->size(); ++i)
             if ((*rows)[i].ref.libraryId == active.ref.libraryId && (*rows)[i].ref.presetId == active.ref.presetId)
@@ -1642,8 +1647,10 @@ void SpatialWorkspace::syncRooms()
     early.setEnabled (! irMode || hybridActive);
     for (auto& band : decay) band.setEnabled (! irMode);
     roomGraphic.setImpulse (irMode ? scene()[convolution::selectionProperty].toString() : String());
-    if (lastIRLayout != irMode) { lastIRLayout = irMode; if (view == View::rooms) resized(); }
+    const int acousticLayout = hybridActive ? 2 : irMode ? 1 : 0;
+    if (lastAcousticLayout != acousticLayout) { lastAcousticLayout = acousticLayout; if (view == View::rooms) resized(); }
     const auto current = active.isValid() ? nameOf (active) : String ("Chamber Hall");
+    geometryLabel.setText ("Stage geometry: " + current + " | Shared return level", dontSendNotification);
     roomStatus.setText (edit == nullptr ? "Open or create a project to apply a room." : ! supported()
         ? "This project uses a newer spatial state version."
         : "Active room  |  " + current, dontSendNotification);
@@ -2145,6 +2152,8 @@ int SpatialWorkspace::layoutWorkspace (int width, bool bounds, int extra)
             for (auto& band : decay) band.setVisible (! irMode);
             geometryLabel.setVisible (irMode);
             early.setVisible (! irMode || hybridActive);
+            for (Component* item : std::initializer_list<Component*> { &treatment, &wall, &floor, &ceiling })
+                item->setVisible (! irMode || hybridActive);
         }
         toolbar (area, { { &algorithmicMode, 145 }, { &convolutionMode, 145 }, { &hybridMode, 145 } });
         if (irMode) toolbar (area, { { &acousticSpaces, 235 }, { &applyRoom, 200 } });
@@ -2156,8 +2165,12 @@ int SpatialWorkspace::layoutWorkspace (int width, bool bounds, int extra)
         place (area, roomSignalLabel, 2 * m.line (12, 1));
         place (area, roomGraphic, m.px (112) + extra);
         if (irMode) place (area, geometryLabel, m.line (12, 2));
-        fields (area, { &widthField, &lengthField, &heightField, &treatment });
-        toolbar (area, { { &wall, 150 }, { &floor, 150 }, { &ceiling, 153 } });
+        if (irMode && ! hybridActive) fields (area, { &widthField, &lengthField, &heightField });
+        else
+        {
+            fields (area, { &widthField, &lengthField, &heightField, &treatment });
+            toolbar (area, { { &wall, 150 }, { &floor, 150 }, { &ceiling, 153 } });
+        }
         if (! irMode)
         {
             fields (area, { &decay[0], &decay[1], &decay[2], &decay[3], &decay[4], &decay[5] });

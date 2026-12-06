@@ -923,8 +923,17 @@ Result setStageConvolution (te::Edit& edit, const String& selection)
     auto node = scene;
     auto& undo = edit.getUndoManager();
     undo.beginNewTransaction ("Change Stage acoustic processing");
-    if (selection.isEmpty()) node.removeProperty (convolution::selectionProperty, &undo);
-    else node.setProperty (convolution::selectionProperty, selection, &undo);
+    if (selection.isEmpty())
+    {
+        const auto previous = node[convolution::selectionProperty].toString();
+        if (previous.isNotEmpty()) node.setProperty (convolution::lastSelectionProperty, previous, &undo);
+        node.removeProperty (convolution::selectionProperty, &undo);
+    }
+    else
+    {
+        node.setProperty (convolution::selectionProperty, selection, &undo);
+        node.setProperty (convolution::lastSelectionProperty, selection, &undo);
+    }
     undo.beginNewTransaction();
     edit.dispatchPendingUpdatesSynchronously();
     transport.ensureContextAllocated();

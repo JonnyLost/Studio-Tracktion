@@ -8,7 +8,7 @@ namespace studio::spatial::convolution
 {
 namespace lib=studio::acoustics::library;
 using namespace juce;
-inline const Identifier selectionProperty{"studioConvolutionSelection"};
+inline const Identifier selectionProperty{"studioConvolutionSelection"}, lastSelectionProperty{"studioLastConvolutionSelection"};
 inline bool selected(const ValueTree& scene)
 {
     return scene.getProperty(selectionProperty).toString().isNotEmpty();
@@ -18,7 +18,7 @@ struct Selection
     lib::Reference ref;
     lib::Preset preset;
     bool hybrid=false;
-    float splitMs=hybrid::defaultSplitMs;
+    float splitMs=studio::spatial::hybrid::defaultSplitMs;
 };
 inline String encode(const Selection& s)
 {

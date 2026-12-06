@@ -24,3 +24,7 @@ Room change still requires stopped transport; 4-second cap remains.
 Directional per-source stereo send excitation and live tail-preserving
 graph switching remain outstanding; current sends retain depth-dependent
 gain and original stereo. No new measured factory recordings.
+
+The last IR snapshot is remembered when returning to Algorithmic, permitting
+stopped-transport A/B comparisons without searching the library again. Pure
+convolution hides material and early-reflection controls that do not affect it.

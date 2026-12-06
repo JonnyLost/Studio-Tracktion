@@ -176,7 +176,7 @@ private:
     juce::ComboBox roomList, wall, floor, ceiling;
     juce::TextButton algorithmicMode { "Algorithmic" }, convolutionMode { "Convolution" }, hybridMode { "Hybrid" };
     juce::Label geometryLabel;
-    bool lastIRLayout = false;
+    int lastAcousticLayout = -1;
     juce::TextEditor roomName;
     juce::TextButton applyRoom { "Apply Room" }, saveRoom { "Save copy" }, renameRoom { "Rename" },
                      deleteRoom { "Delete custom" }, bypassRoom { "Bypass return" }, resetRoom { "Reset draft" },

@@ -710,6 +710,13 @@ Result verifyPhysicalStage()
         std::abs (hybrid::tailWeight (.08, 80) - .5f) > 1.e-6f ||
         std::abs (hybrid::tailWeight (.10, 80) - 1.f) > 1.e-6f)
         return Result::fail ("C6 handoff reference times");
+    auto legacyXml = juce::parseXML (encoded);
+    if (! legacyXml) return Result::fail ("C6 selection XML");
+    legacyXml->setAttribute ("version", 1);
+    legacyXml->removeAttribute ("mode"); legacyXml->removeAttribute ("splitMs");
+    convolution::Selection legacySelection;
+    if (! convolution::decode (legacyXml->toString(), legacySelection) || legacySelection.hybrid)
+        return Result::fail ("C6 must read accepted C5 project selections");
     const auto hybridEncoded = convolution::encode (hybridSelection);
     if (auto status = setStageConvolution (*edit, hybridEncoded); status.failed()) return status;
     const auto hybridAudio = device.capture (*edit);
@@ -746,6 +753,8 @@ Result verifyPhysicalStage()
         return Result::fail ("C5 missing IR must fail closed");
     if (! movedMedia.moveFileTo (media)) return Result::fail ("C5 restore fixture");
     if (auto status = setStageConvolution (*edit, {}); status.failed()) return status;
+    if (root[convolution::lastSelectionProperty].toString() != encoded)
+        return Result::fail ("C6 remember last selected IR for A/B");
     const auto restoredAlgorithmic = device.capture (*edit);
     if (energyDb (restoredAlgorithmic.output, 1, &expected.output) > -75.f)
         return Result::fail ("C5 algorithmic restoration changed accepted audio");
