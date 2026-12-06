@@ -117,7 +117,17 @@ int main()
     const auto normal=cc1Gain(d,Opcodes{},false);
     const auto fallback=cc1Gain(d,Opcodes{},true);
     if(normal.active||!fallback.active||!fallback.approximate||fallback.initial!=96
-       ||!close(fallback.gain[0],.03)||!close(fallback.gain[127],1))return 1;
+       ||!close(fallback.gain[0],2./128)||!close(fallback.gain[1],2./128)||!close(fallback.gain[127],1))return 1;
+    const auto musical=cc1Gain(d,d.regions[0].ops,false,true);
+    if(!musical.musicalRange||!close(musical.gain[0],2./128)
+       ||!close(musical.gain[1],2./128)||!close(musical.gain[127],1)
+       ||!std::is_sorted(musical.gain.begin(),musical.gain.end()))return 1;
+    const auto inverted=cc1Gain(d,Opcodes{{"amplitude","100"},{"amplitude_cc1","-100"}},false,true);
+    if(inverted.musicalRange||inverted.gain[0]!=1||inverted.gain[127]!=0)return 1;
+    const auto fade=cc1Gain(d,Opcodes{{"amplitude","0"},{"amplitude_cc1","100"},{"xfin_locc1","0"},{"xfin_hicc1","127"},{"xf_cccurve","gain"}},false,true);
+    if(!fade.musicalRange||fade.gain[0]!=0||!close(fade.gain[127],1))return 1;
+    const auto onlyFade=cc1Gain(d,Opcodes{{"xfout_locc1","0"},{"xfout_hicc1","127"},{"xf_cccurve","gain"}},false,true);
+    if(onlyFade.musicalRange||onlyFade.gain[0]!=1||onlyFade.gain[127]!=0)return 1;
     bool rejectedCurve=false;
     try{cc1Gain(d,Opcodes{{"amplitude_cc1","100"},{"amplitude_curvecc1","42"}},false);}
     catch(const std::runtime_error&){rejectedCurve=true;}
