@@ -139,6 +139,9 @@ int main()
     program.lfos[0].enabled=true;program.base[lfoParam(0,0)]=5;
     program.egs[0].count=2;program.egs[0].sustain=1;program.base[egParam(0,1)]=.1f;
     program.base[egParam(0,4)]=-1;program.base[egParam(0,8)]=50;
+    modZone.sfz.timbre.eqEnabled[0]=true;modZone.sfz.timbre.lowpass=4;
+    program.base[eqParam(0,0)]=2000;program.base[eqParam(0,1)]=4;program.base[eqParam(0,2)]=-12;program.base[modCutoff]=10000;
+    program.count=2;program.routes[1]=program.routes[0];program.routes[1].source=1;program.routes[1].target=eqParam(0,2);program.routes[1].depth=18;
     r.b.groups.clear();r.b.zones={modZone};++r.b.sampleRevision;r.use();
     guard=true;
     for(int n=48;n<64;++n)r.on(n);
