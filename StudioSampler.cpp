@@ -1029,16 +1029,17 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 bend=up;++bendRegions;
             }
             sfz::Cc1Gain cc1;
-            try{cc1=sfz::cc1Gain(document,o,fluteFallback);}
+            try{cc1=sfz::cc1Gain(document,o,fluteFallback,true);}
             catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
             if(cc1.active){
                 x.cc1GainEnabled=true;x.cc1Default=cc1.initial;x.cc1Gain=cc1.gain;
                 warnings.insert(fluteFallback
-                    ?"GPO4 Flute Solo Vib: approved fallback CC1 linear dynamics (3–100% gain, not original ARIA curve)."
+                    ?"GPO4 Flute Solo Vib: approved fallback CC1 dynamics ppp–fff (2/128–128/128 gain, not original ARIA curve)."
                     :"CC1 amplitude/volume/crossfade translated to continuous native gain; 5 ms smoothing.");
                 if(cc1.approximate){
                     limitedHeader=true; // Explicit approval for fallback or approximate source curves.
-                    if(!fluteFallback)warnings.insert("CC1 built-in curve shape or gain limit approximated; compare with original player.");
+                    if(cc1.musicalRange)warnings.insert("Owner-requested musical dynamics: CC1 0/1 = ppp (2/128 of full gain), CC1 127 = fff; source curve shape retained for rising gain, explicit crossfade zeros preserved.");
+                    if(!fluteFallback&&!cc1.musicalRange)warnings.insert("CC1 built-in curve shape or gain limit approximated; compare with original player.");
                 }
             }
             const float a=cc1.amplitudeMapped?1.f:number("amplitude",100,.1,200)*.01f;
