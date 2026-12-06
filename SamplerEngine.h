@@ -9,6 +9,7 @@
 #include <vector>
 #include "SamplerStream.h"
 #include "SamplerModulation.h"
+#include "SamplerTimbre.h"
 #include <limits>
 
 namespace studio::sampler
@@ -65,6 +66,7 @@ struct SfzRegion
     int transpose = 0, keyTrack = 100;
     int fadeInLow = 0, fadeInHigh = 0, fadeOutLow = 127, fadeOutHigh = 127;
     ModProgram mod;
+    TimbreSpec timbre;
 };
 
 struct Zone
@@ -168,6 +170,7 @@ private:
         std::array<float,modRoutes> modCurrent{};
         std::array<ModLfoState,modLfos> modLfoState{};
         std::array<ModEgState,modEnvelopes> modEgState{};
+        TimbreState timbreState;
         SfzRegion sfz;
         double position = 0, baseStep = 0;
         std::uint64_t age = 0;
