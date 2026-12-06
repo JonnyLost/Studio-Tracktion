@@ -644,7 +644,7 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
                     auto& value=v.modCurrent[m];value+=(modTarget[m]-value)*modSlew[m];
                     v.modValues[r.target]+=value;
                 }
-                float pitch=v.modValues[modPitch],db=v.modValues[modVolume],amp=1;
+                float pitch=v.modValues[modPitch],db=v.modValues[modVolume],amp=std::clamp(1.f+v.modValues[modAmplitude]*.01f,0.f,4.f);
                 for(int j=0;j<modLfos;++j)if(mod.lfos[j].enabled){
                     const float wave=v.modLfoState[j].tick(mod.lfos[j],v.modValues[lfoParam(j,0)],outputRate);
                     pitch+=wave*v.modValues[lfoParam(j,1)];db+=wave*v.modValues[lfoParam(j,2)];
