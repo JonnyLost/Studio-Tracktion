@@ -14,9 +14,12 @@
 namespace studio::sampler {
 constexpr int modLfos=4, modEnvelopes=2, modPoints=4, modRoutes=16;
 enum ModParam { modAttack, modDecay, modSustain, modRelease, modPitch, modVolume, modAmplitude,
-    modLfoBase, modEgBase=modLfoBase+modLfos*3, modParamCount=modEgBase+modEnvelopes*10 };
+    modLfoBase, modEgBase=modLfoBase+modLfos*3, modTimbreBase=modEgBase+modEnvelopes*10, modCutoff=modTimbreBase+9, modResonance, modPan, modWidth, modDrive, modTimbreLfoBase, modParamCount=modTimbreLfoBase+modLfos*3 };
 constexpr int lfoParam(int i,int p){return modLfoBase+i*3+p;} // Hz, cents, dB
 constexpr int egParam(int i,int p){return modEgBase+i*10+p;} // times 0..3, levels 4..7, cents, percent
+constexpr int eqParam(int band,int p){return modTimbreBase+band*3+p;} // Hz or cents offset, bandwidth octaves, dB
+constexpr int eqLfoParam(int lfo,int band){return modTimbreLfoBase+lfo*3+band;}
+constexpr bool continuousMod(int target){return (target>=modPitch&&target<modEgBase)||target>=modTimbreBase;}
 struct ModRoute {
     int target=0, source=0, initial=0;
     float depth=0, smoothMs=0;
@@ -37,11 +40,11 @@ inline bool modSourceValid(int n){return (n>=0&&n<120)||n==129||n==130||n==131||
 inline bool validMod(const ModProgram& p){
     if(!p.active)return true;
     if(p.count<0||p.count>modRoutes)return false;
-    for(float v:p.base)if(!std::isfinite(v)||std::abs(v)>100000)return false;
+    for(float v:p.base)if(!std::isfinite(v)||std::abs(v)>200000)return false;
     for(int i=0;i<p.count;++i){const auto& r=p.routes[i];
         if(r.target<0||r.target>=modParamCount||!modSourceValid(r.source)||r.initial<0||r.initial>127
-            ||!std::isfinite(r.depth)||std::abs(r.depth)>100000||!std::isfinite(r.smoothMs)||r.smoothMs<0||r.smoothMs>10000
-            ||(r.source==140&&!(r.target>=modEgBase&&(r.target-modEgBase)%10==8)))return false;
+            ||!std::isfinite(r.depth)||std::abs(r.depth)>200000||!std::isfinite(r.smoothMs)||r.smoothMs<0||r.smoothMs>10000
+            ||(r.source==140&&!(r.target>=modEgBase&&r.target<modTimbreBase&&(r.target-modEgBase)%10==8)))return false;
     }
     for(const auto& l:p.lfos)if(l.enabled&&(l.wave< -1||l.wave>7||!std::isfinite(l.phase)||l.phase<0||l.phase>1||
         !std::isfinite(l.delay)||l.delay<0||l.delay>100||!std::isfinite(l.fade)||l.fade<0||l.fade>100))return false;
@@ -123,10 +126,15 @@ inline bool modDecodeCurve(const std::string& s,std::array<std::int16_t,128>& cu
     for(int i=0;i<128;++i){unsigned v=0;for(int j=0;j<4;++j){char ch=s[i*4+j];int n=ch>='0'&&ch<='9'?ch-'0':ch>='a'&&ch<='f'?ch-'a'+10:-1;if(n<0)return false;v=v*16+unsigned(n);}if(v==0)return false;curve[i]=static_cast<std::int16_t>(int(v)-32768);}
     return true;
 }
+inline bool hasTimbreMod(const ModProgram& p){
+    for(int i=modTimbreBase;i<modParamCount;++i)if(p.base[i]!=0)return true;
+    for(int i=0;i<p.count;++i)if(p.routes[i].target>=modTimbreBase)return true;
+    return false;
+}
 inline std::string encodeMod(const ModProgram& p){
     if(!p.active||!validMod(p))return {};
-    std::ostringstream s;s.imbue(std::locale::classic());s<<std::setprecision(std::numeric_limits<float>::max_digits10)<<1<<' '<<p.count;
-    for(float v:p.base)s<<' '<<v;
+    std::ostringstream s;s.imbue(std::locale::classic());s<<std::setprecision(std::numeric_limits<float>::max_digits10)<<(hasTimbreMod(p)?2:1)<<' '<<p.count;
+    for(int i=0;i<(hasTimbreMod(p)?modParamCount:modTimbreBase);++i)s<<' '<<p.base[i];
     for(const auto& l:p.lfos)s<<' '<<int(l.enabled)<<' '<<l.wave<<' '<<l.phase<<' '<<l.delay<<' '<<l.fade;
     for(const auto& e:p.egs){s<<' '<<e.count<<' '<<e.sustain;for(int j=0;j<modPoints;++j)s<<' '<<e.shape[j]<<' '<<(e.hasCurve[j]?modEncodeCurve(e.curves[j]):"-");}
     for(int i=0;i<p.count;++i){const auto& r=p.routes[i];s<<' '<<r.target<<' '<<r.source<<' '<<r.initial<<' '<<r.depth<<' '<<r.smoothMs<<' '<<modEncodeCurve(r.curve);}
@@ -135,14 +143,14 @@ inline std::string encodeMod(const ModProgram& p){
 inline bool decodeMod(const std::string& str,ModProgram& out){
     if(str.empty()||str.size()>32768)return false;
     std::istringstream s(str);s.imbue(std::locale::classic());ModProgram p;int version=0;
-    if(!(s>>version>>p.count)||version!=1||p.count<0||p.count>modRoutes)return false;
+    if(!(s>>version>>p.count)||(version!=1&&version!=2)||p.count<0||p.count>modRoutes)return false;
     p.active=true;
-    for(auto& v:p.base)if(!(s>>v))return false;
+    for(int i=0;i<(version==1?modTimbreBase:modParamCount);++i)if(!(s>>p.base[i]))return false;
     for(auto& l:p.lfos){int enabled=0;if(!(s>>enabled>>l.wave>>l.phase>>l.delay>>l.fade)||(enabled!=0&&enabled!=1))return false;l.enabled=enabled!=0;}
     for(auto& e:p.egs){if(!(s>>e.count>>e.sustain))return false;for(int j=0;j<modPoints;++j){std::string token;if(!(s>>e.shape[j]>>token))return false;if(token!="-"){if(!modDecodeCurve(token,e.curves[j]))return false;e.hasCurve[j]=true;}}}
     for(int i=0;i<p.count;++i){auto& r=p.routes[i];std::string curve;if(!(s>>r.target>>r.source>>r.initial>>r.depth>>r.smoothMs>>curve)||!modDecodeCurve(curve,r.curve))return false;}
     std::string trailing;if(s>>trailing)return false;
-    if(!validMod(p))return false;out=p;return true;
+    if(!validMod(p)||(version==1&&hasTimbreMod(p)))return false;out=p;return true;
 }
 
 }
