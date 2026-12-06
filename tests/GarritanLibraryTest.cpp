@@ -531,8 +531,11 @@ int runLibraryTest()
         const auto& e=em.zones[0].mapping.sfz;const auto& f=fm.zones[0].mapping.sfz;
         if(!e.cc1GainEnabled||e.cc1Default!=64||std::abs(e.cc1Gain[0]-2.f/128)>1e-5f||std::abs(e.cc1Gain[1]-2.f/128)>1e-5f||std::abs(e.cc1Gain[127]-1.f)>1e-5f
            ||!f.cc1GainEnabled||f.cc1Default!=96||std::abs(f.cc1Gain[0]-2.f/128)>1e-5f||std::abs(f.cc1Gain[1]-2.f/128)>1e-5f||std::abs(f.cc1Gain[127]-1.f)>1e-5f
-           ||pm.zones[0].mapping.sfz.cc1GainEnabled)
-            return fail("CC1 gain serialization and unaffected Celesta");
+           ||pm.zones[0].mapping.sfz.cc1GainEnabled
+           ||fm.settings.pedalMode!=sampler::PedalMode::legato
+           ||pm.settings.pedalMode!=sampler::PedalMode::sustain
+           ||em.settings.pedalMode!=sampler::PedalMode::sustain)
+            return fail("CC1 gain and CC64 pedal-mode serialization; unaffected Celesta");
     }
     std::puts ("Garritan read-only inventory, sampler conversion, MIDI and memory sharing passed.");
     return 0;
