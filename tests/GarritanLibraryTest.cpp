@@ -50,9 +50,9 @@ int runLibraryTest()
         for(const auto& f:{defs,banks,notation,wavs,output})if(f.createDirectory().failed())return fail("NL4 fixture roots");
         const auto wav=wavs.getChildFile("Tone.wav");
         if(!sample.copyFileTo(wav))return fail("NL4 fixture WAV");
-        if(!defs.getChildFile("Tone.sfz").replaceWithText("<control> default_path=$sample_dir\\n<global> polyphony=$polyphony\\n<region> sample=Tone.audio key=C4 loop_mode=loop_continuous loop_start=12 loop_end=300\\n")||
-            !defs.getChildFile("Unresolved.sfz").replaceWithText("<control> default_path=$sample_dir\\n<region> sample=Tone.audio locc$missing_cc=0\\n")||
-            !defs.getChildFile("Partial.sfz").replaceWithText("<control> default_path=$sample_dir\\n<region> sample=Tone.audio key=C4 ampeg_attack_shape=1\\n"))
+        if(!defs.getChildFile("Tone.sfz").replaceWithText("<control> default_path=$sample_dir\n<global> polyphony=$polyphony\n<region> sample=Tone.audio key=C4 loop_mode=loop_continuous loop_start=12 loop_end=300\n")||
+            !defs.getChildFile("Unresolved.sfz").replaceWithText("<control> default_path=$sample_dir\n<region> sample=Tone.audio locc$missing_cc=0\n")||
+            !defs.getChildFile("Partial.sfz").replaceWithText("<control> default_path=$sample_dir\n<region> sample=Tone.audio key=C4 ampeg_attack_shape=1\n"))
             return fail("NL4 synthetic definitions");
         const auto bank=banks.getChildFile("Synthetic.bank.xml");
         if(!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Personal Orchestra 4">
@@ -72,8 +72,11 @@ int runLibraryTest()
         if(!json.replaceWithText(reportText))return fail("NL4 report fixture");
         nativegpo::Summary strict;
         auto result=nativegpo::run({install,wavs,json,output},false,cancelled,done,percent,strict);
-        if(result.failed()){std::fprintf(stderr,"%s\\n",result.getErrorMessage().toRawUTF8());return fail("NL4 strict run");}
-        if(strict.banks!=1||strict.programs!=3||strict.candidates!=1||strict.blocked!=2||strict.verified!=1||done!=3)return fail("NL4 strict enumeration and quarantined definitions");
+        if(result.failed()){std::fprintf(stderr,"%s\n",result.getErrorMessage().toRawUTF8());return fail("NL4 strict run");}
+        if(strict.banks!=1||strict.programs!=3||strict.candidates!=1||strict.blocked!=2||strict.verified!=1||done!=3){
+            std::fprintf(stderr,"NL4 strict report:\n%s\n",strict.report.loadFileAsString().toRawUTF8());
+            return fail("NL4 strict enumeration and quarantined definitions");
+        }
         const auto presets=strict.directory.findChildFiles(File::findFiles,false,"*.studiosampler");
         sampler::Instrument loaded;
         if(presets.size()!=1||sampler::Plugin::preparePreset(presets[0],{},loaded).failed()||loaded.settings.polyphony!=32||
@@ -83,7 +86,10 @@ int runLibraryTest()
         if(!xml||xml->getStringAttribute("state")!="review-complete"||xml->getIntAttribute("unprocessed")!=0)return fail("NL4 structured review report");
         nativegpo::Summary review;done=0;
         result=nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,review);
-        if(result.failed()||review.candidates!=2||review.blocked!=1||review.directory==strict.directory)return fail("NL4 explicit partial review and unique output");
+        if(result.failed()||review.candidates!=2||review.blocked!=1||review.directory==strict.directory){
+            std::fprintf(stderr,"NL4 review error: %s\n%s\n",result.getErrorMessage().toRawUTF8(),review.report.loadFileAsString().toRawUTF8());
+            return fail("NL4 explicit partial review and unique output");
+        }
         auto tampered=reportText.replace(hash,String::repeatedString("0",64));
         if(!json.replaceWithText(tampered))return fail("NL4 tampered report fixture");
         nativegpo::Summary rejected;done=0;
