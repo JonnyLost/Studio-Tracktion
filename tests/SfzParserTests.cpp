@@ -205,6 +205,12 @@ lfo07_wave=-1 lfo07_freq=.02 lfo07_eq1freq_oncc23=195000
     ModProgram old;old.active=true;old.base[modPitch]=12;
     const auto oldCodec=encodeMod(old);
     if(!oldCodec.starts_with("1 ")||!decodeMod(oldCodec,decoded)||encodeMod(decoded)!=oldCodec||hasTimbreMod(decoded))return 1;
+    Opcodes staticFilter{{"fil_type","lpf_1p"},{"cutoff","1200"},{"resonance","0"}};
+    const auto legacyFilter=translateModulation(d,staticFilter);
+    if(legacyFilter.legacyLowpassHz!=1200||legacyFilter.timbre.lowpass!=0)return 1;
+    staticFilter["cutoff_oncc1"]="1200";
+    const auto dynamicFilter=translateModulation(d,staticFilter);
+    if(dynamicFilter.legacyLowpassHz!=0||dynamicFilter.timbre.lowpass!=1||!dynamicFilter.consumed.count("cutoff_oncc1"))return 1;
     std::puts("NL3.3: timbre import, stage hint and v1/v2 codec passed.");
     std::puts ("SFZ parser: inheritance, includes, macros, spaces, MIDI notes, aliases and malformed input passed.");
 }
