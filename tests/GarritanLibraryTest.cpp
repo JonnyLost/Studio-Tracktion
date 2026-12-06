@@ -79,9 +79,27 @@ int runLibraryTest()
         }
         const auto presets=strict.directory.findChildFiles(File::findFiles,false,"*.studiosampler");
         sampler::Instrument loaded;
-        if(presets.size()!=1||sampler::Plugin::preparePreset(presets[0],{},loaded).failed()||loaded.settings.polyphony!=32||
-            loaded.name!="Native Tone"||loaded.zones.size()!=1||loaded.zones[0].file!=wav||loaded.zones[0].mapping.loopEnd!=301)
-            return fail("NL4 native preset bank macro override, loop and original WAV reference");
+        if(presets.size()!=1)return fail("NL4 strict candidate file count");
+        const auto reopened=sampler::Plugin::preparePreset(presets[0],{},loaded);
+        if(reopened.failed()){
+            std::fprintf(stderr,"NL4 reopen: %s\n",reopened.getErrorMessage().toRawUTF8());
+            return fail("NL4 native preset reopen");
+        }
+        if(loaded.settings.polyphony!=32||loaded.name!="Native Tone"||loaded.zones.size()!=1){
+            std::fprintf(stderr,"NL4 metadata: voices=%d name=%s zones=%zu\n",loaded.settings.polyphony,loaded.name.toRawUTF8(),loaded.zones.size());
+            return fail("NL4 native preset bank macro override");
+        }
+        // macOS may spell the temporary directory /var or /private/var.
+        // The translator canonicalizes the selected roots; compare actual
+        // filesystem identity rather than the spelling of the pathname.
+        std::error_code sameError;
+        if(!std::filesystem::equivalent(recovery::localPath(loaded.zones[0].file),recovery::localPath(wav),sameError)||sameError
+            ||recovery::checksum(loaded.zones[0].file,cancelled)!=hash||loaded.zones[0].mapping.loopEnd!=301){
+            std::fprintf(stderr,"NL4 mapping: expected=%s actual=%s loopEnd=%d filesystem error=%s\n",
+                wav.getFullPathName().toRawUTF8(),loaded.zones[0].file.getFullPathName().toRawUTF8(),
+                loaded.zones[0].mapping.loopEnd,sameError.message().c_str());
+            return fail("NL4 native preset loop and original WAV identity");
+        }
         const auto xml=XmlDocument::parse(strict.report);
         if(!xml||xml->getStringAttribute("state")!="review-complete"||xml->getIntAttribute("unprocessed")!=0)return fail("NL4 structured review report");
         nativegpo::Summary review;done=0;
