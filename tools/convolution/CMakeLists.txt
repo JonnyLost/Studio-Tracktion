@@ -11,5 +11,5 @@ juce_add_console_app(StudioConvolutionTests PRODUCT_NAME "Studio Convolution Tes
 target_sources(StudioConvolutionTests PRIVATE ConvolutionTests.cpp)
 target_compile_features(StudioConvolutionTests PRIVATE cxx_std_20)
 target_compile_definitions(StudioConvolutionTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
-target_link_libraries(StudioConvolutionTests PRIVATE juce::juce_dsp juce::juce_audio_formats Threads::Threads)
+target_link_libraries(StudioConvolutionTests PRIVATE juce::juce_dsp juce::juce_audio_formats juce::juce_cryptography Threads::Threads)
 add_test(NAME StudioConvolutionCore COMMAND StudioConvolutionTests)

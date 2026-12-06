@@ -65,3 +65,27 @@ p50/p95/p99/max wall time, deadline budget and overruns. CI publishes CSVs.
 Runner timing is diagnostic, not a pass/fail device guarantee. Actual session
 CPU, live transition cost, callback allocations, device underruns and listening
 must be evaluated before Stage integration.
+
+## C3 portable Acoustic Spaces library core
+Versioned XML manifest follows Studio's existing catalog style. Library and
+preset UUIDs survive relocation, preset edits and repair. Audio objects are
+original validated WAV bytes addressed by SHA-256; identical bytes share one
+object even when preset controls or matrix assignments differ. This is exact
+file deduplication, not decoded-audio equivalence. PNG artwork is optional and
+stored by hash after bounded header checks (not decoded or fully validated).
+A single serialized writer is required; no cross-process locking yet.
+Manifest publishes atomically after resource publication; failed manifest
+writes may leave harmless unreferenced blobs. No automatic deletion/GC.
+The package stores source description, rights statement, origin, collection,
+source version, name, category, usage, controls, favorites, revision, channel
+mapping, rate, frames and resource hashes; metadata is user-supplied, not a
+rights determination. All imports are local and no proprietary resources are
+bundled. Only convolution presets are implemented in schema v1.
+Missing and corrupted audio can be repaired with an exact checksum match.
+Full validation, catalog operations, and offline audition are off audio thread.
+The preview accepts an arbitrary stereo buffer and returns rendered audio plus
+tail; playback/monitor gain and UI are deferred to Stage integration.
+No built-in venue recordings, live library browser, persistent multi-root
+registration, package export wizard, backup or content redistribution.
+Relocation is supported by reopening a moved root with unchanged library UUID;
+a future root registry will map UUIDs to local paths.
