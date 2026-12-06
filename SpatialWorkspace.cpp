@@ -1341,7 +1341,7 @@ void SpatialWorkspace::showAcousticSpaces (bool useHybrid)
                 measured::Preparation preparation;
                 const auto origin=dialog->getTextEditorContents("origin").trim(),end=dialog->getTextEditorContents("end").trim();
                 if(kind<2||origin.isEmpty()||end.isEmpty()||!origin.containsOnly("0123456789.")||!end.containsOnly("0123456789.")
-                   ||origin.countOccurrencesOf(".")>1||end.countOccurrencesOf(".")>1)
+                   ||origin.indexOf(".")!=origin.lastIndexOf(".")||end.indexOf(".")!=end.lastIndexOf("."))
                 {safe->setStatus("Choose source type and valid millisecond values.");return;}
                 preparation.alreadyWet=kind==3;
                 preparation.originMs=origin.getDoubleValue();preparation.directEndMs=end.getDoubleValue();
