@@ -7,6 +7,7 @@
 #include <sstream>
 
 using namespace studio::sampleconverter;
+namespace recovery=studio::recovery;
 static NSString* ns(const std::string& s){return [NSString stringWithUTF8String:s.c_str()]?:@"(unreadable text)";}
 static fs::path path(NSString* s){return fs::path(s.fileSystemRepresentation);}
 static std::string sha(const fs::path& file){
@@ -170,7 +171,7 @@ static NSButton* button(NSString* s,id owner,SEL action){return [NSButton button
                     if(!json)throw std::runtime_error("Could not serialize report.");
                     auto name=[NSString stringWithFormat:@"Studio Sample Conversion %@.json",NSUUID.UUID.UUIDString];
                     reportPath=[ns(fs::canonical(dest).string()) stringByAppendingPathComponent:name];
-                    if(![json writeToFile:reportPath options:NSDataWritingWithoutOverwriting error:&error])throw std::runtime_error("Could not save conversion report.");
+                    if(![json writeToFile:reportPath options:NSDataWritingWithoutOverwriting error:&error]){reportPath=nil;throw std::runtime_error("Could not save conversion report.");}
                 }
             }catch(const std::exception& e){fatal=e.what();}
             NSString* summary=[NSString stringWithFormat:@"%@ — %u processed, %u %@ (%u reused), %u skipped.",cancelled.load()?@"Cancelled":fatal.empty()?@"Finished":@"Stopped",done,ok,writing?@"converted/ready":@"candidates",reused,failed];
