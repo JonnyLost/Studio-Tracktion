@@ -99,5 +99,35 @@ int main()
     // Channel volume and expression can still intentionally mute the note.
     block(0xb0,11,0);if(left[200]!=0)return 1;
     std::puts ("G1.10: ppp floor, fff ceiling, held-note dynamics and independent mute passed.");
+    // Compare an ordinary tongued note with CC64 legato. The fixture
+    // has a pronounced first 128 frames, followed by a quieter body.
+    engine.panic();mapped.cc1GainEnabled=false;mapped.attack=0;mapped.release=.005f;
+    bank.zones[0].loopEnd=2048;
+    bank.zones[0].sfz.sustainLoop=false;
+    bank.settings.pedalMode=PedalMode::legato;
+    block(0x90,60,100);
+    if(std::abs(left[10]-.5f)>1e-6f)return 1;
+    block(0xb0,64,127);
+    block(0x90,62,100);
+    if(engine.activeVoices()!=2)return 1; // manual overlap remains polyphonic
+    block(0x80,60,0);for(int i=0;i<4;++i)block();
+    if(engine.activeVoices()!=1||engine.noteActive(60)||!engine.noteActive(62))return 1;
+    block(0x80,62,0);for(int i=0;i<4;++i)block();
+    if(engine.activeVoices()!=0)return 1; // pedal down, no held-note latch
+    block(0x90,60,100);
+    if(!(left[10]>0&&left[10]<.05f&&std::abs(left[250]-.25f)<.001f)){
+        std::fprintf(stderr,"Legato attack: early=%g body=%g\n",double(left[10]),double(left[250]));return 1;
+    }
+    block(0x80,60,0);for(int i=0;i<4;++i)block();
+    block(0xb0,64,0);block(0x90,60,100);
+    if(std::abs(left[10]-.5f)>1e-6f)return 1;
+    // Keyboard mode must retain true sustain and release when pedal lifts.
+    engine.panic();bank.settings.pedalMode=PedalMode::sustain;
+    block(0xb0,64,127);block(0x90,60,100);block(0x80,60,0);
+    for(int i=0;i<4;++i)block();
+    if(engine.activeVoices()!=1)return 1;
+    block(0xb0,64,0);for(int i=0;i<4;++i)block();
+    if(engine.activeVoices()!=0)return 1;
+    std::puts ("G1.10: CC64 manual legato attack, note-off, overlap and keyboard sustain passed.");
     std::puts ("SFZ playback: velocity curves, keyswitch defaults, pan, and sustain-loop release passed.");
 }
