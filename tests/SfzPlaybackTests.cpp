@@ -52,5 +52,27 @@ int main()
     engine.use (bank); engine.midi (0x90, 60, 64); render();
     const auto expected = 0.5f * (64.0f / 127.0f) * (64.0f / 127.0f);
     assert (std::abs (left[200] - expected) < 1e-6f);
+
+    // CC1 is live on already-sounding voices, never a universal volume knob.
+    engine.panic();
+    auto& mapped=bank.zones[0].sfz;
+    mapped.velocityTrack=0;mapped.cc1GainEnabled=true;mapped.cc1Default=64;
+    for(int i=0;i<128;++i)mapped.cc1Gain[std::size_t(i)]=float(i)/127;
+    engine.use(bank);engine.midi(0x90,60,100);render();
+    const float atDefault=left[200];
+    engine.midi(0xb0,1,127);
+    for(int i=0;i<12;++i)render();
+    const float atFull=left[200];
+    engine.midi(0xb0,1,0);
+    for(int i=0;i<12;++i)render();
+    const float atZero=left[200];
+    if(!(atDefault>.24f&&atDefault<.26f&&atFull>.49f&&atZero<.001f))return 1;
+    engine.midi(0xb0,1,127);for(int i=0;i<12;++i)render();
+    engine.midi(0xb1,1,0);render();if(left[200]<.49f)return 1;
+    engine.midi(0xb0,11,64);render();
+    if(!(left[200]>.24f&&left[200]<.26f))return 1;
+    engine.panic();mapped.cc1GainEnabled=false;
+    engine.use(bank);engine.midi(0xb0,1,0);engine.midi(0x90,60,100);render();
+    if(std::abs(left[200]-.5f)>1e-6f)return 1;
     std::puts ("SFZ playback: velocity curves, keyswitch defaults, pan, and sustain-loop release passed.");
 }
