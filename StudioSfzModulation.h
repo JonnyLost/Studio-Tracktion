@@ -32,12 +32,12 @@ inline ModTranslation translateModulation(const Document& d,const Opcodes& o){
         for(int j=0;j<128;++j)table[j]=static_cast<std::int16_t>(std::lround(std::clamp(values[j],-1.,1.)*32767));
         return table;
     };
-    const auto routes=[&](const std::string& name,int target,double maxDepth,bool skipCC21=false){
+    const auto routes=[&](const std::string& name,int target,double maxDepth,int skipSource=-1){
         const auto prefix=name+"_oncc";
         for(const auto& [k,v]:o){
             if(!k.starts_with(prefix))continue;
             const auto source=integer(std::string_view(k).substr(prefix.size()));
-            if(!source||!modSourceValid(*source)||(skipCC21&&*source==21))continue;
+            if(!source||!modSourceValid(*source)||*source==skipSource)continue;
             if(*source==140&&!(target>=modEgBase&&(target-modEgBase)%10==8))continue;
             const auto suffix=std::to_string(*source);
             // Stepped routes and non-linear keydelta are deliberately not translated.
@@ -59,9 +59,12 @@ inline ModTranslation translateModulation(const Document& d,const Opcodes& o){
     routes("ampeg_attack",modAttack,100);
     routes("ampeg_decay",modDecay,100);
     routes("ampeg_sustain",modSustain,100);
-    routes("ampeg_release",modRelease,100,true);
+    routes("ampeg_release",modRelease,100,21);
     routes("pitch",modPitch,9600);
     // Existing source CC1 volume routes are handled separately; do not double count.
+    routes("volume",modVolume,60,1);
+    routes("amplitude",modAmplitude,400,1);
+    if(std::any_of(p.routes.begin(),p.routes.begin()+p.count,[](const auto& r){return r.target==modAmplitude;}))out.warnings.insert("Additional CC amplitude routes use a native relative linear gain approximation.");
     std::set<std::string> lfos,egs;
     for(const auto& [k,v]:o){
         for(auto prefix:{std::string("lfo"),std::string("eg")}){
