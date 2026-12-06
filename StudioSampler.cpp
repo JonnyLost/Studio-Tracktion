@@ -18,7 +18,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 7;
+constexpr int version = 8;
 constexpr auto maxPresetBytes = 8 * 1024 * 1024;
 
 float bounded (const XmlElement& xml, const char* key, float fallback, float min, float max)
@@ -31,7 +31,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
 {
     XmlElement xml (documentTag);
     const bool cc1=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.cc1GainEnabled;});
-    xml.setAttribute ("version", model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool expression=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){const auto& f=e.mapping.sfz;return f.cc21ReleaseEnabled||f.cc1SmoothMs!=5.f;});
+    xml.setAttribute ("version", expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -107,6 +108,13 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
                 for(auto v:f.cc1Gain)gain.add(String(v,8));
                 node.setAttribute("sfzCC1Default",f.cc1Default);
                 node.setAttribute("sfzCC1Gain",gain.joinIntoString(","));
+            }
+            if(f.cc1SmoothMs!=5.f)node.setAttribute("sfzCC1SmoothMs",f.cc1SmoothMs);
+            if(f.cc21ReleaseEnabled){
+                StringArray times;
+                for(auto v:f.cc21ReleaseSeconds)times.add(String(v,8));
+                node.setAttribute("sfzCC21Default",f.cc21Default);
+                node.setAttribute("sfzCC21Release",times.joinIntoString(","));
             }
             node.setAttribute ("sfzSustainLoop", f.sustainLoop); node.setAttribute ("sfzPowerFade", f.powerFade);
             node.setAttribute ("sfzVelocityTrack", f.velocityTrack); node.setAttribute ("sfzPan", f.pan);
@@ -223,6 +231,27 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
             f.release = bounded (*child, "sfzRelease", 0.001f, 0, 100);
             f.hold=bounded(*child,"sfzHold",0,0,100);
             f.lowpassHz=bounded(*child,"sfzLowpass",0,0,20000);
+            if(child->hasAttribute("sfzCC1SmoothMs")||child->hasAttribute("sfzCC21Release")){
+                if(xml->getIntAttribute("version")<8)return Result::fail("Source controller timing requires schema 8.");
+                if(child->hasAttribute("sfzCC1SmoothMs")){
+                    const auto smooth=sfz::number(child->getStringAttribute("sfzCC1SmoothMs").toStdString());
+                    if(!smooth||*smooth<0||*smooth>10000)return Result::fail("Invalid CC1 smoothing.");
+                    f.cc1SmoothMs=float(*smooth);
+                }
+                if(child->hasAttribute("sfzCC21Release")){
+                    const auto raw=child->getStringAttribute("sfzCC21Release");
+                    if(raw.length()>4096)return Result::fail("Oversized CC21 release table.");
+                    const auto fields=StringArray::fromTokens(raw,",","");
+                    const auto initial=sfz::integer(child->getStringAttribute("sfzCC21Default").toStdString());
+                    if(fields.size()!=128||!initial||*initial<0||*initial>127)return Result::fail("Invalid CC21 release table/default.");
+                    f.cc21ReleaseEnabled=true;f.cc21Default=*initial;
+                    for(int i=0;i<128;++i){
+                        const auto t=sfz::number(fields[i].toStdString());
+                        if(!t||*t<0||*t>100)return Result::fail("Invalid CC21 release time.");
+                        f.cc21ReleaseSeconds[static_cast<std::size_t>(i)]=float(*t);
+                    }
+                }
+            }
             if(child->hasAttribute("sfzCC1Gain")){
                 if(xml->getIntAttribute("version")<6)return Result::fail("CC1 gain requires Studio Sampler schema 6.");
                 const auto raw=child->getStringAttribute("sfzCC1Gain");
@@ -1050,10 +1079,10 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 bend=up;++bendRegions;
             }
             sfz::Cc1Gain cc1;
-            try{cc1=sfz::cc1Gain(document,o,fluteFallback,true);}
+            try{cc1=sfz::cc1Gain(document,o,fluteFallback,true,recovery->fluteDynamicsFallback);}
             catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
             if(cc1.active){
-                x.cc1GainEnabled=true;x.cc1Default=cc1.initial;x.cc1Gain=cc1.gain;
+                x.cc1GainEnabled=true;x.cc1Default=cc1.initial;x.cc1Gain=cc1.gain;x.cc1SmoothMs=cc1.smoothMs;
                 warnings.insert(fluteFallback
                     ?"GPO4 Flute Solo Vib: approved fallback CC1 dynamics ppp–fff (2/128–128/128 gain, not original ARIA curve)."
                     :"CC1 amplitude/volume/crossfade translated to continuous native gain; 5 ms smoothing.");
@@ -1063,6 +1092,14 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                     if(!fluteFallback&&!cc1.musicalRange)warnings.insert("CC1 built-in curve shape or gain limit approximated; compare with original player.");
                 }
             }
+            try{
+                const auto release=sfz::cc21Release(document,o);
+                if(release.active){
+                    x.cc21ReleaseEnabled=true;x.cc21Default=release.initial;x.cc21ReleaseSeconds=release.seconds;
+                    warnings.insert("Source CC21 release-time curve mapped at note-off; native envelope shape remains approximate.");
+                    if(release.approximate)limitedHeader=true;
+                }
+            }catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
             const float a=cc1.amplitudeMapped?1.f:number("amplitude",100,.1,200)*.01f;
             const float groupA=number("group_amplitude",100,.1,200)*.01f;
             z.gainDb=std::clamp(z.gainDb+20.f*std::log10(a*groupA),-60.f,12.f);
