@@ -579,6 +579,16 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
     analysis.regions = static_cast<int> (document.regions.size());
     const bool neutralChoke=sfz::neutralChoke(document);
     const bool fluteFallback=sources&&sources->fluteDynamicsFallback(definition)&&!sfz::hasCc1Gain(document);
+    const auto pedal=sfz::pedalMapping(document,sources?sources->installationMacros(definition):sfz::MacroBindings{},sources&&sources->fluteDynamicsFallback(definition));
+    if(pedal.mixed){
+        analysis.limited=true;
+        analysis.issues.add("Mixed or unspecified sustain switches: instrument-level pedal mode not applied.");
+    }
+    if(pedal.mode==1)analysis.issues.add("Source sustain switch off: CC64 does not sustain released notes.");
+    if(pedal.mode==2){
+        analysis.limited=true;
+        analysis.issues.add("CC64 manual legato: softens attacks without sustaining released notes; native approximation requires partial approval.");
+    }
     if(fluteFallback){
         analysis.limited=true;
         analysis.issues.add("GPO4 Flute Solo Vib: CC1 dynamics fallback (approximate, requires partial approval).");
