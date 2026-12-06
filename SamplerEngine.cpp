@@ -425,6 +425,32 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
     const auto decayStep = static_cast<float> ((1 - settings.sustain) / std::max (1.0, settings.decay * outputRate));
     const auto phaseStep = 2 * std::numbers::pi * 5 / outputRate;
     const auto basePhase = vibratoPhase;
+    // Budget distinct sounding pitches during pedal-down legato. Do not
+    // count multiple sample layers for the same pitch as separate notes.
+    // Use the outgoing envelope level so fading notes gradually relinquish
+    // their share. This is conservative gain compensation, not a limiter.
+    std::array<std::array<float,128>,16> noteWeights{};
+    if(settings.pedalMode==PedalMode::legato){
+        for(const auto& v:voices){
+            if(!v.sample||v.source!=0||!v.orchestral||v.muted||!channels[static_cast<std::size_t>(v.channel)].pedal)continue;
+            auto& weight=noteWeights[static_cast<std::size_t>(v.channel)][static_cast<std::size_t>(v.note)];
+            const float estimate=(v.stage==Voice::release||v.oneShot)?v.level:1.f;
+            weight=std::max(weight,estimate);
+        }
+    }
+    std::array<float,16> overlapTarget{},overlapStart{};
+    const float overlapStep=1.f/float(std::max(1.0,.005*outputRate));
+    for(std::size_t ch=0;ch<channels.size();++ch){
+        float total=0;
+        for(float weight:noteWeights[ch])total+=weight;
+        overlapTarget[ch]=1.f/std::max(1.f,total);
+        overlapStart[ch]=channels[ch].overlapGain;
+    }
+    const auto overlapAt=[&](std::size_t ch,int frame){
+        const float start=overlapStart[ch],target=overlapTarget[ch];
+        const float movement=overlapStep*float(frame+1);
+        return start+std::clamp(target-start,-movement,movement);
+    };
     for (int voiceIndex=0;voiceIndex<settings.polyphony;++voiceIndex)
     {
         auto& v=voices[static_cast<std::size_t>(voiceIndex)];
@@ -556,6 +582,10 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
             }
             if(filterAlpha<1.f){v.filterL+=filterAlpha*(l-v.filterL);v.filterR+=filterAlpha*(r-v.filterR);l=v.filterL;r=v.filterR;}
             l *= panL; r *= panR;
+            if(v.orchestral){
+                const auto compensation=overlapAt(static_cast<std::size_t>(v.channel),i);
+                l*=compensation;r*=compensation;
+            }
             if(v.exitFrames>0){
                 const float t=1.f-float(v.exitFrames)/float(v.exitTotal);
                 l=std::lerp(v.exitL,l,t);r=std::lerp(v.exitR,r,t);
@@ -574,6 +604,8 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
         }
         if (stream && missed) stream->recordMiss (offline);
     }
+    if(frames>0)for(std::size_t ch=0;ch<channels.size();++ch)
+        channels[ch].overlapGain=overlapAt(ch,frames-1);
     vibratoPhase = std::fmod (basePhase + frames * phaseStep, 2 * std::numbers::pi);
 }
 
