@@ -424,15 +424,20 @@ int runLibraryTest()
         return fail("audition fixture data");
     Progress reviewBeforeProgress;auto reviewBefore=scan(reviewDefs,reviewBeforeProgress,{},reviewSamples,reviewDest,"GPO4");
     const auto findReview=[&](const Inventory& list,const File& file)->const Definition*{
-        for(const auto& d:list.definitions)if(d.source==file)return &d;return nullptr;
+        const auto canonical=recovery::localFile(std::filesystem::canonical(recovery::localPath(file)));
+        for(const auto& d:list.definitions)if(d.source==canonical)return &d;return nullptr;
     };
     auto* reviewItem=findReview(reviewBefore,reviewPatch);
     if(!reviewBefore.complete||!reviewBefore.recoverySources||!reviewItem||
        reviewItem->pendingRaw.size()!=2||reviewItem->compatibility!=Compatibility::unsupported||
        reviewBefore.auditionSupported!=0||reviewBefore.uniqueVerified!=0)
+    {
+        std::fprintf(stderr,"G1.8 discovery: complete=%d, roots=%d, item=%d, pending=%zu, verified=%d, audition=%d\n",int(reviewBefore.complete),int(bool(reviewBefore.recoverySources)),int(reviewItem!=nullptr),reviewItem?reviewItem->pendingRaw.size():std::size_t(0),reviewBefore.uniqueVerified,reviewBefore.auditionSupported);
+        if(reviewItem)std::fprintf(stderr,"%s\n",reviewItem->issues.joinIntoString("\n").toRawUTF8());
         return fail("unapproved raw discovery");
+    }
     recovery::AuditionReview review;
-    review.roots=reviewBefore.recoverySources;review.definition=reviewPatch;
+    review.roots=reviewBefore.recoverySources;review.definition=reviewItem->source;
     review.destination=reviewDest;review.recordings=reviewItem->pendingRaw;
     std::atomic<bool> reviewCancelled{true},reviewRunning{false};
     if(recovery::prepareAudition(review,reviewCancelled).wasOk()||
@@ -478,7 +483,8 @@ int runLibraryTest()
     for(auto& x:noiseBytes){rng=rng*1664525u+1013904223u;x=char(rng>>24);}
     if(!noise.replaceWithData(noiseBytes.data(),noiseBytes.size()))return fail("noise fixture");
     recovery::AuditionReview rejected;rejected.roots=reviewBefore.recoverySources;
-    rejected.definition=reviewPatch;rejected.destination=reviewDest;rejected.recordings.emplace(noise,1);
+    rejected.definition=reviewItem->source;rejected.destination=reviewDest;
+    rejected.recordings.emplace(recovery::localFile(std::filesystem::canonical(recovery::localPath(noise))),1);
     if(recovery::prepareAudition(rejected,reviewRunning).wasOk())
         return fail("noise-like unknown data must not be approved");
 
