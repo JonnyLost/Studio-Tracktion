@@ -36,12 +36,13 @@ static NSButton* button(NSString* s,id owner,SEL action){return [NSButton button
     std::atomic<bool> cancelled;
     BOOL busy, auditioned;
     std::vector<fs::path> auditionCandidates;
-    std::size_t auditionIndex=0;
+    std::size_t auditionIndex;
 }
 @end
 @implementation ConverterApp
 -(void)applicationDidFinishLaunching:(NSNotification*)n {
     (void)n;
+    auditionIndex=0;
     window=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,780,660) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
     window.title=@"Studio Sample Converter — NL1";
     window.delegate=self;window.minSize=NSMakeSize(650,570);
