@@ -242,6 +242,45 @@ void modulation()
     std::cout<<"NL3.2 modulation: event envelopes, smoothing, aftertouch, tremolo, interval glides and deterministic LFO passed.\\n";
 }
 
+void timbre()
+{
+    constexpr double rate=48000;
+    std::array<float,modParamCount> p{};std::array<float,3> lfo{};
+    TimbreSpec t;t.eqEnabled[0]=true;p[eqParam(0,0)]=2000;p[eqParam(0,1)]=1;
+    const auto rms=[&](float gain,float frequency,int lowpass){
+        TimbreState s;auto spec=t;spec.lowpass=lowpass;p[eqParam(0,2)]=gain;p[modCutoff]=1000;
+        double power=0;
+        for(int i=0;i<16000;++i){
+            float l=.1f*std::sin(2*std::numbers::pi*frequency*i/rate),r=0;
+            s.process(spec,p,lfo,rate,l,r);
+            require(std::isfinite(l)&&r==0,"stable stereo-independent timbre filter");
+            if(i>=8000)power+=l*l;
+        }
+        return std::sqrt(power/8000);
+    };
+    const auto neutral=rms(0,2000,0),boost=rms(12,2000,0),cut=rms(-12,2000,0);
+    require(boost>neutral*3.5&&cut<neutral*.30,"parametric EQ gain at center frequency");
+    require(rms(0,8000,4)<rms(0,8000,1)*.1,"four-pole lowpass rolloff");
+    TimbreSpec width;width.panWidth=true;TimbreState w;p[modWidth]=0;p[modPan]=0;
+    float l=.5f,r=-.25f;w.process(width,p,lfo,rate,l,r);
+    require(std::abs(l-.125f)<1e-6f&&l==r,"mono width preserves mid signal");
+    TimbreSpec sat;sat.saturation=true;TimbreState s;p[modDrive]=0;
+    l=.5f;r=-.5f;s.process(sat,p,lfo,rate,l,r);require(l==.5f&&r==-.5f,"zero drive dry");
+    p[modDrive]=1;
+    for(int i=0;i<10000;++i){l=.5f;r=-.5f;s.process(sat,p,lfo,rate,l,r);}
+    require(l>0&&l<.5f&&std::abs(l+r)<1e-6f,"native saturation symmetric and bounded");
+    auto h=std::make_unique<Harness>();Zone z;z.sample=tone(1,48000,true);z.sfz.enabled=true;z.sfz.velocityTrack=0;
+    z.sfz.timbre.eqEnabled[0]=true;auto& mod=z.sfz.mod;mod.active=true;
+    mod.base[eqParam(0,0)]=440;mod.base[eqParam(0,1)]=1;mod.base[eqParam(0,2)]=-12;
+    mod.count=1;auto& route=mod.routes[0];route.target=eqParam(0,2);route.source=1;route.depth=24;route.smoothMs=20;
+    for(int i=0;i<128;++i)route.curve[i]=static_cast<std::int16_t>(i*32767/127);
+    h->bank.zones={z};h->use();h->on();
+    const auto before=h->render(4800);h->cc(1,127);h->render(4800);const auto after=h->render(4800);
+    auto peak=[](const auto& x){return *std::max_element(x.begin()+x.size()/2,x.end());};
+    require(peak(after)>peak(before)*8,"CC1 drives timbre independent of amplitude curve");
+    std::cout<<"NL3.3: EQ response, lowpass slopes, stereo independence, width, saturation and live CC timbre passed.\n";
+}
+
 void loopsAndOneShots()
 {
     Harness h;
@@ -273,6 +312,7 @@ int main()
     mappingAndStealing();
     loopsAndOneShots();
     modulation();
+    timbre();
     {
         Harness h;
         auto sample = tone();
