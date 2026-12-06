@@ -103,5 +103,24 @@ int main()
     fixtures[main] = "#define $sample_dir /Library/Explicit\n<region> sample=$sample_dir/fixture.wav\n";
     d = parser.parse(main,load,128,true,{},installed);
     assert(d.error.empty() && samplePath(main,d.regions[0].ops)==path("/Library/Explicit/fixture.wav"));
+
+    // Source-defined CC1 dynamics: curve points, defaults, aliases and fades.
+    fixtures[main] = "<control> set_cc1=64\n<global> amp_veltrack=0\n<group> amplitude=0 amplitude_oncc1=100 amplitude_curvecc1=17\n<region> sample=soft.wav key=C4\n<group> volume_cc1=-12 xfin_locc1=20 xfin_hicc1=80 xf_cccurve=gain\n<region> sample=loud.wav key=C4\n<curve> curve_index=17 v000=0.1 v064=0.6 v127=1\n";
+    d=parser.parse(main,load);
+    const auto close=[](double a,double b){return std::abs(a-b)<1e-5;};
+    if(!d.error.empty()||d.regions.size()!=2||!hasCc1Gain(d)||d.curves.size()!=1)return 1;
+    const auto soft=cc1Gain(d,d.regions[0].ops,false),loud=cc1Gain(d,d.regions[1].ops,false);
+    if(!soft.active||!soft.amplitudeMapped||soft.initial!=64||!close(soft.gain[0],.1)
+       ||!close(soft.gain[64],.6)||!close(soft.gain[127],1)
+       ||!loud.active||loud.amplitudeMapped||loud.gain[20]!=0
+       ||!close(loud.gain[127],std::pow(10.,-12./20.)))return 1;
+    const auto normal=cc1Gain(d,Opcodes{},false);
+    const auto fallback=cc1Gain(d,Opcodes{},true);
+    if(normal.active||!fallback.active||!fallback.approximate||fallback.initial!=96
+       ||!close(fallback.gain[0],.03)||!close(fallback.gain[127],1))return 1;
+    bool rejectedCurve=false;
+    try{cc1Gain(d,Opcodes{{"amplitude_cc1","100"},{"amplitude_curvecc1","42"}},false);}
+    catch(const std::runtime_error&){rejectedCurve=true;}
+    if(!rejectedCurve)return 1;
     std::puts ("SFZ parser: inheritance, includes, macros, spaces, MIDI notes, aliases and malformed input passed.");
 }
