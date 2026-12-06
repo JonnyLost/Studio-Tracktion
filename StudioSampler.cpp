@@ -18,7 +18,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 6;
+constexpr int version = 7;
 constexpr auto maxPresetBytes = 8 * 1024 * 1024;
 
 float bounded (const XmlElement& xml, const char* key, float fallback, float min, float max)
@@ -31,7 +31,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
 {
     XmlElement xml (documentTag);
     const bool cc1=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.cc1GainEnabled;});
-    xml.setAttribute ("version", cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    xml.setAttribute ("version", model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -46,6 +46,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     xml.setAttribute ("tune", s.semitones);
     xml.setAttribute ("bend", s.bendRange);
     xml.setAttribute ("voices", s.polyphony);
+    if(s.pedalMode!=PedalMode::sustain)xml.setAttribute("pedalMode",static_cast<int>(s.pedalMode));
     for (const auto& group : model.groups)
     {
         auto* child = xml.createNewChildElement ("GROUP");
@@ -138,6 +139,12 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
     s.semitones = bounded (*xml, "tune", s.semitones, -24, 24);
     s.bendRange = bounded (*xml, "bend", s.bendRange, 0, 24);
     s.polyphony = jlimit (1, maxVoices, xml->getIntAttribute ("voices", s.polyphony));
+    if(xml->hasAttribute("pedalMode")){
+        auto mode=sfz::integer(xml->getStringAttribute("pedalMode").toStdString());
+        if(xml->getIntAttribute("version")<7||!mode||*mode<0||*mode>2)
+            return Result::fail("Invalid native sampler pedal mode.");
+        s.pedalMode=static_cast<PedalMode>(*mode);
+    }
     if (xml->getChildByName ("GROUP")) model.groups.clear();
     for (auto* child : xml->getChildIterator())
     {
@@ -915,6 +922,20 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     converted.groups.clear();
     std::set<std::string> warnings = std::move (document.warnings);
     bool limitedHeader = false;
+    if(recovery){
+        const auto pedal=sfz::pedalMapping(document,recovery->installationMacros,recovery->fluteDynamicsFallback);
+        converted.settings.pedalMode=static_cast<PedalMode>(pedal.mode);
+        if(pedal.mixed){
+            limitedHeader=true;
+            warnings.insert("Mixed or unspecified sustain switches: native instrument-level pedal mode not applied.");
+        }
+        if(pedal.mode==1)warnings.insert("Source sustain switch off: CC64 will not sustain released notes.");
+        if(pedal.mode==2){
+            limitedHeader=true;
+            warnings.insert("Garritan manual CC64 legato: pedal down softens sample attack using bounded 20 ms offset and 5 ms ramp; note-off releases normally. Approximation, not original ARIA processing.");
+            classifications["Studio CC64 legato"]="approximate native manual legato; polyphonic note overlap preserved";
+        }
+    }
     for (const auto& warning : warnings)
         if (warning.starts_with ("Unsupported header") || warning.starts_with ("Unsupported opcode in ignored header"))
             limitedHeader = true;
