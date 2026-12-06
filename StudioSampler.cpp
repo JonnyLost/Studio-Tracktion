@@ -18,7 +18,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 8;
+constexpr int version = 9;
 constexpr auto maxPresetBytes = 8 * 1024 * 1024;
 
 float bounded (const XmlElement& xml, const char* key, float fallback, float min, float max)
@@ -32,7 +32,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     XmlElement xml (documentTag);
     const bool cc1=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.cc1GainEnabled;});
     const bool expression=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){const auto& f=e.mapping.sfz;return f.cc21ReleaseEnabled||f.cc1SmoothMs!=5.f;});
-    xml.setAttribute ("version", expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool extended=model.zones.size()>1024||model.groups.size()>16||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.folder>=16||e.mapping.group>16;})||std::any_of(model.groups.begin(),model.groups.end(),[](const auto& g){const auto& p=g.playback;return g.id>=16||p.keyHigh!=-1||p.switchLow!=-1||p.switchHigh!=-1||p.releaseKey||p.extraCcCount>0;});
+    xml.setAttribute ("version", extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -59,6 +60,15 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         child->setAttribute ("channel", g.channel); child->setAttribute ("mute", g.mute); child->setAttribute ("solo", g.solo);
         child->setAttribute ("releaseTrigger", g.releaseTrigger);
         child->setAttribute ("switchDefault", g.switchDefault);
+        if(g.keyHigh!=-1)child->setAttribute("keyHigh",g.keyHigh);
+        if(g.switchLow!=-1)child->setAttribute("switchLow",g.switchLow);
+        if(g.switchHigh!=-1)child->setAttribute("switchHigh",g.switchHigh);
+        if(g.releaseKey)child->setAttribute("releaseKey",true);
+        if(g.extraCcCount>0){
+            StringArray conditions;
+            for(int i=0;i<g.extraCcCount;++i){const auto& cc=g.extraCc[static_cast<std::size_t>(i)];conditions.add(String(cc.controller)+":"+String(cc.low)+":"+String(cc.high));}
+            child->setAttribute("extraCC",conditions.joinIntoString(","));
+        }
     }
     for (const auto& entry : model.zones)
     {
@@ -172,6 +182,22 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
                 p.channel = child->getIntAttribute ("channel"); p.mute = child->getBoolAttribute ("mute"); p.solo = child->getBoolAttribute ("solo");
                 p.releaseTrigger = child->getBoolAttribute ("releaseTrigger");
                 p.switchDefault = child->getIntAttribute ("switchDefault", -2);
+                if(child->hasAttribute("keyHigh")||child->hasAttribute("switchLow")||child->hasAttribute("switchHigh")||child->hasAttribute("releaseKey")||child->hasAttribute("extraCC")){
+                    if(xml->getIntAttribute("version")<9)return Result::fail("Extended conditions require native sampler version 9.");
+                    p.keyHigh=child->getIntAttribute("keyHigh",-1);p.switchLow=child->getIntAttribute("switchLow",-1);p.switchHigh=child->getIntAttribute("switchHigh",-1);
+                    p.releaseKey=child->getBoolAttribute("releaseKey");
+                    if(child->hasAttribute("extraCC")){
+                        StringArray entries;entries.addTokens(child->getStringAttribute("extraCC"),",","");
+                        if(entries.isEmpty()||entries.size()>maxAdditionalConditions)return Result::fail("Invalid extended controller conditions.");
+                        for(const auto& entry:entries){
+                            StringArray parts;parts.addTokens(entry,":","");
+                            if(parts.size()!=3)return Result::fail("Invalid extended controller condition.");
+                            const auto cc=sfz::integer(parts[0].toStdString()),lo=sfz::integer(parts[1].toStdString()),hi=sfz::integer(parts[2].toStdString());
+                            if(!cc||!lo||!hi)return Result::fail("Invalid extended controller condition.");
+                            p.extraCc[static_cast<std::size_t>(p.extraCcCount++)]={*cc,*lo,*hi};
+                        }
+                    }
+                }
                 if (! validGroup (p)) return Result::fail ("Invalid group trigger configuration.");
                 model.groups.push_back (std::move (g));
             }
@@ -601,7 +627,8 @@ void Plugin::publish (Instrument next)
         const auto& x = a.playback; const auto& y = b.playback;
         return a.id == b.id && x.trigger == y.trigger && x.key == y.key && x.controller == y.controller
             && x.ccLow == y.ccLow && x.ccHigh == y.ccHigh && x.channel == y.channel && x.releaseTrigger == y.releaseTrigger
-             && x.switchDefault == y.switchDefault;
+             && x.switchDefault == y.switchDefault && x.keyHigh==y.keyHigh && x.switchLow==y.switchLow && x.switchHigh==y.switchHigh
+             && x.releaseKey==y.releaseKey && x.extraCcCount==y.extraCcCount && x.extraCc==y.extraCc;
     });
     if (! sameSwitches) ++switchRevision;
     auto bank = std::make_unique<Bank>();
@@ -682,7 +709,7 @@ std::vector<studio::ArticulationMapping> Plugin::articulations() const
     for (const auto& group : model.groups)
     {
         const auto& g = group.playback;
-        if (g.trigger == GroupTrigger::normal || g.releaseTrigger) continue;
+        if (g.trigger == GroupTrigger::normal || g.releaseTrigger || g.extraCcCount>0) continue; // Compound gates cannot be represented by one articulation message.
         studio::ArticulationMapping mapping { "sampler-group-" + String (group.id), group.name,
             g.trigger == GroupTrigger::keyswitch ? studio::ArticulationMessage::keyswitch : studio::ArticulationMessage::controller,
             g.channel ? g.channel : 1, g.trigger == GroupTrigger::keyswitch ? g.key : g.controller,
@@ -1047,8 +1074,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             if (recovery) classifications[key] = "unsupported or requires investigation";
         }
         const auto trigger = sfz::lower (get ("trigger", "attack"));
-        if (unsupportedCondition || (trigger != "attack" && trigger != "release")
-            || controllers.size() > 1 || (! controllers.empty() && has ("sw_last")))
+        if (unsupportedCondition || (trigger != "attack" && trigger != "release" && trigger != "release_key")
+            || controllers.size() > maxAdditionalConditions)
         {
             ++omitted;
             warn (prefix + "omitted: unsupported or combined trigger/condition (including choke groups).");
@@ -1125,7 +1152,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             invalid = "loop_mode=" + mode;
         if (sfz::lower (get ("loop_type", "forward")) != "forward")
         { ++omitted; warn (prefix + "omitted: non-forward loop."); continue; }
-        z.oneShot = mode == "one_shot" || trigger == "release";
+        z.oneShot = mode == "one_shot" || trigger == "release" || trigger == "release_key";
         z.loop = ! z.oneShot && (mode == "loop_continuous" || mode == "loop_sustain");
         x.sustainLoop = mode == "loop_sustain";
         if (has ("loop_start")) z.loopStart = integer ("loop_start", 0, 0, std::numeric_limits<int>::max() - 2);
@@ -1134,26 +1161,32 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         const auto crossfade = number ("loop_crossfade", 0, 0, 10);
 
         Group g;
-        g.releaseTrigger = trigger == "release";
+        g.releaseTrigger = trigger == "release" || trigger == "release_key";
+        g.releaseKey = trigger == "release_key";
         const int lowChannel = integer ("lochan", 1, 1, 16), highChannel = integer ("hichan", 16, 1, 16);
         if (lowChannel == highChannel) g.channel = lowChannel;
         else if (lowChannel != 1 || highChannel != 16)
         { ++omitted; warn (prefix + "omitted: channel range not representable."); continue; }
-        if (has ("sw_last"))
+        const bool rangeSwitch=has("sw_lolast")||has("sw_hilast");
+        if (has ("sw_last") || rangeSwitch)
         {
             g.trigger = GroupTrigger::keyswitch;
-            g.key = note ("sw_last", 24);
+            if(rangeSwitch){
+                if(has("sw_last")||!has("sw_lolast")||!has("sw_hilast"))invalid="incomplete or conflicting keyswitch range";
+                g.key=note("sw_lolast",24);g.keyHigh=note("sw_hilast",g.key);
+            }else g.key = note ("sw_last", 24);
             g.switchDefault = note ("sw_default", -1);
-            const auto lo = note ("sw_lokey", g.key), hi = note ("sw_hikey", g.key);
-            if (g.key < lo || g.key > hi) invalid = "sw_last outside switch range";
+            const auto lo = note ("sw_lokey", g.key), hi = note ("sw_hikey", std::max(g.key,g.keyHigh));
+            if (g.key < lo || std::max(g.key,g.keyHigh) > hi || (g.keyHigh!=-1&&g.keyHigh<g.key)) invalid = "keyswitch outside switch range";
+            if(rangeSwitch||has("sw_lokey")||has("sw_hikey")){g.switchLow=lo;g.switchHigh=hi;}
         }
-        else if (! controllers.empty())
-        {
-            g.trigger = GroupTrigger::controller;
-            g.controller = *controllers.begin();
-            const auto suffix = std::to_string (g.controller);
-            g.ccLow = integer ("locc" + suffix, 0, 0, 127);
-            g.ccHigh = integer ("hicc" + suffix, 127, 0, 127);
+        for(const auto cc:controllers){
+            const auto suffix=std::to_string(cc);
+            const auto lo=integer("locc"+suffix,0,0,127),hi=integer("hicc"+suffix,127,0,127);
+            if(lo>hi)invalid="reversed controller range";
+            if(g.trigger==GroupTrigger::normal){g.trigger=GroupTrigger::controller;g.controller=cc;g.ccLow=lo;g.ccHigh=hi;}
+            else if(g.extraCcCount<maxAdditionalConditions)g.extraCc[static_cast<std::size_t>(g.extraCcCount++)]={cc,lo,hi};
+            else invalid="too many controller conditions";
         }
         const int sequenceLength = integer ("seq_length", 1, 1, 100);
         const int sequencePosition = integer ("seq_position", 1, 1, 100);
@@ -1162,23 +1195,25 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             || (z.end && z.end <= z.start))
             return Result::fail (String (prefix + "invalid or out-of-range mapping: " + invalid));
 
-        const auto groupKey = std::to_string (static_cast<int> (g.trigger)) + ":" + std::to_string (g.key)
+        auto groupKey = std::to_string (static_cast<int> (g.trigger)) + ":" + std::to_string (g.key)
             + ":" + std::to_string (g.switchDefault) + ":" + std::to_string (g.controller)
             + ":" + std::to_string (g.ccLow) + ":" + std::to_string (g.ccHigh)
             + ":" + std::to_string (g.channel) + ":" + std::to_string (g.releaseTrigger)
-            + ":" + get ("group_label") + ":" + get ("sw_label");
+            + ":" + get ("group_label") + ":" + get ("sw_label")
+            + ":" + std::to_string(g.keyHigh)+":"+std::to_string(g.switchLow)+":"+std::to_string(g.switchHigh)+":"+std::to_string(g.releaseKey);
+        for(int i=0;i<g.extraCcCount;++i){const auto& cc=g.extraCc[static_cast<std::size_t>(i)];groupKey+=":"+std::to_string(cc.controller)+":"+std::to_string(cc.low)+":"+std::to_string(cc.high);}
         auto existingGroup = groupIds.find (groupKey);
         if (existingGroup == groupIds.end())
         {
             if (converted.groups.size() >= maxGroups)
-                return Result::fail ("SFZ exceeds Studio's 16 articulation-group limit. No changes made.");
+                return Result::fail ("SFZ exceeds Studio's 128 articulation-group limit. No changes made.");
             g.id = static_cast<int> (converted.groups.size());
             const auto label = get ("sw_label", get ("group_label"));
             String name (label);
             if (name.isEmpty())
-                name = g.trigger == GroupTrigger::keyswitch ? "Keyswitch " + String (g.key)
+                name = g.trigger == GroupTrigger::keyswitch ? "Keyswitch " + String (g.key) + (g.keyHigh<0?String():("-"+String(g.keyHigh)))
                      : g.trigger == GroupTrigger::controller ? "CC " + String (g.controller) + " " + String (g.ccLow) + "-" + String (g.ccHigh)
-                     : g.releaseTrigger ? "Release" : "Main";
+                     : g.releaseKey ? "Key Release" : g.releaseTrigger ? "Release" : "Main";
             converted.groups.push_back ({ g.id, name.substring (0, 120), g });
             groupIds.emplace (groupKey, g.id);
             entry.folder = g.id;
@@ -1263,7 +1298,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         return Result::fail (report);
     }
     if (sequences.size() > maxGroups)
-        return Result::fail ("SFZ exceeds Studio's 16 independent round-robin sequences.");
+        return Result::fail ("SFZ exceeds Studio's 128 independent round-robin sequences.");
     // Preserve seq_position order regardless of the source text ordering.
     // The native counter is per sequence group (not a complete SFZ state machine).
     int rr = 0;
@@ -1505,7 +1540,7 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         auto existing=groupIds.find(r.group);
         if(existing==groupIds.end())
         {
-            if(converted.groups.size()>=maxGroups) return Result::fail("EXS exceeds Studio's 16 group limit.");
+            if(converted.groups.size()>=maxGroups) return Result::fail("EXS exceeds Studio's 128 group limit.");
             const int id=static_cast<int>(converted.groups.size());
             Group playback; playback.id=id; playback.mute=g.mute; playback.releaseTrigger=g.release;
             if(g.condition==1){playback.trigger=GroupTrigger::keyswitch;playback.key=g.key;playback.switchDefault=-1;}
@@ -1584,7 +1619,7 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         for(const auto& w:warnings)report+=String(w)+"\n";
         return Result::fail(report);
     }
-    if(sequences.size()>maxGroups)return Result::fail("EXS exceeds native 16 round-robin sequence limit.");
+    if(sequences.size()>maxGroups)return Result::fail("EXS exceeds native 128 round-robin sequence limit.");
     if(!sequences.empty())
     {
         std::vector<SampleZone> ordered;
@@ -1997,7 +2032,7 @@ Result Plugin::prepareXmlInstrument (const File& input, const Instrument& cache,
                 auto existing=groupIds.find(groupKey);
                 if(existing==groupIds.end())
                 {
-                    if(converted.groups.size()>=maxGroups)fail("Instrument exceeds Studio's 16 group limit.");
+                    if(converted.groups.size()>=maxGroups)fail("Instrument exceeds Studio's 128 group limit.");
                     g.id=static_cast<int>(converted.groups.size());
                     auto label=group->getStringAttribute("name","Group "+String(groupIndex));
                     converted.groups.push_back({g.id,label.substring(0,120),g});groupIds.emplace(groupKey,g.id);e.folder=g.id;
