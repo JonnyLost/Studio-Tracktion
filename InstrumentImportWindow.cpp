@@ -211,7 +211,7 @@ void ImportWindow::invalidateRecovery(){
     recordingPath.setText(recordingFolder==File()?"Choose folder containing recordings":recordingFolder.getFullPathName(),dontSendNotification);
     destinationPath.setText(recoveryDirectory().getFullPathName(),dontSendNotification);
     for(auto* l:{&definitionPath,&recordingPath,&destinationPath})l->setTooltip(l->getText());
-    results.setText("Select the library, instrument definitions and recordings independently. Analyze before converting. Original files are read-only; unknown raw formats need verified evidence.",false);
+    results.setText("Select the library, instrument definitions and recordings independently. Analyze before converting. Select an instrument and Review Audio Format to audition unresolved raw PCM without a reference WAV. Original files are read-only.",false);
     status.setText("Ready to analyze",dontSendNotification);refreshButtons();
 }
 void ImportWindow::setGarritanMode(bool enabled){
@@ -229,7 +229,99 @@ void ImportWindow::setGarritanMode(bool enabled){
         results.setText("Choose an instrument, library folder, or a folder of recordings.",false);}
     resized();refreshButtons();
 }
+
 void ImportWindow::chooseVerification(){
+    if(task||!recordingFolder.isDirectory()||!definitionFolder.isDirectory())return;
+    PopupMenu options;const auto safe=Component::SafePointer<ImportWindow>(this);
+    options.addItem("Audition selected instrument (no reference WAV)",[safe]{if(safe)safe->startAuditionReview();});
+    options.addItem("Advanced: compare with identical reference WAV",[safe]{if(safe)safe->chooseReferenceVerification();});
+    options.showMenuAsync(PopupMenu::Options().withTargetComponent(&advancedRecovery));
+}
+void ImportWindow::startAuditionReview(){
+    if(task)return;
+    const auto* item=selected();
+    if(!inventory.complete||!inventory.recoverySources||!item||!item->managedRecovery){
+        status.setText("Analyze Library, then select the instrument to review.",dontSendNotification);return;
+    }
+    if(item->pendingRaw.empty()){
+        status.setText(canConvert(item->compatibility,true)
+            ?"No additional raw approval required. Review the compatibility report and approve any partial mappings."
+            :"No matched unresolved raw recordings to review. Check missing samples and definition issues.",dontSendNotification);
+        return;
+    }
+    auto review=std::make_shared<recovery::AuditionReview>();
+    review->roots=inventory.recoverySources;review->definition=item->source;
+    review->destination=recoveryDirectory();review->recordings=item->pendingRaw;
+    task=std::make_unique<Task>();auto* job=task.get();job->kind=Task::Kind::auditionProbe;job->audition=review;
+    job->worker=std::thread([job,review]{
+        job->error=recovery::prepareAudition(*review,job->progress.cancelled).getErrorMessage();
+        job->done.store(true,std::memory_order_release);
+    });refreshButtons();startTimer(100);
+}
+void ImportWindow::showAuditionChoices(std::shared_ptr<recovery::AuditionReview> review){
+    if(task||!review||review->choices.empty())return;
+    StringArray layouts;
+    for(const auto& choice:review->choices){
+        const auto& f=choice.format;
+        layouts.add(String(int(f.bits))+"-bit "+(f.channels==2?"stereo":"mono")+
+            (f.bigEndian?" big-endian":" little-endian")+" | signal score "+String(choice.score,3));
+    }
+    StringArray rateNames{"44100 Hz","48000 Hz","32000 Hz","22050 Hz","88200 Hz","96000 Hz"};
+    auto* dialog=new AlertWindow("Review original recordings",
+        "Studio screened all "+String(int(review->recordings.size()))+" matched raw recordings. Choices are ranked by signal continuity, not proven formats. Sample rate cannot be established from headerless PCM alone. Choose a candidate and listen for correct pitch, speed, tone and channels. No reference WAV is required.",
+        MessageBoxIconType::InfoIcon,this);
+    dialog->addComboBox("layout",layouts,"Candidate layout");
+    dialog->getComboBoxComponent("layout")->setSelectedId(1,dontSendNotification);
+    dialog->addComboBox("rate",rateNames,"Playback sample rate (unverified)");
+    dialog->getComboBoxComponent("rate")->setSelectedId(1,dontSendNotification);
+    dialog->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));dialog->addButton("Audition candidate",1);
+    dialog->enterModalState(true,ModalCallbackFunction::create(
+        [safe=Component::SafePointer<ImportWindow>(this),window=Component::SafePointer<AlertWindow>(dialog),review](int answer){
+            if(!safe||!window||answer!=1)return;
+            constexpr std::array<unsigned,6> rates{{44100,48000,32000,22050,88200,96000}};
+            const auto choice=window->getComboBoxComponent("layout")->getSelectedId()-1;
+            const auto rate=window->getComboBoxComponent("rate")->getSelectedId()-1;
+            if(isPositiveAndBelow(rate,int(rates.size())))safe->startAuditionPreview(review,choice,rates[std::size_t(rate)]);
+        }),true);dialog->setVisible(true);
+}
+void ImportWindow::startAuditionPreview(std::shared_ptr<recovery::AuditionReview> review,int choice,unsigned rate){
+    if(task||!review)return;
+    task=std::make_unique<Task>();auto* job=task.get();job->kind=Task::Kind::auditionPreview;job->audition=review;
+    job->worker=std::thread([job,review,choice,rate]{
+        job->error=recovery::previewAudition(*review,choice,rate,job->progress.cancelled).getErrorMessage();
+        job->done.store(true,std::memory_order_release);
+    });refreshButtons();startTimer(100);
+}
+void ImportWindow::showAuditionApproval(std::shared_ptr<recovery::AuditionReview> review){
+    if(task||!review)return;
+    if(!review->preview.startAsProcess()){
+        status.setText("Could not open the temporary audition in the system audio player. No approval saved.",dontSendNotification);
+        return;
+    }
+    auto* dialog=new AlertWindow("Confirm audition",
+        "Listen to the temporary, reduced-level WAV in your system audio player. Excerpts:\n"+review->previewNames+
+        "\nOnly approve if the audio, pitch, speed and channels sound correct. The layout will be recorded for the "+
+        String(int(review->recordings.size()))+" exact matched recordings that passed screening. This is representative audition evidence, NOT independent verification. Original files remain unchanged.",
+        MessageBoxIconType::WarningIcon,this);
+    dialog->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));dialog->addButton("Try another format",2);
+    dialog->addButton("Approve audition",1);
+    dialog->enterModalState(true,ModalCallbackFunction::create(
+        [safe=Component::SafePointer<ImportWindow>(this),review](int answer){
+            if(!safe)return;
+            if(answer==1)safe->startAuditionSave(review);
+            else if(answer==2)safe->showAuditionChoices(review);
+        }),true);dialog->setVisible(true);
+}
+void ImportWindow::startAuditionSave(std::shared_ptr<recovery::AuditionReview> review){
+    if(task||!review)return;
+    task=std::make_unique<Task>();auto* job=task.get();job->kind=Task::Kind::auditionSave;job->audition=review;
+    job->worker=std::thread([job,review]{
+        job->error=recovery::saveAudition(*review,job->progress.cancelled).getErrorMessage();
+        job->done.store(true,std::memory_order_release);
+    });refreshButtons();startTimer(100);
+}
+
+void ImportWindow::chooseReferenceVerification(){
     if(task||!recordingFolder.isDirectory()||!definitionFolder.isDirectory())return;
     choosePath("Select representative original .audio recording",false,[this](File raw){
         if(!recovery::inside(recordingFolder,raw)||!raw.hasFileExtension("audio")){
@@ -430,6 +522,7 @@ void ImportWindow::showSelection()
                  << item->unsupportedRecordings << " unavailable recordings\n"
                  << "Estimated storage: " << File::descriptionOfSizeInBytes (item->recoveryBytes)
                  << " before duplicate removal\n";
+        if(!item->pendingRaw.empty())text<<"\n"<<String(int(item->pendingRaw.size()))<<" matched raw recordings awaiting format review. Use Review Audio Format (no reference WAV required).\n";
         for (const auto& issue : item->issues) text << "\n" << issue;
         text << "\n";
         for (const auto& entry : item->instrument.zones)
@@ -454,6 +547,9 @@ void ImportWindow::timerCallback()
             : task->kind == Task::Kind::scan ? "Scanned " + completed + " entries"
             : task->kind == Task::Kind::relink ? "Checking relocated samples..."
             : task->kind == Task::Kind::verify ? "Comparing representative recordings..."
+            : task->kind == Task::Kind::auditionProbe ? "Screening candidate PCM layouts..."
+            : task->kind == Task::Kind::auditionPreview ? "Preparing representative audio audition..."
+            : task->kind == Task::Kind::auditionSave ? "Checking source hashes and saving local approval..."
             : "Processed " + completed + " of " + String (task->total) + " instruments"
                 + (task->progress.instrumentPercent.load() > 0
                     ? " | current " + String (task->progress.instrumentPercent.load()) + "%" : String()), dontSendNotification);
@@ -462,6 +558,20 @@ void ImportWindow::timerCallback()
     stopTimer();
     auto finished = std::move (task);
     const auto cancelled = finished->progress.cancelled.load();
+    if(finished->kind==Task::Kind::auditionProbe||finished->kind==Task::Kind::auditionPreview||finished->kind==Task::Kind::auditionSave){
+        refreshButtons();
+        if(cancelled||finished->error.isNotEmpty()){
+            status.setText(cancelled?"Audition cancelled; no new approval saved.":finished->error,dontSendNotification);
+            return;
+        }
+        if(finished->kind==Task::Kind::auditionProbe){status.setText("Candidate layouts available.",dontSendNotification);showAuditionChoices(finished->audition);}
+        else if(finished->kind==Task::Kind::auditionPreview){status.setText("Listen to the candidate before approval.",dontSendNotification);showAuditionApproval(finished->audition);}
+        else{
+            auditionReselect=finished->audition->definition;
+            startScan(definitionFolder,false,recordingFolder,true);
+        }
+        return;
+    }
     if(finished->kind==Task::Kind::verify){
         const auto message=finished->error;invalidateRecovery();
         results.setText(message.isEmpty()?"Reference matched. Local format rule saved. Analyze the library again.":message,false);
@@ -472,6 +582,12 @@ void ImportWindow::timerCallback()
     {
         report = finished->report;
         showInventory();
+        if(auditionReselect!=File()){
+            for(std::size_t i=0;i<inventory.definitions.size();++i)if(inventory.definitions[i].source==auditionReselect){
+                instruments.setSelectedId(int(i)+1,dontSendNotification);showSelection();break;
+            }
+            auditionReselect=File();
+        }
         status.setText (cancelled ? "Scan cancelled. Rescan / Resume to continue."
             : String (inventory.definitions.size()) + " instruments, " + String (inventory.samples.size())
                 + " sample files, " + String (inventory.reused) + " reused from index", dontSendNotification);
