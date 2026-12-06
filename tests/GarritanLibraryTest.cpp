@@ -489,6 +489,51 @@ int runLibraryTest()
         return fail("noise-like unknown data must not be approved");
 
     }
+
+    {
+        // G1.9: source-defined curves survive a recovered preset round-trip;
+        // a named bank fallback is scoped to one exact flute program.
+        const auto dd=sandbox.getChildFile("G19 definitions");
+        const auto ss=sandbox.getChildFile("G19 recordings");
+        const auto dest19=sandbox.getChildFile("G19 installed");
+        if(dd.createDirectory().failed()||ss.createDirectory().failed())return fail("CC1 fixture folders");
+        const auto explicitPatch=dd.getChildFile("Explicit dynamics.sfz");
+        const auto flutePatch=dd.getChildFile("Flute Solo V.sfz");
+        const auto pianoPatch=dd.getChildFile("Celesta.sfz");
+        const auto bank19=dd.getChildFile("GPO.FLT.bank.xml");
+        if(!reference.copyFileTo(ss.getChildFile("Tone.wav"))
+           ||!explicitPatch.replaceWithText("<control> set_cc1=64\n<region> sample=Tone.wav key=C4 amplitude=0 amplitude_cc1=100 amplitude_curvecc1=17 amp_veltrack=0\n<curve> curve_index=17 v000=0.1 v064=0.6 v127=1\n")
+           ||!flutePatch.replaceWithText("<region> sample=Tone.wav key=C4 amp_veltrack=0\n")
+           ||!pianoPatch.replaceWithText("<region> sample=Tone.wav key=C4\n")
+           ||!bank19.replaceWithText("<AriaBank vendor=\"Garritan\"><AriaProgram name=\"Standard/1. Woodwinds/1. Flutes/Flute Solo Vib\"><AriaElement path=\"Flute Solo V.sfz\"/></AriaProgram></AriaBank>"))
+            return fail("CC1 fixture data");
+        Progress p19;auto inv19=scan(dd,p19,{},ss,dest19,"GPO4");
+        auto lookup=[&](const File& file)->const Definition*{
+            for(const auto& entry:inv19.definitions)if(entry.source.getFileName()==file.getFileName())return &entry;
+            return nullptr;
+        };
+        auto* exp=lookup(explicitPatch);auto* fl=lookup(flutePatch);auto* pc=lookup(pianoPatch);
+        if(!inv19.complete||!exp||!fl||!pc||exp->compatibility!=Compatibility::partial
+           ||fl->compatibility!=Compatibility::partial||pc->compatibility!=Compatibility::supported)
+            return fail("CC1 compatibility and bank scope");
+        File explicitPreset,flutePreset,pianoPreset;
+        if(convert(inv19,*fl,dest19,false,p19,flutePreset).wasOk()
+           ||convert(inv19,*exp,dest19,true,p19,explicitPreset).failed()
+           ||convert(inv19,*fl,dest19,true,p19,flutePreset).failed()
+           ||convert(inv19,*pc,dest19,false,p19,pianoPreset).failed())
+            return fail("CC1 native conversion and fallback approval");
+        sampler::Instrument em,fm,pm;
+        if(sampler::Plugin::preparePreset(explicitPreset,{},em).failed()
+           ||sampler::Plugin::preparePreset(flutePreset,{},fm).failed()
+           ||sampler::Plugin::preparePreset(pianoPreset,{},pm).failed()
+           ||em.zones.size()!=1||fm.zones.size()!=1||pm.zones.size()!=1)
+            return fail("CC1 native preset reload");
+        const auto& e=em.zones[0].mapping.sfz;const auto& f=fm.zones[0].mapping.sfz;
+        if(!e.cc1GainEnabled||e.cc1Default!=64||std::abs(e.cc1Gain[64]-.6f)>1e-5f
+           ||!f.cc1GainEnabled||f.cc1Default!=96||std::abs(f.cc1Gain[0]-.03f)>1e-5f
+           ||pm.zones[0].mapping.sfz.cc1GainEnabled)
+            return fail("CC1 gain serialization and unaffected Celesta");
+    }
     std::puts ("Garritan read-only inventory, sampler conversion, MIDI and memory sharing passed.");
     return 0;
 }
