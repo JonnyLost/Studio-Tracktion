@@ -129,5 +129,55 @@ int main()
     block(0xb0,64,0);for(int i=0;i<4;++i)block();
     if(engine.activeVoices()!=0)return 1;
     std::puts ("G1.10: CC64 manual legato attack, note-off, overlap and keyboard sustain passed.");
+    // G1.11: constant body samples make overlap gain measurable.
+    engine.panic();bank.settings.pedalMode=PedalMode::legato;
+    auto body=std::make_shared<Sample>();body->rate=48000;
+    body->left.resize(4096,.5f);
+    bank.zones[0].sample=body;bank.zones[0].loopEnd=2048;
+    mapped.attack=0;mapped.release=.001f;
+    mapped.cc1GainEnabled=true;mapped.cc1Default=127;
+    for(int i=0;i<128;++i)mapped.cc1Gain[i]=float(std::max(1,i)+1)/128;
+    block(0xb0,64,127);block(0x90,60,100);block();
+    if(std::abs(left[250]-.5f)>1e-5f)return 1;
+    block(0x90,62,100);block();
+    if(std::abs(left[250]-.5f)>1e-5f){
+        std::fprintf(stderr,"G1.11 legato overlap=%g\n",double(left[250]));return 1;
+    }
+    block(0x80,60,0);for(int i=0;i<4;++i)block();
+    if(std::abs(left[250]-.5f)>1e-5f)return 1;
+    block(0x80,62,0);
+    if(left[0]<.49f||left[100]<.2f||left[250]!=0){
+        std::fprintf(stderr,"G1.11 release fade: %g %g %g\n",double(left[0]),double(left[100]),double(left[250]));return 1;
+    }
+
+    // Recorded tail starts smoothly and inherits a quiet held note's
+    // CC1 only when the release region lacks its own authored mapping.
+    engine.panic();Group tailGroup;tailGroup.id=1;tailGroup.releaseTrigger=true;
+    bank.groups.push_back(tailGroup);
+    Zone tail=bank.zones[0];tail.folder=1;tail.loop=false;tail.oneShot=true;
+    tail.sfz.cc1GainEnabled=false;tail.sfz.attack=0;
+    bank.zones.push_back(tail);
+    block(0xb0,1,0);block(0x90,60,100);block(0x80,60,0);block();
+    if(std::abs(left[250]-.5f*2.f/128)>1e-5f){
+        std::fprintf(stderr,"G1.11 release CC1 inheritance=%g\n",double(left[250]));return 1;
+    }
+    engine.panic();bank.zones.pop_back();bank.groups.pop_back();
+
+    // Release while already inside a source loop blend. The first
+    // post-release frame must equal the previous rendered frame.
+    auto& sustainZone=bank.zones[0];
+    auto wave=std::make_shared<Sample>();wave->rate=48000;
+    wave->left.resize(4096,.5f);
+    for(int i=0;i<128;++i)wave->left[i]=-.5f;
+    sustainZone.sample=wave;sustainZone.loopStart=0;sustainZone.loopEnd=300;
+    sustainZone.loopCrossfade=75;sustainZone.sfz.sustainLoop=true;
+    sustainZone.sfz.cc1GainEnabled=false;sustainZone.sfz.release=.05f;
+    block(0x90,60,100);const float previous=left[255];
+    block(0x80,60,0);
+    if(std::abs(left[0]-previous)>1e-6f){
+        std::fprintf(stderr,"G1.11 loop exit=%g previous=%g\n",double(left[0]),double(previous));return 1;
+    }
+    if(left[200]<.25f)return 1; // physical tail still plays
+    std::puts ("G1.11: legato overlap, minimum release fade, recorded tail CC1 and loop-exit continuity passed.");
     std::puts ("SFZ playback: velocity curves, keyswitch defaults, pan, and sustain-loop release passed.");
 }
