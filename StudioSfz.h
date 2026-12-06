@@ -264,7 +264,7 @@ inline bool neutralChoke(const Document& d)
      result.amplitudeMapped=amp.has_value();
      const auto ac=cc1Curve(d,amp?whole("amplitude_curvecc1",0,0,254):0,result.approximate);
      const auto vc=cc1Curve(d,db?whole("volume_curvecc1",0,0,254):0,result.approximate);
-     const double base=amp?val("amplitude",100,0,200)/100:1;
+     const double base=amp?val("amplitude",100,0,2000)/100:1;
      const bool fadeIn=o.count("xfin_locc1")||o.count("xfin_hicc1");
      const bool fadeOut=o.count("xfout_locc1")||o.count("xfout_hicc1");
      const int il=whole("xfin_locc1",0,0,127),ih=whole("xfin_hicc1",127,0,127);
