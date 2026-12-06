@@ -398,6 +398,7 @@ int runLibraryTest()
         return fail("G1.6 offline source reload");
 
     // G1.8: original headerless PCM only, no identical reference WAV.
+    {
     const auto reviewDefs=sandbox.getChildFile("G18 definitions");
     const auto reviewSamples=sandbox.getChildFile("G18 samples");
     const auto reviewDest=sandbox.getChildFile("G18 destination");
@@ -481,6 +482,7 @@ int runLibraryTest()
     if(recovery::prepareAudition(rejected,reviewRunning).wasOk())
         return fail("noise-like unknown data must not be approved");
 
+    }
     std::puts ("Garritan read-only inventory, sampler conversion, MIDI and memory sharing passed.");
     return 0;
 }
