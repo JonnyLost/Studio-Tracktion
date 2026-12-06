@@ -932,7 +932,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         if(pedal.mode==1)warnings.insert("Source sustain switch off: CC64 will not sustain released notes.");
         if(pedal.mode==2){
             limitedHeader=true;
-            warnings.insert("Garritan manual CC64 legato: pedal down softens sample attack using bounded 20 ms offset and 5 ms ramp; note-off releases normally. Approximation, not original ARIA processing.");
+            warnings.insert("Garritan manual CC64 legato: pedal down softens sample attack using bounded 20 ms offset and minimum 5 ms ramp; longer source envelope and hold retained; note-off releases normally. Approximation, not original ARIA processing.");
             classifications["Studio CC64 legato"]="approximate native manual legato; polyphonic note overlap preserved";
         }
     }
@@ -1261,6 +1261,29 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         + " omitted.\n" + String (converted.groups.size()) + " articulation groups. "
         + String (sequences.size()) + " round-robin sequences.\n"
         + "Import replaces this sampler instrument only after confirmation. Source files are not modified.\n\n";
+    if(recovery){
+        int releaseRegions=0, sustainTails=0, shortReleases=0;
+        std::set<String> releaseFiles;
+        for(const auto& entry:converted.zones){
+            const auto& z=entry.mapping;
+            if(!z.sample)continue;
+            const bool release=std::any_of(converted.groups.begin(),converted.groups.end(),
+                [&](const auto& g){return g.id==entry.folder&&g.playback.releaseTrigger;});
+            if(release){++releaseRegions;releaseFiles.insert(entry.file.getFullPathName());}
+            else {
+                const int end=z.end>0?z.end:z.sample->frameCount();
+                if(z.loop&&z.sfz.sustainLoop&&end>z.loopEnd)++sustainTails;
+                if(!z.oneShot&&z.sfz.release<.005f)++shortReleases;
+            }
+        }
+        report+="Release inventory: "+String(releaseRegions)+" playable release-trigger regions, "
+            +String(int(releaseFiles.size()))+" distinct installed release recording paths; "
+            +String(sustainTails)+" sustain-loop regions with recorded post-loop audio; "
+            +String(shortReleases)+" note regions with programmed release shorter than 5 ms.\n";
+        if(converted.settings.pedalMode==PedalMode::legato)
+            warnings.insert("G1.11 orchestral playback: minimum 5 ms note release, 3 ms release-trigger onset and blended-loop exit smoothing; longer original envelopes and recorded tails retained. Conservative pedal-down pitch-overlap compensation may reduce chords; unmapped release gain inherits consistent sounding CC1 at note-off when available.");
+        report+="\n";
+    }
     if (! warnings.empty()) report += "Compatibility notes (review before import):\n";
     for (const auto& warning : warnings) report += String (warning) + "\n";
     for (const auto& entry : converted.zones)
