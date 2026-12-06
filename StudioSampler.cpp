@@ -19,7 +19,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 12;
+constexpr int version = 13;
 constexpr auto maxPresetBytes = 40 * 1024 * 1024; // Bounded expanded v10 modulation payload.
 
 float bounded (const XmlElement& xml, const char* key, float fallback, float min, float max)
@@ -37,7 +37,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     const bool modulation=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.mod.active;});
     const bool timbre=model.sourceStageHint.has_value()||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.timbre.active()||hasTimbreMod(e.mapping.sfz.mod);});
     const bool nl41=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){const auto& z=e.mapping;return z.sfz.sourceBend||z.sfz.sourceGainDb!=0||z.sequenceLength>0||(z.loop&&z.loopStart<z.start);});
-    xml.setAttribute ("version", nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool nl42=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){const auto& f=e.mapping.sfz;return f.sourcePolyGroup||f.sourcePolyphony||f.sourceNotePolyphony;});
+    xml.setAttribute ("version", nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -118,6 +119,11 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         {
             const auto& f = z.sfz;
             node.setAttribute ("sfz", true);
+            if(f.sourcePolyGroup||f.sourcePolyphony||f.sourceNotePolyphony){
+                node.setAttribute("sourcePolyGroup",f.sourcePolyGroup);
+                node.setAttribute("sourcePolyphony",f.sourcePolyphony);
+                node.setAttribute("sourceNotePolyphony",f.sourceNotePolyphony);
+            }
             if(f.sourceBend){node.setAttribute("sourceBendUp",f.bendUpCents);node.setAttribute("sourceBendDown",f.bendDownCents);}
             if(f.sourceGainDb!=0)node.setAttribute("sourceGainDb",f.sourceGainDb);
             if(f.mod.active)node.setAttribute("modProgram",String(encodeMod(f.mod)));
@@ -290,6 +296,14 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
         if (child->getBoolAttribute ("sfz"))
         {
             auto& f = z.sfz; f.enabled = true;
+            if(child->hasAttribute("sourcePolyGroup")||child->hasAttribute("sourcePolyphony")||child->hasAttribute("sourceNotePolyphony")){
+                const auto group=sfz::integer(child->getStringAttribute("sourcePolyGroup").toStdString());
+                const auto count=sfz::integer(child->getStringAttribute("sourcePolyphony").toStdString());
+                const auto notes=sfz::integer(child->getStringAttribute("sourceNotePolyphony").toStdString());
+                if(xml->getIntAttribute("version")<13||!group||!count||!notes||*group<0||*count<0||*count>maxVoices||*notes<0||*notes>maxVoices||(*count&&!*group))
+                    return Result::fail("Invalid source polyphony scope.");
+                f.sourcePolyGroup=*group;f.sourcePolyphony=*count;f.sourceNotePolyphony=*notes;
+            }
             if(child->hasAttribute("sourceBendUp")||child->hasAttribute("sourceBendDown")){
                 const auto up=sfz::integer(child->getStringAttribute("sourceBendUp").toStdString()),down=sfz::integer(child->getStringAttribute("sourceBendDown").toStdString());
                 if(xml->getIntAttribute("version")<12||!up||!down||*up<0||*up>2400||*down>0||*down< -2400)return Result::fail("Invalid source pitch bend.");
@@ -1054,6 +1068,9 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     const bool neutralChoke=sfz::neutralChoke(document);
     const bool fluteFallback=recovery&&recovery->fluteDynamicsFallback&&!sfz::hasCc1Gain(document);
     std::size_t polyphonyRegions = 0;
+    std::size_t ungroupedRegions=0;
+    std::map<int,int> sourceGroupLimits;
+    bool scopedPolyphony=false;
     converted.name = definition.getFileNameWithoutExtension().substring (0, 120);
     converted.settings.gainDb = 0;
     converted.groups.clear();
@@ -1131,14 +1148,28 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 if(recovery)classifications[key]="native modulation mapping; event/curve semantics require playback validation";
                 continue;
             }
+            if(recovery&&key=="note_polyphony"){
+                const auto count=sfz::integer(value);
+                if(!count||*count<1||*count>maxVoices)return Result::fail("Invalid source per-note polyphony.");
+                classifications[key]="native per-note voice quota; short oldest-voice fade, separate release cohort";
+                continue;
+            }
             if (key == "polyphony" && recovery)
             {
                 const auto count = sfz::integer (value);
-                if (! count || *count < 1 || *count > maxVoices || (polyphony && *polyphony != *count))
-                    return Result::fail ("Variable or out-of-range SFZ polyphony cannot be mapped to Studio's instrument voice limit.");
-                polyphony = *count;
-                ++polyphonyRegions;
-                classifications[key] = "translated to instrument-wide voice limit";
+                if (!count||*count<1||*count>maxVoices)return Result::fail("Invalid or out-of-range SFZ polyphony.");
+                const auto sourceGroup=sfz::integer(get("group","0"));
+                if(!sourceGroup||*sourceGroup<0)return Result::fail("Invalid source polyphony group.");
+                if(*sourceGroup==0){
+                    if(polyphony&&*polyphony!=*count)return Result::fail("Conflicting ungrouped SFZ polyphony.");
+                    polyphony=*count;++polyphonyRegions;
+                    classifications["polyphony (group 0)"]="translated to instrument-wide voice limit";
+                }else{
+                    const auto [it,inserted]=sourceGroupLimits.emplace(*sourceGroup,*count);
+                    if(!inserted&&it->second!=*count)return Result::fail("Conflicting polyphony in the same source group.");
+                    scopedPolyphony=true;
+                    classifications["polyphony (positive group)"]="native source-group voice quota; separate attack and release cohorts";
+                }
                 continue;
             }
             if(recovery&&!neutralChoke&&sfz::timedChokeOpcode(key,value)){
@@ -1200,6 +1231,12 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             }
         }
         auto& x = z.sfz;
+        if(recovery){
+            x.sourcePolyGroup=integer("group",0,0,std::numeric_limits<int>::max());
+            if(x.sourcePolyGroup==0)++ungroupedRegions;
+            if(x.sourcePolyGroup>0&&has("polyphony"))x.sourcePolyphony=integer("polyphony",0,1,maxVoices);
+            if(has("note_polyphony")){x.sourceNotePolyphony=integer("note_polyphony",0,1,maxVoices);scopedPolyphony=true;}
+        }
         x.mod=std::move(modulation.program);
         x.timbre=modulation.timbre;
         x.lowpassHz=modulation.legacyLowpassHz;
@@ -1455,6 +1492,12 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             warnings.insert("Source asymmetric or region-dependent pitch bend retained in native per-region cents.");
         }
     }
+    if(scopedPolyphony){
+        limitedHeader=true;
+        warnings.insert("Source group and note polyphony translated as native voice quotas: oldest matching live voice fades within 5 ms; channel/source isolated, attack and recorded release cohorts separate, natural tails excluded until global pool exhaustion. Vendor stealing behavior requires A/B.");
+        for(const auto& [group,limit]:sourceGroupLimits)
+            if(polyphony&&limit>*polyphony)return Result::fail("Source group quota exceeds global instrument voice limit.");
+    }else for(auto& e:converted.zones)e.mapping.sfz.sourcePolyGroup=0;
     if(extraHeadroom>0){
         converted.settings.gainDb=-extraHeadroom;
         warnings.insert("High source group amplitude retained above the legacy zone slider; common instrument attenuation "+std::to_string(extraHeadroom)+" dB preserves relative gains. Adjust mixer gain after audition.");
@@ -1500,8 +1543,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
 
         if (polyphony)
         {
-            if (polyphonyRegions != document.regions.size())
-                return Result::fail ("Region-local polyphony cannot be mapped to Studio's instrument voice limit.");
+            if(polyphonyRegions!=ungroupedRegions)return Result::fail("Mixed default and explicit ungrouped polyphony is unsupported.");
             converted.settings.polyphony = *polyphony;
         }
         if (missing != 0 || omitted != 0)
