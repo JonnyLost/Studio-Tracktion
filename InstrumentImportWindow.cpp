@@ -392,11 +392,11 @@ void ImportWindow::startNativeGpo(File installation,File wavs,File conversionRep
         job->report=summary.report;job->imported=summary.candidates;job->total=summary.programs;
         job->error=result.getErrorMessage();
         job->installed.add("Standard banks: "+String(summary.banks)+" | Programs: "+String(summary.programs)
-            +"\\nReview candidates: "+String(summary.candidates)+" | Blocked: "+String(summary.blocked)
+            +"\nReview candidates: "+String(summary.candidates)+" | Blocked: "+String(summary.blocked)
             +" | Verified distinct WAVs: "+String(summary.verified)
-            +"\\nUnprocessed: "+String(summary.programs-summary.candidates-summary.blocked)
-            +"\\nOutput: "+summary.directory.getFullPathName()
-            +"\\nReview report before NL5. No factory registration performed.");
+            +"\nUnprocessed: "+String(summary.programs-summary.candidates-summary.blocked)
+            +"\nOutput: "+summary.directory.getFullPathName()
+            +"\nReview report before NL5. No factory registration performed.");
         job->done.store(true,std::memory_order_release);
     });
     status.setText("Translating GPO4 Standard bank programs...",dontSendNotification);
