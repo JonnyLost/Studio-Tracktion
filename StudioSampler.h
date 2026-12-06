@@ -47,6 +47,7 @@ struct Instrument
     juce::String name { "Studio Sampler" }, preset;
     bool dirty = false;
     juce::String sourceLibrary, sourceInstrument;
+    std::optional<std::array<float,2>> sourceStageHint; // normalized native x/depth; user opt-in placement
     Settings settings;
     std::vector<SampleZone> zones;
     std::vector<InstrumentGroup> groups { {} };
