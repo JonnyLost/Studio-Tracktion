@@ -32,7 +32,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     XmlElement xml (documentTag);
     const bool cc1=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.cc1GainEnabled;});
     const bool expression=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){const auto& f=e.mapping.sfz;return f.cc21ReleaseEnabled||f.cc1SmoothMs!=5.f;});
-    const bool extended=model.zones.size()>1024||model.groups.size()>16||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.folder>=16||e.mapping.group>16;})||std::any_of(model.groups.begin(),model.groups.end(),[](const auto& g){const auto& p=g.playback;return g.id>=16||p.keyHigh!=-1||p.switchLow!=-1||p.switchHigh!=-1||p.releaseKey||p.extraCcCount>0;});
+    const bool extended=model.zones.size()>1024||model.groups.size()>16||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.folder>=16||e.mapping.group>16||e.mapping.chokeGroup>0||e.mapping.offBy>0;})||std::any_of(model.groups.begin(),model.groups.end(),[](const auto& g){const auto& p=g.playback;return g.id>=16||p.keyHigh!=-1||p.switchLow!=-1||p.switchHigh!=-1||p.releaseKey||p.extraCcCount>0;});
     xml.setAttribute ("version", extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
@@ -103,6 +103,9 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         node.setAttribute ("loopStart", z.loopStart);
         node.setAttribute ("loopEnd", z.loopEnd);
         node.setAttribute ("group", z.group);
+        if(z.chokeGroup||z.offBy){
+            node.setAttribute("chokeGroup",z.chokeGroup);node.setAttribute("offBy",z.offBy);node.setAttribute("chokeSeconds",z.chokeSeconds);
+        }
         node.setAttribute ("loopCrossfade", z.loopCrossfade);
         node.setAttribute ("fadeIn", z.fadeIn); node.setAttribute ("fadeOut", z.fadeOut);
         if (z.sfz.enabled)
@@ -246,6 +249,14 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
         z.loopStart = child->getIntAttribute ("loopStart");
         z.loopEnd = child->getIntAttribute ("loopEnd");
         z.group = child->getIntAttribute ("group");
+        if(child->hasAttribute("chokeGroup")||child->hasAttribute("offBy")||child->hasAttribute("chokeSeconds")){
+            if(xml->getIntAttribute("version")<9)return Result::fail("Choke mapping requires native sampler version 9.");
+            const auto group=sfz::integer(child->getStringAttribute("chokeGroup","0").toStdString());
+            const auto off=sfz::integer(child->getStringAttribute("offBy","0").toStdString());
+            const auto duration=sfz::number(child->getStringAttribute("chokeSeconds","0.01").toStdString());
+            if(!group||!off||!duration||*group<0||*off<0||*duration<0||*duration>100)return Result::fail("Invalid timed choke mapping.");
+            z.chokeGroup=*group;z.offBy=*off;z.chokeSeconds=float(*duration);
+        }
         z.loopCrossfade = child->getIntAttribute ("loopCrossfade", -1);
         z.fadeIn = child->getIntAttribute ("fadeIn"); z.fadeOut = child->getIntAttribute ("fadeOut");
         if (child->getBoolAttribute ("sfz"))
@@ -1045,6 +1056,10 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 classifications[key] = "translated to instrument-wide voice limit";
                 continue;
             }
+            if(recovery&&!neutralChoke&&sfz::timedChokeOpcode(key,value)){
+                classifications[key]="native timed choke approximation";
+                continue;
+            }
             if(recovery&&sfz::recoveryOpcode(key,value,neutralChoke)){
                 classifications[key]=(key=="group"||key.starts_with("off_"))?"inert: no choke relationships":"translated or approximated by native playback";
                 continue;
@@ -1074,6 +1089,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             if (recovery) classifications[key] = "unsupported or requires investigation";
         }
         const auto trigger = sfz::lower (get ("trigger", "attack"));
+        if(recovery&&!neutralChoke&&(has("off_by")||has("group"))&&get("off_mode")!="time")unsupportedCondition=true;
         if (unsupportedCondition || (trigger != "attack" && trigger != "release" && trigger != "release_key")
             || controllers.size() > maxAdditionalConditions)
         {
@@ -1089,6 +1105,15 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         SampleZone entry;
         auto& z = entry.mapping;
         z.sfz.enabled = true;
+        if(recovery&&!neutralChoke){
+            z.chokeGroup=integer("group",0,0,std::numeric_limits<int>::max());
+            z.offBy=integer("off_by",0,0,std::numeric_limits<int>::max());
+            z.chokeSeconds=number("off_time",.01,0,100);
+            if(z.chokeGroup||z.offBy){
+                limitedHeader=true;
+                warn("Source timed choke mapped to a linear native fade; original shape/curve is approximate.");
+            }
+        }
         auto& x = z.sfz;
         z.root = note ("pitch_keycenter", 60);
         z.low = note ("lokey", 0); z.high = note ("hikey", 127);
