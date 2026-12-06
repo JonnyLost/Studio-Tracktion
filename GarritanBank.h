@@ -76,16 +76,11 @@ inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStand
         if(elements!=1){if(strictStandard)throw std::runtime_error("Standard program has unsupported element count.");continue;} // no implicit flattening of layered instruments
         for(auto* element:program->getChildIterator())if(element->hasTagName("AriaElement")){
             auto path=element->getStringAttribute("path");
-            if(!path.endsWithIgnoreCase(".sfz")||path.length()>2048||path.containsChar('
+            if(!path.endsWithIgnoreCase(".sfz")||path.length()>2048||path.containsChar('$')){
+                if(strictStandard)throw std::runtime_error("Invalid Standard program definition path.");
+                continue;
+            }
             programs.push_back({name,category,path,collect(*element,inherited),priority,id,program->getStringAttribute("gui")});
-            if(programs.size()>8192)throw std::runtime_error("Bank program limit exceeded.");
-        }
-    }
-    return programs;
-}
-}
-)){if(strictStandard)throw std::runtime_error("Invalid Standard program definition path.");continue;}
-            programs.push_back({name,category,path,collect(*element,inherited),priority});
             if(programs.size()>8192)throw std::runtime_error("Bank program limit exceeded.");
         }
     }
