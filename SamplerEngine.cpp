@@ -107,10 +107,11 @@ bool validMapping (const Zone& z) noexcept
 {
     return z.root >= 0 && z.root <= 127 && z.low >= 0 && z.low <= z.high && z.high <= 127
         && z.soft >= 1 && z.soft <= z.hard && z.hard <= 127 && z.group >= 0 && z.group <= maxGroups
+        && ((z.sequenceLength==0&&z.sequencePosition==0)||(z.group>0&&z.sequenceLength>=2&&z.sequenceLength<=100&&z.sequencePosition>=1&&z.sequencePosition<=z.sequenceLength))
         && z.folder >= 0 && z.folder < maxGroups && z.loopCrossfade >= -1 && z.loopCrossfade <= 1000000
         && z.fadeIn >= 0 && z.fadeIn <= 127 && z.fadeOut >= 0 && z.fadeOut <= 127
         && z.chokeGroup>=0&&z.offBy>=0&&std::isfinite(z.chokeSeconds)&&z.chokeSeconds>=0&&z.chokeSeconds<=100
-        && (! z.sfz.enabled || (validMod(z.sfz.mod) && validTimbre(z.sfz.timbre) && (!z.sfz.timbre.active()||z.sfz.mod.active) && std::isfinite (z.sfz.attack) && z.sfz.attack >= 0 && z.sfz.attack <= 100
+        && (! z.sfz.enabled || (validMod(z.sfz.mod) && validTimbre(z.sfz.timbre) && (!z.sfz.timbre.active()||z.sfz.mod.active) && z.sfz.bendUpCents>=0&&z.sfz.bendUpCents<=2400&&z.sfz.bendDownCents>=-2400&&z.sfz.bendDownCents<=0 && std::isfinite(z.sfz.sourceGainDb)&&z.sfz.sourceGainDb>=0&&z.sfz.sourceGainDb<=48 && std::isfinite (z.sfz.attack) && z.sfz.attack >= 0 && z.sfz.attack <= 100
             && std::isfinite (z.sfz.decay) && z.sfz.decay >= 0 && z.sfz.decay <= 100
             && std::isfinite (z.sfz.sustain) && z.sfz.sustain >= 0 && z.sfz.sustain <= 1
             && std::isfinite (z.sfz.release) && z.sfz.release >= 0 && z.sfz.release <= 100
@@ -130,7 +131,7 @@ bool validMapping (const Zone& z) noexcept
 
 bool validLoop (const Zone& z, int frames) noexcept
 {
-    return z.loopStart >= z.start && z.loopEnd >= 2 && z.loopEnd <= (z.end > 0 ? std::min (z.end, frames) : frames) && z.loopStart <= z.loopEnd - 2;
+    return z.start>=0 && z.start<z.loopEnd && z.loopStart >= 0 && z.loopEnd >= 2 && z.loopEnd <= (z.end > 0 ? std::min (z.end, frames) : frames) && z.loopStart <= z.loopEnd - 2;
 }
 
 void Engine::prepare (double rate) noexcept
@@ -279,7 +280,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
         const float scaled = track < 0 ? 1.0f - velocityGain : velocityGain;
         velocityGain = 1.0f - std::abs (track) + std::abs (track) * scaled * scaled;
     }
-    voice->velocityGain = amplitude (zone.gainDb) * velocityGain * (direct ? 1.0f : velocityWeight (zone, velocity));
+    voice->velocityGain = amplitude (zone.gainDb + (zone.sfz.enabled?zone.sfz.sourceGainDb:0.f)) * velocityGain * (direct ? 1.0f : velocityWeight (zone, velocity));
     // A source-authored release CC1 curve always wins. For an unmapped
     // orchestral release sample only, inherit an unambiguous sounding-note
     // CC1 gain at note-off; preserve the recorded tail's own velocity/gain.
@@ -375,7 +376,7 @@ void Engine::playZones (int source, int channel, int note, int velocity, bool re
     {
         const auto& z=*eligible[i];
         const auto group=static_cast<std::size_t>(z.group);
-        if(group==0||index[group]++==roundRobin[group]%count[group])
+        if(group==0||(z.sequenceLength>0?unsigned(z.sequencePosition-1)==roundRobin[group]%unsigned(z.sequenceLength):index[group]++==roundRobin[group]%count[group]))
             eligible[selected++]=&z;
     }
     for(std::size_t i=0;i<selected;++i)
@@ -550,7 +551,8 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
         if (v.sample == nullptr) continue;
         const Channel previewChannel;
         const auto& channel = v.source == 0 ? channels[static_cast<std::size_t> (v.channel)] : previewChannel;
-        const double step = v.baseStep * pitchRatio (settings.semitones + channel.bend * settings.bendRange);
+        const double bendRange=v.sfz.enabled&&v.sfz.sourceBend?(channel.bend>=0?v.sfz.bendUpCents:-v.sfz.bendDownCents)*.01:settings.bendRange;
+        const double step = v.baseStep * pitchRatio (settings.semitones + channel.bend * bendRange);
         const float vibrato = v.sfz.enabled ? 0.0f : 0.5f * std::max (channel.modulation, channel.pressure);
         const float sustainLevel = v.sfz.enabled ? v.sfz.sustain : settings.sustain;
         const auto voiceAttack = v.sfz.enabled ? static_cast<float> (1 / std::max (1.0, v.sfz.attack * outputRate)) : attackStep;
