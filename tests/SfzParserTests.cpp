@@ -129,6 +129,10 @@ int main()
     if(!fade.musicalRange||fade.gain[0]!=0||!close(fade.gain[127],1))return 1;
     const auto onlyFade=cc1Gain(d,Opcodes{{"xfout_locc1","0"},{"xfout_hicc1","127"},{"xf_cccurve","gain"}},false,true);
     if(onlyFade.musicalRange||onlyFade.gain[0]!=1||onlyFade.gain[127]!=0)return 1;
+    const auto high=cc1Gain(d,Opcodes{{"amplitude","319.32"},{"amplitude_oncc1","100"}},false);
+    if(!high.amplitudeMapped||!close(high.gain[0],3.1932)||!close(high.gain[127],4.1932))return 1;
+    const auto highMusical=cc1Gain(d,Opcodes{{"amplitude","319.32"},{"amplitude_oncc1","100"}},false,true);
+    if(!highMusical.musicalRange||!close(highMusical.gain[0],4.1932*2/128)||!close(highMusical.gain[127],4.1932))return 1;
     bool rejectedCurve=false;
     try{cc1Gain(d,Opcodes{{"amplitude_cc1","100"},{"amplitude_curvecc1","42"}},false);}
     catch(const std::runtime_error&){rejectedCurve=true;}
