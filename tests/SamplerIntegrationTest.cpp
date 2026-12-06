@@ -226,6 +226,25 @@ xfin_lovel=20 xfin_hivel=80 xf_velcurve=gain
         || sampler.instrument().groups[0].playback.switchDefault != 24
         || ! sampler.instrument().zones[0].mapping.sample->stream)
         return Result::fail ("persist native SFZ region parameters and streaming");
+    const auto extended=directory.getChildFile("Extended SFZ.sfz");
+    if(!extended.replaceWithText(R"sfz(
+<control> default_path=SFZ test samples
+<group> key=C4 sw_lolast=C1 sw_hilast=D1 sw_lokey=C1 sw_hikey=E1 sw_default=C1 locc1=64 hicc1=127 locc20=10 hicc20=40
+<region> sample=Long note C4.wav
+<group> key=C4 trigger=release_key sw_lolast=C1 sw_hilast=D1 sw_default=C1 locc1=64
+<region> sample=Long note C4.wav
+)sfz"))return Result::fail("write extended SFZ fixture");
+    Instrument compound; String compoundReport;
+    if(auto result=Plugin::prepareSfz(extended,sampler.instrument(),compound,compoundReport);result.failed())return result;
+    if(compound.zones.size()!=2||compound.groups.size()!=2||compound.groups[0].playback.keyHigh!=26
+        ||compound.groups[0].playback.extraCcCount!=2||!compound.groups[1].playback.releaseKey)
+        return Result::fail("import compound keyswitch and release_key");
+    sampler.commitImport(compound);
+    const auto extendedPreset=directory.getChildFile("Extended.studiosampler");
+    if(sampler.savePreset(extendedPreset).failed()||sampler.loadPreset(extendedPreset).failed()
+        ||sampler.instrument().groups.size()!=2||sampler.instrument().groups[0].playback.extraCcCount!=2
+        ||sampler.instrument().groups[0].playback.keyHigh!=26||!sampler.instrument().groups[1].playback.releaseKey)
+        return Result::fail("persist extended SFZ conditions");
     std::atomic<bool> cancel { true };
     Instrument cancelled; String cancelledReport;
     if (Plugin::prepareSfz (definition, sampler.instrument(), cancelled, cancelledReport, &cancel).wasOk())
