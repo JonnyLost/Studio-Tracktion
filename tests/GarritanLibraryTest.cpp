@@ -152,6 +152,34 @@ int runLibraryTest()
         for(int i=0;i<4;++i){const auto& z=restored.zones[size_t(i)].mapping;
             if(z.sequenceLength!=2||z.sequencePosition!=i/2+1||z.group!=first.group)return fail("NL4.1 layered sequence roundtrip");}
         std::puts("NL4.1: complete local translation and schema 12 preset reload passed.");
+        // NL4.2: original group 0 has a bank-wide six-voice limit,
+        // source group 1 shares a one-voice quota across articulation folders.
+        if(!defs.getChildFile("Scoped.sfz").replaceWithText(R"sfz(
+<control> default_path=$sample_dir
+<global> polyphony=6 group=0 sw_lokey=24 sw_hikey=25 sw_default=24
+<group> sw_last=24
+<region> sample=Tone.audio key=C4
+<group> sw_last=25 group=1 polyphony=1 note_polyphony=1
+<region> sample=Tone.audio key=C4
+<group> sw_last=25 group=1 polyphony=1 note_polyphony=1 trigger=release
+<region> sample=Tone.audio key=C4
+)sfz")||!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Personal Orchestra 4">
+<AriaProgram id="005" name="Standard/Strings/Scoped"><AriaElement id="0" path="../../Instruments/Scoped.sfz"/></AriaProgram>
+</AriaBank>)xml"))return fail("NL4.2 scoped fixture");
+        nativegpo::Summary scoped;done=0;
+        result=nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,scoped);
+        if(result.failed()||scoped.candidates!=1||scoped.blocked){
+            std::fprintf(stderr,"NL4.2 scoped report: %s\n%s\n",result.getErrorMessage().toRawUTF8(),scoped.report.loadFileAsString().toRawUTF8());
+            return fail("NL4.2 scoped translation");
+        }
+        const auto scopedPresets=scoped.directory.findChildFiles(File::findFiles,false,"*.studiosampler");
+        sampler::Instrument scopedLoaded;
+        if(scopedPresets.size()!=1||sampler::Plugin::preparePreset(scopedPresets[0],{},scopedLoaded).failed()||scopedLoaded.zones.size()!=3||scopedLoaded.settings.polyphony!=6)return fail("NL4.2 global polyphony reload");
+        const auto scopedXml=XmlDocument::parse(scopedPresets[0]);
+        if(!scopedXml||scopedXml->getIntAttribute("version")!=13)return fail("NL4.2 schema 13");
+        for(int i=0;i<3;++i){const auto& f=scopedLoaded.zones[size_t(i)].mapping.sfz;
+            if(f.sourcePolyGroup!=(i?1:0)||f.sourcePolyphony!=(i?1:0)||f.sourceNotePolyphony!=(i?1:0))return fail("NL4.2 source quotas reload");}
+        std::puts("NL4.2: mixed source-group polyphony and release group native preset reload passed.");
         nativegpo::Summary stopped;cancelled=true;
         if(nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,stopped).wasOk()||stopped.directory!=File())return fail("NL4 pre-cancellation");
         std::puts("NL4: Standard-only enumeration, case resolution, bank macros, SHA checks, strict/review separation, native preset reopen and cancellation passed.");
