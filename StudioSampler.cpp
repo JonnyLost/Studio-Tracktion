@@ -1494,6 +1494,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     }
     if(scopedPolyphony){
         limitedHeader=true;
+        classifications["group"]="source-group polyphony identity, separate from native articulation and choke mapping";
         warnings.insert("Source group and note polyphony translated as native voice quotas: oldest matching live voice fades within 5 ms; channel/source isolated, attack and recorded release cohorts separate, natural tails excluded until global pool exhaustion. Vendor stealing behavior requires A/B.");
         for(const auto& [group,limit]:sourceGroupLimits)
             if(polyphony&&limit>*polyphony)return Result::fail("Source group quota exceeds global instrument voice limit.");
