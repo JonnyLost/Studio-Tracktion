@@ -5,6 +5,7 @@
 #include "GarritanBank.h"
 #include "StudioSampler.h"
 #include "StudioSfz.h"
+#include "StudioSfzModulation.h"
 #include <juce_cryptography/juce_cryptography.h>
 #include <fstream>
 #include <memory>
@@ -616,8 +617,18 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
             invalidCc1=true;
             analysis.issues.addIfNotAlreadyThere("CC1/CC21 mapping requires investigation: "+String(e.what()));
         }
+        std::set<std::string> modulationKeys;
+        try{
+            const auto modulation=sfz::translateModulation(document,region.ops);
+            modulationKeys=modulation.consumed;
+            for(const auto& warning:modulation.warnings){analysis.issues.addIfNotAlreadyThere(String(warning));analysis.limited=true;}
+        }catch(const std::exception& e){
+            invalidCc1=true;analysis.limited=true;
+            analysis.issues.addIfNotAlreadyThere("Modulation requires investigation: "+String(e.what()));
+        }
         for (const auto& [key, value] : region.ops)
         {
+            if(modulationKeys.count(key))continue;
             const auto cc = key.starts_with ("locc") || key.starts_with ("hicc")
                 ? sfz::integer (std::string_view (key).substr (4)) : std::nullopt;
             if(!neutralChoke&&sfz::timedChokeOpcode(key,value)){
