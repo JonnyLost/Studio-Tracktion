@@ -51,6 +51,10 @@ int main()
     assert (note ("G9") == 127 && ! note ("G#9") && ! note ("60garbage"));
     assert (integer ("+12") == 12 && ! integer ("10.2") && ! integer ("9999999999999"));
     assert (number ("-.5") == -0.5 && ! number ("nan") && ! number ("1.2.3"));
+    assert (number ("6.02385e-009") && std::abs (*number ("6.02385e-009") - 6.02385e-9) < 1e-18);
+    assert (number ("1.5E+2") == 150 && number ("-2e1") == -20);
+    assert (! number ("e-9") && ! number ("1e") && ! number ("1e+-2")
+            && ! number ("1e2e3") && ! number ("1e99999") && ! number ("1e2junk"));
     assert (path ("foo\\bar.wav").generic_string() == "foo/bar.wav");
     assert (! parser.parse (main, load, 2).error.empty());
     fixtures[main] = "#include \"main.sfz\"\n";

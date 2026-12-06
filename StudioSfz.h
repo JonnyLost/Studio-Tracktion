@@ -55,10 +55,31 @@ inline std::optional<int> integer (std::string_view s)
 }
 inline std::optional<double> number (std::string_view s)
 {
-    // Locale independent, bounded decimal grammar (no NaN, infinity or suffix).
+    // Locale independent decimal/scientific grammar (no NaN, infinity or suffix).
     if (s.empty()) return {};
     bool negative = false;
     if (s.front() == '+' || s.front() == '-') { negative = s.front() == '-'; s.remove_prefix (1); }
+    int exponent = 0;
+    if (const auto pos = s.find_first_of ("eE"); pos != std::string_view::npos)
+    {
+        auto tail = s.substr (pos + 1);
+        s = s.substr (0, pos);
+        if (tail.empty()) return {};
+        bool minus = false;
+        if (tail.front() == '+' || tail.front() == '-')
+        {
+            minus = tail.front() == '-';
+            tail.remove_prefix (1);
+        }
+        if (tail.empty()) return {};
+        for (char c : tail)
+        {
+            if (c < '0' || c > '9') return {};
+            exponent = exponent * 10 + c - '0';
+            if (exponent > 300) return {};
+        }
+        if (minus) exponent = -exponent;
+    }
     double v = 0, scale = 1;
     bool dot = false, digit = false;
     for (char c : s)
@@ -71,7 +92,9 @@ inline std::optional<double> number (std::string_view s)
         if (! std::isfinite (v)) return {};
     }
     if (! digit) return {};
-    return negative ? -v : v;
+    const auto scaled = v * std::pow (10.0, exponent);
+    if (! std::isfinite (scaled) || (v != 0 && scaled == 0)) return {};
+    return negative ? -scaled : scaled;
 }
 inline std::optional<int> note (std::string_view s)
 {
