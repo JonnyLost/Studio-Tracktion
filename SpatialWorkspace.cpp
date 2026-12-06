@@ -6,6 +6,9 @@
 #include "Seating/SeatingAtlas.h"
 #include "StudioStageData.h"
 #include "StudioReverbEffect.h"
+#include "StageConvolution.h"
+#include "tools/convolution/FactorySpaces.h"
+#include "tools/convolution/MeasuredSpaces.h"
 
 using namespace juce;
 namespace te = tracktion;
@@ -212,7 +215,7 @@ SpatialWorkspace::SpatialWorkspace()
     add (roomPage, roomStatus, roomDraftStatus, roomSignalLabel, roomCheck, roomMixer, roomGraphic, roomList, roomName,
          wall, floor, ceiling, applyRoom, saveRoom,
          renameRoom, deleteRoom, bypassRoom, resetRoom, widthField, lengthField, heightField, treatment,
-         early, late, roomGain, preDelay, roomOptions);
+         early, late, roomGain, preDelay, roomOptions, acousticSpaces, algorithmicMode, convolutionMode, hybridMode, geometryLabel);
     for (auto& band : decay) roomPage.addAndMakeVisible (band);
     add (micPage, micStatus, micMap, micList, patterns, stereo, setups, micName, setupName, placement, micMixer,
          addMic, removeMic, addStereo, renameMic, saveSetup, recallSetup, removeSetup, micRoomBypass, monitorMics,
@@ -316,6 +319,12 @@ SpatialWorkspace::SpatialWorkspace()
     sourceOptions.onClick = [this] { showSourceOptions(); };
     atlasButton.onClick = [this] { showAtlas(); };
     roomOptions.onClick = [this] { showRoomOptions(); };
+    acousticSpaces.onClick = [this] { showAcousticSpaces (convolution::hybridMode (scene())); };
+    algorithmicMode.onClick = [this] { chooseAcousticMode (0); };
+    convolutionMode.onClick = [this] { chooseAcousticMode (1); };
+    hybridMode.onClick = [this] { chooseAcousticMode (2); };
+    geometryLabel.setText ("Stage geometry and shared return", dontSendNotification);
+    acousticSpaces.setTooltip ("Select Algorithmic or Convolution, import a wet-only WAV, or create the synthetic demo.");
     monitorMics.onClick = [this]
     {
         if (! editable || ! isPhysicalScene (scene()) || microphones().getNumChildren() == 0
@@ -450,6 +459,7 @@ void SpatialWorkspace::setEdit (te::Edit* next)
     selectedMic.clear();
     statusMessage.clear();
     lastRoomStamp.clear(); lastMicStamp.clear();
+    lastAcousticLayout = -1; roomGraphic.setImpulse ({});
     tracks.clear();
     trackListRows.clear();
     dragSession = next == nullptr ? String() : Uuid().toString();
@@ -1107,6 +1117,284 @@ void SpatialWorkspace::showSourceOptions()
     panel->open (sourceOptions);
 }
 
+void SpatialWorkspace::chooseAcousticMode (int mode)
+{
+    if (! editable || edit == nullptr || ! isPhysicalScene (scene())) return;
+    convolution::Selection selection;
+    const bool hasIR = convolution::decode (scene()[convolution::selectionProperty].toString(), selection)
+        || convolution::decode (scene()[convolution::lastSelectionProperty].toString(), selection);
+    if (mode != 0 && ! hasIR) { showAcousticSpaces (mode == 2); return; }
+    if (mode != 0) selection.hybrid = mode == 2;
+    const auto status = setStageConvolution (*edit, mode == 0 ? String() : convolution::encode (selection));
+    if (status.wasOk()) roomGraphic.setImpulse ({});
+    setStatus (status.failed() ? status.getErrorMessage() : String());
+    finish();
+}
+
+void SpatialWorkspace::showAcousticSpaces (bool useHybrid)
+{
+    if (! editable || edit == nullptr || ! isPhysicalScene (scene())) return;
+    namespace lib = acoustics::library;
+    auto* panel = new StagePanel;
+    auto& info = panel->make<Label>();
+    info.setText (useHybrid ? "Hybrid: physical early reflections + IR tail" : "Convolution: full wet impulse response", dontSendNotification);
+    auto& search = panel->make<TextEditor>();
+    search.setTextToShowWhenEmpty ("Search registered acoustic spaces", colours::secondary);
+    auto& category = panel->make<ComboBox>();
+    category.addItem ("All acoustic categories", 1);
+    const auto categories = lib::categories();
+    for (int i = 0; i < categories.size(); ++i) category.addItem (categories[i], i + 2);
+    category.setSelectedId (1, dontSendNotification);
+    auto& collection = panel->make<ComboBox>();
+    collection.addItemList ({"All collections", "Factory", "Recovered", "User"}, 1);
+    collection.setSelectedId (1, dontSendNotification);
+    auto& list = panel->make<ComboBox>();
+    auto& details = panel->make<Label>();
+    auto& delay = panel->make<SpatialField> ("IR pre-delay", 0, 250, 1, " ms");
+    auto& split = panel->make<SpatialField> ("Hybrid handoff", 40, 180, 1, " ms");
+    split.set (hybrid::defaultSplitMs); split.setEnabled (useHybrid);
+    auto& use = panel->make<TextButton> (useHybrid ? "Apply selected hybrid room" : "Apply selected convolution room");
+    auto& factoryPack = panel->make<TextButton> ("Install / repair 16 Studio Original Spaces");
+    auto& demo = panel->make<TextButton> ("Create synthetic true-stereo demo");
+    auto& import = panel->make<TextButton> ("Import wet-only WAV");
+    auto& measuredImport = panel->make<TextButton> ("Prepare measured acoustic WAV");
+    auto& measuredSources = panel->make<TextButton> ("Measured sources / Detmold dataset");
+    auto& registerFolder = panel->make<TextButton> ("Register / relocate library folder");
+    const SafePointer<SpatialWorkspace> safe (this);
+    auto* project = edit;
+    auto rows = std::make_shared<std::vector<lib::LocatedPreset>>();
+    auto refresh = [rows, &search, &category, &collection, &list, &details, &use, &delay]
+    {
+        lib::Registry registry; juce::StringArray offline;
+        const auto result = lib::readRegistry (lib::defaultRegistry(), registry);
+        const auto group = category.getSelectedId() > 1 ? category.getText() : String();
+        const auto set = collection.getSelectedId() > 1 ? collection.getText().toLowerCase() : String();
+        *rows = result.wasOk() ? lib::browse (registry, search.getText(), group, set, false, &offline)
+                               : std::vector<lib::LocatedPreset>();
+        list.clear (dontSendNotification);
+        for (size_t i = 0; i < rows->size(); ++i)
+            list.addItem (convolution::displayName ((*rows)[i].preset) + " | " + lib::originName ((*rows)[i].preset.origin), int (i + 1));
+        list.setTextWhenNothingSelected ("Choose acoustic space");
+        use.setEnabled (false);
+        details.setText (result.failed() ? result.getErrorMessage() : rows->empty() ? "Install original spaces, import, or change filters"
+            : String (int (rows->size())) + " spaces; " + String (offline.size()) + " offline libraries", dontSendNotification);
+        delay.set (0);
+    };
+    search.onTextChange = refresh;
+    category.onChange = refresh; collection.onChange = refresh;
+    list.onChange = [rows, &list, &details, &delay, &use]
+    {
+        const auto index = list.getSelectedId() - 1;
+        if (! isPositiveAndBelow (index, int (rows->size()))) { use.setEnabled (false); return; }
+        const auto& p = (*rows)[size_t (index)].preset;
+        const double seconds = double (p.frames) / p.rate;
+        details.setText (String (seconds, 2) + " s | " + String (p.rate / 1000, 1) + " kHz | " +
+            (seconds <= 4. ? lib::originName (p.origin) : String ("Exceeds preview limit")), dontSendNotification);
+        details.setTooltip (p.description + "\n" + p.applications + "\n" + p.source + "\n" + p.license);
+        delay.set (p.room.preSeconds * 1000);
+        use.setEnabled (seconds <= 4.);
+    };
+    use.onClick = [safe, project, panel, rows, &list, &delay, &split, useHybrid]
+    {
+        if (safe == nullptr || safe->edit != project || ! safe->editable) return;
+        const auto i = list.getSelectedId() - 1;
+        if (! isPositiveAndBelow (i, int (rows->size()))) return;
+        const auto& item = (*rows)[size_t (i)];
+        convolution::Selection selection { item.ref, item.preset };
+        selection.preset.room.preSeconds = delay.get() * .001f;
+        selection.hybrid = useHybrid; selection.splitMs = split.get();
+        const auto r = setStageConvolution (*project, convolution::encode (selection));
+        if (r.wasOk() && ! project->getTransport().isPlaying()) safe->roomGraphic.setImpulse ({});
+        safe->setStatus (r.failed() ? r.getErrorMessage() : String());
+        safe->finish();panel->dismiss();
+    };
+    factoryPack.onClick = [safe, project, refresh, &search, &category, &collection, &details]
+    {
+        if (safe == nullptr || safe->edit != project || ! safe->editable) return;
+        if (project->getTransport().isPlaying() || project->getTransport().isRecording())
+        { details.setText ("Stop transport before installing factory spaces.", dontSendNotification); return; }
+        acoustics::factory::InstallReport report;
+        const auto r = acoustics::factory::install (acoustics::factory::root(), lib::defaultRegistry(), report);
+        search.setText (String(), false); category.setSelectedId (1, dontSendNotification);
+        collection.setSelectedId (2, dontSendNotification); refresh();
+        const auto status = r.failed() ? r.getErrorMessage() : String (report.added) + " added, "
+            + String (report.retained) + " retained, " + String (report.repaired) + " repaired";
+        details.setText (status, dontSendNotification);
+        safe->setStatus (status);
+    };
+    demo.onClick = [safe, project, refresh]
+    {
+        if (safe == nullptr || safe->edit != project) return;
+        if (project->getTransport().isPlaying() || project->getTransport().isRecording())
+        {safe->setStatus ("Stop transport before preparing a room.");return;}
+        lib::Catalog c;String id;
+        auto r = convolution::ensureDefault (c);
+        if (r.wasOk()) r = convolution::makeDemo (lib::defaultRoot(), c, id);
+        safe->setStatus (r.failed() ? r.getErrorMessage() : String ("Synthetic demo created; select it from Acoustic Spaces."));
+        refresh();
+    };
+    // File operations occur on the settings thread, never in the render callback.
+    // The chooser and modal dialog have independent safe workspace lifetime guards.
+    import.onClick = [safe, project, panel]
+    {
+        if (safe == nullptr || safe->edit != project) return;
+        if (project->getTransport().isPlaying() || project->getTransport().isRecording())
+        {safe->setStatus ("Stop transport before importing a room.");return;}
+        panel->dismiss();
+        auto chooser = std::make_shared<FileChooser> ("Choose a wet-only standard WAV impulse", File(), "*.wav");
+        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
+            [safe, project, chooser] (const FileChooser& fc)
+        {
+            if (safe == nullptr || safe->edit != project || ! safe->editable) return;
+            const auto file = fc.getResult();if (! file.existsAsFile()) return;
+            acoustics::Impulse ir;
+            if (auto r = acoustics::readWave (file, ir); r.failed()) {safe->setStatus (r.getErrorMessage());return;}
+            const int channels = ir.samples.getNumChannels();
+            auto* dialog = new AlertWindow ("Import Acoustic Space",
+                "Use a wet-only IR without a direct impulse. Confirm the mapping from its documentation.", MessageBoxIconType::NoIcon);
+            dialog->addTextEditor ("name", file.getFileNameWithoutExtension(), "Name");
+            dialog->addComboBox ("category", lib::categories(), "Category");
+            dialog->getComboBoxComponent ("category")->setSelectedId (lib::categories().size(), dontSendNotification);
+            if (channels == 2) dialog->addComboBox ("layout", {"Stereo independent channels","Mono to stereo"}, "Layout");
+            if (channels == 4)
+                for (const auto* path : {"LL","LR","RL","RR"})
+                    dialog->addComboBox (path, {"Choose source channel","Channel 1","Channel 2","Channel 3","Channel 4"}, path);
+            dialog->addButton ("Import wet-only IR", 1);
+            dialog->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
+            dialog->enterModalState (true, ModalCallbackFunction::create ([safe, project, dialog, file, channels] (int result)
+            {
+                if (result != 1 || safe == nullptr || safe->edit != project || ! safe->editable) return;
+                if (project->getTransport().isPlaying() || project->getTransport().isRecording())
+                {safe->setStatus ("Stop transport before importing a room.");return;}
+                lib::Preset p;p.name = dialog->getTextEditorContents ("name").trim();
+                p.category = dialog->getComboBoxComponent ("category")->getText();
+                if (channels == 1) p.room.layout = acoustics::Layout::dualMono;
+                else if (channels == 2) p.room.layout = dialog->getComboBoxComponent ("layout")->getSelectedId() == 2
+                    ? acoustics::Layout::monoToStereo : acoustics::Layout::stereo;
+                else
+                {
+                    p.room.layout = acoustics::Layout::trueStereo;
+                    const std::array<const char*,4> paths {"LL","LR","RL","RR"};
+                    for (int i = 0; i < 4; ++i) p.room.mapping[size_t (i)] =
+                        dialog->getComboBoxComponent (paths[size_t (i)])->getSelectedId() - 2;
+                }
+                lib::Catalog c;String id;
+                auto r = convolution::ensureDefault (c);
+                if (r.wasOk()) r = lib::importWave (lib::defaultRoot(), file, p, c, id);
+                safe->setStatus (r.failed() ? r.getErrorMessage() : String ("Imported; reopen Acoustic Spaces to select the room."));
+            }), true);
+        });
+    };
+    measuredSources.onClick = [] { URL ("https://zenodo.org/records/4116247").launchInDefaultBrowser(); };
+    measuredImport.onClick = [safe, project, panel]
+    {
+        if (safe == nullptr || safe->edit != project || ! safe->editable) return;
+        if (project->getTransport().isPlaying() || project->getTransport().isRecording())
+        {safe->setStatus ("Stop transport before preparing measured audio.");return;}
+        panel->dismiss();
+        auto chooser = std::make_shared<FileChooser> ("Choose original measured standard WAV", File(), "*.wav");
+        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
+            [safe, project, chooser] (const FileChooser& fc)
+        {
+            if (safe == nullptr || safe->edit != project || ! safe->editable) return;
+            const auto file=fc.getResult();if (! file.existsAsFile()) return;
+            acoustics::Impulse ir;
+            if (auto r=acoustics::readWave(file,ir);r.failed()) {safe->setStatus(r.getErrorMessage());return;}
+            const auto analysis=acoustics::measured::analyse(ir);
+            const int channels=ir.samples.getNumChannels();
+            auto* dialog=new AlertWindow ("Prepare Measured Space",
+                String (channels)+" channels | "+String(analysis.seconds,3)+" s | strongest sample at "
+                +String(analysis.strongestMs,2)+" ms (not a verified direct arrival). Use measurement documentation. "
+                "One shared origin and direct-removal end for all paths. Do not import B-format as true stereo.",
+                MessageBoxIconType::NoIcon);
+            dialog->addTextEditor("name",file.getFileNameWithoutExtension(),"Space / position");
+            dialog->addTextEditor("author",{},"Measurement authors");
+            dialog->addTextEditor("url",{},"HTTPS source documentation");
+            dialog->addTextEditor("capture",{},"Capture / receiver / source ID");
+            dialog->addComboBox("category",lib::categories(),"Category");
+            dialog->getComboBoxComponent("category")->setSelectedId(1,dontSendNotification);
+            dialog->addComboBox("rights",{"Unverified - do not import","CC BY 4.0","CC0 1.0"},"Verified reuse license");
+            dialog->addComboBox("kind",{"Select source preparation","Raw - remove direct sound","Already wet-only"},"Source type");
+            dialog->addTextEditor("origin","0","Common time origin (ms)");
+            dialog->addTextEditor("end","0","Direct sound end (ms)");
+            if(channels==2)dialog->addComboBox("layout",{"Select documented layout","Single source / stereo receiver","Independent stereo paths"},"Channel layout");
+            if(channels==4)
+                for(const auto* path:{"LL","LR","RL","RR"})
+                    dialog->addComboBox(path,{"Choose documented matrix channel","Channel 1","Channel 2","Channel 3","Channel 4"},path);
+            dialog->addButton("Confirm rights and prepare",1);
+            dialog->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));
+            dialog->enterModalState(true,ModalCallbackFunction::create([safe,project,dialog,file,channels](int result)
+            {
+                if(result!=1||safe==nullptr||safe->edit!=project||!safe->editable)return;
+                if(project->getTransport().isPlaying()||project->getTransport().isRecording())
+                {safe->setStatus("Stop transport before preparing measured audio.");return;}
+                namespace measured=acoustics::measured;
+                measured::Credit credit;
+                credit.name=dialog->getTextEditorContents("name").trim();
+                credit.author=dialog->getTextEditorContents("author").trim();
+                credit.url=dialog->getTextEditorContents("url").trim();
+                credit.measurement=dialog->getTextEditorContents("capture").trim();
+                credit.category=dialog->getComboBoxComponent("category")->getText();
+                credit.license=dialog->getComboBoxComponent("rights")->getText();
+                credit.verified=dialog->getComboBoxComponent("rights")->getSelectedId()>1;
+                const int kind=dialog->getComboBoxComponent("kind")->getSelectedId();
+                measured::Preparation preparation;
+                const auto origin=dialog->getTextEditorContents("origin").trim(),end=dialog->getTextEditorContents("end").trim();
+                if(kind<2||origin.isEmpty()||end.isEmpty()||!origin.containsOnly("0123456789.")||!end.containsOnly("0123456789.")
+                   ||origin.indexOf(".")!=origin.lastIndexOf(".")||end.indexOf(".")!=end.lastIndexOf("."))
+                {safe->setStatus("Choose source type and valid millisecond values.");return;}
+                preparation.alreadyWet=kind==3;
+                preparation.originMs=origin.getDoubleValue();preparation.directEndMs=end.getDoubleValue();
+                if(channels==1)preparation.layout=acoustics::Layout::dualMono;
+                else if(channels==2)
+                {
+                    const auto layout=dialog->getComboBoxComponent("layout")->getSelectedId();
+                    if(layout<2){safe->setStatus("Choose the documented stereo layout.");return;}
+                    preparation.layout=layout==2?acoustics::Layout::monoToStereo:acoustics::Layout::stereo;
+                }
+                else
+                {
+                    preparation.layout=acoustics::Layout::trueStereo;
+                    const std::array<const char*,4> paths{"LL","LR","RL","RR"};
+                    for(int i=0;i<4;++i)preparation.mapping[size_t(i)]=dialog->getComboBoxComponent(paths[size_t(i)])->getSelectedId()-2;
+                }
+                lib::Catalog catalog;String id;
+                const auto r=measured::import(measured::root(),lib::defaultRegistry(),file,credit,preparation,catalog,id);
+                safe->setStatus(r.failed()?r.getErrorMessage():String("Measured space prepared; original archived. Reopen Acoustic Spaces."));
+            }),true);
+        });
+    };
+    registerFolder.onClick = [safe, project, panel]
+    {
+        if (safe == nullptr || safe->edit != project) return;
+        panel->dismiss();
+        auto chooser = std::make_shared<FileChooser> ("Register or relocate an acoustic library", File());
+        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories,
+            [safe, project, chooser] (const FileChooser& fc)
+        {
+            if (safe == nullptr || safe->edit != project || ! safe->editable) return;
+            const auto root = fc.getResult();if (! root.isDirectory()) return;
+            lib::Registry roots;auto r = lib::registerRoot (lib::defaultRegistry(), root, roots, true);
+            safe->setStatus (r.failed() ? r.getErrorMessage() : String ("Library registered; reopen Acoustic Spaces."));
+        });
+    };
+    refresh();
+    convolution::Selection active;
+    if (convolution::decode (scene()[convolution::selectionProperty].toString(), active)
+        || convolution::decode (scene()[convolution::lastSelectionProperty].toString(), active))
+    {
+        for (size_t i = 0; i < rows->size(); ++i)
+            if ((*rows)[i].ref.libraryId == active.ref.libraryId && (*rows)[i].ref.presetId == active.ref.presetId)
+            {
+                list.setSelectedId (int (i + 1), dontSendNotification);
+                if (list.onChange) list.onChange();
+                delay.set (active.preset.room.preSeconds * 1000); split.set (active.splitMs);
+                break;
+            }
+    }
+    panel->open (acousticSpaces, 460);
+}
+
 void SpatialWorkspace::showRoomOptions()
 {
     if (! editable || ! isPhysicalScene (scene())) return;
@@ -1454,14 +1742,38 @@ void SpatialWorkspace::syncRooms()
     deleteRoom.setEnabled (editable && custom);
     saveRoom.setEnabled (editable);
     applyRoom.setEnabled (editable);
-    roomOptions.setEnabled (editable && isPhysicalScene (scene()));
+    const bool irMode = convolution::selected (scene());
+    const bool hybridActive = irMode && convolution::hybridMode (scene());
+    const bool canIR = editable && isPhysicalScene (scene());
+    for (auto* button : { &algorithmicMode, &convolutionMode, &hybridMode }) button->setEnabled (canIR);
+    algorithmicMode.setToggleState (! irMode, dontSendNotification);
+    convolutionMode.setToggleState (irMode && ! hybridActive, dontSendNotification);
+    hybridMode.setToggleState (hybridActive, dontSendNotification);
+    roomOptions.setEnabled (canIR && ! irMode);
+    acousticSpaces.setEnabled (canIR);
+    acousticSpaces.setButtonText (irMode ? "Choose / edit acoustic space" : "Acoustic Spaces");
+    applyRoom.setButtonText (irMode ? "Apply geometry / level" : "Apply Room");
+    preDelay.setEnabled (! irMode);
+    early.setEnabled (! irMode || hybridActive);
+    for (auto& band : decay) band.setEnabled (! irMode);
+    roomGraphic.setImpulse (irMode ? scene()[convolution::selectionProperty].toString() : String());
+    const int acousticLayout = hybridActive ? 2 : irMode ? 1 : 0;
+    if (lastAcousticLayout != acousticLayout) { lastAcousticLayout = acousticLayout; if (view == View::rooms) resized(); }
     const auto current = active.isValid() ? nameOf (active) : String ("Chamber Hall");
+    geometryLabel.setText ("Stage geometry: " + current + " | Shared return level", dontSendNotification);
     roomStatus.setText (edit == nullptr ? "Open or create a project to apply a room." : ! supported()
         ? "This project uses a newer spatial state version."
         : "Active room  |  " + current, dontSendNotification);
+    if (edit != nullptr && convolution::selected (scene()))
+    {
+        convolution::Selection s;
+        const auto name = convolution::decode (scene()[convolution::selectionProperty].toString(), s)
+            ? convolution::displayName (s.preset) : String ("Invalid selection");
+        roomStatus.setText (stageConvolutionStatus (*edit) + " | " + name, dontSendNotification);
+    }
     roomStatus.setTooltip (roomStatus.getText());
     roomDraftStatus.setText (statusMessage.isNotEmpty() ? statusMessage
-        : roomDraftDirty ? "Draft room  |  Apply Room to hear these changes" : String(), dontSendNotification);
+        : roomDraftDirty ? (irMode ? "Geometry / return draft - Apply to hear changes" : "Draft room  |  Apply Room to hear these changes") : String(), dontSendNotification);
     roomDraftStatus.setColour (Label::textColourId, colours::warning);
     roomDraftStatus.setTooltip (roomDraftStatus.getText());
     applyRoom.setToggleState (roomDraftDirty, dontSendNotification);
@@ -1941,18 +2253,46 @@ int SpatialWorkspace::layoutWorkspace (int width, bool bounds, int extra)
     }
     else if (view == View::rooms)
     {
-        toolbar (area, { { &roomList, 188 }, { &roomName, 162 }, { &applyRoom, 110 },
+        const bool irMode = convolution::selected (scene());
+        const bool hybridActive = irMode && convolution::hybridMode (scene());
+        if (bounds)
+        {
+            for (Component* item : std::initializer_list<Component*> { &roomList, &roomName, &saveRoom, &renameRoom, &deleteRoom, &roomOptions, &preDelay })
+                item->setVisible (! irMode);
+            for (auto& band : decay) band.setVisible (! irMode);
+            geometryLabel.setVisible (irMode);
+            early.setVisible (! irMode || hybridActive);
+            for (Component* item : std::initializer_list<Component*> { &treatment, &wall, &floor, &ceiling })
+                item->setVisible (! irMode || hybridActive);
+        }
+        toolbar (area, { { &algorithmicMode, 145 }, { &convolutionMode, 145 }, { &hybridMode, 145 } });
+        if (irMode) toolbar (area, { { &acousticSpaces, 235 }, { &applyRoom, 200 } });
+        else toolbar (area, { { &roomList, 188 }, { &roomName, 162 }, { &applyRoom, 110 },
             { &saveRoom, 91 }, { &renameRoom, 76 }, { &deleteRoom, 114 } });
         place (area, roomStatus, m.line (12, 1));
         place (area, roomDraftStatus, m.line (12, 1));
         toolbar (area, { { &bypassRoom, 133 }, { &roomCheck, 161 }, { &roomMixer, 182 } });
         place (area, roomSignalLabel, 2 * m.line (12, 1));
         place (area, roomGraphic, m.px (112) + extra);
-        fields (area, { &widthField, &lengthField, &heightField, &treatment });
-        toolbar (area, { { &wall, 150 }, { &floor, 150 }, { &ceiling, 153 } });
-        fields (area, { &decay[0], &decay[1], &decay[2], &decay[3], &decay[4], &decay[5] });
-        fields (area, { &early, &late, &preDelay, &roomGain });
-        toolbar (area, { { &resetRoom, 122 }, { &roomOptions, 153 } });
+        if (irMode) place (area, geometryLabel, m.line (12, 2));
+        if (irMode && ! hybridActive) fields (area, { &widthField, &lengthField, &heightField });
+        else
+        {
+            fields (area, { &widthField, &lengthField, &heightField, &treatment });
+            toolbar (area, { { &wall, 150 }, { &floor, 150 }, { &ceiling, 153 } });
+        }
+        if (! irMode)
+        {
+            fields (area, { &decay[0], &decay[1], &decay[2], &decay[3], &decay[4], &decay[5] });
+            fields (area, { &early, &late, &preDelay, &roomGain });
+            toolbar (area, { { &resetRoom, 122 }, { &roomOptions, 153 }, { &acousticSpaces, 175 } });
+        }
+        else
+        {
+            if (hybridActive) fields (area, { &early, &late, &roomGain });
+            else fields (area, { &late, &roomGain });
+            toolbar (area, { { &resetRoom, 122 } });
+        }
     }
     else
     {

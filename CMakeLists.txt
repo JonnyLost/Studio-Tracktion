@@ -22,6 +22,7 @@ if(NOT EXISTS "${TRACKTION_ROOT}/modules/juce/CMakeLists.txt")
 endif()
 
 set(TE_ADD_EXAMPLES OFF CACHE BOOL "Build Tracktion examples" FORCE)
+include(cmake/StudioDirectionalSends.cmake)
 add_subdirectory("${TRACKTION_ROOT}" tracktion)
 
 # Keep Studio's changes to the example editor in the build directory.
@@ -788,7 +789,7 @@ target_compile_definitions(Studio PRIVATE
 target_link_libraries(Studio PRIVATE
     StudioSoundFontEngine StudioNativeSynth ObsidianData StudioSynthData StudioEnvironmentsAssets StudioStageAssets Threads::Threads
     tracktion::tracktion_core tracktion::tracktion_engine tracktion::tracktion_graph
-    juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils)
+    juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils juce::juce_dsp juce::juce_cryptography)
 if(APPLE)
     # The Apple DLS bridge calls MusicDeviceMIDIEvent in AudioToolbox.
     target_link_libraries(Studio PRIVATE "-framework AudioToolbox")

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SpatialWorkspace.h"
+#include "StageConvolution.h"
 #include "StudioUI.h"
 #include "StudioInstrumentIcons.h"
 #include "StagePresentation.h"
@@ -540,6 +541,36 @@ void RoomGraphic::setRoom (Room next)
     if (next != value) { value = next; repaint(); }
 }
 
+void RoomGraphic::setImpulse (const String& selection)
+{
+    if (selection == impulseKey) return;
+    impulseKey = selection; impulsePeaks.fill (0.f);
+    impulseAvailable = false; impulseSeconds = 0; impulseSplit = 0; impulseLabel.clear();
+    if (selection.isNotEmpty())
+    {
+        convolution::Selection s; acoustics::Impulse ir;
+        if (convolution::decode (selection, s))
+        {
+            impulseLabel = convolution::displayName (s.preset);
+            impulseSeconds = double (s.preset.frames) / s.preset.rate;
+            impulseSplit = s.hybrid ? s.splitMs : 0.f;
+            if (convolution::load (s, ir).wasOk())
+            {
+                const int frames = ir.samples.getNumSamples();
+                for (size_t b = 0; b < impulsePeaks.size(); ++b)
+                {
+                    const int first = int (b * frames / impulsePeaks.size());
+                    const int last = int ((b + 1) * frames / impulsePeaks.size());
+                    for (int ch = 0; ch < ir.samples.getNumChannels(); ++ch)
+                        if (last > first) impulsePeaks[b] = std::max (impulsePeaks[b], ir.samples.getMagnitude (ch, first, last - first));
+                }
+                impulseAvailable = true;
+            }
+        }
+    }
+    repaint();
+}
+
 void RoomGraphic::paint (Graphics& g)
 {
     const auto& m = appearance;
@@ -566,6 +597,38 @@ void RoomGraphic::paint (Graphics& g)
     g.setColour (colours::text);
     g.drawFittedText ("Room proportions", getLocalBounds().withWidth (available / 3).withHeight (m.line (11, 8)),
                       Justification::centred, 1, 1.0f);
+    if (impulseKey.isNotEmpty())
+    {
+        g.drawFittedText (impulseSplit > 0 ? "Hybrid convolution tail - peak envelope" : "Impulse response - peak envelope",
+            chart.removeFromTop (m.line (11, 3)), Justification::centred, 1);
+        auto footer = chart.removeFromBottom (m.line (10, 3));
+        g.setColour (colours::secondary);
+        g.drawFittedText (impulseLabel + " | " + String (impulseSeconds, 2) + " s", footer, Justification::centred, 1);
+        if (! impulseAvailable)
+        {
+            g.drawFittedText ("Impulse unavailable", chart, Justification::centred, 1);
+            return;
+        }
+        const auto plot = chart.toFloat().reduced (3.f, 2.f);
+        const float peak = std::max (1.e-9f, *std::max_element (impulsePeaks.begin(), impulsePeaks.end()));
+        if (impulseSplit > 0 && impulseSeconds > 0)
+        {
+            const float w = plot.getWidth() * std::min (1.f, (impulseSplit + hybrid::halfWindowMs) * .001f / float (impulseSeconds));
+            g.setColour (colours::warning.withAlpha (.17f));
+            g.fillRect (plot.withWidth (w));
+        }
+        g.setColour (colours::divider);
+        g.drawHorizontalLine (roundToInt (plot.getCentreY()), plot.getX(), plot.getRight());
+        g.setColour (colours::action);
+        const float step = plot.getWidth() / float (impulsePeaks.size());
+        for (size_t i = 0; i < impulsePeaks.size(); ++i)
+        {
+            const auto x = plot.getX() + (float (i) + .5f) * step;
+            const auto y = .48f * plot.getHeight() * impulsePeaks[i] / peak;
+            g.drawVerticalLine (roundToInt (x), plot.getCentreY() - y, plot.getCentreY() + y);
+        }
+        return;
+    }
     g.drawFittedText ("Estimated decay targets (seconds)", chart.removeFromTop (m.line (11, 3)),
                       Justification::centred, 1, 1.0f);
     auto decay = predictDecay (value);

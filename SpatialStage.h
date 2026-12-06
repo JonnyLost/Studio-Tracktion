@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "SpatialHybrid.h"
 
 #include "SpatialModel.h"
 #include "SpatialSource.h"
@@ -124,6 +125,7 @@ struct Settings
     bool microphoneMix = false, bypass = false;
     float makeupDb = 0;
     bool compensateDistance = false;
+    float hybridSplitMs = 0.f; // zero preserves accepted algorithmic paths
 };
 
 inline std::array<float, 2> diffuseFieldGain (const std::array<Mic, microphoneLimit>& mics, int count)
@@ -229,7 +231,8 @@ inline Plan makePlan (double rate, Settings raw)
             if (excess / speed > early::maxSeconds) continue;
             const auto pan = std::clamp ((paths[i].x - reference.x) / path, -1., 1.);
             const auto ray = radiation (setup, s, departures[i]);
-            const auto gain = .19f * setup.early * room.early * surfaces[i].reflection * distanceGain (path) * ray.low;
+            const auto gain = .19f * setup.early * room.early * surfaces[i].reflection * distanceGain (path) * ray.low
+                * hybrid::earlyWeight (excess / speed, raw.hybridSplitMs);
             plan.earlyField.taps[i] = { float (std::max (1., excess * rate / speed)),
                 gain * float (std::sqrt (.5 * (1 - pan))), gain * float (std::sqrt (.5 * (1 + pan))),
                 source::coefficient (rate, surfaces[i].cutoff * ray.high / (1 + .02 * excess)) };
@@ -268,7 +271,8 @@ inline Plan makePlan (double rate, Settings raw)
             if (seconds > microphoneHistorySeconds) return CapsuleTap {};
             const auto ray = radiation (setup, s, departure);
             const auto polar = polarGain (mic.pattern, directionCosine (receiver, arrival, mic.azimuth, mic.elevation));
-            return CapsuleTap { float (seconds * rate), level * polar * distanceGain (length) * ray.low,
+            const auto earlyWindow = reflection ? hybrid::earlyWeight (std::max (0., length - early::length (s, receiver)) / speed, raw.hybridSplitMs) : 1.f;
+            return CapsuleTap { float (seconds * rate), level * polar * distanceGain (length) * ray.low * earlyWindow,
                 source::coefficient (rate, cutoff / (1 + .053 * length)),
                 ray.high / ray.low * (reflection ? .23f : float (std::exp (-.012 * length))) };
         };

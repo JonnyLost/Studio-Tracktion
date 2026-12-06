@@ -1,0 +1,45 @@
+name: Studio convolution core checks
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feature/studio-convolution-acoustics-*']
+    paths: ['tools/convolution/**', '.github/workflows/convolution-core.yml']
+permissions:
+  contents: read
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux JUCE dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev
+      - name: Checkout exact JUCE submodule revision
+        run: |
+          git init "$RUNNER_TEMP/juce"
+          git -C "$RUNNER_TEMP/juce" remote add origin https://github.com/juce-framework/JUCE.git
+          git -C "$RUNNER_TEMP/juce" fetch --depth 1 origin 7ff644f65d7daa1428c34b9738ebb5c449dc9172
+          git -C "$RUNNER_TEMP/juce" checkout --detach FETCH_HEAD
+      - name: Build isolated convolution DSP
+        run: |
+          cmake -S tools/convolution -B build-convolution -DCMAKE_BUILD_TYPE=Release -DJUCE_ROOT="$RUNNER_TEMP/juce"
+          cmake --build build-convolution --parallel 3
+      - name: Mathematical and WAV regression tests
+        run: ctest --test-dir build-convolution --verbose --output-on-failure --no-tests=error
+      - name: Long impulse benchmark (isolated DSP)
+        run: |
+          executable=$(find build-convolution -type f -name StudioConvolutionTests -perm -u+x -print -quit)
+          test -n "$executable"
+          "$executable" --bench > "$RUNNER_TEMP/convolution-benchmark.csv"
+          cat "$RUNNER_TEMP/convolution-benchmark.csv"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: convolution-benchmark-${{ matrix.os }}
+          path: ${{ runner.temp }}/convolution-benchmark.csv

@@ -1,0 +1,15 @@
+# C3.2 — Real World Acoustics acquisition and preparation
+Baseline aee897f176a50b474f1d3358e7679c6347f9c608 (C3.1 user listening/live switching accepted). No merge.
+Measured sources are NOT bundled yet. DNS resolution failed for Zenodo and University of York in the development container. No original audio inspected. Do not label synthetic fixtures as measured recordings.
+
+## Priority source
+Amengual Gari, S. V.; Sahin, B.; Eddy, D.; Kob, M. (2020), Open Database of Spatial Room Impulse Responses at Detmold University of Music. Authors document CC BY 4.0 in their AES publication. https://zenodo.org/records/4116247 (v0.2 documentation); https://zenodo.org/records/4007388 (v0.1).
+Archive DetmoldSRIR_v01.zip ~986 MB, published MD5 dce94799dbab211b72f537395b3b4e47.
+Konzerthaus (~600 seats), Brahmssaal (~100), Sommertheater (~300).
+Review documentation, pick natural acoustic measurements rather than enhanced reverberation, identify source/receiver ID, inspect WAV/container and timing. Do not confuse dummy-head stereo with true stereo. Multiple sources and receivers are not automatically a true stereo matrix. No automatic download or unverified archive extraction.
+Hoffmann Lime Kiln source https://www.openair.hosted.york.ac.uk/?page_id=518 explicitly credits Jack Smith, Juan García, Hashim Riaz, Pau Rosell, Audiolab University of York, CC BY 4.0. Soundfield mic, six measured positions; channel convention must be verified before decoding. 
+Other OpenAIR candidates retained in C3.1 documentation. Confirm item rights, audio and channel documentation.
+
+## Workflow
+Acoustic Spaces > Prepare measured acoustic WAV. Choose local standard RIFF WAV; enter source documentation, attribution, capture ID, explicit license and mapping. Strongest sample is reported as a reference, not a verified direct-arrival detector. User must confirm timing based on waveform/documentation; raw preparation uses common origin and direct-end for all paths, 5 ms fade-in following removal, maximum 4 s, final taper. Already wet-only preserves origin. No normalization or independent channel shifting. No automatic Ambisonic decoding. Unsupported formats fail closed. Use source documentation to distinguish mono-to-stereo and independent stereo paths. Archive unchanged source bytes by SHA256 under ~/Music/Studio/Real World Acoustic Spaces/Original Recordings; derivative in normal content-addressed pool, original checksum and transformation in preset metadata. Repeat same preparation/credit reuses ID and repairs exact derivative. User-confirmed rights are not independent verification; entries remain User collection / measured origin, not factory-certified. Factory promotion and curated redistribution review pending. No third-party media in repository.
+Tests use synthetic fixtures only. UI preparation runs stopped, on settings thread, no real-time I/O. No waveform editor yet, no automatic direct-path separation, no resampling, no full-length long IR preview. Future C9 Workshop should handle detailed waveform inspection and explicit Ambisonic decode.

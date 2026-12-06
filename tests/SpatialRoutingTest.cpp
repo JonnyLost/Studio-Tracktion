@@ -2,6 +2,7 @@
 #include "../ComposerBounce.h"
 #include "../SpatialRouting.h"
 #include "../SpatialState.h"
+#include "../StageConvolution.h"
 #include "../StudioSpatialEffect.h"
 #include "../StudioReverbEffect.h"
 #include <limits>
@@ -105,7 +106,8 @@ public:
         std::optional<RoomSignal> room;
     };
 
-    Capture capture (te::Edit& edit, const std::function<void()>& onPlay = {}, int seekBlock = -1)
+    Capture capture (te::Edit& edit, const std::function<void()>& onPlay = {}, int seekBlock = -1,
+                     const std::function<void(int)>& afterBlock = {})
     {
         auto& transport = edit.getTransport();
         transport.stop (false, false);
@@ -132,6 +134,7 @@ public:
             audio.processBlock (block, midi);
             for (int ch = 0; ch < 2; ++ch) result.output.copyFrom (ch, i * blockSize, block, ch, 0, blockSize);
             midi.clear();
+            if (afterBlock) afterBlock (i);
         }
         result.room = roomSignal (edit);
         if (level != nullptr)
@@ -641,6 +644,173 @@ Result verifyPhysicalStage()
     const auto offlineRms = energyDb (span, 1);
     if (std::abs (liveRms - offlineRms) > 1.2f)
         return Result::fail ("offline and hosted Stage RMS diverged: " + juce::String (liveRms) + " vs " + juce::String (offlineRms));
+
+    // C5: a local synthetic true-stereo library and separate project snapshot.
+    // Never read or write the product owner's actual registry during this test.
+    namespace lib = acoustics::library;
+    const auto scratch = juce::File::getSpecialLocation (juce::File::tempDirectory)
+        .getNonexistentChildFile ("studio-c5-hosted", "");
+    struct Cleanup
+    {
+        juce::File folder;
+        ~Cleanup() { convolution::testRegistryOverride = juce::File(); folder.deleteRecursively(); }
+    } cleanup { scratch };
+    if (auto status = scratch.createDirectory(); status.failed()) return status;
+    const auto libraryRoot = scratch.getChildFile ("Spaces");
+    lib::Catalog library;
+    if (auto status = lib::create (libraryRoot, "C5 hosted test", library); status.failed()) return status;
+    juce::String demoId;
+    if (auto status = convolution::makeDemo (libraryRoot, library, demoId); status.failed()) return status;
+    lib::Registry roots;
+    convolution::testRegistryOverride = scratch.getChildFile ("Registry.xml");
+    if (auto status = lib::registerRoot (convolution::testRegistryOverride, libraryRoot, roots); status.failed()) return status;
+    const auto* demo = lib::find (library, demoId);
+    if (! demo) return Result::fail ("C5 demo identity");
+    const convolution::Selection selection { { library.id, demoId }, *demo };
+    const auto encoded = convolution::encode (selection);
+    if (auto status = setStageConvolution (*edit, encoded); status.failed()) return status;
+    const auto convolved = device.capture (*edit);
+    te::AuxSendPlugin* managedSend = nullptr;
+    for (auto* plugin : source->pluginList)
+        if (auto* candidate = dynamic_cast<te::AuxSendPlugin*> (plugin))
+            if (candidate->getPluginType() == "studioRoomSendV1") managedSend = candidate;
+    if (! managedSend) return Result::fail ("C6.1 managed send");
+    const float originalBalance = managedSend->studioWetBalance();
+    seat.setProperty ("xMetres", -previousX, nullptr);
+    const float reflectedBalance = managedSend->studioWetBalance();
+    seat.setProperty ("xMetres", previousX, nullptr);
+    if (!(originalBalance < -.01f && reflectedBalance > .01f)
+        || std::abs (managedSend->studioWetBalance() - originalBalance) > .0001f)
+        return Result::fail ("C6.1 wet excitation must follow physical seat and restore");
+    auto changedSelection = selection;
+    changedSelection.preset.room.preSeconds = .015f;
+    changedSelection.preset.controls.wetGain = .8f;
+    const auto changedEncoded = convolution::encode (changedSelection);
+    Result liveRequest = Result::fail ("not requested");
+    bool committed = false;
+    const auto changedLive = device.capture (*edit, [&] { liveRequest = setStageConvolution (*edit, changedEncoded); }, -1,
+        [&] (int)
+        {
+            if (! committed)
+            {
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (4);
+                committed = root[convolution::selectionProperty].toString() == changedEncoded;
+            }
+        });
+    if (liveRequest.failed() || ! committed || ! changedLive.room || changedLive.room->wetPeak < .00001f)
+        return Result::fail ("C6.2 live room adoption: " + liveRequest.getErrorMessage());
+    auto unavailable = changedSelection;
+    unavailable.preset.audioHash = juce::String::repeatedString ("f",64);
+    Result failedRequest = Result::fail ("not requested");
+    bool failureReported = false;
+    const auto failedLive = device.capture (*edit, [&] { failedRequest = setStageConvolution (*edit, convolution::encode (unavailable)); }, -1,
+        [&] (int)
+        {
+            if (! failureReported)
+            {
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (4);
+                failureReported = stageConvolutionStatus (*edit).contains ("Previous room retained");
+            }
+        });
+    if (failedRequest.failed() || ! failureReported || root[convolution::selectionProperty].toString() != changedEncoded
+        || ! failedLive.room || failedLive.room->wetPeak < .00001f)
+        return Result::fail ("C6.2 failed load must retain active room and snapshot");
+    if (auto status = setStageConvolution (*edit, encoded); status.failed()) return status;
+    std::printf ("C6.1/C6.2 hosted directional send, live adoption and failed-load retention passed.\n");
+    if (! convolved.room || convolved.room->wetPeak < .0001f
+        || ! std::isfinite (energyDb (convolved.output, 1))
+        || energyDb (convolved.output, 1, &expected.output) < -80.f)
+        return Result::fail ("C5 shared convolution must render a distinct wet field");
+    mics.getChild (0).setProperty ("mute", true, nullptr);
+    mics.getChild (1).setProperty ("mute", true, nullptr);
+    const auto convMuted = device.capture (*edit);
+    if (energyDb (convMuted.output, 0) > -100.f || energyDb (convMuted.output, 1) > -100.f)
+        return Result::fail ("C5 convolution must respect microphone mute");
+    mics.getChild (0).setProperty ("mute", false, nullptr);
+    mics.getChild (1).setProperty ("mute", false, nullptr);
+    const auto convProject = scratch.getChildFile ("Convolution.tracktionedit");
+    if (! te::EditFileOperations (*edit).writeToFile (convProject, false))
+        return Result::fail ("C5 save project");
+    {
+        auto copy = te::loadEditFromFile (engine, convProject);
+        if (! copy || copy->state.getChildWithName (sceneType)[convolution::selectionProperty].toString() != encoded)
+            return Result::fail ("C5 reopen selection");
+        const auto recalled = device.capture (*copy);
+        if (! recalled.room || recalled.room->wetPeak < .0001f
+            || energyDb (recalled.output, 1, &convolved.output) > -70.f)
+            return Result::fail ("C5 recalled convolution audio");
+    }
+    // C6: full IR is unchanged, hybrid applies a complementary physical-time
+    // window to all four paths without shortening or shifting the recording.
+    auto hybridSelection = selection; hybridSelection.hybrid = true;
+    acoustics::Impulse fullIR, tailIR;
+    if (auto status = convolution::load (selection, fullIR); status.failed()) return status;
+    if (auto status = convolution::load (hybridSelection, tailIR); status.failed()) return status;
+    for (int ch = 0; ch < fullIR.samples.getNumChannels(); ++ch)
+        for (int i = 0; i < fullIR.samples.getNumSamples(); ++i)
+        {
+            const auto seconds = double (i) / fullIR.rate;
+            const auto weight = hybrid::tailWeight (seconds, hybridSelection.splitMs);
+            if (std::abs (tailIR.samples.getSample (ch, i) - fullIR.samples.getSample (ch, i) * weight) > 1.e-7f
+                || std::abs (hybrid::earlyWeight (seconds, hybridSelection.splitMs) + weight - 1.f) > 1.e-6f)
+                return Result::fail ("C6 complementary windows");
+        }
+    if (std::abs (hybrid::tailWeight (.06, 80) - 0.f) > 1.e-6f ||
+        std::abs (hybrid::tailWeight (.08, 80) - .5f) > 1.e-6f ||
+        std::abs (hybrid::tailWeight (.10, 80) - 1.f) > 1.e-6f)
+        return Result::fail ("C6 handoff reference times");
+    auto legacyXml = juce::parseXML (encoded);
+    if (! legacyXml) return Result::fail ("C6 selection XML");
+    legacyXml->setAttribute ("version", 1);
+    legacyXml->removeAttribute ("mode"); legacyXml->removeAttribute ("splitMs");
+    convolution::Selection legacySelection;
+    if (! convolution::decode (legacyXml->toString(), legacySelection) || legacySelection.hybrid)
+        return Result::fail ("C6 must read accepted C5 project selections");
+    const auto hybridEncoded = convolution::encode (hybridSelection);
+    if (auto status = setStageConvolution (*edit, hybridEncoded); status.failed()) return status;
+    const auto hybridAudio = device.capture (*edit);
+    if (! hybridAudio.room || hybridAudio.room->wetPeak < .00001f ||
+        ! std::isfinite (energyDb (hybridAudio.output, 1)) ||
+        energyDb (hybridAudio.output, 1, &convolved.output) < -90.f)
+        return Result::fail ("C6 hybrid must produce a distinct wet and early field");
+    const auto hybridProject = scratch.getChildFile ("Hybrid.tracktionedit");
+    if (! te::EditFileOperations (*edit).writeToFile (hybridProject, false))
+        return Result::fail ("C6 save hybrid");
+    {
+        auto copy = te::loadEditFromFile (engine, hybridProject);
+        if (! copy || ! convolution::hybridMode (copy->state.getChildWithName (sceneType)))
+            return Result::fail ("C6 hybrid project recall");
+        const auto recalled = device.capture (*copy);
+        if (! recalled.room || recalled.room->wetPeak < .00001f ||
+            energyDb (recalled.output, 1, &hybridAudio.output) > -70.f)
+            return Result::fail ("C6 recalled hybrid audio");
+    }
+    mics.getChild (0).setProperty ("mute", true, nullptr);
+    mics.getChild (1).setProperty ("mute", true, nullptr);
+    const auto hybridMuted = device.capture (*edit);
+    if (energyDb (hybridMuted.output, 0) > -100.f || energyDb (hybridMuted.output, 1) > -100.f)
+        return Result::fail ("C6 hybrid microphone mute");
+    mics.getChild (0).setProperty ("mute", false, nullptr);
+    mics.getChild (1).setProperty ("mute", false, nullptr);
+    if (auto status = setStageConvolution (*edit, encoded); status.failed()) return status;
+    std::printf ("C6 hybrid complementary windows, hosted playback, recall and mute passed.\n");
+    const auto media = lib::audioFile (libraryRoot, *demo);
+    const auto movedMedia = scratch.getChildFile ("missing.wav");
+    if (! media.moveFileTo (movedMedia)) return Result::fail ("C5 missing fixture setup");
+    const auto missing = device.capture (*edit);
+    if (! missing.room || missing.room->wetPeak > .000001f)
+        return Result::fail ("C5 missing IR must fail closed");
+    if (! movedMedia.moveFileTo (media)) return Result::fail ("C5 restore fixture");
+    if (auto status = setStageConvolution (*edit, {}); status.failed()) return status;
+    if (root[convolution::lastSelectionProperty].toString() != encoded)
+        return Result::fail ("C6 remember last selected IR for A/B");
+    if (std::abs (managedSend->studioWetBalance()) > .0001f)
+        return Result::fail ("C6.1 algorithmic send balance must be neutral");
+    const auto restoredAlgorithmic = device.capture (*edit);
+    if (energyDb (restoredAlgorithmic.output, 1, &expected.output) > -75.f)
+        return Result::fail ("C5 algorithmic restoration changed accepted audio");
+    std::printf ("C5 hosted convolution: wet peak %.6f, recall, microphone mute, missing-resource silence, algorithmic restoration passed.\n",
+                 double (convolved.room->wetPeak));
 
     auto effect = edit->getPluginCache().createNewPlugin (ReverbPlugin::xmlTypeName, {});
     auto* reverb = dynamic_cast<ReverbPlugin*> (effect.get());
