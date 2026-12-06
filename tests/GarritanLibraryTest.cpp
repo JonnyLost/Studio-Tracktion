@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../InstrumentLibrary.h"
 #include "../GarritanRecovery.h"
+#include "../NativeGpoTranslator.h"
 #include "../InstrumentBrowser.h"
 #include <cstdio>
 #include <filesystem>
@@ -37,6 +38,61 @@ int runLibraryTest()
             audio.setSample (0, i, 0.25f);
         if (! writer || ! writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()))
             return fail ("write synthetic PCM");
+    }
+    // NL4 end-to-end fixture uses only synthetic recordings and bank metadata.
+    {
+        const auto install=sandbox.getChildFile("NL4 Source");
+        const auto defs=install.getChildFile("Instruments");
+        const auto banks=install.getChildFile("Banks").getChildFile("Standard");
+        const auto notation=install.getChildFile("Banks").getChildFile("Notation");
+        const auto wavs=sandbox.getChildFile("NL4 WAVs");
+        const auto output=sandbox.getChildFile("NL4 Output");
+        for(const auto& f:{defs,banks,notation,wavs,output})if(f.createDirectory().failed())return fail("NL4 fixture roots");
+        const auto wav=wavs.getChildFile("Tone.wav");
+        if(!sample.copyFileTo(wav))return fail("NL4 fixture WAV");
+        if(!defs.getChildFile("Tone.sfz").replaceWithText("<control> default_path=$sample_dir\\n<global> polyphony=$polyphony\\n<region> sample=Tone.audio key=C4 loop_mode=loop_continuous loop_start=12 loop_end=300\\n")||
+            !defs.getChildFile("Unresolved.sfz").replaceWithText("<control> default_path=$sample_dir\\n<region> sample=Tone.audio locc$missing_cc=0\\n")||
+            !defs.getChildFile("Partial.sfz").replaceWithText("<control> default_path=$sample_dir\\n<region> sample=Tone.audio key=C4 ampeg_attack_shape=1\\n"))
+            return fail("NL4 synthetic definitions");
+        const auto bank=banks.getChildFile("Synthetic.bank.xml");
+        if(!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Personal Orchestra 4">
+<Define name="$sample_dir" value="$Banks/synthetic"/>
+<Define name="$polyphony" value="16"/>
+<AriaProgram id="001" name="Standard/Strings/Native Tone" category="Strings">
+<AriaElement id="0" path="../../Instruments/tone.sfz"><Define name="$polyphony" value="32"/></AriaElement>
+</AriaProgram>
+<AriaProgram id="002" name="Standard/Strings/Unresolved"><AriaElement id="0" path="../../Instruments/Unresolved.sfz"/></AriaProgram>
+<AriaProgram id="003" name="Standard/Strings/Partial"><AriaElement id="0" path="../../Instruments/Partial.sfz"/></AriaProgram>
+</AriaBank>)xml")||!notation.getChildFile("Ignored.bank.xml").replaceWithText("Must never be parsed"))
+            return fail("NL4 bank fixture and Notation exclusion");
+        std::atomic<bool> cancelled{false};std::atomic<int> done{0},percent{0};
+        const auto hash=recovery::checksum(wav,cancelled);
+        const auto json=wav.getSiblingFile("Conversion.json");
+        const auto reportText=String(R"json({"operation":"convert","cancelled":false,"recordings":[{"status":"converted","source":"Tone.audio","output":"Tone.wav","bits":16,"channels":1,"rate":48000,"frames":4800,"source_sha256":")json")+hash+"\",\"wav_sha256\":\""+hash+"\"}]}";
+        if(!json.replaceWithText(reportText))return fail("NL4 report fixture");
+        nativegpo::Summary strict;
+        auto result=nativegpo::run({install,wavs,json,output},false,cancelled,done,percent,strict);
+        if(result.failed()){std::fprintf(stderr,"%s\\n",result.getErrorMessage().toRawUTF8());return fail("NL4 strict run");}
+        if(strict.banks!=1||strict.programs!=3||strict.candidates!=1||strict.blocked!=2||strict.verified!=1||done!=3)return fail("NL4 strict enumeration and quarantined definitions");
+        const auto presets=strict.directory.findChildFiles(File::findFiles,false,"*.studiosampler");
+        sampler::Instrument loaded;
+        if(presets.size()!=1||sampler::Plugin::preparePreset(presets[0],{},loaded).failed()||loaded.settings.polyphony!=32||
+            loaded.name!="Native Tone"||loaded.zones.size()!=1||loaded.zones[0].file!=wav||loaded.zones[0].mapping.loopEnd!=301)
+            return fail("NL4 native preset bank macro override, loop and original WAV reference");
+        const auto xml=XmlDocument::parse(strict.report);
+        if(!xml||xml->getStringAttribute("state")!="review-complete"||xml->getIntAttribute("unprocessed")!=0)return fail("NL4 structured review report");
+        nativegpo::Summary review;done=0;
+        result=nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,review);
+        if(result.failed()||review.candidates!=2||review.blocked!=1||review.directory==strict.directory)return fail("NL4 explicit partial review and unique output");
+        auto tampered=reportText.replace(hash,String::repeatedString("0",64));
+        if(!json.replaceWithText(tampered))return fail("NL4 tampered report fixture");
+        nativegpo::Summary rejected;done=0;
+        result=nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,rejected);
+        if(result.failed()||rejected.candidates!=0||rejected.blocked!=3||rejected.verified!=0)return fail("NL4 reject SHA mismatch");
+        if(recovery::checksum(wav,cancelled)!=hash)return fail("NL4 source WAV unchanged");
+        nativegpo::Summary stopped;cancelled=true;
+        if(nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,stopped).wasOk()||stopped.directory!=File())return fail("NL4 pre-cancellation");
+        std::puts("NL4: Standard-only enumeration, case resolution, bank macros, SHA checks, strict/review separation, native preset reopen and cancellation passed.");
     }
     MemoryBlock originalAudio;
     if (! sample.loadFileAsData (originalAudio)) return fail ("read synthetic PCM before discovery");
