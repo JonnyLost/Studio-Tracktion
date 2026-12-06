@@ -13,7 +13,7 @@
 
 namespace studio::sampler {
 constexpr int modLfos=4, modEnvelopes=2, modPoints=4, modRoutes=16;
-enum ModParam { modAttack, modDecay, modSustain, modRelease, modPitch, modVolume,
+enum ModParam { modAttack, modDecay, modSustain, modRelease, modPitch, modVolume, modAmplitude,
     modLfoBase, modEgBase=modLfoBase+modLfos*3, modParamCount=modEgBase+modEnvelopes*10 };
 constexpr int lfoParam(int i,int p){return modLfoBase+i*3+p;} // Hz, cents, dB
 constexpr int egParam(int i,int p){return modEgBase+i*10+p;} // times 0..3, levels 4..7, cents, percent
