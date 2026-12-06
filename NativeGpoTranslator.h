@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "GarritanRecovery.h"
+
+namespace studio::nativegpo
+{
+using namespace juce;
+namespace fs=std::filesystem;
+struct Inputs { File installation,wavs,conversionReport,outputParent; };
+struct Summary { File directory,report; int banks=0,programs=0,candidates=0,blocked=0,verified=0; };
+inline void require(bool good,const char* message){if(!good)throw std::runtime_error(message);}
+inline bool sha(const String& s){
+    return s.length()==64&&s.containsOnly("0123456789abcdefABCDEF");
+}
+inline bool relative(const sfz::Path& p){
+    if(p.empty()||p.is_absolute()||p.has_root_name()||p.has_root_directory())return false;
+    for(const auto& part:p)if(part==".."||part=="."||part.empty()||part.string().find(':')!=std::string::npos)return false;
+    return true;
+}
+inline String key(const sfz::Path& p){
+    const auto s=p.generic_u8string();
+    return String::fromUTF8(reinterpret_cast<const char*>(s.data()),int(s.size())).toLowerCase();
+}
+inline File child(const File& root,const sfz::Path& p){return recovery::localFile((recovery::localPath(root)/p).lexically_normal());}
+inline File canonicalDirectory(const File& root){
+    require(root.isDirectory()&&!root.isSymbolicLink(),"Choose a real directory, not a symbolic link.");
+    return recovery::localFile(fs::canonical(recovery::localPath(root)));
+}
+// Check each component, not just the leaf. Existing source trees are read-only.
+inline bool safeFile(const File& root,const File& file){
+    const auto rel=recovery::localPath(file).lexically_relative(recovery::localPath(root));
+    if(!relative(rel)||!recovery::inside(root,file))return false;
+    auto p=recovery::localPath(root);
+    std::error_code ec;
+    for(const auto& part:rel){p/=part;const auto s=fs::symlink_status(p,ec);if(ec||fs::is_symlink(s))return false;}
+    return file.existsAsFile();
+}
+using Index=std::map<String,File>;
+inline Index indexFiles(const File& root,const std::atomic<bool>& cancelled){
+    Index out;int visited=0;
+    for(fs::recursive_directory_iterator it(recovery::localPath(root)),end;it!=end;++it){
+        if(cancelled.load())throw std::runtime_error("Cancelled.");
+        if(++visited>50000)throw std::runtime_error("Source tree exceeds 50,000 entries.");
+        const auto status=it->symlink_status();
+        if(fs::is_symlink(status)){it.disable_recursion_pending();continue;}
+        if(!fs::is_regular_file(status))continue;
+        const auto k=key(it->path().lexically_relative(recovery::localPath(root)));
+        if(!out.emplace(k,recovery::localFile(it->path())).second)
+            throw std::runtime_error("Case-insensitive source path collision.");
+    }
+    return out;
+}
+inline File resolve(const File& root,const Index& index,const sfz::Path& requested){
+    const auto r=requested.lexically_normal().lexically_relative(recovery::localPath(root));
+    if(!relative(r))throw std::runtime_error("Definition path escapes approved root.");
+    const auto it=index.find(key(r));
+    if(it==index.end()||!safeFile(root,it->second))throw std::runtime_error("Missing or unsafe full-relative definition path.");
+    return it->second;
+}
+struct Recording { sfz::Path output; String sourceSha,wavSha; recovery::Pcm pcm; };
+using Recordings=std::map<String,Recording>;
+inline Recordings readReport(const File& file){
+    require(file.existsAsFile()&&!file.isSymbolicLink()&&file.getSize()>0&&file.getSize()<=32*1024*1024,"Select the NL1.2 conversion JSON (maximum 32 MiB).");
+    const auto v=JSON::parse(file);
+    require(v.isObject()&&v.getProperty("operation",{}).toString()=="convert"
+        &&v.getProperty("cancelled",{}).isBool()&&!bool(v.getProperty("cancelled",{})),"Report is not a completed recording conversion.");
+    const auto rows=v.getProperty("recordings",{});const auto* a=rows.getArray();
+    require(a&&a->size()>0&&a->size()<=20000,"Invalid conversion report recording inventory.");
+    Recordings out;std::set<String> outputs;
+    for(const auto& row:*a){
+        require(row.isObject(),"Invalid recording report entry.");
+        const auto str=[&](const char* k){const auto x=row.getProperty(k,{});require(x.isString(),"Missing recording report string.");return x.toString();};
+        const auto integer=[&](const char* k,int64 lo,int64 hi){const auto x=row.getProperty(k,{});require(x.isInt()||x.isInt64(),"Missing recording report integer.");const auto n=int64(x);require(n>=lo&&n<=hi,"Recording report integer out of range.");return n;};
+        const auto status=str("status");
+        require(status=="converted"||status=="reused","Report contains incomplete/skipped recordings; finish NL1 first.");
+        const auto source=sfz::path(str("source").toStdString()),output=sfz::path(str("output").toStdString());
+        require(relative(source)&&relative(output),"Unsafe recording path in report.");
+        auto expected=source;expected.replace_extension(".wav");
+        require(key(expected)==key(output)&&key(output.extension())==".wav","Report output does not match source relative path.");
+        Recording rec;rec.output=output;rec.sourceSha=str("source_sha256").toLowerCase();rec.wavSha=str("wav_sha256").toLowerCase();
+        require(sha(rec.sourceSha)&&sha(rec.wavSha),"Invalid source/WAV SHA-256 in report.");
+        rec.pcm.bits=unsigned(integer("bits",16,24));require(rec.pcm.bits==16||rec.pcm.bits==24,"Unsupported PCM depth.");
+        rec.pcm.channels=unsigned(integer("channels",1,2));rec.pcm.rate=unsigned(integer("rate",8000,384000));
+        rec.pcm.frames=std::uint64_t(integer("frames",1,std::numeric_limits<int>::max()-2));
+        require(outputs.insert(key(output)).second&&out.emplace(key(source),std::move(rec)).second,"Duplicate recording source or output path.");
+    }
+    return out;
+}
+struct Verified { File file; int64 bytes=0; Time time; };
+inline Verified verifyRecording(const File& root,const Recording& rec,const std::atomic<bool>& cancelled){
+    const auto file=child(root,rec.output);
+    require(safeFile(root,file),"Missing or unsafe converted WAV path.");
+    const auto bytes=file.getSize();const auto time=file.getLastModificationTime();
+    std::ifstream stream(recovery::localPath(file),std::ios::binary);
+    const auto pcm=recovery::inspect(stream,std::uint64_t(bytes));
+    require(pcm.bits==rec.pcm.bits&&pcm.channels==rec.pcm.channels&&pcm.rate==rec.pcm.rate&&pcm.frames==rec.pcm.frames,"WAV format or length differs from conversion report.");
+    require(recovery::checksum(file,cancelled)==rec.wavSha,"Converted WAV SHA-256 mismatch.");
+    require(file.getSize()==bytes&&file.getLastModificationTime()==time,"WAV changed during verification.");
+    return {file,bytes,time};
+}
+struct Program { File bank,definition; recovery::BankProgram entry; String bankHash,problem; };
+inline std::vector<Program> programs(const File& root,const std::atomic<bool>& cancelled,int& bankCount){
+    const auto definitions=canonicalDirectory(root.getChildFile("Instruments"));
+    const auto banks=canonicalDirectory(root.getChildFile("Banks").getChildFile("Standard"));
+    require(recovery::inside(root,definitions)&&recovery::inside(root,banks),"Bank or Instruments root escapes installation.");
+    const auto defs=indexFiles(definitions,cancelled),bankFiles=indexFiles(banks,cancelled);
+    std::vector<Program> result;
+    for(const auto& [k,file]:bankFiles){
+        if(!k.endsWith(".bank.xml"))continue;
+        require(safeFile(banks,file),"Unsafe Standard bank path.");
+        ++bankCount;const auto hash=recovery::checksum(file,cancelled);
+        const auto entries=recovery::readBank(file,true);
+        require(!entries.empty(),"Empty or invalid Standard bank.");
+        require(recovery::checksum(file,cancelled)==hash,"Bank changed during enumeration.");
+        for(const auto& entry:entries){
+            Program p{file,{},entry,hash,{}};
+            try{p.definition=resolve(definitions,defs,recovery::localPath(file).parent_path()/sfz::path(entry.path.toStdString()));}
+            catch(const std::exception& e){p.problem=String::fromUTF8(e.what());}
+            result.push_back(std::move(p));
+            require(result.size()<=4096,"Standard program inventory exceeds 4096.");
+        }
+    }
+    require(bankCount>0&&!result.empty(),"No Standard bank programs found.");
+    return result;
+}
+inline String sourceId(const File& root,const Program& p){
+    return p.bank.getRelativePathFrom(root)+":"+p.entry.id;
+}
+inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancelled,std::atomic<int>& completed,
+                  std::atomic<int>& currentPercent,Summary& summary){
+    try{
+        in.installation=canonicalDirectory(in.installation);in.wavs=canonicalDirectory(in.wavs);in.outputParent=canonicalDirectory(in.outputParent);
+        require(recovery::separateDestination(in.installation,in.outputParent)&&recovery::separateDestination(in.wavs,in.outputParent),"Choose an output directory separate from both source trees.");
+        const auto reportHash=recovery::checksum(in.conversionReport,cancelled);
+        const auto recordings=readReport(in.conversionReport);
+        require(recovery::checksum(in.conversionReport,cancelled)==reportHash,"Conversion report changed during read.");
+        auto list=programs(in.installation,cancelled,summary.banks);summary.programs=int(list.size());
+        const auto defs=in.installation.getChildFile("Instruments");
+        const auto definitionIndex=indexFiles(defs,cancelled);
+        require(!cancelled.load(),"Cancelled before creating output.");
+        summary.directory=in.outputParent.getChildFile("NL4 Review "+Uuid().toString());
+        require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
+        summary.report=summary.directory.getChildFile("Translation Report.xml");
+        XmlElement report("STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope","Standard only");
+        report.setAttribute("state","incomplete");report.setAttribute("conversionReportSha256",reportHash);
+        report.setAttribute("sourceRoot",in.installation.getFullPathName());report.setAttribute("wavRoot",in.wavs.getFullPathName());
+        report.setAttribute("bankCount",summary.banks);report.setAttribute("programCount",summary.programs);
+        report.setAttribute("reviewCandidatesApproved",allowReviewCandidates);
+        auto* rows=report.createNewChildElement("PROGRAMS");
+        auto* used=report.createNewChildElement("VERIFIED_RECORDINGS");
+        std::map<String,Verified> verified;
+        const auto save=[&](){
+            report.setAttribute("candidates",summary.candidates);report.setAttribute("blocked",summary.blocked);report.setAttribute("verifiedRecordings",summary.verified);
+            TemporaryFile tmp(summary.report);
+            return report.writeTo(tmp.getFile())&&tmp.overwriteTargetFileWithTemporary();
+        };
+        require(save(),"Cannot write initial NL4 report.");
+        for(const auto& p:list){
+            if(cancelled.load())break;
+            currentPercent.store(0);
+            auto* row=rows->createNewChildElement("PROGRAM");
+            const auto id=sourceId(in.installation,p);
+            row->setAttribute("id",id);row->setAttribute("name",p.entry.name);row->setAttribute("category",p.entry.category);
+            row->setAttribute("bankSha256",p.bankHash);row->setAttribute("definition",p.entry.path);row->setAttribute("gui",p.entry.gui);
+            String details,error;
+            try{
+                if(p.problem.isNotEmpty())throw std::runtime_error(p.problem.toStdString());
+                require(recovery::checksum(p.bank,cancelled)==p.bankHash,"Bank changed after enumeration.");
+                const auto definitionHash=recovery::checksum(p.definition,cancelled);
+                row->setAttribute("definitionSha256",definitionHash);
+                row->setAttribute("resolvedDefinition",p.definition.getRelativePathFrom(in.installation));
+                auto macros=p.entry.macros;
+                macros["$sample_dir"]=in.wavs.getFullPathName().replaceCharacter('\\','/').toStdString()+"/";
+                sampler::Plugin::SfzRecovery recovery;
+                recovery.allowPartial=allowReviewCandidates;
+                recovery.installationMacros=macros;
+                recovery.fluteDynamicsFallback=p.entry.name=="Standard/1. Woodwinds/1. Flutes/Flute Solo Vib"&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")&&p.definition.getFileName().equalsIgnoreCase("Flute Solo V.sfz");
+                std::map<File,String> dependencies;
+                recovery.permits=[&](const File& f){
+                    if(!safeFile(defs,f))return false;
+                    dependencies.emplace(f,studio::recovery::checksum(f,cancelled));return true;
+                };
+                recovery.resolveDefinition=[&](const File& f){return resolve(defs,definitionIndex,studio::recovery::localPath(f));};
+                std::set<String> programRecordings;
+                recovery.installSample=[&](const File& requested,File& installed)->Result{
+                    try{
+                        const auto rel=studio::recovery::localPath(requested).lexically_normal().lexically_relative(studio::recovery::localPath(in.wavs));
+                        require(relative(rel),"Sample reference escapes approved WAV tree.");
+                        const auto k=key(rel);const auto rec=recordings.find(k);
+                        require(rec!=recordings.end(),"Full-relative recording path absent from NL1 conversion report.");
+                        auto it=verified.find(k);
+                        if(it==verified.end()){
+                            it=verified.emplace(k,verifyRecording(in.wavs,rec->second,cancelled)).first;
+                            auto* item=used->createNewChildElement("WAV");item->setAttribute("source",k);
+                            item->setAttribute("output",key(rec->second.output));item->setAttribute("sha256",rec->second.wavSha);
+                            item->setAttribute("sourceSha256",rec->second.sourceSha);++summary.verified;
+                        }
+                        const auto& v=it->second;
+                        require(safeFile(in.wavs,v.file)&&v.file.getSize()==v.bytes&&v.file.getLastModificationTime()==v.time,"Verified WAV changed or disappeared.");
+                        installed=v.file;programRecordings.insert(k);return Result::ok();
+                    }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
+                };
+                sampler::Instrument instrument;
+                const auto converted=sampler::Plugin::prepareSfz(p.definition,{},instrument,details,&cancelled,&currentPercent,&recovery);
+                if(converted.failed())throw std::runtime_error(converted.getErrorMessage().toStdString());
+                require(!cancelled.load(),"Cancelled before publishing candidate.");
+                require(studio::recovery::checksum(p.definition,cancelled)==definitionHash,"Definition changed during translation.");
+                for(const auto& [file,hash]:dependencies)require(studio::recovery::checksum(file,cancelled)==hash,"SFZ dependency changed during translation.");
+                require(studio::recovery::checksum(p.bank,cancelled)==p.bankHash,"Bank changed during translation.");
+                instrument.name=p.entry.name.fromLastOccurrenceOf("/",false,false).substring(0,120);
+                instrument.sourceInstrument=id;instrument.sourceLibrary="GPO4 Standard — NL4 review";
+                const auto target=summary.directory.getChildFile(studio::recovery::digest(id).substring(0,16)+".studiosampler");
+                const auto saved=sampler::Plugin::writeConvertedPreset(instrument,target);
+                if(saved.failed())throw std::runtime_error(saved.getErrorMessage().toStdString());
+                sampler::Instrument reopened;
+                const auto check=sampler::readInstrumentDocument(target.loadFileAsString(),target.getParentDirectory(),reopened);
+                if(check.failed()||reopened.zones.size()!=instrument.zones.size()||reopened.groups.size()!=instrument.groups.size()){
+                    target.deleteFile();throw std::runtime_error("Candidate failed native preset round-trip.");
+                }
+                row->setAttribute("status","review-candidate");row->setAttribute("preset",target.getFileName());
+                row->setAttribute("presetSha256",studio::recovery::checksum(target,cancelled));
+                row->setAttribute("regions",int(instrument.zones.size()));row->setAttribute("groups",int(instrument.groups.size()));
+                row->setAttribute("recordings",int(programRecordings.size()));
+                auto* refs=row->createNewChildElement("RECORDINGS");for(const auto& k:programRecordings)refs->createNewChildElement("REF")->setAttribute("source",k);
+                auto* deps=row->createNewChildElement("DEPENDENCIES");for(const auto& [file,hash]:dependencies){auto* dep=deps->createNewChildElement("FILE");dep->setAttribute("path",file.getRelativePathFrom(in.installation));dep->setAttribute("sha256",hash);}
+                ++summary.candidates;
+            }catch(const std::exception& e){error=String::fromUTF8(e.what());row->setAttribute("status","blocked");++summary.blocked;}
+            if(error.isNotEmpty())row->createNewChildElement("ERROR")->addTextElement(error);
+            if(details.isNotEmpty())row->createNewChildElement("COMPATIBILITY")->addTextElement(details);
+            ++completed;
+            // Durable report after each program; unprocessed entries are counted below.
+            require(save(),"Could not update NL4 translation report; review directory is incomplete.");
+        }
+        report.setAttribute("unprocessed",summary.programs-summary.candidates-summary.blocked);
+        report.setAttribute("state",cancelled.load()?"cancelled":"review-complete");
+        require(save(),"Cannot finalize NL4 report.");
+        return Result::ok();
+    }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
+}
+}
