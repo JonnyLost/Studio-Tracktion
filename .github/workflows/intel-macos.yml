@@ -16,6 +16,7 @@ on:
       - feature/studio-native-library-gpo4-nl31
       - feature/studio-native-library-gpo4-nl32
       - feature/studio-native-library-gpo4-nl33
+      - feature/studio-native-library-gpo4-nl4
       - integration/studio-0.2-complete-stage-instruments
       - feature/studio-stage-designer-usability
       - integration/studio-unified
@@ -412,6 +413,8 @@ jobs:
             name=Studio-NL32-Intel
           elif [[ "$GITHUB_REF_NAME" == "feature/studio-native-library-gpo4-nl33" || "$GITHUB_HEAD_REF" == "feature/studio-native-library-gpo4-nl33" ]]; then
             name=Studio-NL33-Intel
+          elif [[ "$GITHUB_REF_NAME" == "feature/studio-native-library-gpo4-nl4" || "$GITHUB_HEAD_REF" == "feature/studio-native-library-gpo4-nl4" ]]; then
+            name=Studio-NL4-Intel
           fi
           ditto -c -k --sequesterRsrc --keepParent "build/Studio_artefacts/$STUDIO_CONFIG/Studio.app" "$RUNNER_TEMP/$name.zip"
           echo "name=$name" >> "$GITHUB_OUTPUT"
