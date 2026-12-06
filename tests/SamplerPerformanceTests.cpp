@@ -29,12 +29,14 @@ int main()
 
     auto sample=std::make_shared<Sample>();sample->rate=48000;sample->left.resize(8192,0.01f);
     Bank bank;bank.sampleRevision=1;bank.settings.polyphony=maxVoices;bank.settings.attack=0;bank.settings.gainDb=0;
-    for(int note=0;note<128;++note)for(int layer=0;layer<8;++layer)
+    constexpr int layers=maxZones/128;
+    static_assert(maxZones%128==0&&layers<=127);
+    for(int note=0;note<128;++note)for(int layer=0;layer<layers;++layer)
     {
-        Zone z;z.sample=sample;z.root=z.low=z.high=note;z.soft=layer*16+1;z.hard=std::min(127,(layer+1)*16);bank.zones.push_back(z);
+        Zone z;z.sample=sample;z.root=z.low=z.high=note;z.soft=layer*127/layers+1;z.hard=(layer+1)*127/layers;bank.zones.push_back(z);
     }
     assert(bank.zones.size()==maxZones);
-    auto slow=bank;bank.buildIndex();assert(bank.indexed&&bank.noteZones[60].size()==8);
+    auto slow=bank;bank.buildIndex();assert(bank.indexed&&bank.noteZones[60].size()==layers);
     Engine indexed,reference;indexed.prepare(48000);reference.prepare(48000);
     constexpr int block=128;
     std::array<float,block> il{},rl{};
@@ -63,5 +65,5 @@ int main()
             for(auto v:il)assert(std::isfinite(v));
         }
     const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-    std::printf("Sampler M26: shared allocation, budget, adaptive page capacity, 1024-zone indexed parity, 128 voices, 32-engine stress passed (%.1f ms synthetic workload).\n",ms);
+    std::printf("Sampler M26: shared allocation, budget, adaptive page capacity, %d-zone indexed parity, 128 voices, 32-engine stress passed (%.1f ms synthetic workload).\n",maxZones,ms);
 }
