@@ -396,6 +396,91 @@ int runLibraryTest()
     sampler::Instrument offline;
     if(sampler::Plugin::preparePreset(portable.getChildFile(first.getFileName()),{},offline).failed()||offline.zones.size()!=1)
         return fail("G1.6 offline source reload");
+
+    // G1.8: original headerless PCM only, no identical reference WAV.
+    const auto reviewDefs=sandbox.getChildFile("G18 definitions");
+    const auto reviewSamples=sandbox.getChildFile("G18 samples");
+    const auto reviewDest=sandbox.getChildFile("G18 destination");
+    if(reviewDefs.createDirectory().failed()||reviewSamples.createDirectory().failed())
+        return fail("audition fixture folders");
+    const auto reviewPatch=reviewDefs.getChildFile("Celesta synthetic.sfz");
+    const auto unrelatedPatch=reviewDefs.getChildFile("Other synthetic.sfz");
+    const auto rawOne=reviewSamples.getChildFile("Note A.audio");
+    const auto rawTwo=reviewSamples.getChildFile("Note B.audio");
+    auto makeTone=[&](const File& file,double hz){
+        std::ofstream out(recovery::localPath(file),std::ios::binary);
+        if(!out)return false;
+        for(int i=0;i<16000;++i){
+            const auto v=std::int32_t(12000.0*std::sin(6.283185307179586*hz*i/44100.0));
+            recovery::writeLittle(out,std::uint32_t(v),2);
+            recovery::writeLittle(out,std::uint32_t(v/2),2);
+        }
+        return bool(out.flush());
+    };
+    if(!makeTone(rawOne,440)||!makeTone(rawTwo,660)||
+       !reviewPatch.replaceWithText("<region> sample=Note A.audio key=A4 loop_mode=loop_continuous loop_start=100 loop_end=15000\n<region> sample=Note B.audio key=E5\n")||
+       !unrelatedPatch.replaceWithText("<region> sample=Note A.audio key=A4\n"))
+        return fail("audition fixture data");
+    Progress reviewBeforeProgress;auto reviewBefore=scan(reviewDefs,reviewBeforeProgress,{},reviewSamples,reviewDest,"GPO4");
+    const auto findReview=[&](const Inventory& list,const File& file)->const Definition*{
+        for(const auto& d:list.definitions)if(d.source==file)return &d;return nullptr;
+    };
+    auto* reviewItem=findReview(reviewBefore,reviewPatch);
+    if(!reviewBefore.complete||!reviewBefore.recoverySources||!reviewItem||
+       reviewItem->pendingRaw.size()!=2||reviewItem->compatibility!=Compatibility::unsupported||
+       reviewBefore.auditionSupported!=0||reviewBefore.uniqueVerified!=0)
+        return fail("unapproved raw discovery");
+    recovery::AuditionReview review;
+    review.roots=reviewBefore.recoverySources;review.definition=reviewPatch;
+    review.destination=reviewDest;review.recordings=reviewItem->pendingRaw;
+    std::atomic<bool> reviewCancelled{true},reviewRunning{false};
+    if(recovery::prepareAudition(review,reviewCancelled).wasOk()||
+       recovery::saveAudition(review,reviewRunning).wasOk())
+        return fail("audition cancellation and approval gate");
+    if(auto result=recovery::prepareAudition(review,reviewRunning);result.failed()){
+        std::fprintf(stderr,"%s\n",result.getErrorMessage().toRawUTF8());return fail("candidate screening");
+    }
+    int choice=-1;
+    for(std::size_t i=0;i<review.choices.size();++i){
+        const auto& p=review.choices[i].format;
+        if(p.bits==16&&p.channels==2&&!p.bigEndian)choice=int(i);
+    }
+    if(choice<0||recovery::previewAudition(review,choice,44100,reviewRunning).failed()||
+       !review.preview.existsAsFile()||recovery::saveAudition(review,reviewCancelled).wasOk()||
+       recovery::saveAudition(review,reviewRunning).failed())
+        return fail("preview and explicit checksum-scoped approval");
+    {
+        std::ifstream audition(recovery::localPath(review.preview),std::ios::binary);
+        const auto p=recovery::inspect(audition,std::uint64_t(review.preview.getSize()));
+        if(p.bits!=16||p.channels!=2||p.rate!=44100)return fail("preview WAV layout");
+    }
+    Progress reviewAfterProgress;auto reviewAfter=scan(reviewDefs,reviewAfterProgress,{},reviewSamples,reviewDest,"GPO4");
+    const auto* accepted=findReview(reviewAfter,reviewPatch);
+    const auto* unrelated=findReview(reviewAfter,unrelatedPatch);
+    if(!accepted||!unrelated||accepted->compatibility!=Compatibility::partial||
+       unrelated->compatibility!=Compatibility::unsupported||reviewAfter.uniqueVerified!=0||
+       reviewAfter.auditionSupported!=2||!accepted->pendingRaw.empty())
+        return fail("audition scope and independent verification separation");
+    File auditionPreset;
+    if(convert(reviewAfter,*accepted,reviewDest,false,reviewAfterProgress,auditionPreset).wasOk()||
+       convert(reviewAfter,*accepted,reviewDest,true,reviewAfterProgress,auditionPreset).failed()||
+       !auditionPreset.existsAsFile())
+        return fail("explicit partial approval and native audition conversion");
+    if(!makeTone(rawOne,442))return fail("changed source fixture");
+    Progress reviewChangedProgress;auto reviewChanged=scan(reviewDefs,reviewChangedProgress,{},reviewSamples,reviewDest,"GPO4");
+    const auto* changed=findReview(reviewChanged,reviewPatch);
+    if(!changed||changed->compatibility!=Compatibility::unsupported||changed->pendingRaw.size()!=1||
+       reviewChanged.auditionSupported!=1)
+        return fail("changed original invalidates only its own approval");
+    const auto noise=reviewSamples.getChildFile("Noise.audio");
+    std::vector<char> noiseBytes(16384);std::uint32_t rng=0x13572468;
+    for(auto& x:noiseBytes){rng=rng*1664525u+1013904223u;x=char(rng>>24);}
+    if(!noise.replaceWithData(noiseBytes.data(),noiseBytes.size()))return fail("noise fixture");
+    recovery::AuditionReview rejected;rejected.roots=reviewBefore.recoverySources;
+    rejected.definition=reviewPatch;rejected.destination=reviewDest;rejected.recordings.emplace(noise,1);
+    if(recovery::prepareAudition(rejected,reviewRunning).wasOk())
+        return fail("noise-like unknown data must not be approved");
+
     std::puts ("Garritan read-only inventory, sampler conversion, MIDI and memory sharing passed.");
     return 0;
 }
