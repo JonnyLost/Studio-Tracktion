@@ -53,6 +53,9 @@ struct SfzRegion
     float attack = 0, decay = 0, sustain = 1, release = 0.001f;
     float velocityTrack = 100, pan = 0;
     float hold = 0, lowpassHz = 0; // Optional G1.7 imported region fields.
+    bool cc1GainEnabled = false;
+    int cc1Default = 0;
+    std::array<float,128> cc1Gain {}; // G1.9: native linear amplitude lookup.
     int transpose = 0, keyTrack = 100;
     int fadeInLow = 0, fadeInHigh = 0, fadeOutLow = 127, fadeOutHigh = 127;
 };
@@ -122,7 +125,7 @@ private:
     struct Channel
     {
         float volume = 1, expression = 1, bend = 0, modulation = 0, pressure = 0;
-        bool pedal = false;
+        bool pedal = false, modulationReceived = false;
         int selectedKey = -1;
         std::array<unsigned char, 128> cc {};
     };
@@ -133,6 +136,7 @@ private:
         int channel = 0, note = 0, source = 0;
         float velocityGain = 0, level = 0, releaseStep = 0;
         float streamGain = 1, lastLeft = 0, lastRight = 0;
+        float controllerGain = 1;
         SfzRegion sfz;
         double position = 0, baseStep = 0;
         std::uint64_t age = 0;
