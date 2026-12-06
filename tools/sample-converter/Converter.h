@@ -174,13 +174,14 @@ inline bool equalFiles(const fs::path& a,const fs::path& b,const std::atomic<boo
 // The hash is supplied by the host (CommonCrypto SHA-256 in the Mac app).
 using Digest=std::function<std::string(const fs::path&)>;
 struct Result { Format format; std::string sourceHash,outputHash; bool reused=false; };
-inline Result convertOne(const Item& item,std::optional<Pcm> approved,const Digest& digest,const std::atomic<bool>& cancel) {
+inline Result convertOne(const Item& item,std::optional<Pcm> approved,const Digest& digest,const std::atomic<bool>& cancel,std::uint64_t minimumFrames=0) {
     checkNoLinks(item.source);
     checkNoLinks(item.output);
     if(cancel.load())throw std::runtime_error("Cancelled.");
     const auto sourceHash=digest(item.source);
     const auto size=fs::file_size(item.source);
     const auto format=analyze(item.source,approved,cancel);
+    validateBounds(format,minimumFrames);
     fs::create_directories(item.output.parent_path());
     checkNoLinks(item.output.parent_path());
     TempDirectory temp(item.output.parent_path());auto staged=temp.path/"recording.wav";
