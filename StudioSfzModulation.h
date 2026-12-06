@@ -35,6 +35,7 @@ inline SourceEffects sourceEffects(const Document& d){
 struct ModTranslation {
     sampler::ModProgram program;
     sampler::TimbreSpec timbre;
+    float legacyLowpassHz=0; // Static legacy one-pole filter remains in original preset field.
     std::set<std::string> consumed, warnings;
 };
 inline ModTranslation translateModulation(const Document& d,const Opcodes& o){
@@ -117,7 +118,16 @@ inline ModTranslation translateModulation(const Document& d,const Opcodes& o){
     if(present("cutoff")){
         const auto mode=lower(get(o,"fil_type","lpf_2p"));
         // Only the two filter families observed in the supplied library.
-        if(mode=="lpf_1p"||mode=="lpf_4p"){
+        const auto hz=number(get(o,"cutoff","20000"));
+        const auto resonance=number(get(o,"resonance","0"));
+        const bool dynamic=std::any_of(o.begin(),o.end(),[](const auto& kv){
+            return kv.first.starts_with("cutoff_oncc")||kv.first.starts_with("resonance_oncc");
+        });
+        if(mode=="lpf_1p"&&!dynamic&&hz&&*hz>=20&&*hz<=20000&&resonance&&*resonance==0){
+            out.legacyLowpassHz=float(value("cutoff",20000,20,20000));
+            if(has("fil_type"))out.consumed.insert("fil_type");
+            if(has("resonance"))out.consumed.insert("resonance");
+        }else if(mode=="lpf_1p"||mode=="lpf_4p"){
             t.lowpass=mode=="lpf_1p"?1:4;
             p.base[modCutoff]=float(value("cutoff",20000,0,30000));
             routes("cutoff",modCutoffCents,14400);
