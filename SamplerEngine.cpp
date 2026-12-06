@@ -110,7 +110,7 @@ bool validMapping (const Zone& z) noexcept
         && z.folder >= 0 && z.folder < maxGroups && z.loopCrossfade >= -1 && z.loopCrossfade <= 1000000
         && z.fadeIn >= 0 && z.fadeIn <= 127 && z.fadeOut >= 0 && z.fadeOut <= 127
         && z.chokeGroup>=0&&z.offBy>=0&&std::isfinite(z.chokeSeconds)&&z.chokeSeconds>=0&&z.chokeSeconds<=100
-        && (! z.sfz.enabled || (std::isfinite (z.sfz.attack) && z.sfz.attack >= 0 && z.sfz.attack <= 100
+        && (! z.sfz.enabled || (validMod(z.sfz.mod) && std::isfinite (z.sfz.attack) && z.sfz.attack >= 0 && z.sfz.attack <= 100
             && std::isfinite (z.sfz.decay) && z.sfz.decay >= 0 && z.sfz.decay <= 100
             && std::isfinite (z.sfz.sustain) && z.sfz.sustain >= 0 && z.sfz.sustain <= 1
             && std::isfinite (z.sfz.release) && z.sfz.release >= 0 && z.sfz.release <= 100
@@ -173,6 +173,17 @@ void Engine::panic() noexcept
     vibratoPhase = 0;
 }
 
+float Engine::modulationValue(const ModRoute& r,const Voice& v,const Channel& c) const noexcept
+{
+    if(r.source==140)return r.depth*float(v.keyDelta);
+    int value=r.initial;
+    if(r.source==131)value=v.strikeVelocity;
+    else if(r.source==129)value=int(std::lround(c.pressure*127));
+    else if(r.source==130)value=c.polyPressure[static_cast<std::size_t>(v.note)];
+    else if(c.received.test(static_cast<std::size_t>(r.source)))value=c.cc[static_cast<std::size_t>(r.source)];
+    return modCurve(r,value);
+}
+
 void Engine::release (Voice& voice) noexcept
 {
     if (voice.stage == Voice::release) return;
@@ -182,6 +193,14 @@ void Engine::release (Voice& voice) noexcept
         const auto& state=channels[static_cast<std::size_t>(voice.channel)];
         const int cc=voice.source==0&&state.releaseReceived?state.cc[21]:voice.sfz.cc21Default;
         programmed=voice.sfz.cc21ReleaseSeconds[static_cast<std::size_t>(cc)];
+    }
+    if(voice.sfz.enabled&&voice.sfz.mod.active){
+        const Channel previewChannel;
+        const auto& state=voice.source==0?channels[static_cast<std::size_t>(voice.channel)]:previewChannel;
+        programmed+=voice.sfz.mod.base[modRelease];
+        for(int i=0;i<voice.sfz.mod.count;++i){const auto& r=voice.sfz.mod.routes[i];if(r.target==modRelease)programmed+=modulationValue(r,voice,state);}
+        programmed=std::clamp(programmed,0.,100.);
+        for(int i=0;i<modEnvelopes;++i)voice.modEgState[i].keyOff(voice.sfz.mod.egs[i]);
     }
     // A very short source envelope can click on a nonzero waveform.
     // Preserve longer releases and keyboard/percussion behavior.
@@ -229,7 +248,24 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     voice->age = ++age;
     voice->sfz = zone.sfz;
     voice->orchestral=source==0&&zone.sfz.enabled&&settings.pedalMode==PedalMode::legato;
-    if(const auto* g=groupFor(zone.folder))voice->authoredLegato=voice->orchestral&&g->trigger==GroupTrigger::controller&&g->controller==64&&(g->ccHigh<=64||g->ccLow>=65);
+    if(const auto* g=groupFor(zone.folder)){
+        voice->authoredLegato=voice->orchestral&&g->trigger==GroupTrigger::controller&&g->controller==64&&(g->ccHigh<=64||g->ccLow>=65);
+        for(int i=0;i<g->extraCcCount;++i){const auto& cc=g->extraCc[i];if(voice->orchestral&&cc.controller==64&&(cc.high<=64||cc.low>=65))voice->authoredLegato=true;}
+    }
+    voice->strikeVelocity=velocity;
+    voice->keyDelta=source==0&&!releasing&&!direct?channels[static_cast<std::size_t>(channel)].keyDelta:0;
+    if(zone.sfz.enabled&&zone.sfz.mod.active){
+        const Channel previewChannel;
+        const auto& state=source==0?channels[static_cast<std::size_t>(channel)]:previewChannel;
+        const auto& p=zone.sfz.mod;
+        voice->modValues=p.base;
+        for(int i=0;i<p.count;++i){const auto& r=p.routes[i];const float value=modulationValue(r,*voice,state);voice->modCurrent[i]=value;voice->modValues[r.target]+=value;}
+        voice->sfz.attack=std::clamp(voice->sfz.attack+voice->modValues[modAttack],0.f,100.f);
+        voice->sfz.decay=std::clamp(voice->sfz.decay+voice->modValues[modDecay],0.f,100.f);
+        voice->sfz.sustain=std::clamp(voice->sfz.sustain+voice->modValues[modSustain]*.01f,0.f,1.f);
+        for(int i=0;i<modLfos;++i)voice->modLfoState[i].reset(p.lfos[i],std::uint32_t(voice->age*2654435761u+unsigned(i)+1));
+        for(int i=0;i<modEnvelopes;++i)voice->modEgState[i].reset(std::clamp(voice->modValues[egParam(i,4)],-1.f,1.f));
+    }
     if(zone.sfz.enabled&&zone.sfz.cc1GainEnabled){
         const auto& state=channels[static_cast<std::size_t>(channel)];
         const auto cc=source==0&&state.modulationReceived?state.cc[1]:zone.sfz.cc1Default;
@@ -282,6 +318,12 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
 void Engine::start (int source, int channel, int note, int velocity) noexcept
 {
     if (controlNote (channel, note, true)) return;
+    if(source==0){
+        auto& c=channels[static_cast<std::size_t>(channel)];
+        c.keyDelta=c.lastMusicalNote<0?0:note-c.lastMusicalNote;
+        c.lastMusicalNote=note;
+        c.polyPressure[static_cast<std::size_t>(note)]=0;
+    }
     // Retriggering a pitch releases the previous sustained strike on that source.
     for (auto& voice : voices)
         if (voice.sample && voice.source == source && voice.channel == channel && voice.note == note && ! voice.oneShot)
@@ -434,11 +476,13 @@ void Engine::midi (int status, int data1, int data2) noexcept
             if (data2 != 0) start (0, channel, data1, data2);
             else stop (0, channel, data1);
             break;
+        case 0xa0: state.polyPressure[static_cast<std::size_t>(data1)]=static_cast<unsigned char>(data2); break;
         case 0xd0: state.pressure = static_cast<float> (data1) / 127.0f; break;
         case 0xe0: state.bend = (static_cast<float> (data1 | (data2 << 7)) - 8192) / 8192; break;
         case 0xb0:
         {
             state.cc[static_cast<std::size_t> (data1)] = static_cast<unsigned char> (data2);
+            state.received.set(static_cast<std::size_t>(data1));
             if (data1 == 1) { state.modulation = static_cast<float> (data2) / 127.0f; state.modulationReceived = true; }
             if(data1==21)state.releaseReceived=true;
             if (data1 == 7) state.volume = static_cast<float> (data2) / 127.0f;
@@ -520,6 +564,15 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
         const int controller=channel.modulationReceived?channel.cc[1]:v.sfz.cc1Default;
         const float targetGain=dynamicGain?v.sfz.cc1Gain[static_cast<std::size_t>(controller)]:1.0f;
         const float gainSlew=dynamicGain&&v.sfz.cc1SmoothMs>0?float(1-std::exp(-1.0/(v.sfz.cc1SmoothMs*.001*outputRate))):1.f;
+        const auto& mod=v.sfz.mod;
+        const bool modulated=v.sfz.enabled&&mod.active;
+        std::array<float,modRoutes> modTarget{},modSlew{};
+        if(modulated)for(int m=0;m<mod.count;++m){
+            const auto& r=mod.routes[m];
+            if(r.target<modPitch||r.target>=modEgBase)continue; // event-latched envelope settings
+            modTarget[m]=modulationValue(r,v,channel);
+            modSlew[m]=r.smoothMs>0?float(1-std::exp(-1.0/(r.smoothMs*.001*outputRate))):1.f;
+        }
         const int length = v.end;
         const int blend = v.blend;
         auto phase = basePhase;
@@ -581,10 +634,32 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
                 const auto y = interpolate (samples, head, head + 1, fraction);
                 return std::lerp (x, y, (static_cast<float> (first - (v.loopEnd - blend)) + fraction) / static_cast<float> (blend));
             };
-            const double advance = vibrato == 0 ? step : step * pitchRatio (vibrato * std::sin (phase));
+            double advance = vibrato == 0 ? step : step * pitchRatio (vibrato * std::sin (phase));
+            float modGain=1;
+            if(modulated){
+                // Rebuild continuous sums from base each sample, avoiding cumulative floating-point drift.
+                for(int j=modPitch;j<modEgBase;++j)v.modValues[j]=mod.base[j];
+                for(int m=0;m<mod.count;++m){
+                    const auto& r=mod.routes[m];if(r.target<modPitch||r.target>=modEgBase)continue;
+                    auto& value=v.modCurrent[m];value+=(modTarget[m]-value)*modSlew[m];
+                    v.modValues[r.target]+=value;
+                }
+                float pitch=v.modValues[modPitch],db=v.modValues[modVolume],amp=1;
+                for(int j=0;j<modLfos;++j)if(mod.lfos[j].enabled){
+                    const float wave=v.modLfoState[j].tick(mod.lfos[j],v.modValues[lfoParam(j,0)],outputRate);
+                    pitch+=wave*v.modValues[lfoParam(j,1)];db+=wave*v.modValues[lfoParam(j,2)];
+                }
+                for(int j=0;j<modEnvelopes;++j)if(mod.egs[j].count){
+                    const float level=v.modEgState[j].tick(mod.egs[j],v.modValues,j,outputRate);
+                    pitch+=level*v.modValues[egParam(j,8)];
+                    amp*=std::clamp(1.f+level*v.modValues[egParam(j,9)]*.01f,0.f,4.f);
+                }
+                advance*=pitchRatio(std::clamp(pitch,-9600.f,9600.f)*.01);
+                modGain=amp*amplitude(std::clamp(db,-60.f,24.f));
+            }
             const auto endFade = v.loop ? 1.0 : std::min (1.0, (length - v.position) / (32 * advance));
             if(dynamicGain)v.controllerGain+=gainSlew*(targetGain-v.controllerGain);
-            const auto level = v.level * gain * v.controllerGain * static_cast<float> (endFade);
+            const auto level = v.level * gain * v.controllerGain * modGain * static_cast<float> (endFade);
             float l = 0, r = 0;
             if (! stream)
             {
