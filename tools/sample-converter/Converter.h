@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "../../GarritanAudio.h"
+#include "../../StudioSfz.h"
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -64,7 +65,71 @@ inline std::vector<Item> inventory(const fs::path& source,const fs::path& dest,c
     std::sort(items.begin(),items.end(),[](const auto& a,const auto& b){return a.relative<b.relative;});
     return items;
 }
+// The GPO4 suffix is a proposed layout, not evidence of the codec or rate.
+// Only these four observed signatures are recognized. WAV headers take precedence.
+inline std::string garritanSuffix(const fs::path& file){
+    if(lower(file.extension().string())!=".audio")return {};
+    const auto stem=lower(file.stem().string());
+    if(stem.size()<9||stem[stem.size()-9]!='_')return {};
+    const auto s=stem.substr(stem.size()-8);
+    if(s=="0001102c"||s=="0002102c"||s=="0001182c"||s=="0002182c")return s;
+    return {};
+}
+inline std::optional<Pcm> proposedLayout(const fs::path& file){
+    const auto s=garritanSuffix(file);
+    if(s.empty())return {};
+    return Pcm{s.substr(4,2)=="10"?16u:24u,s[3]=='1'?1u:2u,44100,0,0,false};
+}
+inline std::string layoutName(const Pcm& p){
+    return std::to_string(p.bits)+"-bit "+(p.channels==1?"mono":"stereo")+
+        ", "+std::to_string(p.rate)+" Hz "+(p.bigEndian?"BE":"LE");
+}
+struct LoopEvidence{
+    std::map<std::string,std::uint64_t> minimumFrames;
+    unsigned parsed=0,unparsed=0;
+    std::uint64_t required(const fs::path& file)const{
+        const auto it=minimumFrames.find(lower(file.filename().string()));
+        return it==minimumFrames.end()?0:it->second;
+    }
+};
+// Optional read-only loop evidence from adjacent original Instruments folder.
+// Use only exact unique recording basenames and fully parsed definitions.
+// This is not bank-aware translation; unresolved definitions are reported.
+inline LoopEvidence loopEvidence(const fs::path& source,const std::vector<Item>& items,const std::atomic<bool>& cancel){
+    LoopEvidence result;
+    const auto root=fs::canonical(source).parent_path()/"Instruments";
+    if(!fs::is_directory(root)||fs::is_symlink(root))return result;
+    std::map<std::string,unsigned> names;
+    for(const auto& item:items)++names[lower(item.source.filename().string())];
+    const auto loader=[&](const sfz::Path& f)->std::optional<std::string>{
+        if(!within(root,f.lexically_normal())||!fs::is_regular_file(f)||fs::is_symlink(f)||fs::file_size(f)>8*1024*1024)return {};
+        try{checkNoLinks(f);}catch(const std::exception&){return {};}
+        std::ifstream in(f,std::ios::binary);if(!in)return {};
+        return std::string(std::istreambuf_iterator<char>(in),{});
+    };
+    for(fs::recursive_directory_iterator it(root),end;it!=end;++it){
+        if(cancel.load())throw std::runtime_error("Cancelled.");
+        if(it->is_symlink()){it.disable_recursion_pending();continue;}
+        if(!it->is_regular_file()||lower(it->path().extension().string())!=".sfz")continue;
+        sfz::Parser parser;auto doc=parser.parse(it->path(),loader,4096,true);
+        if(!doc.error.empty()){++result.unparsed;continue;}
+        ++result.parsed;
+        for(const auto& region:doc.regions){
+            const auto name=lower(sfz::path(sfz::get(region.ops,"sample")).filename().string());
+            if(name.empty()||names[name]!=1)continue;
+            for(const auto* op:{"loop_start","loop_end","offset"}){
+                const auto v=sfz::integer(sfz::get(region.ops,op));
+                if(v&&*v>=0)result.minimumFrames[name]=std::max(result.minimumFrames[name],std::uint64_t(*v)+1);
+            }
+        }
+    }
+    return result;
+}
 struct Format { Pcm pcm; bool raw=false; double score=-1; };
+inline void validateBounds(const Format& format,std::uint64_t minimumFrames){
+    if(minimumFrames&&format.pcm.frames<minimumFrames)
+        throw std::runtime_error("Recording is shorter than matched SFZ loop/offset bounds.");
+}
 inline Format analyze(const fs::path& file,std::optional<Pcm> approved,const std::atomic<bool>& cancel) {
     if(cancel.load())throw std::runtime_error("Cancelled.");
     if(fs::is_symlink(file)||!fs::is_regular_file(file))throw std::runtime_error("Not an ordinary recording file.");
