@@ -143,7 +143,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
         XmlElement report("STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope","Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision","NL4.1");report.setAttribute("conversionReportSha256",reportHash);
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision","NL4.2");report.setAttribute("conversionReportSha256",reportHash);
         report.setAttribute("sourceRoot",in.installation.getFullPathName());report.setAttribute("wavRoot",in.wavs.getFullPathName());
         report.setAttribute("bankCount",summary.banks);report.setAttribute("programCount",summary.programs);
         report.setAttribute("reviewCandidatesApproved",allowReviewCandidates);
@@ -175,6 +175,21 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 macros["$sample_dir"]=in.wavs.getFullPathName().replaceCharacter('\\','/').toStdString()+"/";
                 sampler::Plugin::SfzRecovery recovery;
                 recovery.allowPartial=allowReviewCandidates;
+                // Owner-approved review-only repair. Both exact original
+                // definition and bank must match; never override a binding.
+                const bool choirFallback=allowReviewCandidates&&!macros.count("$legato_cc")
+                    &&id=="Banks/Standard/GPO.CHR.bank.xml:000"
+                    &&p.entry.name=="Standard/9. Choir/Full Choir Lite KS"
+                    &&p.bankHash=="5a8f1e80d00e36c74688cd2a9964b510ddcc6a189180a550d5b07e69e7b388d1"
+                    &&definitionHash=="cc32e68a82b67a966c5ffa633f27dca2348e8bb05531a8e95e13f8c1c4decb9d";
+                if(choirFallback){
+                    macros.emplace("$legato_cc","64");
+                    recovery.reviewSourceRepair=[&](sfz::Document& d)->Result{
+                        d.warnings.insert("NL4.2 review-only choir repair: missing legato_cc inferred as CC64 from other Standard banks. Original value unverified; inspect amplitude and attack response against ARIA.");
+                        row->setAttribute("sourceRepair","Missing choir legato_cc inferred as 64; review only");
+                        return Result::ok();
+                    };
+                }
                 recovery.installationMacros=macros;
                 recovery.fluteDynamicsFallback=p.entry.name=="Standard/1. Woodwinds/1. Flutes/Flute Solo Vib"&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")&&p.definition.getFileName().equalsIgnoreCase("Flute Solo V.sfz");
                 std::map<File,String> dependencies;
@@ -194,7 +209,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                         try{
                             require(!d.curves.count(12)&&!d.ambiguousCurves.count(12),"Expected missing alto flute curve, not a conflicting curve.");
                             const std::array<std::pair<const char*,const char*>,2> donors{{
-                                {"Alto Flute Plr1.sfz","f0fe3600e1e7ed490315dce0a6d438330e10ec4caa4d97d0634e5dc55d5"},
+                                {"Alto Flute Plr1.sfz","f0fe3600e1e7ed490315dce0a6d438330e10ec4caa4d97d0634d7534e5dc55d5"},
                                 {"Alto Flute Plr3.sfz","d4d3baf84e447016b03a77a2dd317563b1b3e2413ed97c966ff874a9c9c991ed"}}};
                             std::optional<sfz::Opcodes> sharedCurve;
                             for(const auto& [name,hash]:donors){
@@ -216,7 +231,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                             }
                             require(sharedCurve.has_value(),"No agreed companion curve.");
                             d.curves.emplace(12,*sharedCurve);
-                            d.warnings.insert("NL4.1 review-only repair: missing alto flute portamento curve 12 recovered from identical, checksum-verified local Plr1 and Plr3 definitions. Inferred intended association; compare with original player.");
+                            d.warnings.insert("NL4.2 review-only repair: missing alto flute portamento curve 12 recovered from identical, checksum-verified local Plr1 and Plr3 definitions. Inferred intended association; compare with original player.");
                             row->setAttribute("sourceRepair","Missing curve 12 from matching local alto flute companions");
                             return Result::ok();
                         }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
@@ -249,7 +264,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 for(const auto& [file,hash]:dependencies)require(studio::recovery::checksum(file,cancelled)==hash,"SFZ dependency changed during translation.");
                 require(studio::recovery::checksum(p.bank,cancelled)==p.bankHash,"Bank changed during translation.");
                 instrument.name=p.entry.name.fromLastOccurrenceOf("/",false,false).substring(0,120);
-                instrument.sourceInstrument=id;instrument.sourceLibrary="GPO4 Standard - NL4.1 review";
+                instrument.sourceInstrument=id;instrument.sourceLibrary="GPO4 Standard - NL4.2 review";
                 const auto target=summary.directory.getChildFile(studio::recovery::digest(id).substring(0,16)+".studiosampler");
                 const auto saved=sampler::Plugin::writeConvertedPreset(instrument,target);
                 if(saved.failed())throw std::runtime_error(saved.getErrorMessage().toStdString());
