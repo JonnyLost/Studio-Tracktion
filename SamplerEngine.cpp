@@ -110,7 +110,7 @@ bool validMapping (const Zone& z) noexcept
         && z.folder >= 0 && z.folder < maxGroups && z.loopCrossfade >= -1 && z.loopCrossfade <= 1000000
         && z.fadeIn >= 0 && z.fadeIn <= 127 && z.fadeOut >= 0 && z.fadeOut <= 127
         && z.chokeGroup>=0&&z.offBy>=0&&std::isfinite(z.chokeSeconds)&&z.chokeSeconds>=0&&z.chokeSeconds<=100
-        && (! z.sfz.enabled || (validMod(z.sfz.mod) && std::isfinite (z.sfz.attack) && z.sfz.attack >= 0 && z.sfz.attack <= 100
+        && (! z.sfz.enabled || (validMod(z.sfz.mod) && validTimbre(z.sfz.timbre) && (!z.sfz.timbre.active()||z.sfz.mod.active) && std::isfinite (z.sfz.attack) && z.sfz.attack >= 0 && z.sfz.attack <= 100
             && std::isfinite (z.sfz.decay) && z.sfz.decay >= 0 && z.sfz.decay <= 100
             && std::isfinite (z.sfz.sustain) && z.sfz.sustain >= 0 && z.sfz.sustain <= 1
             && std::isfinite (z.sfz.release) && z.sfz.release >= 0 && z.sfz.release <= 100
@@ -555,10 +555,10 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
         const float sustainLevel = v.sfz.enabled ? v.sfz.sustain : settings.sustain;
         const auto voiceAttack = v.sfz.enabled ? static_cast<float> (1 / std::max (1.0, v.sfz.attack * outputRate)) : attackStep;
         const auto voiceDecay = v.sfz.enabled ? static_cast<float> ((1 - sustainLevel) / std::max (1.0, v.sfz.decay * outputRate)) : decayStep;
-        const float filterAlpha=v.sfz.enabled&&v.sfz.lowpassHz>0
+        const float filterAlpha=v.sfz.enabled&&!v.sfz.timbre.lowpass&&v.sfz.lowpassHz>0
             ? float(1-std::exp(-2*std::numbers::pi*std::min(double(v.sfz.lowpassHz),outputRate*.45)/outputRate)):1.f;
-        const float panL = v.sfz.enabled ? 1.0f - std::max (0.0f, v.sfz.pan / 100.0f) : 1.0f;
-        const float panR = v.sfz.enabled ? 1.0f + std::min (0.0f, v.sfz.pan / 100.0f) : 1.0f;
+        const float panL = v.sfz.enabled&&!v.sfz.timbre.panWidth ? 1.0f - std::max (0.0f, v.sfz.pan / 100.0f) : 1.0f;
+        const float panR = v.sfz.enabled&&!v.sfz.timbre.panWidth ? 1.0f + std::min (0.0f, v.sfz.pan / 100.0f) : 1.0f;
         const float gain = v.velocityGain * instrumentGain * channel.volume * channel.expression;
         const bool dynamicGain=v.sfz.enabled&&v.sfz.cc1GainEnabled;
         const int controller=channel.modulationReceived?channel.cc[1]:v.sfz.cc1Default;
@@ -569,7 +569,7 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
         std::array<float,modRoutes> modTarget{},modSlew{};
         if(modulated)for(int m=0;m<mod.count;++m){
             const auto& r=mod.routes[m];
-            if(r.target<modPitch||r.target>=modEgBase)continue; // event-latched envelope settings
+            if(!continuousMod(r.target))continue; // event-latched envelope settings
             modTarget[m]=modulationValue(r,v,channel);
             modSlew[m]=r.smoothMs>0?float(1-std::exp(-1.0/(r.smoothMs*.001*outputRate))):1.f;
         }
@@ -636,11 +636,13 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
             };
             double advance = vibrato == 0 ? step : step * pitchRatio (vibrato * std::sin (phase));
             float modGain=1;
+            std::array<float,3> eqLfo{};
             if(modulated){
                 // Rebuild continuous sums from base each sample, avoiding cumulative floating-point drift.
                 for(int j=modPitch;j<modEgBase;++j)v.modValues[j]=mod.base[j];
+                if(v.sfz.timbre.active())for(int j=modTimbreBase;j<modParamCount;++j)v.modValues[j]=mod.base[j];
                 for(int m=0;m<mod.count;++m){
-                    const auto& r=mod.routes[m];if(r.target<modPitch||r.target>=modEgBase)continue;
+                    const auto& r=mod.routes[m];if(!continuousMod(r.target))continue;
                     auto& value=v.modCurrent[m];value+=(modTarget[m]-value)*modSlew[m];
                     v.modValues[r.target]+=value;
                 }
@@ -648,6 +650,7 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
                 for(int j=0;j<modLfos;++j)if(mod.lfos[j].enabled){
                     const float wave=v.modLfoState[j].tick(mod.lfos[j],v.modValues[lfoParam(j,0)],outputRate);
                     pitch+=wave*v.modValues[lfoParam(j,1)];db+=wave*v.modValues[lfoParam(j,2)];
+                    if(v.sfz.timbre.active())for(int band=0;band<3;++band)eqLfo[band]+=wave*v.modValues[eqLfoParam(j,band)];
                 }
                 for(int j=0;j<modEnvelopes;++j)if(mod.egs[j].count){
                     const float level=v.modEgState[j].tick(mod.egs[j],v.modValues,j,outputRate);
@@ -705,6 +708,7 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
                 r = v.lastRight * level * v.streamGain;
             }
             if(filterAlpha<1.f){v.filterL+=filterAlpha*(l-v.filterL);v.filterR+=filterAlpha*(r-v.filterR);l=v.filterL;r=v.filterR;}
+            if(v.sfz.enabled&&v.sfz.timbre.active())v.timbreState.process(v.sfz.timbre,v.modValues,eqLfo,outputRate,l,r);
             l *= panL; r *= panR;
             if(v.orchestral&&!v.authoredLegato){
                 const auto compensation=overlapAt(static_cast<std::size_t>(v.channel),i);
