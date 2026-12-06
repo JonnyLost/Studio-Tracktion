@@ -7,6 +7,7 @@
 #include "StudioSfz.h"
 #include <juce_cryptography/juce_cryptography.h>
 #include <fstream>
+#include <memory>
 
 namespace studio::recovery
 {
@@ -286,14 +287,187 @@ inline bool wavContainer(const File& file)
     std::ifstream input(localPath(file),std::ios::binary);char magic[4]{};
     return bool(input.read(magic,4))&&std::string_view(magic,4)=="RIFF";
 }
+
+// An audition approval is an explicit local assertion about the exact
+// definition and exact recordings heard/reviewed, never a verified family.
+inline File auditionApprovalPath(const File& library,const Sources& roots,const File& definition)
+{
+    return library.getChildFile("Recovery Auditions").getChildFile(profile(roots.profileID).id)
+        .getChildFile(digest(roots.samples.getFullPathName()+"\n"+roots.definitions.getFullPathName()))
+        .getChildFile(digest(definition.getRelativePathFrom(roots.definitions))+".xml");
+}
+struct AuditionChoice { Pcm format; double score=0; };
+struct AuditionReview
+{
+    File definition, preview, destination;
+    String definitionHash, previewNames;
+    std::shared_ptr<const Sources> roots;
+    std::map<File,std::uint64_t> recordings;
+    std::vector<AuditionChoice> choices;
+    std::map<File,String> hashes;
+    Pcm selected;
+    ~AuditionReview(){if(preview!=File())preview.deleteFile();}
+};
+inline bool auditionPathsSafe(const AuditionReview& review)
+{
+    return review.roots&&inside(review.roots->definitions,review.definition)&&!review.definition.isSymbolicLink()
+        &&separateDestination(review.roots->definitions,review.destination)
+        &&separateDestination(review.roots->samples,review.destination);
+}
+inline std::optional<Pcm> checkAuditionRecording(const Sources& roots,const File& file,
+    std::uint64_t minimumFrames,Pcm layout,const std::atomic<bool>& cancelled,double* score=nullptr)
+{
+    if(cancelled.load())throw std::runtime_error("Audition cancelled.");
+    if(!inside(roots.samples,file)||file.isSymbolicLink()||!file.existsAsFile()||!file.hasFileExtension("audio")||file.getSize()<=0)return {};
+    std::ifstream stream(localPath(file),std::ios::binary);
+    if(!stream)return {};
+    auto p=auditionLayout(stream,std::uint64_t(file.getSize()),layout);
+    if(!p||p->frames<minimumFrames)return {};
+    const auto quality=auditionSignalScore(stream,*p,cancelled);
+    if(quality<0.15)return {};
+    if(score)*score=quality;
+    return p;
+}
+inline Result prepareAudition(AuditionReview& review,const std::atomic<bool>& cancelled)
+{
+    try{
+        if(!auditionPathsSafe(review)||review.recordings.empty()||review.recordings.size()>512)
+            return Result::fail("Select one analyzed instrument with 1–512 unresolved original .audio recordings and a separate destination.");
+        review.definitionHash=checksum(review.definition,cancelled);review.choices.clear();
+        for(unsigned bits:{16u,24u})for(unsigned channels:{1u,2u})for(bool big:{false,true}){
+            const Pcm layout{bits,channels,44100,0,0,big};double total=0;bool ok=true;
+            for(const auto& [file,minimum]:review.recordings){
+                double score=0;
+                if(!checkAuditionRecording(*review.roots,file,minimum,layout,cancelled,&score)){ok=false;break;}
+                total+=score;
+            }
+            if(ok)review.choices.push_back({layout,total/double(review.recordings.size())});
+        }
+        std::stable_sort(review.choices.begin(),review.choices.end(),[](const auto& a,const auto& b){return a.score>b.score;});
+        if(review.choices.empty())return Result::fail("No common plausible headerless PCM layout passed signal, frame and SFZ endpoint checks. Nothing has been approved. This format may need additional evidence.");
+        return Result::ok();
+    }catch(const std::exception& e){return Result::fail(String(e.what()));}
+}
+inline Result previewAudition(AuditionReview& review,int choice,unsigned rate,const std::atomic<bool>& cancelled)
+{
+    try{
+        if(!auditionPathsSafe(review)||choice<0||std::size_t(choice)>=review.choices.size()
+           ||rate<8000||rate>96000||checksum(review.definition,cancelled)!=review.definitionHash)
+            return Result::fail("Review changed or invalid format; analyze again.");
+        auto layout=review.choices[std::size_t(choice)].format;layout.rate=rate;
+        review.hashes.clear();review.selected={};review.previewNames.clear();
+        if(review.preview!=File())review.preview.deleteFile();
+        review.preview=File();
+        std::vector<std::pair<File,Pcm>> all;
+        for(const auto& [file,minimum]:review.recordings){
+            const auto p=checkAuditionRecording(*review.roots,file,minimum,layout,cancelled);
+            if(!p)return Result::fail("Recording no longer passes candidate checks: "+file.getFileName());
+            review.hashes.emplace(file,checksum(file,cancelled));all.emplace_back(file,*p);
+        }
+        if(all.empty())return Result::fail("No recordings to audition.");
+        // Three excerpts are selected automatically across the resolved file
+        // list. Preview is attenuated and temporary; installed PCM is unchanged.
+        std::set<std::size_t> indices{0,all.size()/2,all.size()-1};
+        const auto pause=rate/4;std::uint64_t total=0;
+        for(auto i:indices)total+=std::min<std::uint64_t>(all[i].second.frames,2u*rate)+pause;
+        const auto bytes=std::uint32_t(total*layout.channels*2);
+        review.preview=File::getSpecialLocation(File::tempDirectory).getNonexistentChildFile("Studio-Recovery-Audition",".wav");
+        std::ofstream output(localPath(review.preview),std::ios::binary);
+        if(!output)return Result::fail("Cannot create temporary audition WAV.");
+        output.write("RIFF",4);writeLittle(output,bytes+36,4);output.write("WAVEfmt ",8);
+        writeLittle(output,16,4);writeLittle(output,1,2);writeLittle(output,layout.channels,2);
+        writeLittle(output,rate,4);writeLittle(output,rate*layout.channels*2,4);
+        writeLittle(output,layout.channels*2,2);writeLittle(output,16,2);
+        output.write("data",4);writeLittle(output,bytes,4);
+        for(auto i:indices){
+            if(cancelled.load())return Result::fail("Audition cancelled.");
+            const auto& [file,p]=all[i];const auto n=std::size_t(std::min<std::uint64_t>(p.frames,2u*rate));
+            const auto width=p.bits/8,frameWidth=width*p.channels;
+            std::ifstream input(localPath(file),std::ios::binary);if(!input)return Result::fail("Cannot read preview source.");
+            std::vector<char> data(n*frameWidth);read(input,data.data(),std::streamsize(data.size()));
+            review.previewNames<<file.getFileName()<<"\n";
+            for(std::size_t frame=0;frame<n;++frame){
+                const double fade=std::min({1.0,double(frame)/128.0,double(n-1-frame)/128.0});
+                for(unsigned ch=0;ch<p.channels;++ch){
+                    const auto v=auditionSample(data.data()+frame*frameWidth+ch*width,p.bits,p.bigEndian);
+                    const auto sample=std::int32_t(v*8191.0*fade);
+                    writeLittle(output,std::uint32_t(sample),2);
+                }
+            }
+            for(unsigned frame=0;frame<pause;++frame)for(unsigned ch=0;ch<p.channels;++ch)writeLittle(output,0,2);
+        }
+        output.flush();if(!output)return Result::fail("Cannot finish preview.");
+        for(const auto& [file,hash]:review.hashes)if(checksum(file,cancelled)!=hash)return Result::fail("Recording changed during preview.");
+        review.selected=layout;
+        return Result::ok();
+    }catch(const std::exception& e){return Result::fail(String(e.what()));}
+}
+inline Result saveAudition(const AuditionReview& review,const std::atomic<bool>& cancelled)
+{
+    try{
+        if(!auditionPathsSafe(review)||review.selected.bits==0||!review.preview.existsAsFile()
+           ||review.hashes.size()!=review.recordings.size()||checksum(review.definition,cancelled)!=review.definitionHash)
+            return Result::fail("No current audition to approve; analyze and preview again.");
+        const auto& roots=*review.roots;
+        const auto target=auditionApprovalPath(review.destination,roots,review.definition);
+        if(!inside(review.destination,target)||target.isSymbolicLink()||target.getParentDirectory().createDirectory().failed())
+            return Result::fail("Cannot create safe local audition approval store.");
+        XmlElement xml("OWNER_AUDITION_PCM");
+        xml.setAttribute("profile",roots.profileID);xml.setAttribute("sampleRoot",roots.samples.getFullPathName());
+        xml.setAttribute("definitionRoot",roots.definitions.getFullPathName());xml.setAttribute("definition",review.definition.getRelativePathFrom(roots.definitions));
+        xml.setAttribute("definitionSha256",review.definitionHash);
+        const auto& layout=review.selected;
+        xml.setAttribute("bits",int(layout.bits));xml.setAttribute("channels",int(layout.channels));xml.setAttribute("rate",int(layout.rate));
+        xml.setAttribute("order",layout.bigEndian?"big":"little");
+        for(const auto& [file,minimum]:review.recordings){
+            const auto it=review.hashes.find(file);
+            if(it==review.hashes.end()||checksum(file,cancelled)!=it->second)return Result::fail("Recording changed after preview: "+file.getFileName());
+            const auto p=checkAuditionRecording(roots,file,minimum,layout,cancelled);
+            if(!p)return Result::fail("Recording no longer passes candidate checks.");
+            auto* entry=xml.createNewChildElement("RECORDING");
+            entry->setAttribute("path",file.getRelativePathFrom(roots.samples));entry->setAttribute("sha256",it->second);
+            entry->setAttribute("frames",String(int64(p->frames)));
+        }
+        TemporaryFile temp(target);
+        if(cancelled.load()||!xml.writeTo(temp.getFile())||cancelled.load()||!temp.overwriteTargetFileWithTemporary())
+            return Result::fail("Could not publish local audition approval.");
+        return Result::ok();
+    }catch(const std::exception& e){return Result::fail(String(e.what()));}
+}
+inline std::optional<FamilyEvidence> approvedAudition(const File& library,const Sources& roots,
+    const File& definition,const File& recording,const String& hash,const std::atomic<bool>& cancelled)
+{
+    if(!inside(roots.samples,recording)||recording.isSymbolicLink()||!inside(roots.definitions,definition))return {};
+    const auto target=auditionApprovalPath(library,roots,definition);
+    if(!inside(library,target)||!target.existsAsFile()||target.isSymbolicLink()||target.getSize()>2*1024*1024)return {};
+    auto xml=XmlDocument::parse(target);
+    if(!xml||!xml->hasTagName("OWNER_AUDITION_PCM")||xml->getStringAttribute("profile")!=roots.profileID
+       ||xml->getStringAttribute("sampleRoot")!=roots.samples.getFullPathName()
+       ||xml->getStringAttribute("definitionRoot")!=roots.definitions.getFullPathName()
+       ||xml->getStringAttribute("definition")!=definition.getRelativePathFrom(roots.definitions)
+       ||xml->getStringAttribute("definitionSha256")!=checksum(definition,cancelled))return {};
+    const auto order=xml->getStringAttribute("order");
+    if(order!="little"&&order!="big")return {};
+    const Pcm layout{unsigned(xml->getIntAttribute("bits")),unsigned(xml->getIntAttribute("channels")),unsigned(xml->getIntAttribute("rate")),0,0,order=="big"};
+    for(auto* entry:xml->getChildIterator())if(entry->hasTagName("RECORDING")&&entry->getStringAttribute("path")==recording.getRelativePathFrom(roots.samples)){
+        if(entry->getStringAttribute("sha256")!=hash)return {};
+        const auto p=checkAuditionRecording(roots,recording,1,layout,cancelled);
+        if(!p||entry->getStringAttribute("frames")!=String(int64(p->frames)))return {};
+        return FamilyEvidence{*p,"Owner-approved raw audition",
+            "Exact local definition and recording hashes, per-file signal and frame checks, owner approval of representative playback. Not independently verified PCM.",hash,"",true};
+    }
+    return {};
+}
+
 inline std::optional<Pcm> verifiedFormat(const File& library,const File& root,const File& recording,
                                         const String& hash,const Sources* sources,std::optional<FamilyEvidence>& family,
-                                        bool auditionScope,const std::atomic<bool>& cancelled)
+                                        const File& definition,bool auditionScope,const std::atomic<bool>& cancelled)
 {
     if(!recording.hasFileExtension("audio")||wavContainer(recording))return {};
     const auto manual=recipePath(library,root,recording);
     if(manual.existsAsFile())return recipe(manual,hash);
-    if(sources){family=familyFormat(library,*sources,recording);if(family)return family->format;}
+    if(sources){family=familyFormat(library,*sources,recording);if(family)return family->format;
+        family=approvedAudition(library,*sources,definition,recording,hash,cancelled);if(family)return family->format;}
     if(auditionScope&&sources&&inside(sources->samples,recording)){
         const auto name=recording.getFileNameWithoutExtension();
         if((name.startsWith("Piano_f_")||name.startsWith("Piano_m_"))&&name.endsWith("_0002102C")){
@@ -324,6 +498,7 @@ struct Analysis
     StringArray issues;
     std::map<File,int64> verifiedFiles;
     std::set<File> auditionFiles;
+    std::map<File,std::uint64_t> pendingRaw;
     std::set<String> unresolved, unsupportedOpcodes;
     std::set<File> dependencies;
     bool fragment=false, missingDependency=false;
@@ -408,7 +583,17 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
 
                 std::optional<FamilyEvidence> family;
                 const auto verified=sample.hasFileExtension("audio")&&!wavContainer(sample)
-                    ? verifiedFormat(library,sources?sources->samples:root,sample,checksum(sample,cancelled),sources,family,auditionScope,cancelled):std::nullopt;
+                    ? verifiedFormat(library,sources?sources->samples:root,sample,checksum(sample,cancelled),sources,family,definition,auditionScope,cancelled):std::nullopt;
+                if(sources&&sample.hasFileExtension("audio")&&!wavContainer(sample)&&!verified){
+                    std::uint64_t needed=1;
+                    for(const auto* key:{"offset","end","loop_start","loop_end"}){
+                        const auto value=sfz::get(region.ops,key);if(value.empty())continue;
+                        const auto n=sfz::integer(value);
+                        if(!n||*n<0){needed=UINT64_MAX;break;}
+                        needed=std::max(needed,std::uint64_t(*n)+1);
+                    }
+                    auto& pending=analysis.pendingRaw[sample];pending=std::max(pending,needed);
+                }
                 std::ifstream input(localPath(sample),std::ios::binary);
                 if(!input)throw std::runtime_error("Could not open recording.");
                 const auto format=inspect(input,uint64_t(size),verified);
@@ -532,7 +717,7 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
                     std::ifstream input (localPath (source), std::ios::binary);
                     if (! input) throw std::runtime_error ("Could not read source recording.");
                     std::optional<FamilyEvidence> family;
-                    const auto verified=verifiedFormat(library,sources?sources->samples:sourceRoot,source,sourceHash,sources,family,auditionScope,cancelled);
+                    const auto verified=verifiedFormat(library,sources?sources->samples:sourceRoot,source,sourceHash,sources,family,definition,auditionScope,cancelled);
                     if(family&&family->auditionBased&&!allowPartial)throw std::runtime_error("Audition-supported PCM requires explicit partial mapping approval.");
                     const auto format = inspect (input, static_cast<std::uint64_t> (size), verified);
                     const auto candidate = media.getChildFile (String (static_cast<int> (mapped.size())) + ".wav");
