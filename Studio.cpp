@@ -76,6 +76,26 @@ std::filesystem::path projectPath (const File& file)
     return std::filesystem::u8path (file.getFullPathName().toRawUTF8());
 }
 
+String cleanProjectName (const File& file)
+{
+    const auto name = projectPackage::projectName (file.getFileName().toStdString());
+    return String::fromUTF8 (name.c_str()).trim();
+}
+
+File nativeProjectDestination (const File& requested)
+{
+    if (requested == File()) return {};
+    const auto name = cleanProjectName (requested);
+    if (name.isEmpty() || name == "." || name == "..") return {};
+    return requested.getSiblingFile (name + ".studio");
+}
+
+File defaultStudioProjectsDirectory()
+{
+    const auto folder = File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("Studio Projects");
+    return folder.createDirectory().wasOk() && folder.isDirectory() ? folder : File();
+}
+
 File packageEditRoot (const File& internalEdit)
 {
     if (internalEdit.getFileName() != "Session.tracktionedit") return {};
@@ -5114,7 +5134,7 @@ private:
         const auto folder = studio::templates::directory();
         if (folder.createDirectory().failed()) return;
         chooser = std::make_unique<FileChooser> ("Save template in Studio's template library",
-            folder.getChildFile (projectDocument.getFileNameWithoutExtension() + ".studio"), "*.studio");
+            folder.getChildFile (cleanProjectName (projectDocument) + ".studio"), "*.studio");
         busy = true;
         const auto generation = projectGeneration;
         chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles,
@@ -5125,8 +5145,8 @@ private:
                     || ! studio::transportSettled (*edit) || edit->getTransport().isPlaying() || edit->getTransport().isRecording()) return;
                 auto file = dialog.getResult();
                 if (file == File()) return;
-                file = file.withFileExtension (".studio");
-                if (file.getParentDirectory() != folder)
+                file = nativeProjectDestination (file);
+                if (file == File() || file.getParentDirectory() != folder)
                 {
                     message.setText ("Save templates in the Studio Project Templates folder.", dontSendNotification);
                     return;
@@ -5144,8 +5164,14 @@ private:
         confirmProjectTransition ([this, source] (bool ok)
         {
             if (! ok) return;
+            const auto folder = defaultStudioProjectsDirectory();
+            if (folder == File())
+            {
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Studio Projects", "Cannot create or access the Studio Projects folder in Documents.");
+                return;
+            }
             chooser = std::make_unique<FileChooser> ("New composition from template",
-                File::getSpecialLocation (File::userDocumentsDirectory).getChildFile (source.getFileName()), "*.studio");
+                folder.getChildFile (cleanProjectName (source) + ".studio"), "*.studio");
             busy = true;
             chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles,
                 [this, source] (const FileChooser& dialog)
@@ -5153,7 +5179,8 @@ private:
                     busy = false;
                     const auto destination = dialog.getResult();
                     if (destination == File()) return;
-                    const auto target = destination.withFileExtension (".studio");
+                    const auto target = nativeProjectDestination (destination);
+                    if (target == File()) { message.setText ("Choose a valid project name.", dontSendNotification); return; }
                     const auto result = studio::templates::instantiate (source, target);
                     if (result) { loadProject (target, false); environmentWelcome.dismiss(); }
                     else message.setText ("Template creation failed: " + String::fromUTF8 (result.error.c_str()), dontSendNotification);
@@ -5204,13 +5231,14 @@ private:
     {
         if (! edit || busy || ! canWriteProject()) return;
         chooser = std::make_unique<FileChooser> ("Create copy with collected arrangement audio",
-            projectDocument.getSiblingFile (projectDocument.getFileNameWithoutExtension() + " Portable.studio"), "*.studio");
+            projectDocument.getSiblingFile (cleanProjectName (projectDocument) + " Portable.studio"), "*.studio");
         busy = true;
         chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles,
             [this] (const FileChooser& dialog)
             {
                 busy = false;
-                if (dialog.getResult() != File()) saveProjectCopy (dialog.getResult().withFileExtension (".studio"), true);
+                const auto target = nativeProjectDestination (dialog.getResult());
+                if (target != File()) saveProjectCopy (target, true);
             });
     }
 
@@ -5688,7 +5716,8 @@ private:
     {
         if (! edit || busy || ! canWriteProject()) return;
         const bool legacy = ! projectDocument.hasFileExtension ("studio");
-        auto target = projectDocument.getSiblingFile (projectDocument.getFileNameWithoutExtension() + " Copy.studio");
+        auto target = projectDocument.getSiblingFile (cleanProjectName (projectDocument) + (legacy ? ".studio" : " Copy.studio"));
+        if (target.exists()) target = projectDocument.getSiblingFile (cleanProjectName (projectDocument) + " Copy.studio");
         chooser = std::make_unique<FileChooser> (legacy ? "Convert to Studio project" : "Save as Studio project",
                                                  target, "*.studio");
         busy = true;
@@ -5698,8 +5727,8 @@ private:
                 busy = false;
                 auto newFile = dialog.getResult();
                 if (newFile == File()) return;
-                newFile = newFile.withFileExtension (".studio");
-                if (newFile == projectDocument || newFile.exists())
+                newFile = nativeProjectDestination (newFile);
+                if (newFile == File() || newFile == projectDocument || newFile.exists())
                 {
                     message.setText ("Choose a new, unused project name. Nothing was overwritten.", dontSendNotification);
                     return;
@@ -5728,8 +5757,15 @@ private:
         {
             if (! ok)
                 return;
+            const auto folder = defaultStudioProjectsDirectory();
+            if (create && folder == File())
+            {
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Studio Projects", "Cannot create or access the Studio Projects folder in Documents.");
+                return;
+            }
+            const auto initial = folder != File() ? folder : File::getSpecialLocation (File::userDocumentsDirectory);
             chooser = std::make_unique<FileChooser> (create ? "New Studio project" : "Open Studio project",
-                            File::getSpecialLocation (File::userDocumentsDirectory), create ? "*.studio" : "*.studio;*.tracktionedit");
+                            create ? initial.getChildFile ("Untitled.studio") : initial, create ? "*.studio" : "*.studio;*.tracktionedit");
             busy = true;
             // Accept registered packages and ordinary directories before Launch Services refreshes.
             const auto flags = FileBrowserComponent::canSelectFiles
@@ -5741,8 +5777,8 @@ private:
                 if (file == File())
                     return;
                 if (create)
-                    file = file.withFileExtension (".studio");
-                if (create && file.exists())
+                    file = nativeProjectDestination (file);
+                if (create && (file == File() || file.exists()))
                 {
                     message.setText ("Choose a new project filename.", dontSendNotification);
                     return;
@@ -9667,7 +9703,10 @@ int StudioView::runNativeProjectReview()
     const auto fail = [] (const char* reason) { std::fprintf (stderr, "Native project review: %s\n", reason); return 1; };
     if (root.createDirectory().failed()) return fail ("create fixture root");
     // Keep the fixture on failure for diagnosis, remove only after successful close.
-    const auto package = root.getChildFile ("Chamber Project.studio");
+    const auto package = nativeProjectDestination (root.getChildFile ("Chamber Project.tracktionedit.studio"));
+    if (package != root.getChildFile ("Chamber Project.studio")
+        || nativeProjectDestination (root.getChildFile ("Cue 1.2")) != root.getChildFile ("Cue 1.2.studio")
+        || nativeProjectDestination (File()) != File()) return fail ("normalize native project destination");
     loadProject (package, true, studio::environments::TemplateId::chamber);
     if (! edit || projectDocument != package || projectFile != package.getChildFile ("Project/Session.tracktionedit")
         || ! projectPackage::inspect (projectPath (package))) return fail ("create actual package");

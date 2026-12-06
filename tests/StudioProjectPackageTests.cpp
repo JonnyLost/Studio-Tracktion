@@ -14,6 +14,11 @@ int main()
     const auto root = fs::temp_directory_path() / ("studio-package-test-" + std::to_string (random()));
     require (fs::create_directory (root), "reserve fixture");
     p::Staging cleanup { root };
+    require (p::projectName ("G1 Test3.tracktionedit.studio") == "G1 Test3", "strip double project extension");
+    require (p::projectName ("Composition.STUDIO.STUDIO") == "Composition", "strip repeated case-insensitive suffixes");
+    require (p::projectName ("Cue 1.2") == "Cue 1.2", "preserve meaningful name dots");
+    require (p::projectName ("Cue 1.2.tracktionedit") == "Cue 1.2", "legacy name conversion");
+    require (p::projectName (".studio").empty(), "empty name rejected by caller");
     const auto target = root / "Composition.studio";
     auto writer = [] (const fs::path& path)
     {

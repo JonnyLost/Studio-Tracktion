@@ -30,6 +30,21 @@ inline constexpr std::array<const char*, 9> directories {
     "Project", "Audio", "Samples", "Instruments", "Acoustics",
     "Video", "Bounces", "Backups", "Metadata"
 };
+// Strip only known project suffixes, including legacy+native double
+// extensions produced by earlier save dialogs. Preserve meaningful dots.
+inline std::string projectName (std::string name)
+{
+    for (;;)
+    {
+        auto lower = name;
+        for (auto& c : lower)
+            if (c >= 'A' && c <= 'Z') c = static_cast<char> (c - 'A' + 'a');
+        const auto suffix = lower.ends_with (".tracktionedit") ? std::string_view (".tracktionedit")
+                          : lower.ends_with (".studio") ? std::string_view (".studio") : std::string_view {};
+        if (suffix.empty()) return name;
+        name.resize (name.size() - suffix.size());
+    }
+}
 inline fs::path editFile (const fs::path& root) { return root / "Project" / "Session.tracktionedit"; }
 inline fs::path manifestFile (const fs::path& root) { return root / "Metadata" / "manifest.txt"; }
 
