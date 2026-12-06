@@ -12,8 +12,9 @@ struct BankProgram
     juce::String name, category, path;
     sfz::MacroBindings macros;
     int priority=0; // Standard preferred to Notation.
+    juce::String id,gui; // Exact source program identity for NL4.
 };
-inline std::vector<BankProgram> readBank(const juce::File& file)
+inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStandard=false)
 {
     if(!file.existsAsFile()||file.isSymbolicLink()||file.getSize()<=0||file.getSize()>2*1024*1024)
         throw std::runtime_error("Unreadable or oversized Garritan bank.");
@@ -59,17 +60,29 @@ inline std::vector<BankProgram> readBank(const juce::File& file)
     };
     const auto globals=collect(*xml,{});
     std::vector<BankProgram> programs;
+    std::set<juce::String> ids;
     for(auto* program:xml->getChildIterator())if(program->hasTagName("AriaProgram")){
         auto name=program->getStringAttribute("name");
         auto category=program->getStringAttribute("category");
         const int priority=name.startsWithIgnoreCase("Standard/")?2:name.startsWithIgnoreCase("Notation/")?1:0;
+        if(strictStandard&&priority!=2)throw std::runtime_error("Non-Standard program in selected Standard bank.");
+        const auto id=program->getStringAttribute("id");
+        if(strictStandard&&(id.isEmpty()||!ids.insert(id).second))throw std::runtime_error("Missing or duplicate Standard program ID.");
         const auto inherited=collect(*program,globals);
         int elements=0;
         for(auto* element:program->getChildIterator())if(element->hasTagName("AriaElement"))++elements;
-        if(elements!=1)continue; // no implicit flattening of layered instruments
+        if(elements!=1){if(strictStandard)throw std::runtime_error("Standard program has unsupported element count.");continue;} // no implicit flattening of layered instruments
         for(auto* element:program->getChildIterator())if(element->hasTagName("AriaElement")){
             auto path=element->getStringAttribute("path");
-            if(!path.endsWithIgnoreCase(".sfz")||path.length()>2048||path.containsChar('$'))continue;
+            if(!path.endsWithIgnoreCase(".sfz")||path.length()>2048||path.containsChar('
+            programs.push_back({name,category,path,collect(*element,inherited),priority,id,program->getStringAttribute("gui")});
+            if(programs.size()>8192)throw std::runtime_error("Bank program limit exceeded.");
+        }
+    }
+    return programs;
+}
+}
+)){if(strictStandard)throw std::runtime_error("Invalid Standard program definition path.");continue;}
             programs.push_back({name,category,path,collect(*element,inherited),priority});
             if(programs.size()>8192)throw std::runtime_error("Bank program limit exceeded.");
         }
