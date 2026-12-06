@@ -68,6 +68,7 @@ struct SfzRegion
     bool sourceBend=false;
     int bendUpCents=200,bendDownCents=-200;
     float sourceGainDb=0; // Imported gain above legacy zone slider range.
+    int sourcePolyGroup=0,sourcePolyphony=0,sourceNotePolyphony=0; // Source group, not articulation or RR.
     ModProgram mod;
     TimbreSpec timbre;
 };
@@ -184,7 +185,7 @@ private:
         float filterL = 0, filterR = 0;
         float lastOutputL=0, lastOutputR=0, exitL=0, exitR=0;
         int exitFrames=0, exitTotal=0;
-        bool orchestral=false, authoredLegato=false;
+        bool orchestral=false, authoredLegato=false, sourceReleaseTrigger=false;
         int chokeGroup=0, offBy=0;
         float chokeSeconds=.01f;
         enum Stage { attack, hold, decay, sustain, release } stage = attack;
