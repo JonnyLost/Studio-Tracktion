@@ -12,7 +12,7 @@ inline void require(bool good,const char* message){if(!good)throw std::runtime_e
 inline bool sha(const String& s){
     return s.length()==64&&s.containsOnly("0123456789abcdefABCDEF");
 }
-inline bool relative(const sfz::Path& p){
+inline bool safeRelative(const sfz::Path& p){
     if(p.empty()||p.is_absolute()||p.has_root_name()||p.has_root_directory())return false;
     for(const auto& part:p)if(part==".."||part=="."||part.empty()||part.string().find(':')!=std::string::npos)return false;
     return true;
@@ -29,7 +29,7 @@ inline File canonicalDirectory(const File& root){
 // Check each component, not just the leaf. Existing source trees are read-only.
 inline bool safeFile(const File& root,const File& file){
     const auto rel=recovery::localPath(file).lexically_relative(recovery::localPath(root));
-    if(!relative(rel)||!recovery::inside(root,file))return false;
+    if(!safeRelative(rel)||!recovery::inside(root,file))return false;
     auto p=recovery::localPath(root);
     std::error_code ec;
     for(const auto& part:rel){p/=part;const auto s=fs::symlink_status(p,ec);if(ec||fs::is_symlink(s))return false;}
@@ -52,7 +52,7 @@ inline Index indexFiles(const File& root,const std::atomic<bool>& cancelled){
 }
 inline File resolve(const File& root,const Index& index,const sfz::Path& requested){
     const auto r=requested.lexically_normal().lexically_relative(recovery::localPath(root));
-    if(!relative(r))throw std::runtime_error("Definition path escapes approved root.");
+    if(!safeRelative(r))throw std::runtime_error("Definition path escapes approved root.");
     const auto it=index.find(key(r));
     if(it==index.end()||!safeFile(root,it->second))throw std::runtime_error("Missing or unsafe full-relative definition path.");
     return it->second;
@@ -74,7 +74,7 @@ inline Recordings readReport(const File& file){
         const auto status=str("status");
         require(status=="converted"||status=="reused","Report contains incomplete/skipped recordings; finish NL1 first.");
         const auto source=sfz::path(str("source").toStdString()),output=sfz::path(str("output").toStdString());
-        require(relative(source)&&relative(output),"Unsafe recording path in report.");
+        require(safeRelative(source)&&safeRelative(output),"Unsafe recording path in report.");
         auto expected=source;expected.replace_extension(".wav");
         require(key(expected)==key(output)&&key(output.extension())==".wav","Report output does not match source relative path.");
         Recording rec;rec.output=output;rec.sourceSha=str("source_sha256").toLowerCase();rec.wavSha=str("wav_sha256").toLowerCase();
@@ -187,7 +187,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 recovery.installSample=[&](const File& requested,File& installed)->Result{
                     try{
                         const auto rel=studio::recovery::localPath(requested).lexically_normal().lexically_relative(studio::recovery::localPath(in.wavs));
-                        require(relative(rel),"Sample reference escapes approved WAV tree.");
+                        require(safeRelative(rel),"Sample reference escapes approved WAV tree.");
                         const auto k=key(rel);const auto rec=recordings.find(k);
                         require(rec!=recordings.end(),"Full-relative recording path absent from NL1 conversion report.");
                         auto it=verified.find(k);
