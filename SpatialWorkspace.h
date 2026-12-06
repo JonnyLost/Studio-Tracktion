@@ -81,9 +81,15 @@ class RoomGraphic final : public juce::Component
 {
 public:
     void setRoom (Room);
+    void setImpulse (const juce::String& selection);
     void paint (juce::Graphics&) override;
 private:
     Room value;
+    juce::String impulseKey, impulseLabel;
+    std::array<float, 160> impulsePeaks {};
+    double impulseSeconds = 0;
+    float impulseSplit = 0;
+    bool impulseAvailable = false;
 };
 
 class MicStrip;
@@ -168,6 +174,9 @@ private:
                  sourceEarly { "Reflections", 0, 1, .01, " x" };
 
     juce::ComboBox roomList, wall, floor, ceiling;
+    juce::TextButton algorithmicMode { "Algorithmic" }, convolutionMode { "Convolution" }, hybridMode { "Hybrid" };
+    juce::Label geometryLabel;
+    bool lastIRLayout = false;
     juce::TextEditor roomName;
     juce::TextButton applyRoom { "Apply Room" }, saveRoom { "Save copy" }, renameRoom { "Rename" },
                      deleteRoom { "Delete custom" }, bypassRoom { "Bypass return" }, resetRoom { "Reset draft" },
@@ -217,7 +226,8 @@ private:
     void showSourceOptions();
     void editSourceField (float stage::Source::*, float);
     void showRoomOptions();
-    void showAcousticSpaces();
+    void showAcousticSpaces (bool useHybrid = false);
+    void chooseAcousticMode (int mode);
     void showAtlas();
     void manageLayout (bool recall);
     juce::ValueTree library() const;

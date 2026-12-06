@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "tools/convolution/AcousticRegistry.h"
+#include "SpatialHybrid.h"
 #include <juce_data_structures/juce_data_structures.h>
 
 namespace studio::spatial::convolution
@@ -16,11 +17,14 @@ struct Selection
 {
     lib::Reference ref;
     lib::Preset preset;
+    bool hybrid=false;
+    float splitMs=hybrid::defaultSplitMs;
 };
 inline String encode(const Selection& s)
 {
     XmlElement xml("STUDIO_STAGE_CONVOLUTION");
-    xml.setAttribute("version",1);xml.setAttribute("library",s.ref.libraryId);
+    xml.setAttribute("version",2);xml.setAttribute("library",s.ref.libraryId);
+    xml.setAttribute("mode",s.hybrid?"hybrid":"convolution");xml.setAttribute("splitMs",double(s.splitMs));
     lib::encode(*xml.createNewChildElement("SPACE"),s.preset);
     return xml.toString(XmlElement::TextFormat().singleLine());
 }
@@ -28,15 +32,50 @@ inline bool decode(const String& raw,Selection& dest)
 {
     if(raw.length()>24000||raw.containsIgnoreCase("<!DOCTYPE")||raw.containsIgnoreCase("<!ENTITY"))return false;
     auto xml=XmlDocument::parse(raw);
-    if(!xml||!xml->hasTagName("STUDIO_STAGE_CONVOLUTION")||xml->getIntAttribute("version")!=1||
-       xml->getNumChildElements()!=1)return false;
+    if(!xml||!xml->hasTagName("STUDIO_STAGE_CONVOLUTION")||xml->getNumChildElements()!=1)return false;
+    const auto version=xml->getIntAttribute("version");if(version!=1&&version!=2)return false;
     Selection s;s.ref.libraryId=xml->getStringAttribute("library");
     if(!lib::idValid(s.ref.libraryId)||!lib::decode(*xml->getFirstChildElement(),s.preset))return false;
     s.ref.presetId=s.preset.id;
+    if(version==2)
+    {
+        const auto mode=xml->getStringAttribute("mode");
+        if(mode!="hybrid"&&mode!="convolution")return false;
+        s.hybrid=mode=="hybrid";s.splitMs=float(xml->getDoubleAttribute("splitMs",-1));
+        if(!std::isfinite(s.splitMs)||s.splitMs<hybrid::minimumSplitMs||s.splitMs>hybrid::maximumSplitMs)return false;
+    }
     // Conservative first real-time preview limit; longer IRs stay in library.
     if(double(s.preset.frames)/s.preset.rate>4.0)return false;
     dest=std::move(s);return true;
 }
+inline String displayName(const lib::Preset& p)
+{
+    // Correct previously saved mojibake for the authored demo only.
+    return p.source=="Studio synthetic Stage demo v1"&&p.origin==lib::Origin::original
+        ? String("Studio Synthetic Hall - Demo") : p.name;
+}
+inline bool hybridMode(const ValueTree& scene)
+{
+    Selection s;return decode(scene[selectionProperty].toString(),s)&&s.hybrid;
+}
+inline Result shapeTail(const Selection& s,acoustics::Impulse& ir)
+{
+    if(!s.hybrid)return Result::ok();
+    if(!acoustics::valid(ir))return Result::fail("Invalid hybrid impulse");
+    double energy=0;
+    for(int ch=0;ch<ir.samples.getNumChannels();++ch)
+    {
+        auto* data=ir.samples.getWritePointer(ch);
+        for(int i=0;i<ir.samples.getNumSamples();++i)
+        {
+            data[i]*=hybrid::tailWeight(double(i)/ir.rate,s.splitMs);
+            energy+=double(data[i])*data[i];
+        }
+    }
+    if(energy<1.e-12)return Result::fail("Impulse has no usable energy beyond hybrid handoff");
+    return Result::ok();
+}
+inline Result load(const Selection&,acoustics::Impulse&,const File&);
 #if STUDIO_SPATIAL_TESTS
 inline File testRegistryOverride;
 #endif
@@ -56,7 +95,8 @@ inline Result load(const Selection& s,acoustics::Impulse& ir,const File& registr
         if(c.id!=s.ref.libraryId)return Result::fail("Registered acoustic library identity changed");
         // Use saved snapshot, not a subsequently edited preset. Original
         // content-addressed blob remains valid even if metadata has changed.
-        return lib::verifyAudio(lib::audioFile(entry.root,s.preset),s.preset,ir);
+        auto r=lib::verifyAudio(lib::audioFile(entry.root,s.preset),s.preset,ir);
+        return r.failed()?r:shapeTail(s,ir);
     }
     return Result::fail("Acoustic library is not registered");
 }
@@ -96,7 +136,7 @@ inline Result makeDemo(const File& root,lib::Catalog& catalog,String& id)
     }
     TemporaryFile temp(".wav");
     if(!temp.getFile().replaceWithData(m.getData(),m.getDataSize()))return Result::fail("Cannot create demo WAV");
-    lib::Preset p;p.name="Studio Synthetic Hall — Demo";p.category="Symphony Concert Halls";
+    lib::Preset p;p.name="Studio Synthetic Hall - Demo";p.category="Symphony Concert Halls";
     p.description="Original synthetic true-stereo demonstration; not a recording of a real hall.";
     p.source="Studio synthetic Stage demo v1";p.sourceVersion="1";
     p.collection=lib::Collection::factory;p.origin=lib::Origin::original;

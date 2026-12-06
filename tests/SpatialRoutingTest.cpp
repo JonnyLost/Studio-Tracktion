@@ -691,6 +691,53 @@ Result verifyPhysicalStage()
             || energyDb (recalled.output, 1, &convolved.output) > -70.f)
             return Result::fail ("C5 recalled convolution audio");
     }
+    // C6: full IR is unchanged, hybrid applies a complementary physical-time
+    // window to all four paths without shortening or shifting the recording.
+    auto hybridSelection = selection; hybridSelection.hybrid = true;
+    acoustics::Impulse fullIR, tailIR;
+    if (auto status = convolution::load (selection, fullIR); status.failed()) return status;
+    if (auto status = convolution::load (hybridSelection, tailIR); status.failed()) return status;
+    for (int ch = 0; ch < fullIR.samples.getNumChannels(); ++ch)
+        for (int i = 0; i < fullIR.samples.getNumSamples(); ++i)
+        {
+            const auto seconds = double (i) / fullIR.rate;
+            const auto weight = hybrid::tailWeight (seconds, hybridSelection.splitMs);
+            if (std::abs (tailIR.samples.getSample (ch, i) - fullIR.samples.getSample (ch, i) * weight) > 1.e-7f
+                || std::abs (hybrid::earlyWeight (seconds, hybridSelection.splitMs) + weight - 1.f) > 1.e-6f)
+                return Result::fail ("C6 complementary windows");
+        }
+    if (std::abs (hybrid::tailWeight (.06, 80) - 0.f) > 1.e-6f ||
+        std::abs (hybrid::tailWeight (.08, 80) - .5f) > 1.e-6f ||
+        std::abs (hybrid::tailWeight (.10, 80) - 1.f) > 1.e-6f)
+        return Result::fail ("C6 handoff reference times");
+    const auto hybridEncoded = convolution::encode (hybridSelection);
+    if (auto status = setStageConvolution (*edit, hybridEncoded); status.failed()) return status;
+    const auto hybridAudio = device.capture (*edit);
+    if (! hybridAudio.room || hybridAudio.room->wetPeak < .00001f ||
+        ! std::isfinite (energyDb (hybridAudio.output, 1)) ||
+        energyDb (hybridAudio.output, 1, &convolved.output) < -90.f)
+        return Result::fail ("C6 hybrid must produce a distinct wet and early field");
+    const auto hybridProject = scratch.getChildFile ("Hybrid.tracktionedit");
+    if (! te::EditFileOperations (*edit).writeToFile (hybridProject, false))
+        return Result::fail ("C6 save hybrid");
+    {
+        auto copy = te::loadEditFromFile (engine, hybridProject);
+        if (! copy || ! convolution::hybridMode (copy->state.getChildWithName (sceneType)))
+            return Result::fail ("C6 hybrid project recall");
+        const auto recalled = device.capture (*copy);
+        if (! recalled.room || recalled.room->wetPeak < .00001f ||
+            energyDb (recalled.output, 1, &hybridAudio.output) > -70.f)
+            return Result::fail ("C6 recalled hybrid audio");
+    }
+    mics.getChild (0).setProperty ("mute", true, nullptr);
+    mics.getChild (1).setProperty ("mute", true, nullptr);
+    const auto hybridMuted = device.capture (*edit);
+    if (energyDb (hybridMuted.output, 0) > -100.f || energyDb (hybridMuted.output, 1) > -100.f)
+        return Result::fail ("C6 hybrid microphone mute");
+    mics.getChild (0).setProperty ("mute", false, nullptr);
+    mics.getChild (1).setProperty ("mute", false, nullptr);
+    if (auto status = setStageConvolution (*edit, encoded); status.failed()) return status;
+    std::printf ("C6 hybrid complementary windows, hosted playback, recall and mute passed.\n");
     const auto media = lib::audioFile (libraryRoot, *demo);
     const auto movedMedia = scratch.getChildFile ("missing.wav");
     if (! media.moveFileTo (movedMedia)) return Result::fail ("C5 missing fixture setup");

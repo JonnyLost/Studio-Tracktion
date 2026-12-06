@@ -149,7 +149,13 @@ private:
         auto& settings = snapshot.settings;
         settings.room = readRoom (scene.getChildWithName (roomType));
         // Full-response convolution supplies its own early reflections.
-        if (isPhysicalScene (scene) && convolution::selected (scene)) settings.room.early = 0.f;
+        if (isPhysicalScene (scene) && convolution::selected (scene))
+        {
+            convolution::Selection selection;
+            if (convolution::decode (scene[convolution::selectionProperty].toString(), selection) && selection.hybrid)
+                settings.hybridSplitMs = selection.splitMs;
+            else settings.room.early = 0.f;
+        }
         settings.bypass = ! isPhysicalScene (scene) || (bool) scene.getProperty ("stageBypass", false);
         settings.listener = { (float) scene.getProperty ("listenerX", 0.f),
             (float) scene.getProperty ("listenerDepth", .08f) };
@@ -359,9 +365,10 @@ public:
     String convolutionStatus() const
     {
         if (! wantsConvolution.load()) return "Algorithmic";
-        if (convState.load() == 2) return "Convolution unavailable — check library or IR";
-        if (convState.load() == 1 && preparedRevision.load() == selectionRevision.load()) return "Convolution ready";
-        return "Convolution pending — reload room while stopped";
+        const String mode = wantsHybrid.load() ? "Hybrid" : "Convolution";
+        if (convState.load() == 2) return mode + " unavailable - check library or IR";
+        if (convState.load() == 1 && preparedRevision.load() == selectionRevision.load()) return mode + " ready";
+        return mode + " pending - reload room while stopped";
     }
 
     void setCheck (bool enable)
@@ -394,7 +401,7 @@ private:
     std::unique_ptr<acoustics::Core> convolver;
     SmoothedValue<float> convLeft, convRight;
     String lastSelection; // settings-thread only
-    std::atomic<bool> wantsConvolution { false };
+    std::atomic<bool> wantsConvolution { false }, wantsHybrid { false };
     std::atomic<unsigned> selectionRevision { 1 }, preparedRevision { 0 };
     std::atomic<int> convState { 0 };
     SceneListener listener;
@@ -419,6 +426,8 @@ private:
         {
             lastSelection = selection;
             ++selectionRevision;
+            convolution::Selection parsed;
+            wantsHybrid.store (convolution::decode (selection, parsed) && parsed.hybrid);
             wantsConvolution.store (selection.isNotEmpty(), std::memory_order_release);
         }
         auto room = isPhysicalScene (scene) ? readRoom (scene.getChildWithName (roomType))
@@ -895,11 +904,11 @@ Result setStageConvolution (te::Edit& edit, const String& selection)
     const auto scene = edit.state.getChildWithName (sceneType);
     if (! isPhysicalScene (scene) || findReturn (edit).room == nullptr)
         return Result::fail ("Enable Physical Stage audio on a track first.");
+    for (auto* track : te::getAudioTracks (edit))
+        if (hasStageSource (*track) && track->isFrozen (te::Track::anyFreeze))
+            return Result::fail ("Unfreeze Stage tracks before changing acoustic processing.");
     if (selection.isNotEmpty())
     {
-        for (auto* track : te::getAudioTracks (edit))
-            if (hasStageSource (*track) && track->isFrozen (te::Track::anyFreeze))
-                return Result::fail ("Unfreeze Stage tracks before changing acoustic processing.");
         convolution::Selection checked;
         acoustics::Impulse ir;
         if (! convolution::decode (selection, checked))

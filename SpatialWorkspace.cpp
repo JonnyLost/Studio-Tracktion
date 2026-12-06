@@ -213,7 +213,7 @@ SpatialWorkspace::SpatialWorkspace()
     add (roomPage, roomStatus, roomDraftStatus, roomSignalLabel, roomCheck, roomMixer, roomGraphic, roomList, roomName,
          wall, floor, ceiling, applyRoom, saveRoom,
          renameRoom, deleteRoom, bypassRoom, resetRoom, widthField, lengthField, heightField, treatment,
-         early, late, roomGain, preDelay, roomOptions, acousticSpaces);
+         early, late, roomGain, preDelay, roomOptions, acousticSpaces, algorithmicMode, convolutionMode, hybridMode, geometryLabel);
     for (auto& band : decay) roomPage.addAndMakeVisible (band);
     add (micPage, micStatus, micMap, micList, patterns, stereo, setups, micName, setupName, placement, micMixer,
          addMic, removeMic, addStereo, renameMic, saveSetup, recallSetup, removeSetup, micRoomBypass, monitorMics,
@@ -317,7 +317,11 @@ SpatialWorkspace::SpatialWorkspace()
     sourceOptions.onClick = [this] { showSourceOptions(); };
     atlasButton.onClick = [this] { showAtlas(); };
     roomOptions.onClick = [this] { showRoomOptions(); };
-    acousticSpaces.onClick = [this] { showAcousticSpaces(); };
+    acousticSpaces.onClick = [this] { showAcousticSpaces (convolution::hybridMode (scene())); };
+    algorithmicMode.onClick = [this] { chooseAcousticMode (0); };
+    convolutionMode.onClick = [this] { chooseAcousticMode (1); };
+    hybridMode.onClick = [this] { chooseAcousticMode (2); };
+    geometryLabel.setText ("Stage geometry and shared return", dontSendNotification);
     acousticSpaces.setTooltip ("Select Algorithmic or Convolution, import a wet-only WAV, or create the synthetic demo.");
     monitorMics.onClick = [this]
     {
@@ -1110,20 +1114,33 @@ void SpatialWorkspace::showSourceOptions()
     panel->open (sourceOptions);
 }
 
-void SpatialWorkspace::showAcousticSpaces()
+void SpatialWorkspace::chooseAcousticMode (int mode)
+{
+    if (! editable || edit == nullptr || ! isPhysicalScene (scene())) return;
+    convolution::Selection selection;
+    const bool hasIR = convolution::decode (scene()[convolution::selectionProperty].toString(), selection);
+    if (mode != 0 && ! hasIR) { showAcousticSpaces (mode == 2); return; }
+    if (mode != 0) selection.hybrid = mode == 2;
+    const auto status = setStageConvolution (*edit, mode == 0 ? String() : convolution::encode (selection));
+    setStatus (status.failed() ? status.getErrorMessage() : stageConvolutionStatus (*edit));
+    finish();
+}
+
+void SpatialWorkspace::showAcousticSpaces (bool useHybrid)
 {
     if (! editable || edit == nullptr || ! isPhysicalScene (scene())) return;
     namespace lib = acoustics::library;
     auto* panel = new StagePanel;
     auto& info = panel->make<Label>();
-    info.setText (stageConvolutionStatus (*edit), dontSendNotification);
+    info.setText (useHybrid ? "Hybrid: physical early reflections + IR tail" : "Convolution: full wet impulse response", dontSendNotification);
     auto& search = panel->make<TextEditor>();
     search.setTextToShowWhenEmpty ("Search registered acoustic spaces", colours::secondary);
     auto& list = panel->make<ComboBox>();
     auto& details = panel->make<Label>();
     auto& delay = panel->make<SpatialField> ("IR pre-delay", 0, 250, 1, " ms");
-    auto& use = panel->make<TextButton> ("Apply selected convolution room");
-    auto& algorithmic = panel->make<TextButton> ("Use Algorithmic room");
+    auto& split = panel->make<SpatialField> ("Hybrid handoff", 40, 180, 1, " ms");
+    split.set (hybrid::defaultSplitMs); split.setEnabled (useHybrid);
+    auto& use = panel->make<TextButton> (useHybrid ? "Apply selected hybrid room" : "Apply selected convolution room");
     auto& demo = panel->make<TextButton> ("Create synthetic true-stereo demo");
     auto& import = panel->make<TextButton> ("Import wet-only WAV");
     auto& registerFolder = panel->make<TextButton> ("Register / relocate library folder");
@@ -1138,7 +1155,7 @@ void SpatialWorkspace::showAcousticSpaces()
                                : std::vector<lib::LocatedPreset>();
         list.clear (dontSendNotification);
         for (size_t i = 0; i < rows->size(); ++i)
-            list.addItem ((*rows)[i].preset.name + " | " + lib::layoutName ((*rows)[i].preset.room.layout), int (i + 1));
+            list.addItem (convolution::displayName ((*rows)[i].preset) + " | " + lib::layoutName ((*rows)[i].preset.room.layout), int (i + 1));
         list.setTextWhenNothingSelected ("Choose acoustic space");
         use.setEnabled (false);
         details.setText (result.failed() ? result.getErrorMessage() : rows->empty() ? "Create demo or import a WAV"
@@ -1157,7 +1174,7 @@ void SpatialWorkspace::showAcousticSpaces()
         delay.set (p.room.preSeconds * 1000);
         use.setEnabled (seconds <= 4.);
     };
-    use.onClick = [safe, project, panel, rows, &list, &delay]
+    use.onClick = [safe, project, panel, rows, &list, &delay, &split, useHybrid]
     {
         if (safe == nullptr || safe->edit != project || ! safe->editable) return;
         const auto i = list.getSelectedId() - 1;
@@ -1165,15 +1182,9 @@ void SpatialWorkspace::showAcousticSpaces()
         const auto& item = (*rows)[size_t (i)];
         convolution::Selection selection { item.ref, item.preset };
         selection.preset.room.preSeconds = delay.get() * .001f;
+        selection.hybrid = useHybrid; selection.splitMs = split.get();
         const auto r = setStageConvolution (*project, convolution::encode (selection));
         safe->setStatus (r.failed() ? r.getErrorMessage() : stageConvolutionStatus (*project));
-        safe->finish();panel->dismiss();
-    };
-    algorithmic.onClick = [safe, project, panel]
-    {
-        if (safe == nullptr || safe->edit != project || ! safe->editable) return;
-        auto r = setStageConvolution (*project, {});
-        safe->setStatus (r.failed() ? r.getErrorMessage() : String ("Algorithmic room restored"));
         safe->finish();panel->dismiss();
     };
     demo.onClick = [safe, project, refresh]
@@ -1253,7 +1264,20 @@ void SpatialWorkspace::showAcousticSpaces()
             safe->setStatus (r.failed() ? r.getErrorMessage() : String ("Library registered; reopen Acoustic Spaces."));
         });
     };
-    refresh();panel->open (acousticSpaces, 460);
+    refresh();
+    convolution::Selection active;
+    if (convolution::decode (scene()[convolution::selectionProperty].toString(), active))
+    {
+        for (size_t i = 0; i < rows->size(); ++i)
+            if ((*rows)[i].ref.libraryId == active.ref.libraryId && (*rows)[i].ref.presetId == active.ref.presetId)
+            {
+                list.setSelectedId (int (i + 1), dontSendNotification);
+                if (list.onChange) list.onChange();
+                delay.set (active.preset.room.preSeconds * 1000); split.set (active.splitMs);
+                break;
+            }
+    }
+    panel->open (acousticSpaces, 460);
 }
 
 void SpatialWorkspace::showRoomOptions()
@@ -1603,11 +1627,22 @@ void SpatialWorkspace::syncRooms()
     deleteRoom.setEnabled (editable && custom);
     saveRoom.setEnabled (editable);
     applyRoom.setEnabled (editable);
-    roomOptions.setEnabled (editable && isPhysicalScene (scene()) && ! convolution::selected (scene()));
-    acousticSpaces.setEnabled (editable && isPhysicalScene (scene()));
-    preDelay.setEnabled (! convolution::selected (scene()));
-    early.setEnabled (! convolution::selected (scene()));
-    for (auto& band : decay) band.setEnabled (! convolution::selected (scene()));
+    const bool irMode = convolution::selected (scene());
+    const bool hybridActive = irMode && convolution::hybridMode (scene());
+    const bool canIR = editable && isPhysicalScene (scene());
+    for (auto* button : { &algorithmicMode, &convolutionMode, &hybridMode }) button->setEnabled (canIR);
+    algorithmicMode.setToggleState (! irMode, dontSendNotification);
+    convolutionMode.setToggleState (irMode && ! hybridActive, dontSendNotification);
+    hybridMode.setToggleState (hybridActive, dontSendNotification);
+    roomOptions.setEnabled (canIR && ! irMode);
+    acousticSpaces.setEnabled (canIR);
+    acousticSpaces.setButtonText (irMode ? "Choose / edit acoustic space" : "Acoustic Spaces");
+    applyRoom.setButtonText (irMode ? "Apply geometry / level" : "Apply Room");
+    preDelay.setEnabled (! irMode);
+    early.setEnabled (! irMode || hybridActive);
+    for (auto& band : decay) band.setEnabled (! irMode);
+    roomGraphic.setImpulse (irMode ? scene()[convolution::selectionProperty].toString() : String());
+    if (lastIRLayout != irMode) { lastIRLayout = irMode; if (view == View::rooms) resized(); }
     const auto current = active.isValid() ? nameOf (active) : String ("Chamber Hall");
     roomStatus.setText (edit == nullptr ? "Open or create a project to apply a room." : ! supported()
         ? "This project uses a newer spatial state version."
@@ -1616,12 +1651,12 @@ void SpatialWorkspace::syncRooms()
     {
         convolution::Selection s;
         const auto name = convolution::decode (scene()[convolution::selectionProperty].toString(), s)
-            ? s.preset.name : String ("Invalid selection");
+            ? convolution::displayName (s.preset) : String ("Invalid selection");
         roomStatus.setText (stageConvolutionStatus (*edit) + " | " + name, dontSendNotification);
     }
     roomStatus.setTooltip (roomStatus.getText());
     roomDraftStatus.setText (statusMessage.isNotEmpty() ? statusMessage
-        : roomDraftDirty ? "Draft room  |  Apply Room to hear these changes" : String(), dontSendNotification);
+        : roomDraftDirty ? (irMode ? "Geometry / return draft - Apply to hear changes" : "Draft room  |  Apply Room to hear these changes") : String(), dontSendNotification);
     roomDraftStatus.setColour (Label::textColourId, colours::warning);
     roomDraftStatus.setTooltip (roomDraftStatus.getText());
     applyRoom.setToggleState (roomDraftDirty, dontSendNotification);
@@ -2101,18 +2136,40 @@ int SpatialWorkspace::layoutWorkspace (int width, bool bounds, int extra)
     }
     else if (view == View::rooms)
     {
-        toolbar (area, { { &roomList, 188 }, { &roomName, 162 }, { &applyRoom, 110 },
+        const bool irMode = convolution::selected (scene());
+        const bool hybridActive = irMode && convolution::hybridMode (scene());
+        if (bounds)
+        {
+            for (Component* item : std::initializer_list<Component*> { &roomList, &roomName, &saveRoom, &renameRoom, &deleteRoom, &roomOptions, &preDelay })
+                item->setVisible (! irMode);
+            for (auto& band : decay) band.setVisible (! irMode);
+            geometryLabel.setVisible (irMode);
+            early.setVisible (! irMode || hybridActive);
+        }
+        toolbar (area, { { &algorithmicMode, 145 }, { &convolutionMode, 145 }, { &hybridMode, 145 } });
+        if (irMode) toolbar (area, { { &acousticSpaces, 235 }, { &applyRoom, 200 } });
+        else toolbar (area, { { &roomList, 188 }, { &roomName, 162 }, { &applyRoom, 110 },
             { &saveRoom, 91 }, { &renameRoom, 76 }, { &deleteRoom, 114 } });
         place (area, roomStatus, m.line (12, 1));
         place (area, roomDraftStatus, m.line (12, 1));
         toolbar (area, { { &bypassRoom, 133 }, { &roomCheck, 161 }, { &roomMixer, 182 } });
         place (area, roomSignalLabel, 2 * m.line (12, 1));
         place (area, roomGraphic, m.px (112) + extra);
+        if (irMode) place (area, geometryLabel, m.line (12, 2));
         fields (area, { &widthField, &lengthField, &heightField, &treatment });
         toolbar (area, { { &wall, 150 }, { &floor, 150 }, { &ceiling, 153 } });
-        fields (area, { &decay[0], &decay[1], &decay[2], &decay[3], &decay[4], &decay[5] });
-        fields (area, { &early, &late, &preDelay, &roomGain });
-        toolbar (area, { { &resetRoom, 122 }, { &roomOptions, 153 }, { &acousticSpaces, 175 } });
+        if (! irMode)
+        {
+            fields (area, { &decay[0], &decay[1], &decay[2], &decay[3], &decay[4], &decay[5] });
+            fields (area, { &early, &late, &preDelay, &roomGain });
+            toolbar (area, { { &resetRoom, 122 }, { &roomOptions, 153 }, { &acousticSpaces, 175 } });
+        }
+        else
+        {
+            if (hybridActive) fields (area, { &early, &late, &roomGain });
+            else fields (area, { &late, &roomGain });
+            toolbar (area, { { &resetRoom, 122 } });
+        }
     }
     else
     {
