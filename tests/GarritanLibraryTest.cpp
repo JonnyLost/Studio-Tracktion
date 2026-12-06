@@ -114,6 +114,44 @@ int runLibraryTest()
         result=nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,rejected);
         if(result.failed()||rejected.candidates!=0||rejected.blocked!=3||rejected.verified!=0)return fail("NL4 reject SHA mismatch");
         if(recovery::checksum(wav,cancelled)!=hash)return fail("NL4 source WAV unchanged");
+        // Repeat the local conversion with a single synthetic bank whose
+        // region values cover the owner's NL4 first-failure patterns.
+        if(!json.replaceWithText(reportText)||!defs.getChildFile("Extended.sfz").replaceWithText(R"sfz(
+<control> default_path=$sample_dir
+<global> polyphony=32 loop_mode=loop_continuous loop_start=20 loop_end=300 offset=80 key=C4 seq_length=2
+<region> sample=Tone.audio seq_position=1 bend_up=1200 bend_down=-200 group_amplitude=1500 tune=-101
+<region> sample=Tone.audio seq_position=1 bend_up=0 bend_down=0 group_amplitude=100
+<region> sample=Tone.audio seq_position=2 bend_up=200 bend_down=-1200 group_amplitude=350
+<region> sample=Tone.audio seq_position=2 group_amplitude=100
+)sfz")||!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Personal Orchestra 4">
+<AriaProgram id="004" name="Standard/Brass/Extended"><AriaElement id="0" path="../../Instruments/Extended.sfz"/></AriaProgram>
+</AriaBank>)xml"))return fail("NL4.1 extended source fixture");
+        nativegpo::Summary extended;done=0;
+        result=nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,extended);
+        if(result.failed()||extended.candidates!=1||extended.blocked!=0){
+            std::fprintf(stderr,"NL4.1 extended report: %s\n%s\n",result.getErrorMessage().toRawUTF8(),extended.report.loadFileAsString().toRawUTF8());
+            return fail("NL4.1 extended translation");
+        }
+        const auto extendedPresets=extended.directory.findChildFiles(File::findFiles,false,"*.studiosampler");
+        sampler::Instrument restored;
+        if(extendedPresets.size()!=1||sampler::Plugin::preparePreset(extendedPresets[0],{},restored).failed()||restored.zones.size()!=4)
+            return fail("NL4.1 reload four native layers");
+        const auto extendedXml=XmlDocument::parse(extendedPresets[0]);
+        if(!extendedXml||extendedXml->getIntAttribute("version")!=12)return fail("NL4.1 preset schema");
+        const auto& first=restored.zones[0].mapping;
+        const auto& second=restored.zones[1].mapping;
+        const auto& third=restored.zones[2].mapping;
+        const auto& fourth=restored.zones[3].mapping;
+        if(!first.sfz.sourceBend||first.sfz.bendUpCents!=1200||first.sfz.bendDownCents!=-200||
+           !second.sfz.sourceBend||second.sfz.bendUpCents!=0||second.sfz.bendDownCents!=0||
+           !third.sfz.sourceBend||third.sfz.bendUpCents!=200||third.sfz.bendDownCents!=-1200||fourth.sfz.sourceBend||
+           first.start!=80||first.loopStart!=20||first.loopEnd!=301||first.sfz.transpose!=-1||std::abs(first.cents+1)>.001||
+           std::abs(first.gainDb+first.sfz.sourceGainDb-20*std::log10(15.0))>.001||
+           std::abs(second.gainDb+second.sfz.sourceGainDb)>.001||std::abs(restored.settings.gainDb+first.sfz.sourceGainDb)>.001)
+            return fail("NL4.1 source bend, tune, loop, relative gain and common headroom roundtrip");
+        for(int i=0;i<4;++i){const auto& z=restored.zones[size_t(i)].mapping;
+            if(z.sequenceLength!=2||z.sequencePosition!=i/2+1||z.group!=first.group)return fail("NL4.1 layered sequence roundtrip");}
+        std::puts("NL4.1: complete local translation and schema 12 preset reload passed.");
         nativegpo::Summary stopped;cancelled=true;
         if(nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,stopped).wasOk()||stopped.directory!=File())return fail("NL4 pre-cancellation");
         std::puts("NL4: Standard-only enumeration, case resolution, bank macros, SHA checks, strict/review separation, native preset reopen and cancellation passed.");
