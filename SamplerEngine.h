@@ -65,6 +65,9 @@ struct SfzRegion
     std::array<float,128> cc1Gain {}; // G1.9: native linear amplitude lookup.
     int transpose = 0, keyTrack = 100;
     int fadeInLow = 0, fadeInHigh = 0, fadeOutLow = 127, fadeOutHigh = 127;
+    bool sourceBend=false;
+    int bendUpCents=200,bendDownCents=-200;
+    float sourceGainDb=0; // Imported gain above legacy zone slider range.
     ModProgram mod;
     TimbreSpec timbre;
 };
@@ -76,6 +79,7 @@ struct Zone
     bool oneShot = false, loop = false;
     int start = 0, end = 0; // Zero end means the complete sample (legacy presets).
     int loopStart = 0, loopEnd = 0, group = 0; // End is exclusive, group zero layers.
+    int sequenceLength=0,sequencePosition=0; // Explicit positions can contain multiple simultaneous layers.
     int folder = 0, loopCrossfade = -1; // -1 preserves legacy 64-frame smoothing.
     int fadeIn = 0, fadeOut = 0; // Velocity steps inside the zone range.
     int chokeGroup=0, offBy=0; // Independent of articulation folder and sequence.
