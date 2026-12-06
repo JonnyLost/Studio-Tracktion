@@ -65,18 +65,19 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
     search.setColour (TextEditor::backgroundColourId, colours::control);
     search.setColour (TextEditor::outlineColourId, colours::divider);
     search.onTextChange = [this] { rebuildResults(); };
-    libraryView.setTitle ("Apple sounds and effects");
-    libraryView.addItem ("All Sounds", 1);
+    libraryView.setTitle ("Instrument library source");
+    libraryView.addItem ("Native Studio", 1);
     libraryView.addItem ("Apple Sounds", 2);
     libraryView.addItem ("Apple Effects", 3);
     libraryView.addItem ("Sample Library Manager...", 4);
+    libraryView.addItem ("All Sources (Legacy)", 5);
     libraryView.setSelectedId (1, dontSendNotification);
-    libraryView.setTooltip ("Browse installed instruments, Apple's Audio Unit sound devices, or Apple Audio Unit effects");
+    libraryView.setTooltip ("Native Studio is the clean rebuild workspace. All Sources (Legacy) restores existing instruments; no files are removed.");
     libraryView.onChange = [this]
     {
         if (libraryView.getSelectedId() == 4)
         {
-            libraryView.setSelectedId(static_cast<int>(collection)+1,dontSendNotification);
+            libraryView.setSelectedId(collection==Collection::instruments?(nativeOnly?1:5):static_cast<int>(collection)+1,dontSendNotification);
             if(libraryWindow){libraryWindow->toFront(true);return;}
             DialogWindow::LaunchOptions options;
             options.dialogTitle="Studio Universal Instrument Library";
@@ -89,7 +90,9 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
             }));
             libraryWindow=options.launchAsync();return;
         }
-        collection = static_cast<Collection> (jlimit (1, 3, libraryView.getSelectedId()) - 1);
+        const int id=libraryView.getSelectedId();
+        nativeOnly=id==1;
+        collection=id==2?Collection::appleSounds:id==3?Collection::appleEffects:Collection::instruments;
         // Preserve family/type filters inside each collection where possible.
         family = "All Instruments";
         type = "All Types";
@@ -223,6 +226,8 @@ std::optional<aria::Patch> InstrumentBrowser::selectedAriaPatch() const
 void InstrumentBrowser::rebuildCatalog()
 {
     entries.clear();
+    if (!nativeOnly)
+    {
     bool hasAria = false;
     std::optional<PluginDescription> dls;
     Array<PluginDescription> ariaUnits;
@@ -293,6 +298,7 @@ void InstrumentBrowser::rebuildCatalog()
                 description + " | " + patch.health + " | " + patch.source.getFullPathName(),
                 unit, available, false, false, -1, {}, &patch, patchStatus });
         }
+    }
     entries.push_back({"studio-synth-obsidian", "Studio Obsidian", "Synth", "Obsidian", "Studio | Native instrument", "Cinematic dual-source graph instrument. Open Perform to play and edit.", {}, true});
     for (int i = 0; i < 7; ++i)
     {
@@ -305,6 +311,7 @@ void InstrumentBrowser::rebuildCatalog()
         entries.push_back ({ "studio-preset-" + sound.id, sound.name, "Synth Sounds",
                              synth::familyName (sound.family), "Studio Synth | " + sound.category,
                              sound.summary, {}, true });
+    if (!nativeOnly)
     for(const auto& bank : soundfont::recentLibrary())
         for(const auto& p : bank)
         {
@@ -319,6 +326,8 @@ void InstrumentBrowser::rebuildCatalog()
     entries.push_back ({ "studio-soundfont", "Studio SoundFont", "Studio", "SoundFont", "Studio | Native instrument", "Play SF2 and SF3 banks directly with FluidSynth. Open a bank in the instrument editor.", {}, true });
     entries.push_back ({ "studio-sampler", "Studio Sampler", "Studio", "Sampler", "Studio | Native instrument",
                          "Play WAV and AIFF samples, edit the sound, and build multisample instruments.", {}, true });
+    if (!nativeOnly)
+    {
     if (importedDirectory.isDirectory())
         for (const auto& item : RangedDirectoryIterator (importedDirectory, false, "*.studiosampler",
                  File::findFiles, File::FollowSymlinks::no))
@@ -385,6 +394,7 @@ void InstrumentBrowser::rebuildCatalog()
                 "Recovered from " + provenance + ". See Compatibility.txt alongside the preset.", {}, true,
                 false, false, -1, latest });
             }
+    }
     std::stable_sort (entries.begin(), entries.end(), [] (const Entry& a, const Entry& b)
     {
         if (a.available != b.available) return a.available;
@@ -408,6 +418,7 @@ void InstrumentBrowser::rebuildCatalog()
         compactFamily.setSelectedItemIndex (families.indexOf (family), dontSendNotification);
     }
     rebuildTypes();
+    resized();
 }
 
 void InstrumentBrowser::rebuildTypes()
@@ -491,6 +502,7 @@ void InstrumentBrowser::setLoadContext (bool ready, String name, String restrict
 
 void InstrumentBrowser::browseAppleEffects()
 {
+    nativeOnly = false;
     collection = Collection::appleEffects;
     libraryView.setSelectedId (3, dontSendNotification);
     family = "All Instruments";
@@ -500,6 +512,7 @@ void InstrumentBrowser::browseAppleEffects()
 
 void InstrumentBrowser::browseGeneralMidi()
 {
+    nativeOnly = false;
     collection = Collection::appleSounds;
     libraryView.setSelectedId (2, dontSendNotification);
     family = "All Instruments";
@@ -509,7 +522,8 @@ void InstrumentBrowser::browseGeneralMidi()
 
 void InstrumentBrowser::browseAllSounds()
 {
-    if (collection == Collection::instruments) return;
+    if (collection == Collection::instruments && nativeOnly) return;
+    nativeOnly = true;
     collection = Collection::instruments;
     libraryView.setSelectedId (1, dontSendNotification);
     family = "All Instruments"; type = "All Types"; rebuildCatalog();
@@ -524,7 +538,7 @@ void InstrumentBrowser::syncLoadedSound (String key)
     family = found->family; type = "All Types"; selectedKey = key;
     search.setText ({}, false); favouritesOnly = false;
     favouritesFilter.setToggleState (false, dontSendNotification);
-    if (collection != Collection::instruments) { collection = Collection::instruments; libraryView.setSelectedId (1, dontSendNotification); }
+    if (collection != Collection::instruments) { nativeOnly = false; collection = Collection::instruments; libraryView.setSelectedId (5, dontSendNotification); }
     rebuildCatalog();
 }
 
@@ -790,7 +804,8 @@ void InstrumentBrowser::resized()
     load.setVisible (collection == Collection::appleEffects);
     if (load.isVisible()) load.setBounds (area.removeFromBottom (m.control (26)));
     auto libraryActions = area.removeFromBottom (m.control (26));
-    ariaTools.setBounds (libraryActions.removeFromRight (m.span (68)).reduced (1));
+    ariaTools.setVisible (!nativeOnly);
+    if (ariaTools.isVisible()) ariaTools.setBounds (libraryActions.removeFromRight (m.span (68)).reduced (1));
     importLibrary.setBounds (libraryActions.reduced (1));
     status.setBounds (area.removeFromBottom (2 * m.line (12, 2)));
     auto actions = area.removeFromBottom (m.control (26));
