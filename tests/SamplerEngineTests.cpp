@@ -281,6 +281,50 @@ void timbre()
     std::cout<<"NL3.3: EQ response, lowpass slopes, stereo independence, width, saturation and live CC timbre passed.\n";
 }
 
+void nl41()
+{
+    auto h=std::make_unique<Harness>();
+    Zone z;z.sample=tone(1,48000,true);z.sfz.enabled=true;z.sfz.velocityTrack=0;
+    z.sfz.sourceBend=true;z.sfz.bendUpCents=1200;z.sfz.bendDownCents=-200;
+    h->bank.zones={z};h->use();h->on();
+    require(std::abs(frequency(h->render(4800))-440)<15,"NL4.1 center pitch");
+    h->engine.midi(0xe0,127,127);
+    require(std::abs(frequency(h->render(4800))-880)<15,"NL4.1 upward octave bend");
+    h->engine.midi(0xe0,0,0);
+    require(std::abs(frequency(h->render(4800))-392)<15,"NL4.1 downward two semitone bend");
+    // Release and reload a deliberately asymmetric sample waveform. The
+    // first pass begins at frame 80; on wrap we must hear earlier frames.
+    h->engine.panic();
+    auto loop=tone(0);loop->left.resize(200);
+    std::fill(loop->left.begin()+20,loop->left.begin()+80,.25f);
+    std::fill(loop->left.begin()+80,loop->left.begin()+120,.75f);
+    z={};z.sample=loop;z.start=80;z.loop=true;z.loopStart=20;z.loopEnd=120;z.loopCrossfade=0;
+    require(validLoop(z,200),"NL4.1 offset inside loop is valid");
+    auto bad=z;bad.start=120;require(!validLoop(bad,200),"NL4.1 reject offset after loop");
+    bad=z;bad.loopStart=-1;require(!validLoop(bad,200),"NL4.1 reject negative loop start");
+    h->bank.zones={z};++h->bank.sampleRevision;h->use();h->on();
+    const auto audio=h->render(100);
+    require(std::abs(audio[10]-.75f)<1e-6f&&std::abs(audio[45]-.25f)<1e-6f,"NL4.1 wrap to earlier recorded loop frames");
+    h->engine.panic();
+    // A source gain adjustment above the editable +12 dB zone gain must
+    // affect actual playback, not just preset metadata.
+    z={};z.sample=tone(.1f);z.sfz.enabled=true;z.sfz.velocityTrack=0;
+    z.gainDb=12;z.sfz.sourceGainDb=8;h->bank.zones={z};++h->bank.sampleRevision;h->use();h->on();
+    require(std::abs(h->render(64).back()-1.f)<.0001f,"NL4.1 extended source gain reaches render");
+    h->engine.panic();
+    // Two source layers share each explicit position. Both must sound;
+    // advance the sequence once per strike, not once per matched layer.
+    std::vector<Zone> layers;
+    for(int i=0;i<4;++i){Zone e;e.sample=tone(.1f*float(i+1));e.group=1;e.sequenceLength=2;e.sequencePosition=i/2+1;layers.push_back(e);}
+    h->bank.zones=layers;++h->bank.sampleRevision;h->use();h->on();
+    require(std::abs(h->render(32).back()-.3f)<.0001f&&h->engine.activeVoices()==2,"NL4.1 both first-slot layers");
+    h->off();h->render(600);h->on();
+    require(std::abs(h->render(32).back()-.7f)<.0001f&&h->engine.activeVoices()==2,"NL4.1 both second-slot layers");
+    h->off();h->render(600);h->on();
+    require(std::abs(h->render(32).back()-.3f)<.0001f,"NL4.1 layered sequence wraps");
+    std::cout<<"NL4.1: asymmetric pitch bend, offset-loop playback, extended gain and layered round robin passed.\n";
+}
+
 void loopsAndOneShots()
 {
     Harness h;
@@ -313,6 +357,7 @@ int main()
     loopsAndOneShots();
     modulation();
     timbre();
+    nl41();
     {
         Harness h;
         auto sample = tone();
