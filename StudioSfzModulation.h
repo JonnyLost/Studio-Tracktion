@@ -5,6 +5,33 @@
 #include "SamplerTimbre.h"
 
 namespace studio::sfz {
+struct SourceEffects {
+    bool userEq=false,saturation=false;
+    std::optional<std::array<float,2>> stageHint; // native x[-1,1], depth[0,1], not metres
+};
+inline SourceEffects sourceEffects(const Document& d){
+    SourceEffects out;int stageCount=0;
+    for(const auto& e:d.effects){
+        const auto type=get(e,"type");
+        if(type=="com.Garritan.ARIA.EQ"&&get(e,"param_offset")=="1200")out.userEq=true;
+        if(type=="com.Plogue.Saturation.Basic"&&get(e,"param_offset")=="16")out.saturation=true;
+        if(type!="com.Garritan.Stage.Effect.First")continue;
+        ++stageCount;
+        // Original definitions label the last two of twelve pipe-delimited
+        // fields as pan and depth. Do not interpret mic or room values.
+        std::vector<double> fields;const auto raw=get(e,"vendor_specific");
+        std::size_t start=0;bool invalid=false;
+        while(start<raw.size()){
+            const auto end=raw.find('|',start);const auto part=trim(std::string_view(raw).substr(start,end==std::string::npos?end:end-start));
+            if(!part.empty()){const auto v=number(part);if(!v){invalid=true;break;}fields.push_back(*v);}
+            if(end==std::string::npos)break;start=end+1;
+        }
+        if(!invalid&&fields.size()==12&&fields[10]>=0&&fields[10]<=1&&fields[11]>=0&&fields[11]<=1)
+            out.stageHint=std::array<float,2>{float(2*fields[10]-1),float(fields[11])};
+    }
+    if(stageCount!=1)out.stageHint.reset(); // ambiguous stage declarations are never guessed
+    return out;
+}
 struct ModTranslation {
     sampler::ModProgram program;
     sampler::TimbreSpec timbre;
@@ -106,6 +133,14 @@ inline ModTranslation translateModulation(const Document& d,const Opcodes& o){
         t.panWidth=true;p.base[modPan]=float(value("pan",0,-100,100));p.base[modWidth]=float(value("width",100,0,200));
         routes("pan",modPan,100);routes("width",modWidth,200);p.active=true;
         out.warnings.insert("Native stereo width and balance use linear mid/side and balance, not proprietary panning.");
+    }
+    const auto effects=sourceEffects(d);
+    if(effects.saturation){
+        if(p.count>=modRoutes)throw std::runtime_error("Too many modulation routes for native saturation.");
+        t.saturation=true;p.active=true;
+        auto& r=p.routes[p.count++];r.target=modDrive;r.source=16;r.depth=1;r.smoothMs=15;
+        r.initial=whole("set_cc16",0,0,127);r.curve=curve(0);
+        out.warnings.insert("Aggression CC16 maps to opt-in native per-voice soft saturation; vendor effect transfer curve and summed-bus topology are not reproduced.");
     }
     std::set<std::string> lfos,egs;
     for(const auto& [k,v]:o){
