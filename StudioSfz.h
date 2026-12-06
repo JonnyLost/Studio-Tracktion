@@ -175,7 +175,7 @@ inline bool neutralChoke(const Document& d)
  }
  struct Cc1Gain
  {
-     bool active=false, amplitudeMapped=false, approximate=false;
+     bool active=false, amplitudeMapped=false, approximate=false, musicalRange=false;
      int initial=0;
      std::array<float,128> gain{};
  };
@@ -215,7 +215,7 @@ inline bool neutralChoke(const Document& d)
              values[i]=lo->second+(hi->second-lo->second)*double(i-lo->first)/double(hi->first-lo->first);
      return values;
  }
- inline Cc1Gain cc1Gain(const Document& d,const Opcodes& o,bool fallback)
+ inline Cc1Gain cc1Gain(const Document& d,const Opcodes& o,bool fallback,bool musicalDynamics=false)
  {
      Cc1Gain result;
      result.active=hasCc1Gain(o)||fallback;
@@ -249,7 +249,10 @@ inline bool neutralChoke(const Document& d)
      }
      if(fallback){
          result.approximate=true;
-         for(int i=0;i<128;++i)result.gain[i]=float(0.03+0.97*double(i)/127);
+         result.musicalRange=true;
+         // MIDI carries 0..127; the requested musical scale is 2..128.
+         // The two lowest positions share ppp, and maximum is original fff.
+         for(int i=0;i<128;++i)result.gain[i]=float(std::max(1,i)+1)/128.f;
          return result;
      }
      const auto amp=depth({"amplitude_oncc1","amplitude_cc1"},-100,100);
@@ -267,12 +270,31 @@ inline bool neutralChoke(const Document& d)
      if((fadeIn||fadeOut)&&fadeCurve!="gain"&&fadeCurve!="power")
          throw std::runtime_error("Unsupported CC1 crossfade curve.");
      auto ramp=[](int i,int low,int high){return high==low?(i>=high?1.0:0.0):std::clamp(double(i-low)/double(high-low),0.0,1.0);};
+     std::array<double,128> level{};
      for(int i=0;i<128;++i){
          const double a=std::max(0.0,base+(amp?*amp*.01*ac[i]:0));
          const double boost=db?std::pow(10.0,*db*vc[i]/20.0):1;
+         level[i]=a*boost;
+     }
+     // Expand ordinary rising dynamics only. Do not normalize inverted,
+     // nonmonotonic or crossfade-only maps. Apply the musical range BEFORE
+     // the explicit sample-layer crossfade so silent layers stay silent.
+     if(musicalDynamics&&(amp||db)&&level[127]>0&&
+        level[127]-level[1]>1e-8*std::max(1.0,level[127])&&
+        std::is_sorted(level.begin(),level.end())){
+         const double peak=level[127],low=level[1],range=peak-low;
+         const double ppp=peak*(2.0/128.0);
+         for(int i=0;i<128;++i){
+             const double t=std::clamp((level[std::max(1,i)]-low)/range,0.0,1.0);
+             level[i]=ppp+(peak-ppp)*t;
+         }
+         result.musicalRange=true;
+         result.approximate=true; // intentional owner-requested response change
+     }
+     for(int i=0;i<128;++i){
          double fade=(fadeIn?ramp(i,il,ih):1)*(fadeOut?1-ramp(i,ol,oh):1);
          if(fadeCurve=="power")fade=std::sqrt(fade);
-         const double gain=a*boost*fade;
+         const double gain=level[i]*fade;
          if(gain>16)result.approximate=true;
          result.gain[i]=float(std::clamp(gain,0.0,16.0));
      }
