@@ -171,7 +171,7 @@ private:
     juce::TextEditor roomName;
     juce::TextButton applyRoom { "Apply Room" }, saveRoom { "Save copy" }, renameRoom { "Rename" },
                      deleteRoom { "Delete custom" }, bypassRoom { "Bypass return" }, resetRoom { "Reset draft" },
-                     roomCheck { "Room Check +12 dB" }, roomOptions { "Advanced reverb" }, roomMixer { "Show return in Mixer" };
+                     roomCheck { "Room Check +12 dB" }, roomOptions { "Advanced reverb" }, roomMixer { "Show return in Mixer" }, acousticSpaces { "Acoustic Spaces" };
     SpatialField widthField { "Width", 3, 80, 0.1, " m" }, lengthField { "Length", 3, 80, 0.1, " m" },
                  heightField { "Ceiling height", 2.2, 35, 0.1, " m" }, treatment { "Treatment", 0, 100, 1, "%" },
                  early { "Early reflections", 0, 100, 1, "%" }, late { "Late reverb", 0, 100, 1, "%" },
@@ -217,6 +217,7 @@ private:
     void showSourceOptions();
     void editSourceField (float stage::Source::*, float);
     void showRoomOptions();
+    void showAcousticSpaces();
     void showAtlas();
     void manageLayout (bool recall);
     juce::ValueTree library() const;

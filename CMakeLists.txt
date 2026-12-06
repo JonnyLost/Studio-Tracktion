@@ -788,7 +788,7 @@ target_compile_definitions(Studio PRIVATE
 target_link_libraries(Studio PRIVATE
     StudioSoundFontEngine StudioNativeSynth ObsidianData StudioSynthData StudioEnvironmentsAssets StudioStageAssets Threads::Threads
     tracktion::tracktion_core tracktion::tracktion_engine tracktion::tracktion_graph
-    juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils)
+    juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils juce::juce_dsp juce::juce_cryptography)
 if(APPLE)
     # The Apple DLS bridge calls MusicDeviceMIDIEvent in AudioToolbox.
     target_link_libraries(Studio PRIVATE "-framework AudioToolbox")

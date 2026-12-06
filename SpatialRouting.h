@@ -24,6 +24,8 @@ juce::Result setRoomSend (tracktion::AudioTrack&, bool enabled, Position, float 
 void updateRoomSend (tracktion::AudioTrack&, Position, float trimDb);
 void updateReturn (tracktion::Edit&, Room);
 void setRoomCheck (tracktion::Edit&, bool enabled);
+juce::Result setStageConvolution (tracktion::Edit&, const juce::String& selection);
+juce::String stageConvolutionStatus (tracktion::Edit&);
 
 struct RoomSignal
 {
