@@ -108,15 +108,17 @@ static void wavTests()
     require(f.replaceWithData(m.getData(),m.getDataSize()-1),"write truncated WAV");
     require(readWave(f,h).failed(),"truncated reject");
 }
-int main()
+#include "ConvolutionExtendedTests.h"
+int main(int argc,char** argv)
 {
     try
     {
-        wavTests();controlsAndValidation();
+        if(argc==2 && std::string_view(argv[1])=="--bench"){benchmark();return 0;}
+        wavTests();controlsAndValidation();roomTransitions();resampling();
         for(double rate:{44100.,48000.,96000.})
             for(auto layout:{Layout::dualMono,Layout::monoToStereo,Layout::stereo,Layout::trueStereo})
                 reference(rate,layout);
-        std::cout<<"PASS: WAV validation, control behavior, matrix assembly, twelve mathematical reference renders\n";
+        std::cout<<"PASS: WAV validation, control behavior, matrix assembly, twelve mathematical reference renders, background transitions and nine resampling pairs\n";
         return 0;
     }
     catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
