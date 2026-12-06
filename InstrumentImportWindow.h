@@ -62,7 +62,7 @@ private:
 
     juce::File catalog, externalRecovery, report, lastSource, lastSamples;
     bool lastWasBuilder = false, lastWasRecovery = false, garritanMode=false;
-    juce::File definitionFolder,recordingFolder;
+    juce::File definitionFolder,recordingFolder,auditionReselect;
     juce::String selectedProfile{"GPO4"};
     Inventory inventory;
     std::unique_ptr<juce::FileChooser> chooser;
