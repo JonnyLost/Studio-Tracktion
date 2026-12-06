@@ -128,6 +128,7 @@ private:
     {
         float volume = 1, expression = 1, bend = 0, modulation = 0, pressure = 0;
         bool pedal = false, modulationReceived = false;
+        float overlapGain=1.f; // G1.11: smooth channel-level legato overlap compensation.
         int selectedKey = -1;
         std::array<unsigned char, 128> cc {};
     };
