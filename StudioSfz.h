@@ -55,23 +55,47 @@ inline std::optional<int> integer (std::string_view s)
 }
 inline std::optional<double> number (std::string_view s)
 {
-    // Locale independent, bounded decimal grammar (no NaN, infinity or suffix).
-    if (s.empty()) return {};
+    // Locale-independent decimal/scientific grammar. Reject malformed
+    // exponents, non-finite values, trailing text and numeric overflow.
+    if (s.empty() || s.size() > 128) return {};
     bool negative = false;
     if (s.front() == '+' || s.front() == '-') { negative = s.front() == '-'; s.remove_prefix (1); }
+    const auto exponentAt = s.find_first_of ("eE");
+    const auto mantissa = s.substr (0, exponentAt);
+    int exponent = 0;
+    if (exponentAt != std::string_view::npos)
+    {
+        auto e = s.substr (exponentAt + 1);
+        bool exponentNegative = false;
+        if (! e.empty() && (e.front() == '+' || e.front() == '-'))
+        {
+            exponentNegative = e.front() == '-';
+            e.remove_prefix (1);
+        }
+        if (e.empty()) return {};
+        for (const char ch : e)
+        {
+            if (ch < '0' || ch > '9') return {};
+            exponent = exponent * 10 + (ch - '0');
+            if (exponent > 308) return {};
+        }
+        if (exponentNegative) exponent = -exponent;
+    }
     double v = 0, scale = 1;
     bool dot = false, digit = false;
-    for (char c : s)
+    for (char ch : mantissa)
     {
-        if (c == '.' && ! dot) { dot = true; continue; }
-        if (c < '0' || c > '9') return {};
+        if (ch == '.' && ! dot) { dot = true; continue; }
+        if (ch < '0' || ch > '9') return {};
         digit = true;
-        if (dot) { scale *= 0.1; v += (c - '0') * scale; }
-        else v = v * 10 + c - '0';
+        if (dot) { scale *= 0.1; v += (ch - '0') * scale; }
+        else v = v * 10 + ch - '0';
         if (! std::isfinite (v)) return {};
     }
     if (! digit) return {};
-    return negative ? -v : v;
+    const double value = exponent == 0 ? v : v * std::pow (10.0, exponent);
+    if (! std::isfinite (value) || (v != 0 && value == 0)) return {};
+    return negative ? -value : value;
 }
 inline std::optional<int> note (std::string_view s)
 {
