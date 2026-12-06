@@ -156,7 +156,7 @@ inline bool neutralChoke(const Document& d)
  inline bool cc1GainOpcode(const std::string& key)
  {
      static const std::set<std::string> keys{
-         "amplitude_oncc1","amplitude_cc1","amplitude_curvecc1",
+         "amplitude_oncc1","amplitude_cc1","amplitude_curvecc1","amplitude_smoothcc1",
          "volume_oncc1","volume_cc1","gain_oncc1","gain_cc1","volume_curvecc1",
          "xfin_locc1","xfin_hicc1","xfout_locc1","xfout_hicc1","xf_cccurve",
          "set_cc1","set_hdcc1"
@@ -178,6 +178,7 @@ inline bool neutralChoke(const Document& d)
  {
      bool active=false, amplitudeMapped=false, approximate=false, musicalRange=false;
      int initial=0;
+     float smoothMs=5;
      std::array<float,128> gain{};
  };
  inline std::array<double,128> cc1Curve(const Document& d,int id,bool& approximate)
@@ -216,7 +217,7 @@ inline bool neutralChoke(const Document& d)
              values[i]=lo->second+(hi->second-lo->second)*double(i-lo->first)/double(hi->first-lo->first);
      return values;
  }
- inline Cc1Gain cc1Gain(const Document& d,const Opcodes& o,bool fallback,bool musicalDynamics=false)
+ inline Cc1Gain cc1Gain(const Document& d,const Opcodes& o,bool fallback,bool musicalDynamics=false,bool garritanFluteExpression=false)
  {
      Cc1Gain result;
      result.active=hasCc1Gain(o)||fallback;
@@ -243,6 +244,7 @@ inline bool neutralChoke(const Document& d)
          return result;
      };
      result.initial=whole("set_cc1",fallback?96:0,0,127);
+     result.smoothMs=float(val("amplitude_smoothcc1",5,0,10000));
      if(o.count("set_hdcc1")){
          const auto hd=int(std::lround(127*val("set_hdcc1",0,0,1)));
          if(o.count("set_cc1")&&hd!=result.initial)throw std::runtime_error("Conflicting CC1 defaults.");
@@ -273,7 +275,13 @@ inline bool neutralChoke(const Document& d)
      auto ramp=[](int i,int low,int high){return high==low?(i>=high?1.0:0.0):std::clamp(double(i-low)/double(high-low),0.0,1.0);};
      std::array<double,128> level{};
      for(int i=0;i<128;++i){
-         const double a=std::max(0.0,base+(amp?*amp*.01*ac[i]:0));
+         // The inspected GPO4 flute uses Legacy.MIDI.Expression and a
+         // full-depth 100% authored curve. Treat that curve as a relative
+         // expression scale, not an additive +100% boost. This is a
+         // scoped native approximation, not a generic SFZ semantic change.
+         const bool fluteExpression=garritanFluteExpression&&amp&&*amp==100&&get(o,"amplitude_curvecc1")=="7";
+         const double a=std::max(0.0,fluteExpression?base*ac[i]:base+(amp?*amp*.01*ac[i]:0));
+         if(fluteExpression)result.approximate=true;
          const double boost=db?std::pow(10.0,*db*vc[i]/20.0):1;
          level[i]=a*boost;
      }
@@ -330,9 +338,43 @@ inline PedalMapping pedalMapping(const Document& d,const MacroBindings& macros,b
         return {2,false,true};
     return {off?1:0,false,false};
 }
+// Source-authored release-time controller: seconds = base + depth * curve(CC21).
+struct Cc21Release {
+    bool active=false, approximate=false;
+    int initial=0;
+    std::array<float,128> seconds{};
+};
+inline bool cc21ReleaseOpcode(const std::string& key)
+{
+    return key=="ampeg_release_oncc21"||key=="ampeg_release_curvecc21"||key=="set_cc21";
+}
+inline Cc21Release cc21Release(const Document& d,const Opcodes& o)
+{
+    Cc21Release result;
+    result.active=o.count("ampeg_release_oncc21")!=0;
+    if(!result.active){
+        if(o.count("ampeg_release_curvecc21"))throw std::runtime_error("CC21 release curve without depth.");
+        return result;
+    }
+    const auto base=number(get(o,"ampeg_release","0.001"));
+    const auto depth=number(get(o,"ampeg_release_oncc21"));
+    const auto id=integer(get(o,"ampeg_release_curvecc21","0"));
+    const auto initial=integer(get(o,"set_cc21","0"));
+    if(!base||!depth||!id||!initial||*base<0||*base>100||*depth < -100||*depth>100
+       ||*id<0||*id>254||*initial<0||*initial>127)
+        throw std::runtime_error("Invalid CC21 release mapping.");
+    result.initial=*initial;
+    const auto curve=cc1Curve(d,*id,result.approximate);
+    for(int i=0;i<128;++i){
+        const double seconds=*base+*depth*curve[i];
+        if(seconds<0||seconds>100)result.approximate=true;
+        result.seconds[i]=float(std::clamp(seconds,0.,100.));
+    }
+    return result;
+}
 inline bool recoveryOpcode(const std::string& key,const std::string& value,bool neutral)
 {
-    if(cc1GainOpcode(key))return true;
+    if(cc1GainOpcode(key)||cc21ReleaseOpcode(key))return true;
     if(neutral&&(key=="group"||key=="off_mode"||key=="off_time"||key=="off_shape"||key=="off_curve"))return true;
     if(key=="sustain_sw")return lower(value)=="on"||lower(value)=="off";
     if(key=="amplitude"||key=="group_amplitude"||key=="ampeg_hold"||key=="bend_up"||key=="bend_down")return true;
