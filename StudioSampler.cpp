@@ -369,6 +369,21 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
             return Result::fail ("A sample zone has an invalid key, velocity or loop range.");
         model.zones.push_back (std::move (entry));
     }
+    struct ExplicitSequence { int length=0; bool legacy=false; std::set<int> positions; };
+    std::map<int,ExplicitSequence> explicitSequences;
+    for(const auto& e:model.zones){
+        const auto& z=e.mapping;
+        if(!z.group)continue;
+        auto& seq=explicitSequences[z.group];
+        if(z.sequenceLength==0)seq.legacy=true;
+        else{
+            if(seq.length&&seq.length!=z.sequenceLength)return Result::fail("Inconsistent explicit sequence length.");
+            seq.length=z.sequenceLength;seq.positions.insert(z.sequencePosition);
+        }
+    }
+    for(const auto& [id,seq]:explicitSequences)
+        if(seq.length&&(seq.legacy||int(seq.positions.size())!=seq.length))
+            return Result::fail("Incomplete or mixed explicit sequence positions.");
     for (const auto& z : model.zones)
         if (std::none_of (model.groups.begin(), model.groups.end(), [&] (auto& g) { return g.id == z.folder; })) return Result::fail ("Zone references a missing group.");
     return Result::ok();
