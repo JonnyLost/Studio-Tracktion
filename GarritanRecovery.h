@@ -590,9 +590,10 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
     {
         if (cancelled.load()) return analysis;
         try{
-            const auto mapping=sfz::cc1Gain(document,region.ops,fluteFallback);
+            const auto mapping=sfz::cc1Gain(document,region.ops,fluteFallback,true);
             if(mapping.active){
-                analysis.issues.addIfNotAlreadyThere(fluteFallback?"CC1 gain fallback: 3–100%, 5 ms smoothing.":"CC1 source gain mapping: continuous native modulation.");
+                analysis.issues.addIfNotAlreadyThere(fluteFallback?"CC1 gain fallback: ppp–fff (2/128–128/128), 5 ms smoothing.":"CC1 source gain mapping: continuous native modulation.");
+                if(mapping.musicalRange)analysis.issues.addIfNotAlreadyThere("Musical CC1 range: 0/1 = ppp, 127 = fff; explicit crossfade zeros preserved.");
                 if(mapping.approximate)analysis.limited=true;
             }
         }catch(const std::exception& e){
