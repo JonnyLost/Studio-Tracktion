@@ -600,16 +600,21 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
     {
         if (cancelled.load()) return analysis;
         try{
-            const auto mapping=sfz::cc1Gain(document,region.ops,fluteFallback,true);
+            const auto mapping=sfz::cc1Gain(document,region.ops,fluteFallback,true,sources&&sources->fluteDynamicsFallback(definition));
             if(mapping.active){
                 analysis.issues.addIfNotAlreadyThere(fluteFallback?"CC1 gain fallback: ppp–fff (2/128–128/128), 5 ms smoothing.":"CC1 source gain mapping: continuous native modulation.");
                 if(mapping.musicalRange)analysis.issues.addIfNotAlreadyThere("Musical CC1 range: 0/1 = ppp, 127 = fff; explicit crossfade zeros preserved.");
                 if(mapping.approximate)analysis.limited=true;
             }
+            const auto release=sfz::cc21Release(document,region.ops);
+            if(release.active){
+                analysis.issues.addIfNotAlreadyThere("CC21: authored release duration and default mapped; native envelope shape approximate.");
+                if(release.approximate)analysis.limited=true;
+            }
         }catch(const std::exception& e){
             analysis.limited=true;
             invalidCc1=true;
-            analysis.issues.addIfNotAlreadyThere("CC1 mapping requires investigation: "+String(e.what()));
+            analysis.issues.addIfNotAlreadyThere("CC1/CC21 mapping requires investigation: "+String(e.what()));
         }
         for (const auto& [key, value] : region.ops)
         {
