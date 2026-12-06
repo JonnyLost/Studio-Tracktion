@@ -502,7 +502,7 @@ int runLibraryTest()
         const auto pianoPatch=dd.getChildFile("Celesta.sfz");
         const auto bank19=dd.getChildFile("GPO.FLT.bank.xml");
         if(!reference.copyFileTo(ss.getChildFile("Tone.wav"))
-           ||!explicitPatch.replaceWithText("<control> set_cc1=64\n<region> sample=Tone.wav key=C4 amplitude=0 amplitude_cc1=100 amplitude_curvecc1=17 amp_veltrack=0\n<curve> curve_index=17 v000=0.1 v064=0.6 v127=1\n")
+           ||!explicitPatch.replaceWithText("<control> set_cc1=64 set_cc21=62\n<region> sample=Tone.wav key=C4 amplitude=0 amplitude_cc1=100 amplitude_curvecc1=17 amplitude_smoothcc1=50 amp_veltrack=0 ampeg_release=0 ampeg_release_oncc21=0.157026 ampeg_release_curvecc21=18\n<curve> curve_index=17 v000=0.1 v064=0.6 v127=1\n<curve> curve_index=18 v000=.197826 v062=.490482 v127=1\n")
            ||!flutePatch.replaceWithText("<region> sample=Tone.wav key=C4 amp_veltrack=0\n")
            ||!pianoPatch.replaceWithText("<region> sample=Tone.wav key=C4\n")
            ||!bank19.replaceWithText("<AriaBank vendor=\"Garritan\"><AriaProgram name=\"Standard/1. Woodwinds/1. Flutes/Flute Solo Vib\"><AriaElement path=\"Flute Solo V.sfz\"/></AriaProgram></AriaBank>"))
@@ -531,7 +531,8 @@ int runLibraryTest()
         const auto& e=em.zones[0].mapping.sfz;const auto& f=fm.zones[0].mapping.sfz;
         if(!e.cc1GainEnabled||e.cc1Default!=64||std::abs(e.cc1Gain[0]-2.f/128)>1e-5f||std::abs(e.cc1Gain[1]-2.f/128)>1e-5f||std::abs(e.cc1Gain[127]-1.f)>1e-5f
            ||!f.cc1GainEnabled||f.cc1Default!=96||std::abs(f.cc1Gain[0]-2.f/128)>1e-5f||std::abs(f.cc1Gain[1]-2.f/128)>1e-5f||std::abs(f.cc1Gain[127]-1.f)>1e-5f
-           ||pm.zones[0].mapping.sfz.cc1GainEnabled
+           ||!e.cc21ReleaseEnabled||e.cc21Default!=62||std::abs(e.cc21ReleaseSeconds[62]-.157026f*.490482f)>1e-6f||e.cc1SmoothMs!=50.f
+           ||pm.zones[0].mapping.sfz.cc21ReleaseEnabled||pm.zones[0].mapping.sfz.cc1GainEnabled
            ||fm.settings.pedalMode!=sampler::PedalMode::legato
            ||pm.settings.pedalMode!=sampler::PedalMode::sustain
            ||em.settings.pedalMode!=sampler::PedalMode::sustain)
