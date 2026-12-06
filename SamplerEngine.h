@@ -8,6 +8,7 @@
 #include <memory>
 #include <vector>
 #include "SamplerStream.h"
+#include "SamplerModulation.h"
 #include <limits>
 
 namespace studio::sampler
@@ -63,6 +64,7 @@ struct SfzRegion
     std::array<float,128> cc1Gain {}; // G1.9: native linear amplitude lookup.
     int transpose = 0, keyTrack = 100;
     int fadeInLow = 0, fadeInHigh = 0, fadeOutLow = 127, fadeOutHigh = 127;
+    ModProgram mod;
 };
 
 struct Zone
@@ -149,7 +151,9 @@ private:
         bool pedal = false, modulationReceived = false, releaseReceived=false;
         float overlapGain=1.f; // G1.11: smooth channel-level legato overlap compensation.
         int selectedKey = -1;
-        std::array<unsigned char, 128> cc {};
+        std::array<unsigned char, 128> cc {}, polyPressure {};
+        std::bitset<128> received {};
+        int lastMusicalNote=-1, keyDelta=0;
     };
 
     struct Voice
@@ -159,6 +163,11 @@ private:
         float velocityGain = 0, level = 0, releaseStep = 0;
         float streamGain = 1, lastLeft = 0, lastRight = 0;
         float controllerGain = 1;
+        int strikeVelocity=0, keyDelta=0;
+        std::array<float,modParamCount> modValues{};
+        std::array<float,modRoutes> modCurrent{};
+        std::array<ModLfoState,modLfos> modLfoState{};
+        std::array<ModEgState,modEnvelopes> modEgState{};
         SfzRegion sfz;
         double position = 0, baseStep = 0;
         std::uint64_t age = 0;
@@ -198,6 +207,7 @@ private:
     void playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato = false, float inheritedReleaseGain = -1, bool keyOnly = false) noexcept;
     void start (int source, int channel, int note, int velocity) noexcept;
     void stop (int source, int channel, int note) noexcept;
+    float modulationValue(const ModRoute&,const Voice&,const Channel&) const noexcept;
     void release (Voice&) noexcept;
     void trigger (const Zone&, int source, int channel, int note, int velocity, bool releasing = false, int first = -1, int end = -1, bool direct = false, bool legato = false, float inheritedReleaseGain = -1) noexcept;
 };
