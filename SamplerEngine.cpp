@@ -98,6 +98,8 @@ bool validMapping (const Zone& z) noexcept
             && std::isfinite (z.sfz.decay) && z.sfz.decay >= 0 && z.sfz.decay <= 100
             && std::isfinite (z.sfz.sustain) && z.sfz.sustain >= 0 && z.sfz.sustain <= 1
             && std::isfinite (z.sfz.release) && z.sfz.release >= 0 && z.sfz.release <= 100
+            && (!z.sfz.cc1GainEnabled || (z.sfz.cc1Default>=0 && z.sfz.cc1Default<=127
+                && std::all_of(z.sfz.cc1Gain.begin(),z.sfz.cc1Gain.end(),[](float v){return std::isfinite(v)&&v>=0&&v<=16;})))
             && std::isfinite(z.sfz.hold) && z.sfz.hold>=0 && z.sfz.hold<=100
             && std::isfinite(z.sfz.lowpassHz) && (z.sfz.lowpassHz==0 || (z.sfz.lowpassHz>=20 && z.sfz.lowpassHz<=20000))
             && std::isfinite (z.sfz.velocityTrack) && z.sfz.velocityTrack >= -100 && z.sfz.velocityTrack <= 100
@@ -189,6 +191,11 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     voice->down = ! releasing;
     voice->age = ++age;
     voice->sfz = zone.sfz;
+    if(zone.sfz.enabled&&zone.sfz.cc1GainEnabled){
+        const auto& state=channels[static_cast<std::size_t>(channel)];
+        const auto cc=source==0&&state.modulationReceived?state.cc[1]:zone.sfz.cc1Default;
+        voice->controllerGain=zone.sfz.cc1Gain[static_cast<std::size_t>(cc)];
+    }
     voice->holdFrames=zone.sfz.enabled?zone.sfz.hold*outputRate:0;
     float velocityGain = static_cast<float> (velocity) / 127;
     if (zone.sfz.enabled)
@@ -336,7 +343,7 @@ void Engine::midi (int status, int data1, int data2) noexcept
         case 0xb0:
         {
             state.cc[static_cast<std::size_t> (data1)] = static_cast<unsigned char> (data2);
-            if (data1 == 1) state.modulation = static_cast<float> (data2) / 127.0f;
+            if (data1 == 1) { state.modulation = static_cast<float> (data2) / 127.0f; state.modulationReceived = true; }
             if (data1 == 7) state.volume = static_cast<float> (data2) / 127.0f;
             if (data1 == 11) state.expression = static_cast<float> (data2) / 127.0f;
             if (data1 == 64) state.pedal = data2 >= 64;
@@ -386,6 +393,10 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
         const float panL = v.sfz.enabled ? 1.0f - std::max (0.0f, v.sfz.pan / 100.0f) : 1.0f;
         const float panR = v.sfz.enabled ? 1.0f + std::min (0.0f, v.sfz.pan / 100.0f) : 1.0f;
         const float gain = v.velocityGain * instrumentGain * channel.volume * channel.expression;
+        const bool dynamicGain=v.sfz.enabled&&v.sfz.cc1GainEnabled;
+        const int controller=channel.modulationReceived?channel.cc[1]:v.sfz.cc1Default;
+        const float targetGain=dynamicGain?v.sfz.cc1Gain[static_cast<std::size_t>(controller)]:1.0f;
+        const float gainSlew=dynamicGain?float(1-std::exp(-1.0/(.005*outputRate))):1.f;
         const int length = v.end;
         const int blend = v.blend;
         auto phase = basePhase;
@@ -449,7 +460,8 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
             };
             const double advance = vibrato == 0 ? step : step * pitchRatio (vibrato * std::sin (phase));
             const auto endFade = v.loop ? 1.0 : std::min (1.0, (length - v.position) / (32 * advance));
-            const auto level = v.level * gain * static_cast<float> (endFade);
+            if(dynamicGain)v.controllerGain+=gainSlew*(targetGain-v.controllerGain);
+            const auto level = v.level * gain * v.controllerGain * static_cast<float> (endFade);
             float l = 0, r = 0;
             if (! stream)
             {
