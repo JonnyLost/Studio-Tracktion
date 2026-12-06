@@ -1161,6 +1161,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         auto& x = z.sfz;
         x.mod=std::move(modulation.program);
         x.timbre=modulation.timbre;
+        x.lowpassHz=modulation.legacyLowpassHz;
         z.root = note ("pitch_keycenter", 60);
         z.low = note ("lokey", 0); z.high = note ("hikey", 127);
         z.soft = std::max (1, integer ("lovel", 1, 0, 127)); z.hard = integer ("hivel", 127, 1, 127);
