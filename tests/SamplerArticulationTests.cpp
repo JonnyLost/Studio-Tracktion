@@ -150,5 +150,40 @@ int main()
     r.render();r.e.panic();guard=false;
     check(allocations==0,"active native modulation must not allocate on the audio thread");
 
+    // NL4.2: a positive source group is shared by distinct articulation
+    // folders, while unrelated groups and MIDI channels remain independent.
+    {
+        auto rig=std::make_unique<Rig>();
+        auto& q=*rig;q.b.settings.polyphony=16;
+        Group g;g.id=0;g.trigger=GroupTrigger::keyswitch;g.key=24;
+        Group next=g;next.id=1;next.key=25;
+        Group other=g;other.id=2;other.key=26;
+        Group tail=next;tail.id=3;tail.releaseTrigger=true;
+        q.b.groups={g,next,other,tail};
+        Zone a;a.folder=0;a.sample=sample(.125f);a.sfz.enabled=true;a.sfz.velocityTrack=0;
+        a.sfz.release=.5f;a.sfz.sourcePolyGroup=1;a.sfz.sourcePolyphony=1;a.sfz.sourceNotePolyphony=1;
+        Zone b=a;b.folder=1;b.sample=sample(.25f);
+        Zone c=a;c.folder=2;c.sample=sample(.0625f);c.sfz.sourcePolyGroup=2;
+        Zone t=b;t.folder=3;t.sample=sample(.03125f);
+        q.b.zones={a,b,c,t};q.use();
+        q.on(60);check(std::abs(q.render()-.125f)<1e-5f,"NL4.2 first quota attack");
+        q.on(25);q.on(62);q.render(300);
+        check(std::abs(q.render()-.25f)<1e-5f,"NL4.2 shared group quota across switches");
+        q.on(26);q.on(64);q.render();
+        check(std::abs(q.render()-.3125f)<1e-5f,"NL4.2 unrelated source group retained");
+        q.on(24,127,1);q.on(65,127,1);q.render();
+        check(std::abs(q.render()-.4375f)<1e-5f,"NL4.2 independent MIDI channel");
+        q.off(62);q.render();
+        check(q.e.activeVoices()==4,"NL4.2 natural release plus separate recorded tail retained");
+        q.on(25);q.on(67);q.render(300);
+        check(q.e.activeVoices()==5,"NL4.2 new attack does not consume recorded release quota");
+        q.e.panic();q.b.groups.clear();Zone p=a;p.folder=0;p.oneShot=true;p.sfz.sourcePolyphony=0;p.sfz.sourceNotePolyphony=1;
+        q.b.zones={p};++q.b.sampleRevision;q.use();
+        allocations=0;guard=true;
+        q.on(60);q.render();q.on(62);q.render();q.on(60);q.render(300);
+        guard=false;
+        check(q.e.activeVoices()==2&&std::abs(q.render()-.25f)<1e-5f,"NL4.2 per-note quota preserves other pitch");
+        check(allocations==0,"NL4.2 voice quotas allocate nothing on audio thread");
+    }
     std::cout << "Keyswitch/CC groups, mute/solo, releases, crossfades and allocation-free rendering passed.\n";
 }
