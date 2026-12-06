@@ -35,6 +35,8 @@ static NSButton* button(NSString* s,id owner,SEL action){return [NSButton button
     std::unique_ptr<TempDirectory> preview;
     std::atomic<bool> cancelled;
     BOOL busy, auditioned;
+    std::vector<fs::path> auditionCandidates;
+    std::size_t auditionIndex=0;
 }
 @end
 @implementation ConverterApp
@@ -63,13 +65,13 @@ static NSButton* button(NSString* s,id owner,SEL action){return [NSButton button
     for(NSPopUpButton* b in @[bits,channels,rates,order]){b.target=self;b.action=@selector(layoutChanged:);}
     auto format=[NSStackView stackViewWithViews:@[bits,channels,rates,order]];format.orientation=NSUserInterfaceLayoutOrientationHorizontal;[stack addArrangedSubview:format];
     auto note=label(@"For raw files, select a folder with a consistent recording format, audition a representative file, then approve that layout. Signal screening is not proof of sample rate or channel count.");note.textColor=NSColor.secondaryLabelColor;[stack addArrangedSubview:note];[note.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
-    scan=button(@"Analyze",self,@selector(analyze:));audition=button(@"Audition Raw File…",self,@selector(audition:));
+    scan=button(@"Analyze",self,@selector(analyze:));audition=button(@"Audition Sample",self,@selector(audition:));
     convertButton=button(@"Convert",self,@selector(convert:));cancelButton=button(@"Cancel",self,@selector(cancel:));
     auto actions=[NSStackView stackViewWithViews:@[scan,audition,convertButton,cancelButton]];actions.orientation=NSUserInterfaceLayoutOrientationHorizontal;[stack addArrangedSubview:actions];
     progress=[[NSProgressIndicator alloc]init];progress.indeterminate=NO;progress.minValue=0;progress.maxValue=100;[stack addArrangedSubview:progress];[progress.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
     status=label(@"Choose source and destination folders.");[stack addArrangedSubview:status];[status.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
     auto scroll=[[NSScrollView alloc]init];scroll.hasVerticalScroller=YES;scroll.borderType=NSBezelBorder;
-    logView=[[NSTextView alloc]init];logView.editable=NO;logView.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];logView.autoresizingMask=NSViewWidthSizable;scroll.documentView=logView;[stack addArrangedSubview:scroll];[scroll.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;[scroll.heightAnchor constraintGreaterThanOrEqualToConstant:120].active=YES;
+    logView=[[NSTextView alloc]init];logView.editable=NO;logView.textColor=NSColor.textColor;logView.backgroundColor=NSColor.textBackgroundColor;logView.drawsBackground=YES;logView.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];logView.autoresizingMask=NSViewWidthSizable;scroll.documentView=logView;[stack addArrangedSubview:scroll];[scroll.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;[scroll.heightAnchor constraintGreaterThanOrEqualToConstant:120].active=YES;
     [self refresh];[window center];[window makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];
 }
 -(BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)sender{(void)sender;return YES;}
@@ -79,11 +81,13 @@ static NSButton* button(NSString* s,id owner,SEL action){return [NSButton button
     chooseSource.enabled=chooseDest.enabled=raw.enabled=!busy;
     for(NSPopUpButton* b in @[bits,channels,rates,order])b.enabled=!busy&&raw.state==NSControlStateValueOn;
     scan.enabled=!busy&&ready;
-    audition.enabled=!busy&&raw.state==NSControlStateValueOn&&[source.stringValue hasPrefix:@"/"];
+    audition.enabled=!busy&&raw.state==NSControlStateValueOn&&!auditionCandidates.empty();
+    audition.title=auditioned?@"Audition Next Sample":@"Audition Sample";
+    audition.toolTip=@"Play the next eligible raw recording from Analyze. No file picker needed.";
     convertButton.enabled=!busy&&ready&&(raw.state!=NSControlStateValueOn||auditioned);
     cancelButton.enabled=busy;
 }
--(void)layoutChanged:(id)sender{(void)sender;auditioned=NO;[sound stop];sound=nil;preview.reset();[self refresh];}
+-(void)layoutChanged:(id)sender{(void)sender;auditioned=NO;auditionCandidates.clear();auditionIndex=0;[sound stop];sound=nil;preview.reset();[self refresh];}
 -(void)choose:(NSTextField*)field{
     auto p=[NSOpenPanel openPanel];p.canChooseDirectories=YES;p.canChooseFiles=NO;p.allowsMultipleSelection=NO;p.canCreateDirectories=field==destination;
     if([p runModal]==NSModalResponseOK){field.stringValue=p.URL.path;[self layoutChanged:nil];}
@@ -94,16 +98,17 @@ static NSButton* button(NSString* s,id owner,SEL action){return [NSButton button
     return {bits.indexOfSelectedItem==0?16u:24u,channels.indexOfSelectedItem==0?2u:1u,(unsigned)rates.titleOfSelectedItem.intValue,0,0,order.indexOfSelectedItem==1};
 }
 -(void)append:(NSString*)s{
-    [logView.textStorage appendAttributedString:[[NSAttributedString alloc]initWithString:[s stringByAppendingString:@"\n"] attributes:@{NSFontAttributeName:[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular]}]];
+    [logView.textStorage appendAttributedString:[[NSAttributedString alloc]initWithString:[s stringByAppendingString:@"\n"] attributes:@{NSFontAttributeName:[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular],NSForegroundColorAttributeName:NSColor.textColor}]];
     [logView scrollRangeToVisible:NSMakeRange(logView.string.length,0)];
 }
 -(void)error:(NSString*)message{auto a=[[NSAlert alloc]init];a.messageText=@"Conversion issue";a.informativeText=message;[a runModal];}
 -(void)audition:(id)sender{
     (void)sender;auditioned=NO;[sound stop];sound=nil;preview.reset();[self refresh];
-    auto panel=[NSOpenPanel openPanel];panel.canChooseDirectories=NO;panel.canChooseFiles=YES;panel.directoryURL=[NSURL fileURLWithPath:source.stringValue];
-    if([panel runModal]!=NSModalResponseOK)return;
+    if(auditionCandidates.empty()){status.stringValue=@"Analyze the source folder first.";return;}
     try{
-        auto f=fs::canonical(path(panel.URL.path)),root=fs::canonical(path(source.stringValue));
+        const auto candidate=auditionCandidates[auditionIndex%auditionCandidates.size()];
+        auditionIndex=(auditionIndex+1)%auditionCandidates.size();
+        auto f=fs::canonical(candidate),root=fs::canonical(path(source.stringValue));
         if(!within(root,f))throw std::runtime_error("Choose a recording inside the selected source folder.");
         auto pcm=[self layout];std::atomic<bool> stop{false};const auto fmt=studio::sampleconverter::analyze(f,pcm,stop);
         if(!fmt.raw)throw std::runtime_error("This is already a WAV container. Select a headerless .audio recording.");
@@ -113,7 +118,7 @@ static NSButton* button(NSString* s,id owner,SEL action){return [NSButton button
         recovery::convert(in,out,fs::file_size(f),fmt.pcm,stop);out.close();
         sound=[[NSSound alloc]initWithContentsOfFile:ns(output.string()) byReference:YES];
         if(!sound||![sound play])throw std::runtime_error("Preview playback failed.");
-        auditioned=YES;status.stringValue=@"Listen to the preview. Convert requires explicit confirmation.";
+        auditioned=YES;status.stringValue=[NSString stringWithFormat:@"Playing %@ — listen before approving conversion.",ns(f.filename().string())];
         [self append:[NSString stringWithFormat:@"Audition: %@ — %u-bit, %u channels, %u Hz; screening %.3f",ns(f.filename().string()),fmt.pcm.bits,fmt.pcm.channels,fmt.pcm.rate,fmt.score]];
     }catch(const std::exception& e){[self error:ns(e.what())];}
     [self refresh];
@@ -132,6 +137,7 @@ static NSButton* button(NSString* s,id owner,SEL action){return [NSButton button
 -(void)cancel:(id)sender{(void)sender;cancelled.store(true);status.stringValue=@"Cancelling…";}
 -(void)run:(BOOL)writing{
     [sound stop];sound=nil;preview.reset();
+    if(!writing){auditioned=NO;auditionCandidates.clear();auditionIndex=0;}
     busy=YES;cancelled.store(false);progress.doubleValue=0;logView.string=@"";status.stringValue=@"Scanning recordings…";[self refresh];
     const fs::path root=path(source.stringValue),dest=path(destination.stringValue);
     const std::optional<Pcm> layout=raw.state==NSControlStateValueOn?std::optional<Pcm>([self layout]):std::nullopt;
@@ -139,6 +145,7 @@ static NSButton* button(NSString* s,id owner,SEL action){return [NSButton button
         @autoreleasepool{
             unsigned done=0,ok=0,reused=0,failed=0;std::string fatal;NSString* reportPath=nil;
             NSMutableArray* rows=[NSMutableArray array];
+            std::vector<fs::path> candidates;
             try{
                 const auto items=inventory(root,dest,cancelled);
                 for(const auto& item:items){
@@ -155,6 +162,7 @@ static NSButton* button(NSString* s,id owner,SEL action){return [NSButton button
                             row[@"bits"]=@(fmt.pcm.bits);row[@"channels"]=@(fmt.pcm.channels);row[@"rate"]=@(fmt.pcm.rate);row[@"frames"]=@(fmt.pcm.frames);
                             row[@"interpretation"]=fmt.raw?(writing?@"user-approved raw PCM":@"raw candidate"):@"WAV header";
                             if(fmt.raw){row[@"signal_score"]=@(fmt.score);row[@"byte_order"]=fmt.pcm.bigEndian?@"big":@"little";}
+                            if(!writing&&fmt.raw)candidates.push_back(item.source);
                             ++ok;
                         }catch(const std::exception& e){row[@"status"]=@"skipped";row[@"reason"]=ns(e.what());++failed;}
                         [rows addObject:row];++done;
@@ -176,7 +184,14 @@ static NSButton* button(NSString* s,id owner,SEL action){return [NSButton button
             }catch(const std::exception& e){fatal=e.what();}
             NSString* summary=[NSString stringWithFormat:@"%@ — %u processed, %u %@ (%u reused), %u skipped.",cancelled.load()?@"Cancelled":fatal.empty()?@"Finished":@"Stopped",done,ok,writing?@"converted/ready":@"candidates",reused,failed];
             NSString* errorText=ns(fatal);NSString* report=reportPath;
-            dispatch_async(dispatch_get_main_queue(),^{busy=NO;status.stringValue=summary;[self append:summary];if(errorText.length)[self append:errorText];if(report)[self append:[@"Report: " stringByAppendingString:report]];[self refresh];});
+            dispatch_async(dispatch_get_main_queue(),^{
+                if(!writing&&!cancelled.load()&&errorText.length==0){auditionCandidates=candidates;auditionIndex=0;}
+                busy=NO;status.stringValue=summary;[self append:summary];
+                if(errorText.length)[self append:errorText];
+                if(report)[self append:[@"Report: " stringByAppendingString:report]];
+                if(!writing&&!auditionCandidates.empty())[self append:@"Click Audition Sample to hear a candidate; click Audition Next Sample to compare others."];
+                [self refresh];
+            });
         }
     });
 }
