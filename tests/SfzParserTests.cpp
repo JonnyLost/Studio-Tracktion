@@ -150,5 +150,17 @@ int main()
     d=parser.parse(main,load);
     if(pedalMapping(d,{},false).mode!=1||pedalMapping(d,{},true).mode!=2)return 1;
     std::puts ("G1.10: source pedal mode, CC64 legato, keyboard sustain and mixed mapping tests passed.");
+    // Synthetic source-like CC21 mapping, including the original flute default
+    // and observed curve anchors without copying its full definition.
+    fixtures[main]="<control> set_cc21=62 set_cc1=80\n<region> sample=flute.wav amplitude=100 amplitude_oncc1=100 amplitude_curvecc1=7 amplitude_smoothcc1=50 ampeg_release=0 ampeg_release_oncc21=0.157026 ampeg_release_curvecc21=11\n<curve> curve_index=7 v000=0.0844604 v127=1\n<curve> curve_index=11 v000=.197826 v062=.490482 v127=1\n";
+    d=parser.parse(main,load);
+    if(!d.error.empty()||d.regions.size()!=1)return 1;
+    const auto released=cc21Release(d,d.regions[0].ops);
+    const auto expression=cc1Gain(d,d.regions[0].ops,false,true,true);
+    if(!released.active||released.initial!=62||!close(released.seconds[62],.157026*.490482)
+       ||!close(released.seconds[127],.157026)||!close(released.seconds[0],.157026*.197826)
+       ||!close(expression.gain[127],1)||!close(expression.gain[0],2./128)
+       ||expression.initial!=80||expression.smoothMs!=50)return 1;
+    std::puts ("G1.12: source CC21 timing, CC1 gain and smoothing passed.");
     std::puts ("SFZ parser: inheritance, includes, macros, spaces, MIDI notes, aliases and malformed input passed.");
 }
