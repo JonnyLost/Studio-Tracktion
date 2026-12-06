@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../StudioSfz.h"
+#include "../StudioSfzModulation.h"
 #include <cassert>
 #include <cstdio>
 
@@ -162,5 +163,28 @@ int main()
        ||!close(expression.gain[127],1)||!close(expression.gain[0],2./128)
        ||expression.initial!=80||expression.smoothMs!=50)return 1;
     std::puts ("G1.12: source CC21 timing, CC1 gain and smoothing passed.");
+    fixtures[main]=R"sfz(
+<control> set_cc22=64 set_cc20=127
+<region> sample=tone.wav ampeg_attack_oncc131=.02 ampeg_release_oncc102=.1
+lfo06_wave=1 lfo06_freq=5 lfo06_pitch_oncc22=40 lfo06_pitch_smoothcc22=100
+eg07_level0=-1 eg07_time0=0 eg07_level1=0 eg07_time1=.05 eg07_sustain=1
+eg07_pitch_oncc140=100 eg07_time1_oncc20=.2
+eg07_time1_curvecc20=8 lfo06_eq1freq_oncc23=100
+<curve> curve_index=8 v0=0 v127=.5
+)sfz";
+    d=parser.parse(main,load);
+    if(!d.error.empty()||d.regions.size()!=1)return 1;
+    const auto translated=translateModulation(d,d.regions[0].ops);
+    const auto& p=translated.program;
+    using namespace studio::sampler;
+    if(!p.active||p.count!=5||!p.lfos[0].enabled||p.egs[0].count!=2||p.egs[0].sustain!=1
+        ||!translated.consumed.count("eg07_pitch_oncc140")||translated.consumed.count("lfo06_eq1freq_oncc23")
+        ||!translated.consumed.count("set_cc22"))return 1;
+    const auto encoded=encodeMod(p);ModProgram decoded;
+    if(encoded.empty()||!decodeMod(encoded,decoded)||encodeMod(decoded)!=encoded||decodeMod(encoded+" trailing",decoded))return 1;
+    auto invalid=d.regions[0].ops;invalid["lfo06_freq"]="9999";
+    bool rejected=false;try{(void)translateModulation(d,invalid);}catch(const std::exception&){rejected=true;}
+    if(!rejected)return 1;
+    std::puts("NL3.2: source modulation translation, event sources, default curves, unknown EQ reporting and bounded codec passed.");
     std::puts ("SFZ parser: inheritance, includes, macros, spaces, MIDI notes, aliases and malformed input passed.");
 }
