@@ -9,6 +9,8 @@
 #include <map>
 #include <string>
 
+namespace studio::sfz { struct Document; }
+
 namespace studio::sampler
 {
 struct SampleZone
@@ -113,6 +115,7 @@ public:
         std::function<juce::File(const juce::File&)> resolveDefinition;
         std::map<std::string, std::string> installationMacros;
         bool fluteDynamicsFallback = false; // Explicitly scoped GPO4 bank approximation.
+        std::function<juce::Result(studio::sfz::Document&)> reviewSourceRepair; // Local evidence only; no source mutation.
     };
     static juce::Result prepareSfz (const juce::File&, const Instrument& cache, Instrument&, juce::String& report,
                                    std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr,
