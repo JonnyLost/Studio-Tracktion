@@ -3,6 +3,7 @@
 #include "SamplerMapping.h"
 #include "SamplerSharedPool.h"
 #include "StudioSfz.h"
+#include "StudioSfzModulation.h"
 #include "StudioSoundBank.h"
 #include "StudioExs.h"
 #include "ComposerFiles.h"
@@ -18,8 +19,8 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 9;
-constexpr auto maxPresetBytes = 8 * 1024 * 1024;
+constexpr int version = 10;
+constexpr auto maxPresetBytes = 40 * 1024 * 1024; // Bounded expanded v10 modulation payload.
 
 float bounded (const XmlElement& xml, const char* key, float fallback, float min, float max)
 {
@@ -33,7 +34,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     const bool cc1=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.cc1GainEnabled;});
     const bool expression=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){const auto& f=e.mapping.sfz;return f.cc21ReleaseEnabled||f.cc1SmoothMs!=5.f;});
     const bool extended=model.zones.size()>1024||model.groups.size()>16||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.folder>=16||e.mapping.group>16||e.mapping.chokeGroup>0||e.mapping.offBy>0;})||std::any_of(model.groups.begin(),model.groups.end(),[](const auto& g){const auto& p=g.playback;return g.id>=16||p.keyHigh!=-1||p.switchLow!=-1||p.switchHigh!=-1||p.releaseKey||p.extraCcCount>0;});
-    xml.setAttribute ("version", extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool modulation=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.mod.active;});
+    xml.setAttribute ("version", modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -112,6 +114,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         {
             const auto& f = z.sfz;
             node.setAttribute ("sfz", true);
+            if(f.mod.active)node.setAttribute("modProgram",String(encodeMod(f.mod)));
             node.setAttribute ("sfzAttack", f.attack); node.setAttribute ("sfzDecay", f.decay);
             node.setAttribute ("sfzSustain", f.sustain); node.setAttribute ("sfzRelease", f.release);
             if(f.hold!=0)node.setAttribute("sfzHold",f.hold);
@@ -262,6 +265,9 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
         if (child->getBoolAttribute ("sfz"))
         {
             auto& f = z.sfz; f.enabled = true;
+            if(child->hasAttribute("modProgram")){
+                if(xml->getIntAttribute("version")<10||!decodeMod(child->getStringAttribute("modProgram").toStdString(),f.mod))return Result::fail("Invalid native modulation program.");
+            }
             f.attack = bounded (*child, "sfzAttack", 0, 0, 100);
             f.decay = bounded (*child, "sfzDecay", 0, 0, 100);
             f.sustain = bounded (*child, "sfzSustain", 1, 0, 1);
@@ -1042,10 +1048,18 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             if (! v) { if (invalid.empty()) invalid = k + "=" + get (k); return fallback; }
             return *v;
         };
+        sfz::ModTranslation modulation;
+        try{modulation=sfz::translateModulation(document,o);}
+        catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
+        for(const auto& message:modulation.warnings){warn(message);limitedHeader=true;}
         std::set<int> controllers;
         bool unsupportedCondition = false;
         for (const auto& [key, value] : o)
         {
+            if(modulation.consumed.count(key)){
+                if(recovery)classifications[key]="native modulation mapping; event/curve semantics require playback validation";
+                continue;
+            }
             if (key == "polyphony" && recovery)
             {
                 const auto count = sfz::integer (value);
@@ -1115,6 +1129,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             }
         }
         auto& x = z.sfz;
+        x.mod=std::move(modulation.program);
         z.root = note ("pitch_keycenter", 60);
         z.low = note ("lokey", 0); z.high = note ("hikey", 127);
         z.soft = std::max (1, integer ("lovel", 1, 0, 127)); z.hard = integer ("hivel", 127, 1, 127);
