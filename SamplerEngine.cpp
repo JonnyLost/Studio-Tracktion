@@ -100,6 +100,9 @@ bool validMapping (const Zone& z) noexcept
             && std::isfinite (z.sfz.release) && z.sfz.release >= 0 && z.sfz.release <= 100
             && (!z.sfz.cc1GainEnabled || (z.sfz.cc1Default>=0 && z.sfz.cc1Default<=127
                 && std::all_of(z.sfz.cc1Gain.begin(),z.sfz.cc1Gain.end(),[](float v){return std::isfinite(v)&&v>=0&&v<=16;})))
+            && std::isfinite(z.sfz.cc1SmoothMs)&&z.sfz.cc1SmoothMs>=0&&z.sfz.cc1SmoothMs<=10000
+            && (!z.sfz.cc21ReleaseEnabled||(z.sfz.cc21Default>=0&&z.sfz.cc21Default<=127
+                && std::all_of(z.sfz.cc21ReleaseSeconds.begin(),z.sfz.cc21ReleaseSeconds.end(),[](float v){return std::isfinite(v)&&v>=0&&v<=100;})))
             && std::isfinite(z.sfz.hold) && z.sfz.hold>=0 && z.sfz.hold<=100
             && std::isfinite(z.sfz.lowpassHz) && (z.sfz.lowpassHz==0 || (z.sfz.lowpassHz>=20 && z.sfz.lowpassHz<=20000))
             && std::isfinite (z.sfz.velocityTrack) && z.sfz.velocityTrack >= -100 && z.sfz.velocityTrack <= 100
@@ -158,7 +161,12 @@ void Engine::release (Voice& voice) noexcept
 {
     if (voice.stage == Voice::release) return;
     voice.stage = Voice::release;
-    const double programmed=voice.sfz.enabled?voice.sfz.release:settings.release;
+    double programmed=voice.sfz.enabled?voice.sfz.release:settings.release;
+    if(voice.sfz.enabled&&voice.sfz.cc21ReleaseEnabled){
+        const auto& state=channels[static_cast<std::size_t>(voice.channel)];
+        const int cc=voice.source==0&&state.releaseReceived?state.cc[21]:voice.sfz.cc21Default;
+        programmed=voice.sfz.cc21ReleaseSeconds[static_cast<std::size_t>(cc)];
+    }
     // A very short source envelope can click on a nonzero waveform.
     // Preserve longer releases and keyboard/percussion behavior.
     const double duration=voice.orchestral?std::max(.005,programmed):programmed;
@@ -205,6 +213,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     voice->age = ++age;
     voice->sfz = zone.sfz;
     voice->orchestral=source==0&&zone.sfz.enabled&&settings.pedalMode==PedalMode::legato;
+    if(const auto* g=groupFor(zone.folder))voice->authoredLegato=voice->orchestral&&g->trigger==GroupTrigger::controller&&g->controller==64&&(g->ccHigh<=64||g->ccLow>=65);
     if(zone.sfz.enabled&&zone.sfz.cc1GainEnabled){
         const auto& state=channels[static_cast<std::size_t>(channel)];
         const auto cc=source==0&&state.modulationReceived?state.cc[1]:zone.sfz.cc1Default;
@@ -238,7 +247,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     // Manual legato is an attack approximation, not a sustain latch or
     // monophonic choke. Limit the offset to the actual playable range and
     // avoid skipping across a loop boundary; retain a short anti-click ramp.
-    if(legato && !releasing && !voice->oneShot && voice->sfz.enabled){
+    if(legato && !voice->authoredLegato && !releasing && !voice->oneShot && voice->sfz.enabled){
         const auto limit=voice->loop?std::min(voice->end,voice->loopEnd):voice->end;
         const auto available=std::max(0,limit-static_cast<int>(voice->position)-2);
         const auto skip=std::min(available/4,int(std::clamp(zone.sample->rate*.020,0.0,15360.0)));
@@ -392,6 +401,7 @@ void Engine::midi (int status, int data1, int data2) noexcept
         {
             state.cc[static_cast<std::size_t> (data1)] = static_cast<unsigned char> (data2);
             if (data1 == 1) { state.modulation = static_cast<float> (data2) / 127.0f; state.modulationReceived = true; }
+            if(data1==21)state.releaseReceived=true;
             if (data1 == 7) state.volume = static_cast<float> (data2) / 127.0f;
             if (data1 == 11) state.expression = static_cast<float> (data2) / 127.0f;
             if (data1 == 64) state.pedal = data2 >= 64;
@@ -432,7 +442,7 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
     std::array<std::array<float,128>,16> noteWeights{};
     if(settings.pedalMode==PedalMode::legato){
         for(const auto& v:voices){
-            if(!v.sample||v.source!=0||!v.orchestral||v.muted||!channels[static_cast<std::size_t>(v.channel)].pedal)continue;
+            if(!v.sample||v.source!=0||!v.orchestral||v.authoredLegato||v.muted||!channels[static_cast<std::size_t>(v.channel)].pedal)continue;
             auto& weight=noteWeights[static_cast<std::size_t>(v.channel)][static_cast<std::size_t>(v.note)];
             const float estimate=(v.stage==Voice::release||v.oneShot)?v.level:1.f;
             weight=std::max(weight,estimate);
@@ -470,7 +480,7 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
         const bool dynamicGain=v.sfz.enabled&&v.sfz.cc1GainEnabled;
         const int controller=channel.modulationReceived?channel.cc[1]:v.sfz.cc1Default;
         const float targetGain=dynamicGain?v.sfz.cc1Gain[static_cast<std::size_t>(controller)]:1.0f;
-        const float gainSlew=dynamicGain?float(1-std::exp(-1.0/(.005*outputRate))):1.f;
+        const float gainSlew=dynamicGain&&v.sfz.cc1SmoothMs>0?float(1-std::exp(-1.0/(v.sfz.cc1SmoothMs*.001*outputRate))):1.f;
         const int length = v.end;
         const int blend = v.blend;
         auto phase = basePhase;
@@ -582,7 +592,7 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
             }
             if(filterAlpha<1.f){v.filterL+=filterAlpha*(l-v.filterL);v.filterR+=filterAlpha*(r-v.filterR);l=v.filterL;r=v.filterR;}
             l *= panL; r *= panR;
-            if(v.orchestral){
+            if(v.orchestral&&!v.authoredLegato){
                 const auto compensation=overlapAt(static_cast<std::size_t>(v.channel),i);
                 l*=compensation;r*=compensation;
             }
