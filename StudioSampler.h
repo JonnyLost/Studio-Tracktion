@@ -111,6 +111,7 @@ public:
         std::function<juce::Result(const juce::File&, juce::File&)> installSample;
         std::function<juce::File(const juce::File&)> resolveDefinition;
         std::map<std::string, std::string> installationMacros;
+        bool fluteDynamicsFallback = false; // Explicitly scoped GPO4 bank approximation.
     };
     static juce::Result prepareSfz (const juce::File&, const Instrument& cache, Instrument&, juce::String& report,
                                    std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr,
