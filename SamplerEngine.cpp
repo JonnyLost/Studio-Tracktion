@@ -111,7 +111,7 @@ bool validMapping (const Zone& z) noexcept
         && z.folder >= 0 && z.folder < maxGroups && z.loopCrossfade >= -1 && z.loopCrossfade <= 1000000
         && z.fadeIn >= 0 && z.fadeIn <= 127 && z.fadeOut >= 0 && z.fadeOut <= 127
         && z.chokeGroup>=0&&z.offBy>=0&&std::isfinite(z.chokeSeconds)&&z.chokeSeconds>=0&&z.chokeSeconds<=100
-        && (! z.sfz.enabled || (validMod(z.sfz.mod) && validTimbre(z.sfz.timbre) && (!z.sfz.timbre.active()||z.sfz.mod.active) && z.sfz.bendUpCents>=0&&z.sfz.bendUpCents<=2400&&z.sfz.bendDownCents>=-2400&&z.sfz.bendDownCents<=0 && std::isfinite(z.sfz.sourceGainDb)&&z.sfz.sourceGainDb>=0&&z.sfz.sourceGainDb<=48 && std::isfinite (z.sfz.attack) && z.sfz.attack >= 0 && z.sfz.attack <= 100
+        && (! z.sfz.enabled || (validMod(z.sfz.mod) && validTimbre(z.sfz.timbre) && (!z.sfz.timbre.active()||z.sfz.mod.active) && z.sfz.sourcePolyGroup>=0&&z.sfz.sourcePolyphony>=0&&z.sfz.sourcePolyphony<=maxVoices&&z.sfz.sourceNotePolyphony>=0&&z.sfz.sourceNotePolyphony<=maxVoices && (!z.sfz.sourcePolyphony||z.sfz.sourcePolyGroup>0) && z.sfz.bendUpCents>=0&&z.sfz.bendUpCents<=2400&&z.sfz.bendDownCents>=-2400&&z.sfz.bendDownCents<=0 && std::isfinite(z.sfz.sourceGainDb)&&z.sfz.sourceGainDb>=0&&z.sfz.sourceGainDb<=48 && std::isfinite (z.sfz.attack) && z.sfz.attack >= 0 && z.sfz.attack <= 100
             && std::isfinite (z.sfz.decay) && z.sfz.decay >= 0 && z.sfz.decay <= 100
             && std::isfinite (z.sfz.sustain) && z.sfz.sustain >= 0 && z.sfz.sustain <= 1
             && std::isfinite (z.sfz.release) && z.sfz.release >= 0 && z.sfz.release <= 100
@@ -223,6 +223,33 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
 {
     if (! zone.sample || zone.sample->frameCount() < 2 || zone.start < 0 || zone.start >= zone.sample->frameCount()
         || zone.end < 0 || (zone.end && (zone.end <= zone.start || zone.end > zone.sample->frameCount()))) return;
+    // Source-group limits are independent of the native articulation folders,
+    // sequence IDs and choke IDs. Apply a bounded short fade to the oldest
+    // matching live voice, leaving unrelated channels/groups and natural
+    // note-off tails alone. Release-trigger cohorts have their own quota
+    // so triggering a recorded tail does not silence its incoming attack.
+    // These policies approximate vendor voice stealing; the global pool
+    // remains a hard ceiling and can still steal a tail when exhausted.
+    if(zone.sfz.enabled&&!direct&&(zone.sfz.sourcePolyphony||zone.sfz.sourceNotePolyphony)){
+        const auto enforce=[&](int limit,bool sameNote){
+            if(!limit)return;
+            for(int pass=0;pass<settings.polyphony;++pass){
+                int count=0;Voice* oldest=nullptr;
+                for(int i=0;i<settings.polyphony;++i){
+                    auto& v=voices[static_cast<std::size_t>(i)];
+                    if(!v.sample||v.stage==Voice::release||v.source!=source||v.channel!=channel
+                        ||v.sourceReleaseTrigger!=releasing||!v.sfz.enabled||v.sfz.sourcePolyGroup!=zone.sfz.sourcePolyGroup
+                        ||(sameNote&&v.note!=note))continue;
+                    ++count;if(!oldest||v.age<oldest->age)oldest=&v;
+                }
+                if(count<limit||!oldest)break;
+                oldest->down=false;release(*oldest);
+                oldest->releaseStep=std::max(oldest->releaseStep,float(oldest->level/std::max(1.0,outputRate*.005)));
+            }
+        };
+        enforce(zone.sfz.sourceNotePolyphony,true);
+        enforce(zone.sfz.sourcePolyphony,false);
+    }
     Voice* voice = nullptr;
     for (int i = 0; i < settings.polyphony; ++i)
     {
@@ -248,6 +275,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     voice->down = ! releasing;
     voice->age = ++age;
     voice->sfz = zone.sfz;
+    voice->sourceReleaseTrigger=releasing;
     voice->orchestral=source==0&&zone.sfz.enabled&&settings.pedalMode==PedalMode::legato;
     if(const auto* g=groupFor(zone.folder)){
         voice->authoredLegato=voice->orchestral&&g->trigger==GroupTrigger::controller&&g->controller==64&&(g->ccHigh<=64||g->ccLow>=65);
