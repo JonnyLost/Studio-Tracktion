@@ -131,6 +131,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
     try{
         in.installation=canonicalDirectory(in.installation);in.wavs=canonicalDirectory(in.wavs);in.outputParent=canonicalDirectory(in.outputParent);
         require(recovery::separateDestination(in.installation,in.outputParent)&&recovery::separateDestination(in.wavs,in.outputParent),"Choose an output directory separate from both source trees.");
+        require(in.conversionReport.existsAsFile()&&!in.conversionReport.isSymbolicLink()&&in.conversionReport.getSize()>0&&in.conversionReport.getSize()<=32*1024*1024,"Invalid conversion report size or path.");
         const auto reportHash=recovery::checksum(in.conversionReport,cancelled);
         const auto recordings=readReport(in.conversionReport);
         require(recovery::checksum(in.conversionReport,cancelled)==reportHash,"Conversion report changed during read.");
@@ -163,6 +164,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
             row->setAttribute("id",id);row->setAttribute("name",p.entry.name);row->setAttribute("category",p.entry.category);
             row->setAttribute("bankSha256",p.bankHash);row->setAttribute("definition",p.entry.path);row->setAttribute("gui",p.entry.gui);
             String details,error;
+            File publishedCandidate; // Only files created by this invocation may be removed.
             try{
                 if(p.problem.isNotEmpty())throw std::runtime_error(p.problem.toStdString());
                 require(recovery::checksum(p.bank,cancelled)==p.bankHash,"Bank changed after enumeration.");
@@ -212,10 +214,11 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 const auto target=summary.directory.getChildFile(studio::recovery::digest(id).substring(0,16)+".studiosampler");
                 const auto saved=sampler::Plugin::writeConvertedPreset(instrument,target);
                 if(saved.failed())throw std::runtime_error(saved.getErrorMessage().toStdString());
+                publishedCandidate=target;
                 sampler::Instrument reopened;
                 const auto check=sampler::readInstrumentDocument(target.loadFileAsString(),target.getParentDirectory(),reopened);
                 if(check.failed()||reopened.zones.size()!=instrument.zones.size()||reopened.groups.size()!=instrument.groups.size()){
-                    target.deleteFile();throw std::runtime_error("Candidate failed native preset round-trip.");
+                    throw std::runtime_error("Candidate failed native preset round-trip.");
                 }
                 row->setAttribute("status","review-candidate");row->setAttribute("preset",target.getFileName());
                 row->setAttribute("presetSha256",studio::recovery::checksum(target,cancelled));
@@ -224,7 +227,11 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 auto* refs=row->createNewChildElement("RECORDINGS");for(const auto& k:programRecordings)refs->createNewChildElement("REF")->setAttribute("source",k);
                 auto* deps=row->createNewChildElement("DEPENDENCIES");for(const auto& [file,hash]:dependencies){auto* dep=deps->createNewChildElement("FILE");dep->setAttribute("path",file.getRelativePathFrom(in.installation));dep->setAttribute("sha256",hash);}
                 ++summary.candidates;
-            }catch(const std::exception& e){error=String::fromUTF8(e.what());row->setAttribute("status","blocked");++summary.blocked;}
+            }catch(const std::exception& e){
+                if(publishedCandidate!=File()&&!publishedCandidate.deleteFile())throw std::runtime_error("Could not remove incomplete candidate; review directory is incomplete.");
+                row->removeAttribute("preset");row->removeAttribute("presetSha256");
+                error=String::fromUTF8(e.what());row->setAttribute("status","blocked");++summary.blocked;
+            }
             if(error.isNotEmpty())row->createNewChildElement("ERROR")->addTextElement(error);
             if(details.isNotEmpty())row->createNewChildElement("COMPATIBILITY")->addTextElement(details);
             ++completed;
