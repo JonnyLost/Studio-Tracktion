@@ -19,6 +19,16 @@ float interpolate (const std::vector<float>& samples, int first, int next, float
 
 bool validGroup (const Group& g) noexcept
 {
+    if(g.extraCcCount<0||g.extraCcCount>maxAdditionalConditions)return false;
+    for(int i=0;i<g.extraCcCount;++i){
+        const auto& cc=g.extraCc[static_cast<std::size_t>(i)];
+        if(cc.controller<0||cc.controller>=120||cc.low<0||cc.high>127||cc.low>cc.high)return false;
+    }
+    if(g.releaseKey&&!g.releaseTrigger)return false;
+    if(g.keyHigh!=-1&&(g.trigger!=GroupTrigger::keyswitch||g.keyHigh<g.key||g.keyHigh>127))return false;
+    if(g.switchLow!=-1||g.switchHigh!=-1){
+        if(g.trigger!=GroupTrigger::keyswitch||g.switchLow<0||g.switchHigh>127||g.switchLow>g.key||g.switchHigh<std::max(g.key,g.keyHigh))return false;
+    }
     return g.id >= 0 && g.id < maxGroups && g.key >= 0 && g.key <= 127
         && g.controller >= 0 && g.controller < 120 && g.ccLow >= 0 && g.ccHigh <= 127 && g.ccLow <= g.ccHigh
         && g.channel >= 0 && g.channel <= 16 && static_cast<int> (g.trigger) >= 0 && static_cast<int> (g.trigger) <= 2
@@ -67,20 +77,25 @@ bool Engine::groupMatches (const Group& g, int channel) const noexcept
 {
     if (g.channel && g.channel != channel + 1) return false;
     const auto& c = channels[static_cast<std::size_t> (channel)];
+    for(int i=0;i<g.extraCcCount;++i){
+        const auto& cc=g.extraCc[static_cast<std::size_t>(i)];
+        const auto value=c.cc[static_cast<std::size_t>(cc.controller)];
+        if(value<cc.low||value>cc.high)return false;
+    }
     if (g.trigger == GroupTrigger::keyswitch)
     {
         int key = c.selectedKey;
         if (key < 0 && g.switchDefault != -2) key = g.switchDefault;
         if (key < 0 && g.switchDefault == -2) for (const auto& first : bank->groups)
             if (first.trigger == GroupTrigger::keyswitch && (! first.channel || first.channel == channel + 1)) { key = first.key; break; }
-        return key == g.key;
+        return key >= g.key && key <= std::max(g.key,g.keyHigh);
     }
     return g.trigger != GroupTrigger::controller || (c.cc[static_cast<std::size_t> (g.controller)] >= g.ccLow && c.cc[static_cast<std::size_t> (g.controller)] <= g.ccHigh);
 }
 bool Engine::controlNote (int channel, int note, bool on) noexcept
 {
     for (const auto& g : bank->groups)
-        if (g.trigger == GroupTrigger::keyswitch && g.key == note && (! g.channel || g.channel == channel + 1))
+        if (validGroup(g) && g.trigger == GroupTrigger::keyswitch && note >= (g.switchLow<0?g.key:g.switchLow) && note <= (g.switchHigh<0?std::max(g.key,g.keyHigh):g.switchHigh) && (! g.channel || g.channel == channel + 1))
         {
             if (on) channels[static_cast<std::size_t> (channel)].selectedKey = note;
             return true;
@@ -276,19 +291,19 @@ void Engine::start (int source, int channel, int note, int velocity) noexcept
     auto& strike = held[static_cast<std::size_t> (source)][static_cast<std::size_t> (channel)][static_cast<std::size_t> (note)];
     strike = {}; strike.velocity = static_cast<unsigned char> (velocity);
     for (const auto& g : bank->groups)
-        if (g.releaseTrigger && groupMatches (g, channel) && audible (g.id)) strike.mask |= static_cast<unsigned short> (1u << g.id);
+        if (validGroup(g) && g.releaseTrigger && groupMatches (g, channel) && audible (g.id)) strike.mask.set(static_cast<std::size_t>(g.id));
     const bool legato=source==0&&settings.pedalMode==PedalMode::legato&&channels[static_cast<std::size_t>(channel)].pedal;
     playZones (source, channel, note, velocity, false, strike.mask, legato);
 }
 
-void Engine::playZones (int source, int channel, int note, int velocity, bool releasing, unsigned short mask, bool legato, float inheritedReleaseGain) noexcept
+void Engine::playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato, float inheritedReleaseGain, bool keyOnly) noexcept
 {
     std::array<unsigned, maxGroups + 1> count {}, index {};
     const auto matches = [=, this] (const Zone& z)
     {
         const auto* g = groupFor (z.folder);
-        const bool enabled = g ? (releasing ? (mask & (1u << g->id)) != 0 : groupMatches (*g, channel)) : true;
-        return enabled && audible (z.folder) && (g && g->releaseTrigger) == releasing
+        const bool enabled = g ? (releasing ? mask.test(static_cast<std::size_t>(g->id)) : groupMatches (*g, channel)) : true;
+        return enabled && audible (z.folder) && (g && g->releaseTrigger) == releasing && (!releasing || (g && g->releaseKey==keyOnly))
             && z.sample && z.sample->frameCount() >= 2 && validMapping (z)
             && note >= z.low && note <= z.high && velocity >= z.soft && velocity <= z.hard;
     };
@@ -322,12 +337,12 @@ void Engine::playZones (int source, int channel, int note, int velocity, bool re
             ++roundRobin[group];
 }
 
-void Engine::releaseSamples (int source, int channel, int note) noexcept
+void Engine::releaseSamples (int source, int channel, int note, bool keyOnly) noexcept
 {
     auto& strike = held[static_cast<std::size_t> (source)][static_cast<std::size_t> (channel)][static_cast<std::size_t> (note)];
-    if (! strike.velocity) return;
+    if (! strike.velocity || (keyOnly && strike.keyReleased)) return;
     const auto velocity = strike.velocity; const auto mask = strike.mask;
-    strike = {};
+    if(keyOnly)strike.keyReleased=true;else strike = {};
     float inherited=-1;
     if(source==0&&settings.pedalMode==PedalMode::legato){
         bool ambiguous=false;
@@ -339,14 +354,15 @@ void Engine::releaseSamples (int source, int channel, int note) noexcept
         }
         if(ambiguous)inherited=-1;
     }
-    playZones (source, channel, note, velocity, true, mask, false, inherited);
+    playZones (source, channel, note, velocity, true, mask, false, inherited, keyOnly);
 }
 void Engine::stop (int source, int channel, int note) noexcept
 {
     if (controlNote (channel, note, false)) return;
     auto& strike = held[static_cast<std::size_t> (source)][static_cast<std::size_t> (channel)][static_cast<std::size_t> (note)];
     const bool sustain=source==0&&settings.pedalMode==PedalMode::sustain&&channels[static_cast<std::size_t>(channel)].pedal;
-    if (sustain) strike.pending = true;
+    releaseSamples (source, channel, note, true);
+    if (sustain) strike.pending = strike.velocity!=0;
     else releaseSamples (source, channel, note);
     for (auto& voice : voices)
         if (voice.sample && voice.source == source && voice.channel == channel && voice.note == note && ! voice.oneShot)
