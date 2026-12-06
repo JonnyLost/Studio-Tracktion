@@ -139,6 +139,14 @@ struct Sources
         macros["$sample_dir"]=samples.getFullPathName().replaceCharacter('\\','/').toStdString()+"/";
         return macros;
     }
+    bool fluteDynamicsFallback(const File& definition)const
+    {
+        const auto found=banks.find(definition);
+        return profileID=="GPO4"&&found!=banks.end()&&!found->second.ambiguous
+            &&definition.getFileName().equalsIgnoreCase("Flute Solo V.sfz")
+            &&found->second.source.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")
+            &&found->second.program.name=="Standard/1. Woodwinds/1. Flutes/Flute Solo Vib";
+    }
     String bankDescription(const File& definition)const
     {
         const auto found=banks.find(definition);
@@ -570,11 +578,26 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
     }
     analysis.regions = static_cast<int> (document.regions.size());
     const bool neutralChoke=sfz::neutralChoke(document);
+    const bool fluteFallback=sources&&sources->fluteDynamicsFallback(definition)&&!sfz::hasCc1Gain(document);
+    if(fluteFallback){
+        analysis.limited=true;
+        analysis.issues.add("GPO4 Flute Solo Vib: CC1 dynamics fallback (approximate, requires partial approval).");
+    }
     std::map<File,Pcm> verifiedSamples;
     std::set<String> failedSamples;
     for (const auto& region : document.regions)
     {
         if (cancelled.load()) return analysis;
+        try{
+            const auto mapping=sfz::cc1Gain(document,region.ops,fluteFallback);
+            if(mapping.active){
+                analysis.issues.addIfNotAlreadyThere(fluteFallback?"CC1 gain fallback: 3–100%, 5 ms smoothing.":"CC1 source gain mapping: continuous native modulation.");
+                if(mapping.approximate)analysis.limited=true;
+            }
+        }catch(const std::exception& e){
+            analysis.limited=true;
+            analysis.issues.addIfNotAlreadyThere("CC1 mapping requires investigation: "+String(e.what()));
+        }
         for (const auto& [key, value] : region.ops)
         {
             const auto cc = key.starts_with ("locc") || key.starts_with ("hicc")
@@ -813,7 +836,8 @@ inline Result install (const File& sourceRoot, const File& definition, const Fil
             sources ? std::function<File(const File&)>([&](const File& path){
                 try{return sources->resolve(path,false);}catch(...){return File();}
             }) : std::function<File(const File&)>{},
-            sources ? sources->installationMacros(definition) : sfz::MacroBindings{}
+            sources ? sources->installationMacros(definition) : sfz::MacroBindings{},
+            sources && sources->fluteDynamicsFallback(definition)
         };
         sampler::Instrument instrument;
         String report;
