@@ -2,16 +2,19 @@
 #pragma once
 #include "StudioSfz.h"
 #include "SamplerModulation.h"
+#include "SamplerTimbre.h"
 
 namespace studio::sfz {
 struct ModTranslation {
     sampler::ModProgram program;
+    sampler::TimbreSpec timbre;
     std::set<std::string> consumed, warnings;
 };
 inline ModTranslation translateModulation(const Document& d,const Opcodes& o){
     using namespace sampler;
     ModTranslation out;
     auto& p=out.program;
+    auto& t=out.timbre;
     const auto has=[&](const std::string& k){return o.count(k)!=0;};
     const auto value=[&](const std::string& k,double fallback,double lo,double hi){
         if(!has(k))return fallback;
@@ -38,7 +41,7 @@ inline ModTranslation translateModulation(const Document& d,const Opcodes& o){
             if(!k.starts_with(prefix))continue;
             const auto source=integer(std::string_view(k).substr(prefix.size()));
             if(!source||!modSourceValid(*source)||*source==skipSource)continue;
-            if(*source==140&&!(target>=modEgBase&&(target-modEgBase)%10==8))continue;
+            if(*source==140&&!(target>=modEgBase&&target<modTimbreBase&&(target-modEgBase)%10==8))continue;
             const auto suffix=std::to_string(*source);
             // Stepped routes and non-linear keydelta are deliberately not translated.
             if(has(name+"_stepcc"+suffix)||(*source==140&&has(name+"_curvecc"+suffix)))continue;
@@ -47,7 +50,7 @@ inline ModTranslation translateModulation(const Document& d,const Opcodes& o){
             if(p.count>=modRoutes)throw std::runtime_error("Too many modulation routes; no truncated instrument.");
             auto& r=p.routes[p.count++];r.target=target;r.source=*source;r.depth=float(*depth);
             r.smoothMs=float(value(name+"_smoothcc"+suffix,0,0,10000));
-            if((target<modPitch||target>=modEgBase)&&r.smoothMs>0)
+            if(!continuousMod(target)&&r.smoothMs>0)
                 out.warnings.insert("Event-latched envelope routes do not continuously recalculate their duration or level.");
             r.curve=curve(whole(name+"_curvecc"+suffix,0,0,254));
             if(*source<120)r.initial=whole("set_cc"+suffix,0,0,127);
@@ -65,6 +68,45 @@ inline ModTranslation translateModulation(const Document& d,const Opcodes& o){
     routes("volume",modVolume,60,1);
     routes("amplitude",modAmplitude,400,1);
     if(std::any_of(p.routes.begin(),p.routes.begin()+p.count,[](const auto& r){return r.target==modAmplitude;}))out.warnings.insert("Additional CC amplitude routes use a native relative linear gain approximation.");
+    // Source EQ frequency modulation defaults to Hertz; cutoff modulation is cents.
+    const auto present=[&](const std::string& name){
+        return std::any_of(o.begin(),o.end(),[&](const auto& kv){return kv.first==name||kv.first.starts_with(name+"_oncc");});
+    };
+    for(int i=0;i<3;++i){
+        const auto pre="eq"+std::to_string(i+1)+"_";
+        if(!present(pre+"freq")&&!present(pre+"bw")&&!present(pre+"gain"))continue;
+        t.eqEnabled[i]=true;
+        if(has(pre+"mode")){
+            const auto mode=lower(get(o,pre+"mode"));
+            if(mode!="hz"&&mode!="cents")throw std::runtime_error("Unknown EQ frequency unit.");
+            t.eqCents[i]=mode=="cents";out.consumed.insert(pre+"mode");
+        }
+        p.base[eqParam(i,0)]=float(value(pre+"freq",i==0?50:i==1?500:5000,0,30000));
+        p.base[eqParam(i,1)]=float(value(pre+"bw",1,.001,6));
+        p.base[eqParam(i,2)]=float(value(pre+"gain",0,-96,24));
+        routes(pre+"freq",eqOffsetParam(i),30000);routes(pre+"bw",eqParam(i,1),6);routes(pre+"gain",eqParam(i,2),96);
+        p.active=true;
+    }
+    if(present("cutoff")){
+        const auto mode=lower(get(o,"fil_type","lpf_2p"));
+        // Only the two filter families observed in the supplied library.
+        if(mode=="lpf_1p"||mode=="lpf_4p"){
+            t.lowpass=mode=="lpf_1p"?1:4;
+            p.base[modCutoff]=float(value("cutoff",20000,0,30000));
+            routes("cutoff",modCutoffCents,14400);
+            if(has("fil_type"))out.consumed.insert("fil_type");
+            if(t.lowpass==4){p.base[modFilterResonance]=float(value("resonance",0,0,12));routes("resonance",modFilterResonance,12);}
+            else if(has("resonance")&&get(o,"resonance")=="0")out.consumed.insert("resonance");
+            p.active=true;
+            if(t.lowpass==4)out.warnings.insert("Native four-pole low-pass and resonance are an approximation.");
+        }
+    }
+    if(has("pan_law")&&lower(get(o,"pan_law"))=="no_law")out.consumed.insert("pan_law");
+    if(present("width")||std::any_of(o.begin(),o.end(),[](const auto& kv){return kv.first.starts_with("pan_oncc");})){
+        t.panWidth=true;p.base[modPan]=float(value("pan",0,-100,100));p.base[modWidth]=float(value("width",100,0,200));
+        routes("pan",modPan,100);routes("width",modWidth,200);p.active=true;
+        out.warnings.insert("Native stereo width and balance use linear mid/side and balance, not proprietary panning.");
+    }
     std::set<std::string> lfos,egs;
     for(const auto& [k,v]:o){
         for(auto prefix:{std::string("lfo"),std::string("eg")}){
@@ -80,7 +122,8 @@ inline ModTranslation translateModulation(const Document& d,const Opcodes& o){
     for(const auto& pre:lfos){
         bool relevant=false;
         for(const auto& [k,v]:o)if(k==pre+"pitch"||k==pre+"volume"||k.starts_with(pre+"pitch_oncc")||k.starts_with(pre+"volume_oncc"))relevant=true;
-        if(!relevant)continue; // EQ-only LFOs belong to NL3.3.
+        for(int band=0;band<3;++band)if(present(pre+"eq"+std::to_string(band+1)+"freq"))relevant=true;
+        if(!relevant)continue;
         if(li>=modLfos)throw std::runtime_error("Too many programmable LFOs.");
         auto& l=p.lfos[li];l.enabled=true;
         l.wave=whole(pre+"wave",1,-1,7);
@@ -89,6 +132,18 @@ inline ModTranslation translateModulation(const Document& d,const Opcodes& o){
         p.base[lfoParam(li,1)]=float(value(pre+"pitch",0,-9600,9600));
         p.base[lfoParam(li,2)]=float(value(pre+"volume",0,-60,60));
         routes(pre+"freq",lfoParam(li,0),200);routes(pre+"pitch",lfoParam(li,1),9600);routes(pre+"volume",lfoParam(li,2),60);
+        for(int band=0;band<3;++band){
+            const auto name=pre+"eq"+std::to_string(band+1)+"freq";
+            if(!present(name))continue;
+            if(!t.eqEnabled[band]){
+                t.eqEnabled[band]=true;
+                p.base[eqParam(band,0)]=band==0?50:band==1?500:5000;
+                p.base[eqParam(band,1)]=1;
+            }
+            p.base[eqLfoParam(li,band)]=float(value(name,0,-200000,200000));
+            routes(name,eqLfoParam(li,band),200000);
+            out.warnings.insert("EQ LFO frequency modulation is bounded to audible filter range; native random sweep and extreme depths require A/B.");
+        }
         if(l.wave==-1)out.warnings.insert("Deprecated ARIA random LFO mapped to deterministic smooth random modulation; distribution and timing approximate.");
         p.active=true;++li;
     }
