@@ -620,6 +620,11 @@ inline Analysis analyze (const File& root, const File& definition, const File& l
         {
             const auto cc = key.starts_with ("locc") || key.starts_with ("hicc")
                 ? sfz::integer (std::string_view (key).substr (4)) : std::nullopt;
+            if(!neutralChoke&&sfz::timedChokeOpcode(key,value)){
+                analysis.limited=true;
+                analysis.issues.addIfNotAlreadyThere("Timed choke: native linear fade approximation; validate original curve by listening.");
+                continue;
+            }
             if (! sfz::translatedOpcodes().count (key) && !sfz::recoveryOpcode(key,value,neutralChoke) && key != "polyphony" && (! cc || *cc < 0 || *cc >= 120))
             {
                 analysis.issues.addIfNotAlreadyThere ("Unsupported or unverified opcode: " + String (key));
