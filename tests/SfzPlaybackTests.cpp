@@ -53,26 +53,36 @@ int main()
     const auto expected = 0.5f * (64.0f / 127.0f) * (64.0f / 127.0f);
     assert (std::abs (left[200] - expected) < 1e-6f);
 
-    // CC1 is live on already-sounding voices, never a universal volume knob.
+    // Mirror the hosted audio block lifecycle: publishMeters releases
+    // the borrowed bank; each new block reacquires it before MIDI/render.
     engine.panic();
     auto& mapped=bank.zones[0].sfz;
     mapped.velocityTrack=0;mapped.cc1GainEnabled=true;mapped.cc1Default=64;
     for(int i=0;i<128;++i)mapped.cc1Gain[std::size_t(i)]=float(i)/127;
-    engine.use(bank);engine.midi(0x90,60,100);render();
+    auto block=[&](int status=0,int data1=0,int data2=0){
+        engine.use(bank);
+        if(status)engine.midi(status,data1,data2);
+        render();
+    };
+    block(0x90,60,100);
     const float atDefault=left[200];
-    engine.midi(0xb0,1,127);
-    for(int i=0;i<12;++i)render();
+    block(0xb0,1,127);
+    for(int i=0;i<12;++i)block();
     const float atFull=left[200];
-    engine.midi(0xb0,1,0);
-    for(int i=0;i<12;++i)render();
+    block(0xb0,1,0);
+    for(int i=0;i<12;++i)block();
     const float atZero=left[200];
-    if(!(atDefault>.24f&&atDefault<.26f&&atFull>.49f&&atZero<.001f))return 1;
-    engine.midi(0xb0,1,127);for(int i=0;i<12;++i)render();
-    engine.midi(0xb1,1,0);render();if(left[200]<.49f)return 1;
-    engine.midi(0xb0,11,64);render();
-    if(!(left[200]>.24f&&left[200]<.26f))return 1;
+    if(!(atDefault>.24f&&atDefault<.26f&&atFull>.49f&&atZero<.001f)){
+        std::fprintf(stderr,"CC1 sustained dynamics: default=%g full=%g zero=%g\n",double(atDefault),double(atFull),double(atZero));
+        return 1;
+    }
+    block(0xb0,1,127);for(int i=0;i<12;++i)block();
+    block(0xb1,1,0);
+    if(left[200]<.49f){std::fprintf(stderr,"CC1 channel isolation: %g\n",double(left[200]));return 1;}
+    block(0xb0,11,64);
+    if(!(left[200]>.24f&&left[200]<.26f)){std::fprintf(stderr,"CC11 independence: %g\n",double(left[200]));return 1;}
     engine.panic();mapped.cc1GainEnabled=false;
     engine.use(bank);engine.midi(0xb0,1,0);engine.midi(0x90,60,100);render();
-    if(std::abs(left[200]-.5f)>1e-6f)return 1;
+    if(std::abs(left[200]-.5f)>1e-6f){std::fprintf(stderr,"Unmapped CC1 legacy response: %g\n",double(left[200]));return 1;}
     std::puts ("SFZ playback: velocity curves, keyswitch defaults, pan, and sustain-loop release passed.");
 }
