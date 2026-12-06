@@ -77,6 +77,34 @@ static void roomTransitions()
     }
     close(last,.8f);awaitPhase(smooth,P::idle);
 }
+static void workerLoaderAndAccounting()
+{
+    using P=RoomTransition::Phase;
+    auto first=impulse(1,1); first.samples.setSample(0,0,.25f);
+    auto core=std::make_unique<Core>();
+    require(core->prepare(first,48000,256,Layout::dualMono,{},0,{},Output::wetReturn),"initial prepared engine");
+    const auto coreBytes=core->wrapperSampleBytes();
+    require(coreBytes>=4*256*sizeof(float),"core wrapper sample payload");
+    RoomTransition room(48000,256,std::move(core));
+    const auto initialBytes=room.wrapperSampleBytes();
+    require(initialBytes>=coreBytes+2*256*sizeof(float),"transition scratch payload");
+    std::array<float,256> a{},b{};
+    a.fill(1);b.fill(1);room.process(a.data(),b.data(),256);
+    close(a.back(),.25f);
+    RoomTransition::Settings settings{Layout::dualMono,{},0,{.5f,.5f,1.f,false}};
+    require(room.requestLoader([](Impulse& ir){ir=impulse(1,1);ir.samples.setSample(0,0,.8f);return juce::Result::ok();},settings),"queue validated loader");
+    awaitPhase(room,P::ready);
+    require(room.wrapperSampleBytes()>initialBytes,"prepared replacement included in payload");
+    require(room.activationCount()==0,"not adopted before process");
+    for(int i=0;i<12;++i){a.fill(1);b.fill(1);room.process(a.data(),b.data(),256);}
+    awaitPhase(room,P::idle);
+    require(room.activationCount()==1&&room.wrapperSampleBytes()==initialBytes,"adoption and retired payload");
+    close(a.back(),.2f);
+    require(room.requestLoader([](Impulse&){return juce::Result::fail("fixture rejected");},settings),"queue failing loader");
+    awaitPhase(room,P::failed);
+    require(room.activationCount()==1&&room.wrapperSampleBytes()==initialBytes,"failed load leaves engine");
+    room.reset();a.fill(1);b.fill(1);room.process(a.data(),b.data(),256);close(a.back(),.2f);
+}
 static void resampling()
 {
     // Smooth analytic Gaussian pulses avoid a discontinuous ideal impulse

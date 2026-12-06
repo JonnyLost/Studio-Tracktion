@@ -1125,7 +1125,7 @@ void SpatialWorkspace::chooseAcousticMode (int mode)
     if (mode != 0) selection.hybrid = mode == 2;
     const auto status = setStageConvolution (*edit, mode == 0 ? String() : convolution::encode (selection));
     if (status.wasOk()) roomGraphic.setImpulse ({});
-    setStatus (status.failed() ? status.getErrorMessage() : stageConvolutionStatus (*edit));
+    setStatus (status.failed() ? status.getErrorMessage() : String());
     finish();
 }
 
@@ -1187,8 +1187,8 @@ void SpatialWorkspace::showAcousticSpaces (bool useHybrid)
         selection.preset.room.preSeconds = delay.get() * .001f;
         selection.hybrid = useHybrid; selection.splitMs = split.get();
         const auto r = setStageConvolution (*project, convolution::encode (selection));
-        if (r.wasOk()) safe->roomGraphic.setImpulse ({});
-        safe->setStatus (r.failed() ? r.getErrorMessage() : stageConvolutionStatus (*project));
+        if (r.wasOk() && ! project->getTransport().isPlaying()) safe->roomGraphic.setImpulse ({});
+        safe->setStatus (r.failed() ? r.getErrorMessage() : String());
         safe->finish();panel->dismiss();
     };
     demo.onClick = [safe, project, refresh]

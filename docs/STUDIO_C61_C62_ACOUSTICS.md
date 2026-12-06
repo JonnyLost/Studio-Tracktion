@@ -23,3 +23,8 @@ polling. Resource inspector counts known FDN allocation and convolution
 wrapper sample payload (including pending/retiring engine and transition
 scratch); JUCE internal FFT, queue, heap overhead and transient source decode
 are excluded, not falsely attributed. Physical laptop benchmarking pending.
+
+Hosted regression checks exercise directional balance sign, live adoption,
+failed-load retention and old algorithmic signal restoration. Isolated tests
+exercise initialized worker, loader controls, activation and wrapper payload.
+Actual stereo wet image and click-free switching still require listening.

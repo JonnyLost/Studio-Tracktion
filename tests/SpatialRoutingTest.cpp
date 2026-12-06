@@ -106,7 +106,8 @@ public:
         std::optional<RoomSignal> room;
     };
 
-    Capture capture (te::Edit& edit, const std::function<void()>& onPlay = {}, int seekBlock = -1)
+    Capture capture (te::Edit& edit, const std::function<void()>& onPlay = {}, int seekBlock = -1,
+                     const std::function<void(int)>& afterBlock = {})
     {
         auto& transport = edit.getTransport();
         transport.stop (false, false);
@@ -133,6 +134,7 @@ public:
             audio.processBlock (block, midi);
             for (int ch = 0; ch < 2; ++ch) result.output.copyFrom (ch, i * blockSize, block, ch, 0, blockSize);
             midi.clear();
+            if (afterBlock) afterBlock (i);
         }
         result.room = roomSignal (edit);
         if (level != nullptr)
@@ -668,6 +670,53 @@ Result verifyPhysicalStage()
     const auto encoded = convolution::encode (selection);
     if (auto status = setStageConvolution (*edit, encoded); status.failed()) return status;
     const auto convolved = device.capture (*edit);
+    te::AuxSendPlugin* managedSend = nullptr;
+    for (auto* plugin : source->pluginList)
+        if (auto* candidate = dynamic_cast<te::AuxSendPlugin*> (plugin))
+            if (candidate->getPluginType() == "studioRoomSendV1") managedSend = candidate;
+    if (! managedSend) return Result::fail ("C6.1 managed send");
+    const float originalBalance = managedSend->studioWetBalance();
+    seat.setProperty ("xMetres", -previousX, nullptr);
+    const float reflectedBalance = managedSend->studioWetBalance();
+    seat.setProperty ("xMetres", previousX, nullptr);
+    if (!(originalBalance < -.01f && reflectedBalance > .01f)
+        || std::abs (managedSend->studioWetBalance() - originalBalance) > .0001f)
+        return Result::fail ("C6.1 wet excitation must follow physical seat and restore");
+    auto changedSelection = selection;
+    changedSelection.preset.room.preSeconds = .015f;
+    changedSelection.preset.controls.wetGain = .8f;
+    const auto changedEncoded = convolution::encode (changedSelection);
+    Result liveRequest = Result::fail ("not requested");
+    bool committed = false;
+    const auto changedLive = device.capture (*edit, [&] { liveRequest = setStageConvolution (*edit, changedEncoded); }, -1,
+        [&] (int)
+        {
+            if (! committed)
+            {
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (4);
+                committed = root[convolution::selectionProperty].toString() == changedEncoded;
+            }
+        });
+    if (liveRequest.failed() || ! committed || ! changedLive.room || changedLive.room->wetPeak < .00001f)
+        return Result::fail ("C6.2 live room adoption: " + liveRequest.getErrorMessage());
+    auto unavailable = changedSelection;
+    unavailable.preset.audioHash = juce::String::repeatedString ("f",64);
+    Result failedRequest = Result::fail ("not requested");
+    bool failureReported = false;
+    const auto failedLive = device.capture (*edit, [&] { failedRequest = setStageConvolution (*edit, convolution::encode (unavailable)); }, -1,
+        [&] (int)
+        {
+            if (! failureReported)
+            {
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (4);
+                failureReported = stageConvolutionStatus (*edit).contains ("Previous room retained");
+            }
+        });
+    if (failedRequest.failed() || ! failureReported || root[convolution::selectionProperty].toString() != changedEncoded
+        || ! failedLive.room || failedLive.room->wetPeak < .00001f)
+        return Result::fail ("C6.2 failed load must retain active room and snapshot");
+    if (auto status = setStageConvolution (*edit, encoded); status.failed()) return status;
+    std::printf ("C6.1/C6.2 hosted directional send, live adoption and failed-load retention passed.\n");
     if (! convolved.room || convolved.room->wetPeak < .0001f
         || ! std::isfinite (energyDb (convolved.output, 1))
         || energyDb (convolved.output, 1, &expected.output) < -80.f)
@@ -755,6 +804,8 @@ Result verifyPhysicalStage()
     if (auto status = setStageConvolution (*edit, {}); status.failed()) return status;
     if (root[convolution::lastSelectionProperty].toString() != encoded)
         return Result::fail ("C6 remember last selected IR for A/B");
+    if (std::abs (managedSend->studioWetBalance()) > .0001f)
+        return Result::fail ("C6.1 algorithmic send balance must be neutral");
     const auto restoredAlgorithmic = device.capture (*edit);
     if (energyDb (restoredAlgorithmic.output, 1, &expected.output) > -75.f)
         return Result::fail ("C5 algorithmic restoration changed accepted audio");

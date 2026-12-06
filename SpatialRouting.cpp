@@ -397,6 +397,7 @@ public:
     }
     String convolutionStatus() const
     {
+        const std::lock_guard lock (transitionMutex);
         if (! wantsConvolution.load()) return "Algorithmic";
         const String mode = wantsHybrid.load() ? "Hybrid" : "Convolution";
         if (pendingMessage.isNotEmpty()) return mode + " | " + pendingMessage;
@@ -409,7 +410,7 @@ public:
     {
         checkEnabled.store (enable && ! isBypassed());
         if (checkEnabled.load()) { checkDeadline = Time::getMillisecondCounterHiRes() + 15000.; startTimer (50); }
-        else if (pendingSelection.isEmpty()) stopTimer();
+        else { const std::lock_guard lock (transitionMutex); if (pendingSelection.isEmpty()) stopTimer(); }
     }
 
     RoomSignal getSignal (bool reachesMaster) const
@@ -433,7 +434,7 @@ private:
     RoomReverb reverb;
     RoomPlan currentPlan;
     std::unique_ptr<acoustics::RoomTransition> convolver;
-    std::mutex transitionMutex; // graph lifecycle and message-thread requests only
+    mutable std::mutex transitionMutex; // graph lifecycle and message-thread requests only
     int blockLimit = 256;
     std::size_t baseBytes = 0;
     String pendingSelection, pendingMessage;
@@ -486,7 +487,7 @@ private:
             liveCommit = false;
             undo.beginNewTransaction();
         }
-        if (pendingSelection.isEmpty() && ! checkEnabled.load()) stopTimer();
+        { const std::lock_guard lock (transitionMutex); if (pendingSelection.isEmpty() && ! checkEnabled.load()) stopTimer(); }
     }
 
     void valueTreePropertyChanged (ValueTree& tree, const Identifier& p) override
@@ -647,7 +648,8 @@ private:
         const auto room = readRoom (scene.getChildWithName (roomType));
         const auto seat = readPhysicalSeat (owner.getChildWithName (seatType), room).position;
         const Position receiver { (float) scene.getProperty ("listenerX", 0.f), (float) scene.getProperty ("listenerDepth", .08f) };
-        const auto a = stage::sourcePoint (room, seat, 1.2f), b = stage::receiverPoint (room, receiver, 1.4f);
+        const auto height = readSource (owner.getChildWithName (seatType)).height;
+        const auto a = stage::sourcePoint (room, seat, height), b = stage::receiverPoint (room, receiver, (float) scene.getProperty ("listenerHeight", 1.4f));
         // Modest balance of the existing stereo excitation; no extra distance gain,
         // no mono collapse, and no changes to the dry or legacy algorithmic paths.
         const auto x = (a.x - b.x) / std::max (1., early::length (a,b));
@@ -1028,7 +1030,7 @@ Result setStageConvolution (te::Edit& edit, const String& selection)
     }
     // Tracktion initialise is a graph lifecycle operation, not render processing.
     // Free the old graph before changing the snapshot; offline render constructs
-    // its own graph from the saved selection. No live room swap in C5.
+    // its own graph from the saved selection. Cross-mode changes are stopped-only.
     auto& transport = edit.getTransport();
     transport.freePlaybackContext();
     auto node = scene;
