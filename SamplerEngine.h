@@ -55,6 +55,10 @@ struct SfzRegion
     float hold = 0, lowpassHz = 0; // Optional G1.7 imported region fields.
     bool cc1GainEnabled = false;
     int cc1Default = 0;
+    float cc1SmoothMs=5.f;
+    bool cc21ReleaseEnabled=false;
+    int cc21Default=0;
+    std::array<float,128> cc21ReleaseSeconds{};
     std::array<float,128> cc1Gain {}; // G1.9: native linear amplitude lookup.
     int transpose = 0, keyTrack = 100;
     int fadeInLow = 0, fadeInHigh = 0, fadeOutLow = 127, fadeOutHigh = 127;
@@ -127,7 +131,7 @@ private:
     struct Channel
     {
         float volume = 1, expression = 1, bend = 0, modulation = 0, pressure = 0;
-        bool pedal = false, modulationReceived = false;
+        bool pedal = false, modulationReceived = false, releaseReceived=false;
         float overlapGain=1.f; // G1.11: smooth channel-level legato overlap compensation.
         int selectedKey = -1;
         std::array<unsigned char, 128> cc {};
@@ -149,7 +153,7 @@ private:
         float filterL = 0, filterR = 0;
         float lastOutputL=0, lastOutputR=0, exitL=0, exitR=0;
         int exitFrames=0, exitTotal=0;
-        bool orchestral=false;
+        bool orchestral=false, authoredLegato=false;
         enum Stage { attack, hold, decay, sustain, release } stage = attack;
     };
 
