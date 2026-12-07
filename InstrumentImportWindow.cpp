@@ -399,6 +399,7 @@ void ImportWindow::chooseNativeAssembly()
                             job->installed.add(summary.root.getFullPathName()
                                 +"\n295 instruments | 25,568 regions | 3,282 recording paths | "+String(summary.recordings)+" unique WAV contents"
                                 +"\nRecording pool: "+String(summary.after)+" bytes | Savings: "+String(summary.before-summary.after)+" bytes"
+                                +"\nTotal library: "+String(summary.packageBytes)+" bytes"
                                 +"\nElapsed: "+String((Time::getMillisecondCounterHiRes()-start)*.001,1)+" seconds"
                                 +"\nRegister this folder using Add folder in Sample Library Manager.");
                         }

@@ -298,6 +298,20 @@ int runLibraryTest()
             ||library::relocatedRecording(relocated,old.getSiblingFile("Samples").getChildFile(hash+".wav"))
                 !=reopenedPortable.zones[0].file)
             return fail("NL5 saved project recording relocation");
+        auto editedProjectInstrument = reopenedPortable;
+        for(auto& zone:editedProjectInstrument.zones)
+            zone.file=old.getSiblingFile("Samples").getChildFile(hash+".wav");
+        editedProjectInstrument.zones[0].mapping.start=16;
+        sampler::Instrument restoredProjectInstrument;
+        if(sampler::readProjectInstrumentDocument(sampler::instrumentDocument(editedProjectInstrument,{}),{},
+            restoredProjectInstrument,registrationFile).failed() || restoredProjectInstrument.zones.size()!=2
+            || restoredProjectInstrument.zones[0].file!=reopenedPortable.zones[0].file
+            || restoredProjectInstrument.zones[0].mapping.start!=16)
+            return fail("NL5 retain project edits when resolving relocated recordings");
+        auto removed=persisted;
+        library::unregisterFolder(removed,relocated);
+        if(!removed.roots.isEmpty()||!removed.entries.empty()||!persisted.entries[0].source.existsAsFile())
+            return fail("NL5 removal leaves recordings and presets in place");
         const auto duplicate=sandbox.getChildFile("Duplicate portable library");
         if(!relocated.copyDirectoryTo(duplicate))return fail("NL5 duplicate fixture");
         persisted.roots.add(duplicate.getFullPathName());
@@ -309,6 +323,11 @@ int runLibraryTest()
         if(!duplicate.getChildFile("Samples").getChildFile(hash+".wav").copyFileTo(poolFile)
             || !poolFile.appendText("changed")||library::scan(persisted,cancelled,done,message).wasOk())
             return fail("NL5 altered recording rejected");
+        library::Catalog invalidPreset;
+        invalidPreset.roots.add(duplicate.getFullPathName());
+        if(!duplicate.getChildFile(persisted.entries[0].source.getFileName()).appendText("altered")
+            || library::scan(invalidPreset,cancelled,done,message).wasOk())
+            return fail("NL5 altered portable preset rejected");
         const auto cancelledDestination=sandbox.getChildFile("Cancelled assembly");
         if(cancelledDestination.createDirectory().failed())return fail("NL5 cancel fixture");
         cancelled=true;

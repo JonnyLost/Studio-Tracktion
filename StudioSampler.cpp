@@ -161,7 +161,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     return xml;
 }
 
-Result decode (const XmlElement* xml, const File& base, Instrument& model, bool project = false)
+Result decode (const XmlElement* xml, const File& base, Instrument& model, const File* registrationCatalog = nullptr)
 {
     if (xml == nullptr || ! xml->hasTagName (documentTag) || (xml->getIntAttribute ("version") < 1 || xml->getIntAttribute ("version") > version)
         || xml->getNumChildElements() > maxZones + maxGroups)
@@ -247,9 +247,9 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, bool 
             if (candidate.isAChildOf (base) && (entry.file == File() || (! entry.file.existsAsFile() && candidate.existsAsFile())))
                 entry.file = candidate;
         }
-        if (project && !entry.file.existsAsFile() && library::isPoolRecording(entry.file))
+        if (registrationCatalog && !entry.file.existsAsFile() && library::isPoolRecording(entry.file))
         {
-            if (!registration) registration = library::registeredInstrumentRoot(model.sourceLibrary, model.sourceInstrument);
+            if (!registration) registration = library::registeredInstrumentRoot(model.sourceLibrary, model.sourceInstrument, *registrationCatalog);
             if (const auto relocated = library::relocatedRecording(*registration, entry.file); relocated != File())
                 entry.file = relocated;
         }
@@ -677,8 +677,7 @@ void Plugin::loadState()
     const auto raw = state.getProperty (presetState).toString();
     if (raw.isNotEmpty())
     {
-        auto parsed = raw.getNumBytesAsUTF8() <= maxPresetBytes ? XmlDocument::parse (raw) : nullptr;
-        const auto result = decode (parsed.get(), projectDirectory(), next, true);
+        const auto result = readProjectInstrumentDocument(raw, projectDirectory(), next, library::directory().getChildFile("Catalog.xml"));
         restoreError = result.getErrorMessage();
         if (result.failed()) next = {};
     }
@@ -2617,6 +2616,12 @@ Result readInstrumentDocument (const String& text, const File& base, Instrument&
 {
     auto xml = text.getNumBytesAsUTF8() <= maxPresetBytes && ! text.containsIgnoreCase ("<!DOCTYPE") ? XmlDocument::parse (text) : nullptr;
     return decode (xml.get(), base, model);
+}
+
+Result readProjectInstrumentDocument (const String& text, const File& base, Instrument& model, const File& registrationCatalog)
+{
+    auto xml = text.getNumBytesAsUTF8() <= maxPresetBytes && !text.containsIgnoreCase("<!DOCTYPE") ? XmlDocument::parse(text) : nullptr;
+    return decode(xml.get(), base, model, &registrationCatalog);
 }
 
 Result writeImportedPreset (Instrument model, const File& file, std::atomic<bool>& cancelled)

@@ -182,6 +182,8 @@ private:
 
 juce::String instrumentDocument (const Instrument&, const juce::File& base);
 juce::Result readInstrumentDocument (const juce::String&, const juce::File& base, Instrument&);
+juce::Result readProjectInstrumentDocument (const juce::String&, const juce::File& base, Instrument&,
+                                            const juce::File& registrationCatalog);
 juce::Result writeImportedPreset (Instrument, const juce::File&, std::atomic<bool>& cancelled);
 void registerPlugin (tracktion::Engine&);
 }

@@ -65,14 +65,7 @@ public:
             const int i=roots.getSelectedItemIndex();
             if(i<0||i>=catalog.roots.size())return;
             auto proposal=catalog;
-            const File removed(proposal.roots[i]);
-            proposal.roots.remove(i);
-            std::erase_if(proposal.entries,[&](const auto& e){return e.packageId.isNotEmpty()&&e.source.getParentDirectory()==removed;});
-            for(auto& e:proposal.entries)
-            {
-                bool within=false;for(const auto& path:proposal.roots)if(e.source.isAChildOf(File(path))){within=true;break;}
-                if(!within)e.available=false;
-            }
+            unregisterFolder(proposal,File(proposal.roots[i]));
             if(auto result=save(proposal,index());result.failed()){status.setText(result.getErrorMessage(),dontSendNotification);return;}
             catalog=std::move(proposal);refreshRoots();filter();
             if(onCatalogChanged)onCatalogChanged();

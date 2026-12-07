@@ -15,7 +15,7 @@ struct Profile
 };
 inline constexpr Profile gpo4{"studio.garritan.gpo4.standard", "GPO4 Standard", 27, 295, 25568, 3282};
 struct AssemblyInputs { File review, report, wavs, conversion, destination; };
-struct AssemblyResult { File root; int recordings = 0; int64 before = 0, after = 0; };
+struct AssemblyResult { File root; int recordings = 0; int64 before = 0, after = 0, packageBytes = 0; };
 
 inline std::unique_ptr<XmlElement> readXml(const File& file, int64 maxBytes)
 {
@@ -42,6 +42,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
                        std::atomic<int>& progress, AssemblyResult& summary)
 {
     File staging;
+    const auto started = Time::getMillisecondCounterHiRes();
     try
     {
         const auto checkCancel = [&] { require(!cancel.load(), "Library assembly cancelled."); };
@@ -257,6 +258,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
                 require(instrument.zones[i].file == sampleFiles[i] && instrument.zones[i].problem.isEmpty()
                         && bool(instrument.zones[i].mapping.sample), "Assembled preset has an unavailable recording.");
             entry->setAttribute("sha256", recovery::checksum(out, cancel));
+            summary.packageBytes += out.getSize();
             ++progress;
         }
         manifest.setAttribute("programs", profile.programs);
@@ -265,7 +267,11 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         manifest.setAttribute("uniqueRecordings", summary.recordings);
         manifest.setAttribute("originalBytes", String(summary.before));
         manifest.setAttribute("poolBytes", String(summary.after));
-        require(manifest.writeTo(staging.getChildFile("Library.xml")), "Could not write library manifest.");
+        manifest.setAttribute("assemblySeconds", (Time::getMillisecondCounterHiRes()-started)*.001);
+        manifest.setAttribute("presetBytes", String(summary.packageBytes));
+        const auto manifestFile = staging.getChildFile("Library.xml");
+        require(manifest.writeTo(manifestFile), "Could not write library manifest.");
+        summary.packageBytes += summary.after + manifestFile.getSize();
         checkCancel();
         require(!target.exists() && !target.isSymbolicLink(), "Destination is already occupied.");
         fs::rename(recovery::localPath(staging), recovery::localPath(target));
@@ -366,6 +372,9 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
         }
         require(count > 0 && count == row->getIntAttribute("regions") && actual == expected,
                 "Library preset region or dependency count mismatch.");
+        sampler::Instrument decoded;
+        require(sampler::readInstrumentDocument(presetXml->toString(), canonical, decoded).wasOk()
+                && int(decoded.zones.size()) == count, "Invalid native instrument programming.");
         regions += count;
         ++progress;
     }

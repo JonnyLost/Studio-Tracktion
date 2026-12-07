@@ -233,6 +233,17 @@ inline Result scan(Catalog& catalog,std::atomic<bool>& cancelled,std::atomic<int
     message=String(static_cast<int>(catalog.entries.size()))+" catalog entries; "+String(errors)+" bank catalog errors. Offline and removed sources retained.";
     return Result::ok();
 }
+inline void unregisterFolder(Catalog& catalog, const File& root)
+{
+    catalog.roots.removeString(root.getFullPathName());
+    std::erase_if(catalog.entries,[&](const auto& e){return e.packageId.isNotEmpty()&&e.source.getParentDirectory()==root;});
+    for(auto& e:catalog.entries)
+    {
+        const auto retained=std::any_of(catalog.roots.begin(),catalog.roots.end(),
+            [&](const auto& path){return e.source.isAChildOf(File(path));});
+        if(!retained)e.available=false;
+    }
+}
 inline Result prepare(const Entry& e,sampler::Instrument& out,sampler::BankImportMedia& media,String& report,std::atomic<bool>& cancel)
 {
     using P=sampler::Plugin;
