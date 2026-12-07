@@ -12,6 +12,20 @@ namespace studio
 // Lock-free, allocation-free MIDI note/pedal state. Producer callbacks only
 // touch atomics; the GUI consumes snapshots on the message thread. Channel
 // numbers use the MIDI convention 1..16.
+struct KeyboardActivitySnapshot
+{
+    std::bitset<128> pressed, sustained;
+    bool pedalDown = false;
+    std::bitset<128> active() const noexcept { return pressed | sustained; }
+    void merge (const KeyboardActivitySnapshot& other) noexcept
+    {
+        pressed |= other.pressed;
+        sustained |= other.sustained;
+        sustained &= ~pressed;
+        pedalDown |= other.pedalDown;
+    }
+    bool operator== (const KeyboardActivitySnapshot&) const = default;
+};
 class KeyboardNoteState final
 {
 public:
@@ -74,9 +88,11 @@ public:
 
     // A two-frame flash makes very short notes visible even when their note-on
     // and note-off both occur between two UI refreshes.
-    std::bitset<128> snapshot() noexcept
+    KeyboardActivitySnapshot detailedSnapshot() noexcept
     {
-        std::bitset<128> result;
+        KeyboardActivitySnapshot result;
+        for (const auto& pedal : pedals)
+            result.pedalDown |= pedal.load (std::memory_order_relaxed);
         for (int note = 0; note < 128; ++note)
         {
             auto& flash = flashes[static_cast<std::size_t> (note)];
@@ -84,17 +100,20 @@ public:
             while (frames != 0 && ! flash.compare_exchange_weak (
                        frames, static_cast<uint8_t> (frames - 1),
                        std::memory_order_relaxed)) {}
-            bool active = frames != 0;
-            for (int channel = 1; channel <= 16 && ! active; ++channel)
+            bool down = false, held = false;
+            for (int channel = 1; channel <= 16; ++channel)
             {
                 const auto i = index (channel, note);
-                active = pressed[i].load (std::memory_order_relaxed) != 0
-                    || sustained[i].load (std::memory_order_relaxed);
+                down |= pressed[i].load (std::memory_order_relaxed) != 0;
+                held |= sustained[i].load (std::memory_order_relaxed);
             }
-            result.set (static_cast<std::size_t> (note), active);
+            // Held notes take precedence over a short display-only flash.
+            result.pressed.set (static_cast<std::size_t> (note), down || (! held && frames != 0));
+            result.sustained.set (static_cast<std::size_t> (note), held && ! down);
         }
         return result;
     }
+    std::bitset<128> snapshot() noexcept { return detailedSnapshot().active(); }
 
 private:
     static bool valid (int channel, int note) noexcept

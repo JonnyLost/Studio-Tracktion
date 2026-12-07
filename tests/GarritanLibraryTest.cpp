@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../InstrumentLibrary.h"
+#include "../GarritanRecovery.h"
 #include "../InstrumentBrowser.h"
 #include <cstdio>
 #include <filesystem>
@@ -197,6 +198,219 @@ int runLibraryTest()
         || catalog.findChildFiles (File::findFiles, false, "*.studiosampler").size() != 1)
         return fail ("missing source fails without publishing a preset");
 
+    const auto recoveryRoot = sandbox.getChildFile ("Verified PCM");
+    const auto recoveryCatalog = sandbox.getChildFile ("Recovered Catalog");
+    const auto recoverySfz = recoveryRoot.getChildFile ("Synthetic Piano.sfz");
+    const auto conditions = recoveryRoot.getChildFile ("Conditions.sfz");
+    const auto raw = recoveryRoot.getChildFile ("Tone.audio");
+    const auto duplicate = recoveryRoot.getChildFile ("Duplicate.audio");
+    const std::vector<char> payload (4000, 0x20);
+    if (recoveryRoot.createDirectory().failed() || ! raw.replaceWithData (payload.data(), payload.size())
+        || ! raw.copyFileTo (duplicate)
+        || ! conditions.replaceWithText ("#define $tone Tone.audio\n<global> polyphony=64\n")
+        || ! recoverySfz.replaceWithText ("#include \"Conditions.sfz\"\n"
+            "<region> sample=$tone lokey=A0 hikey=C8 pitch_keycenter=C4 hivel=94 loop_mode=loop_sustain loop_start=8 loop_end=999\n"
+            "<region> sample=Duplicate.audio lokey=A0 hikey=C8 pitch_keycenter=C4 lovel=95\n"))
+        return fail ("write raw PCM and SFZ fixtures");
+    for (const auto& recording : { raw, duplicate })
+    {
+        const auto recipe = recovery::recipePath (recoveryCatalog, recoveryRoot, recording);
+        XmlElement specification ("VERIFIED_PCM");
+        specification.setAttribute ("bits", 16);
+        specification.setAttribute ("channels", 2);
+        specification.setAttribute ("rate", 44100);
+        specification.setAttribute ("offset", 0);
+        specification.setAttribute ("frames", 1000);
+        specification.setAttribute ("order", "little");
+        specification.setAttribute ("sha256", SHA256 (recording).toHexString());
+        if (recipe.getParentDirectory().createDirectory().failed() || ! specification.writeTo (recipe))
+            return fail ("write verified PCM recipe");
+    }
+    Progress recovered;
+    const auto verified = scan (recoveryRoot, recovered, {}, {}, recoveryCatalog);
+    const auto patch = std::find_if (verified.definitions.begin(), verified.definitions.end(),
+        [&] (const auto& item)
+        {
+            std::error_code pathError;
+            return std::filesystem::equivalent (recovery::localPath (item.source),
+                recovery::localPath (recoverySfz), pathError);
+        });
+    if (patch == verified.definitions.end()) return fail ("preflight did not find the fixture SFZ");
+    if (patch->compatibility != Compatibility::supported
+        || patch->supportedRecordings != 2 || patch->recoveryRegions != 2)
+    {
+        std::fprintf (stderr, "%s\n", patch->issues.joinIntoString ("\n").toRawUTF8());
+        return fail ("preflight verified PCM dependencies");
+    }
+    File native, repeated;
+    if (auto result = convert (verified, *patch, recoveryCatalog, false, recovered, native); result.failed())
+    {
+        std::fprintf (stderr, "%s\n", result.getErrorMessage().toRawUTF8());
+        return fail ("recover a native raw PCM instrument");
+    }
+    if (convert (verified, *patch, recoveryCatalog, false, recovered, repeated).failed() || native != repeated)
+        return fail ("idempotent revision");
+    const auto layered = recoveryRoot.getChildFile ("Synthetic five-range piano.sfz");
+    String mappings = "<global> polyphony=64\n";
+    constexpr int edges[] { 1, 50, 95, 107, 117, 128 };
+    for (int range = 0; range < 5; ++range)
+    {
+        mappings << "<group> lovel=" << edges[range] << " hivel=" << edges[range + 1] - 1 << "\n";
+        for (int pitch = 0; pitch < 67; ++pitch)
+        {
+            const int low = 21 + pitch * 88 / 67;
+            const int high = 20 + (pitch + 1) * 88 / 67;
+            mappings << "<region> sample=" << (range < 2 ? "Tone.audio" : "Duplicate.audio")
+                     << " lokey=" << low << " hikey=" << high << " pitch_keycenter=" << low << "\n";
+        }
+    }
+    recovery::Installation full;
+    sampler::Instrument fiveRanges;
+    if (! layered.replaceWithText (mappings)
+        || recovery::install (recoveryRoot, layered, recoveryCatalog, full, false, recovered.cancelled, nullptr).failed()
+        || sampler::Plugin::preparePreset (full.preset, {}, fiveRanges).failed() || fiveRanges.zones.size() != 335)
+        return fail ("install and reload a 335-region, five-velocity-range piano");
+    for (int key = 21; key <= 108; ++key)
+        for (int velocity = 1; velocity <= 127; ++velocity)
+        {
+            const auto matches = std::count_if (fiveRanges.zones.begin(), fiveRanges.zones.end(), [=] (const auto& entry)
+            {
+                const auto& zone = entry.mapping;
+                return zone.sample && zone.low <= key && key <= zone.high && zone.soft <= velocity && velocity <= zone.hard;
+            });
+            if (matches != 1) return fail ("88-key by 127-velocity coverage");
+        }
+    const auto moved = sandbox.getChildFile ("Relocated Package");
+    if (! native.getParentDirectory().copyDirectoryTo (moved))
+        return fail ("relocate recovered package");
+    const auto originalHash = SHA256 (payload.data(), payload.size());
+    if (SHA256 (raw) != originalHash || SHA256 (duplicate) != originalHash
+        || ! recoveryRoot.moveFileTo (sandbox.getChildFile ("Offline Library")))
+        return fail ("preserve originals and take source offline");
+    sampler::Instrument restored;
+    if (sampler::Plugin::preparePreset (moved.getChildFile (native.getFileName()), {}, restored).failed()
+        || restored.zones.size() != 2 || restored.settings.polyphony != 64
+        || restored.zones[0].mapping.loopEnd != 1000 || ! restored.zones[0].mapping.sfz.sustainLoop
+        || restored.zones[0].mapping.low != 21 || restored.zones[1].mapping.high != 108
+        || restored.zones[0].file != restored.zones[1].file || ! restored.zones[0].mapping.sample)
+        return fail ("offline relocated preset preserves deduplication, key range, loop and voice limit");
+
+    // G1.6: disjoint source trees, nested/case-folded includes, legacy
+    // paths, duplicate names, strict reference-based format family and
+    // library-wide physical sharing without changing G1 package layout.
+    const auto defs=sandbox.getChildFile("G16 Programs");
+    const auto recs=sandbox.getChildFile("G16 Recordings");
+    const auto dest=sandbox.getChildFile("G16 Content");
+    const auto nested=recs.getChildFile("Nested"),other=recs.getChildFile("Other");
+    const auto shared=defs.getChildFile("Common");
+    if(nested.createDirectory().failed()||other.createDirectory().failed()||shared.createDirectory().failed())
+        return fail("split fixture directories");
+    const auto a=nested.getChildFile("Tone_family.audio"),b=nested.getChildFile("Other_family.audio");
+    const auto unknown=nested.getChildFile("Unknown.audio"),duplicateName=other.getChildFile("Tone_family.audio");
+    std::vector<char> bytes(4000);
+    for(size_t i=0;i<bytes.size();i+=2){bytes[i]=char(0x19);bytes[i+1]=char(0x35);}
+    if(!a.replaceWithData(bytes.data(),bytes.size())||!a.copyFileTo(b)||!a.copyFileTo(unknown)||!a.copyFileTo(duplicateName))
+        return fail("split fixture raw files");
+    const auto reference=sandbox.getChildFile("Independent reference.wav");
+    {std::ifstream input(recovery::localPath(a),std::ios::binary);std::ofstream output(recovery::localPath(reference),std::ios::binary);
+        recovery::convert(input,output,bytes.size(),recovery::Pcm{16,2,44100,0,1000,false},recovered.cancelled);}
+    // Synthetic bank, deliberately using the legacy literal '<' attribute
+    // syntax. Per-element settings override bank defaults.
+    const auto fixtureBankFile=defs.getChildFile("Fixture.bank.xml");
+    if(!fixtureBankFile.replaceWithText("<AriaBank vendor=\"Garritan\"><Define name=\"$midi_legato\" value=\"<midi> type=fixture\"/>"
+        "<Define name=\"$sustain_sw\" value=\"off\"/><Define name=\"$bend_up\" value=\"0\"/><Define name=\"$bend_down\" value=\"0\"/>"
+        "<AriaProgram name=\"Standard/Alternate\"><AriaElement path=\"Alternate.sfz\">"
+        "<Define name=\"$midi_legato\" value=\" \"/><Define name=\"$sustain_sw\" value=\"on\"/></AriaElement></AriaProgram></AriaBank>"))
+        return fail("bank fixture");
+    const auto parsedBanks=recovery::readBank(fixtureBankFile);
+    if(parsedBanks.size()!=1||parsedBanks[0].macros.at("$sustain_sw")!="on"||studio::sfz::trim(parsedBanks[0].macros.at("$midi_legato"))!="")
+        return fail("legacy bank macro overrides");
+    std::atomic<bool> signalCancelled{false};
+    std::ostringstream tone(std::ios::binary);
+    std::ostringstream noise(std::ios::binary);
+    uint32_t seed=19;
+    for(int i=0;i<30000;++i){
+        const int value=int(11000*std::sin(2*3.141592653589793*440*i/44100));
+        for(int c=0;c<2;++c){
+            recovery::writeLittle(tone,uint32_t(value)&65535u,2);
+            seed=seed*1664525u+1013904223u;recovery::writeLittle(noise,seed>>16,2);
+        }
+    }
+    std::istringstream pitched(tone.str(),std::ios::binary),random(noise.str(),std::ios::binary);
+    if(!recovery::pianoPcmSignal(pitched,30000,69,signalCancelled)||recovery::pianoPcmSignal(random,30000,69,signalCancelled)||
+       recovery::pianoPcmSignal(pitched,30000,81,signalCancelled))
+        return fail("bounded piano signal validation");
+    using AF=recovery::AuditionFamily;
+    if(recovery::auditionPitch(AF::celesta,"ClstaA4_0002102C")!=69||
+       recovery::auditionPitch(AF::celesta,"ClstaF#4_0002102C")!=66||
+       recovery::auditionPitch(AF::celesta,"ClstaC7_0002102C")!=96||
+       recovery::auditionPitch(AF::celesta,"ClstaC#7_0002102C")!=97||
+       recovery::auditionPitch(AF::celesta,"ClstaC8_0002102C")||
+       recovery::auditionPitch(AF::celesta,"Piano_f_A4_0002102C")||
+       recovery::auditionPitch(AF::celesta,"ClstaA4_0002182C")||
+       recovery::auditionPitch(AF::none,"ClstaA4_0002102C")||
+       recovery::auditionPitch(AF::steinway,"Piano_f_A4_0002102C")!=69)
+        return fail("scope-specific recording pitch validation");
+    recovery::Sources noAnchors;noAnchors.profileID="GPO4";
+    if(noAnchors.checkAuditionAnchors(AF::celesta,signalCancelled)||
+       noAnchors.checkAuditionAnchors(AF::steinway,signalCancelled))
+        return fail("missing audition evidence must not enable decoding");
+    const auto patchA=defs.getChildFile("Steinway Piano.sfz"),patchB=defs.getChildFile("Alternate.sfz");
+    if(!shared.getChildFile("First.sfz").replaceWithText("#include \"base.sfz\"\n")||
+       !shared.getChildFile("Base.sfz").replaceWithText("#define $tone Tone_family.audio\n<global> polyphony=64\n")||
+       !patchA.replaceWithText("#include \"common/first.sfz\"\n<control> default_path=$sample_dir/Original Layout/Nested/\n<region> sample=$tone key=C4 loop_mode=loop_continuous loop_start=8 loop_end=999\n")||
+       !patchB.replaceWithText("<global> group=0 off_mode=time sustain_sw=$sustain_sw bend_up=$bend_up bend_down=$bend_down\n<group> group_amplitude=50 ampeg_hold=0.2 ampeg_attack=6e-9 fil_type=lpf_1p cutoff=1200 resonance=0\n$midi_legato\n<region> sample=C:/OldInstall/Samples/Nested/Other_family.audio key=C4\n")||
+       !defs.getChildFile("Ambiguous.sfz").replaceWithText("<region> sample=Tone_family.audio\n")||
+       !defs.getChildFile("Unknown.sfz").replaceWithText("<region> sample=Unknown.audio\n")||
+       !defs.getChildFile("Missing.sfz").replaceWithText("<region> sample=missing.wav\n"))
+        return fail("split definitions");
+    Progress splitBefore;auto before=scan(defs,splitBefore,{},recs,dest,"GPO4");
+    if(!before.complete||!before.recoverySources||before.uniqueVerified!=0||before.samples.size()!=4||
+       before.discoveredDefinitions!=7||before.sharedFragments!=2)
+        return fail("independent roots and unverified format rejection");
+    const auto locations=sandbox.getChildFile("Profile settings.xml");
+    if(!recovery::saveLocations(locations,"GPO4",{defs,recs,dest})||
+       recovery::readLocations(locations,"GPO4").recordings!=recs||
+       recovery::readLocations(locations,"GPO5").recordings!=File())
+        return fail("profile location persistence");
+    auto& roots=*before.recoverySources;
+    std::atomic<bool> verificationCancelled{true};
+    if(recovery::verifyFamily(dest,roots,a,reference,"_family","Synthetic fixture independently verified family scope.",verificationCancelled).wasOk())return fail("cancelled verification");
+    if(recovery::verifyFamily(dest,roots,a,reference,"_family","Synthetic fixture: independently generated 16-bit stereo family.",recovered.cancelled).failed())
+        return fail("verify reference PCM family");
+    Progress splitAfter;auto after=scan(defs,splitAfter,{},recs,dest,"GPO4");
+    auto findSplit=[&](const File& file)->const Definition*{for(const auto& item:after.definitions)if(item.source.getFileName()==file.getFileName())return &item;return nullptr;};
+    const auto* aa=findSplit(patchA);const auto* bb=findSplit(patchB);
+    const auto* amb=findSplit(defs.getChildFile("Ambiguous.sfz"));
+    const auto* unverified=findSplit(defs.getChildFile("Unknown.sfz"));
+    if(!after.complete||!aa||!bb||!amb||!unverified||aa->compatibility!=Compatibility::supported||bb->compatibility!=Compatibility::supported||
+       amb->compatibility!=Compatibility::unsupported||unverified->compatibility!=Compatibility::unsupported||after.uniqueVerified!=2)
+        return fail("deterministic path and verified family resolution");
+    Progress stopSplit;stopSplit.cancelled.store(true);File cancelledPreset;
+    if(convert(after,*aa,dest,false,stopSplit,cancelledPreset).wasOk())return fail("cancelled split conversion");
+    File first,second,again;
+    if(auto result=convert(after,*aa,dest,false,splitAfter,first);result.failed()){
+        std::fprintf(stderr,"%s\n",result.getErrorMessage().toRawUTF8());return fail("split raw conversion");}
+    if(convert(after,*bb,dest,false,splitAfter,second).failed()||
+       convert(after,*aa,dest,false,splitAfter,again).failed()||again!=first||
+       convert(after,*aa,recs.getChildFile("Forbidden"),false,splitAfter,unused).wasOk())
+        return fail("library-wide retry and destination protection");
+    sampler::Instrument one,two;
+    if(sampler::Plugin::preparePreset(first,{},one).failed()||sampler::Plugin::preparePreset(second,{},two).failed()||
+       one.zones.empty()||two.zones.empty()||!std::filesystem::equivalent(recovery::localPath(one.zones[0].file),recovery::localPath(two.zones[0].file),ec))
+        return fail("cross-instrument content deduplication");
+    if(two.settings.bendRange!=0||std::abs(two.zones[0].mapping.sfz.hold-.2f)>.001f||two.zones[0].mapping.sfz.lowpassHz!=1200||std::abs(two.zones[0].mapping.gainDb+6.0206f)>.01f)
+        return fail("native bank bend, hold, filter and group amplitude round trip");
+    if(first.getSiblingFile("Recipes").findChildFiles(File::findFiles,false,"*.pcm.xml").size()!=1)
+        return fail("generated checksum-bound local recipe");
+    const auto portable=sandbox.getChildFile("G16 portable package");
+    if(!first.getParentDirectory().copyDirectoryTo(portable)||
+       !defs.moveFileTo(sandbox.getChildFile("Offline G16 definitions"))||
+       !recs.moveFileTo(sandbox.getChildFile("Offline G16 samples")))
+        return fail("G1.6 portable copy");
+    sampler::Instrument offline;
+    if(sampler::Plugin::preparePreset(portable.getChildFile(first.getFileName()),{},offline).failed()||offline.zones.size()!=1)
+        return fail("G1.6 offline source reload");
     std::puts ("Garritan read-only inventory, sampler conversion, MIDI and memory sharing passed.");
     return 0;
 }

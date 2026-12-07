@@ -14,19 +14,40 @@ struct ObsidianProps final:te::PropertyStorage {
 struct ObsidianBehaviour final:te::EngineBehaviour {bool autoInitialiseDeviceManager()override{return false;}};
 int runObsidianIntegrationTest(){
     const auto fail=[](String s){std::fprintf(stderr,"%s\n",s.toRawUTF8());return 1;};
-    for(int preset=0;preset<2;++preset){
+    if(factoryPresetCount()!=22)return fail("Expected two legacy and twenty Z2 factory recipes");
+    std::array<int,5> sourceHistogram{};std::array<bool,7> usedShapes{};
+    std::vector<std::vector<float>> signatures;
+    for(int preset=0;preset<factoryPresetCount();++preset){
         Plan p;String warning;
         auto root=factoryPreset(preset);
         auto r=parsePatch(JSON::parse(JSON::toString(root))["preset"]["patch"],p,warning);
         if(r.failed())return fail(r.getErrorMessage());
-        Runtime engine(p,48000);if(!engine.valid())return fail("DSP rejected factory recipe");
-        engine.midi(0x90,48,96);float peak=0;
+        Runtime engine(p,48000);if(!engine.valid())return fail("DSP rejected factory recipe: "+root["preset"]["name"].toString());
+        if(preset>=2){
+            int sources=0,voices=0;
+            for(const auto& node:p.definition.nodes){usedShapes[unsigned(node.field.shape)]=true;if(node.kind==Kind::source){++sources;voices+=node.source.layers[0].voices;}}
+            if(sources<1||sources>4||voices>16)return fail("Factory voice budget");
+            ++sourceHistogram[sources];
+        }
+        engine.midi(0x90,48,96);engine.midi(0x90,55,80);float peak=0;
+        std::vector<float> signature;signature.reserve(1200*16);
+        double energy=0;
         for(int i=0;i<1200;++i){float l[256]{},rr[256]{};engine.render(l,rr,256);
-            for(float x:l){if(!std::isfinite(x)||std::abs(x)>1)return fail("Invalid factory audio");peak=jmax(peak,std::abs(x));}}
-        if(peak<1e-5f)return fail("Silent factory sound");
+            for(int j=0;j<256;++j){const float x=l[j],y=rr[j];if(!std::isfinite(x)||!std::isfinite(y)||std::abs(x)>1||std::abs(y)>1)return fail("Invalid factory audio: "+root["preset"]["name"].toString());peak=jmax(peak,std::abs(x),std::abs(y));
+                if(j%32==0){signature.push_back(x);signature.push_back(y);energy+=double(x)*x+double(y)*y;}}}
+        if(peak<1e-5f||energy<=1e-12)return fail("Silent factory sound: "+root["preset"]["name"].toString());
+        if(preset>=2){
+            const float norm=float(std::sqrt(energy));for(auto& x:signature)x/=norm;
+            for(const auto& prior:signatures){double delta=0;for(size_t j=0;j<signature.size();++j){const double v=signature[j]-prior[j];delta+=v*v;}if(delta<.0004)return fail("Near-identical level-normalized factory render: "+root["preset"]["name"].toString());}
+            signatures.push_back(std::move(signature));
+            auto malformed=root["preset"]["patch"].clone();malformed["nodes"][0]["field"].getDynamicObject()->setProperty("speed",0);
+            if(parsePatch(malformed,p,warning).wasOk())return fail("Accepted malformed module field");
+        }
         auto invalid=root["preset"]["patch"].clone();invalid.getDynamicObject()->setProperty("version",99);
         if(parsePatch(invalid,p,warning).wasOk())return fail("Accepted future schema");
     }
+    if(sourceHistogram!=std::array<int,5>{0,4,6,6,4})return fail("Z2.1 source diversity target");
+    for(int i=1;i<7;++i)if(!usedShapes[i])return fail("Missing Evolution behavior");
     auto dir=File::getSpecialLocation(File::tempDirectory).getNonexistentChildFile("obsidian-test",{},false);
     if(dir.createDirectory().failed())return fail("Cannot create temporary directory");
     te::Engine engine(std::make_unique<ObsidianProps>(dir),{},std::make_unique<ObsidianBehaviour>());
@@ -67,16 +88,31 @@ int runObsidianIntegrationTest(){
     running=false;audioThread.join();
     if(!finite||!validEdits||blocks==0)return fail("Concurrent graph publication failed");
     plugin->selectFactory(1);plugin->reset();
-    const auto expected=JSON::toString(plugin->getPatch(),true);
+    const auto legacyExpected=JSON::toString(plugin->getPatch(),true);
     const auto preset=dir.getChildFile("Organic.obsidian");
     if(plugin->savePreset(preset).failed()||plugin->selectFactory(0).failed()||plugin->loadPreset(preset).failed()
-        ||JSON::toString(plugin->getPatch(),true)!=expected)return fail("Preset round trip failed");
+        ||JSON::toString(plugin->getPatch(),true)!=legacyExpected)return fail("Preset round trip failed");
+    // A synchronized Z2 sound must persist the six macro base values in a
+    // portable preset and the graph/automation in a complete project.
+    if(plugin->selectFactory(7).failed()||!bool(plugin->getPatch()["evolution"]["sync"]))return fail("Select synchronized Z2 recipe");
+    const auto expected=JSON::toString(plugin->getPatch(),true);
+    std::array<float,6> macroValues{.31f,.72f,.19f,.65f,.37f,.54f};
+    std::array<const char*,6> macroIDs{"obsidianMacroOffset",evolutionParameterIDs[0],evolutionParameterIDs[1],evolutionParameterIDs[2],evolutionParameterIDs[3],evolutionParameterIDs[4]};
+    for(int i=0;i<6;++i){auto p=plugin->getAutomatableParameterByID(macroIDs[i]);if(!p)return fail("Missing Z2 macro parameter");p->setParameter(macroValues[i],sendNotification);}
+    const auto z2Preset=dir.getChildFile("Evolution.obsidian");
+    if(plugin->savePreset(z2Preset).failed()||plugin->selectFactory(0).failed())return fail("Save Z2 preset");
+    for(auto id:macroIDs)plugin->getAutomatableParameterByID(id)->setParameter(0,sendNotification);
+    if(plugin->loadPreset(z2Preset).failed()||JSON::toString(plugin->getPatch(),true)!=expected)return fail("Z2 preset graph round trip");
+    for(int i=0;i<6;++i)if(std::abs(plugin->getAutomatableParameterByID(macroIDs[i])->getCurrentValue()-macroValues[i])>.011f)return fail("Z2 macro round trip");
     auto clip=tracks[0]->insertMIDIClip("Obsidian notes",{0_tp,5_tp},nullptr);
     if(!clip)return fail("Create MIDI clip");
     clip->getSequence().addNote(48,0_bp,6_bd,96,0,nullptr);
     clip->getSequence().addNote(55,0_bp,6_bd,80,0,nullptr);
     auto trim=plugin->getAutomatableParameterByID("obsidianTrim");
     if(!trim)return fail("Missing automation");trim->getCurve().addPoint(te::EditPosition(0_tp),-3,0,nullptr);
+    auto evolution=plugin->getAutomatableParameterByID(evolutionParameterIDs[0]);if(!evolution)return fail("Missing Evolution automation");
+    evolution->getCurve().addPoint(te::EditPosition(0_tp),.3f,0,nullptr);
+    evolution->getCurve().addPoint(te::EditPosition(4_tp),.9f,0,nullptr);
     auto project=dir.getChildFile("Obsidian.tracktionedit");
     if(!te::EditFileOperations(*edit).writeToFile(project,false))return fail("Write project");
     auto state=edit->state.createCopy();
@@ -85,7 +121,7 @@ int runObsidianIntegrationTest(){
     for(auto* inst:te::getAllPlugins(*reopened,true))if(auto* o=dynamic_cast<Plugin*>(inst))restored=JSON::toString(o->getPatch(),true)==expected;
     if(!restored)return fail("Project state did not restore");
     auto disk=te::loadEditFromFile(engine,project);if(!disk)return fail("Reopen saved project");
-    bool diskRestored=false;for(auto* inst:te::getAllPlugins(*disk,true))if(auto* o=dynamic_cast<Plugin*>(inst))diskRestored=JSON::toString(o->getPatch(),true)==expected&&o->getAutomatableParameterByID("obsidianTrim")->hasAutomationPoints();
+    bool diskRestored=false;for(auto* inst:te::getAllPlugins(*disk,true))if(auto* o=dynamic_cast<Plugin*>(inst))diskRestored=JSON::toString(o->getPatch(),true)==expected&&o->getAutomatableParameterByID("obsidianTrim")->hasAutomationPoints()&&o->getAutomatableParameterByID(evolutionParameterIDs[0])->hasAutomationPoints();
     if(!diskRestored)return fail("Disk project/automation restoration");
     const auto bounce=[&](te::Edit& e,const File& f){
         if(!te::Renderer::renderToFile(e,f,false))return std::vector<float>{};
@@ -98,6 +134,45 @@ int runObsidianIntegrationTest(){
     };
     auto audio=bounce(*disk,dir.getChildFile("first.wav"));disk.reset();disk=te::loadEditFromFile(engine,project);
     if(audio.empty()||audio!=bounce(*disk,dir.getChildFile("second.wav")))return fail("Hosted offline render differs or is silent");
+    // Z2.2: prepare an actual generated WAV fixture, not a procedural fallback.
+    // The WAV is removed before reopening the portable preset/project.
+    const auto input=dir.getChildFile("Recorded source.wav");
+    {
+        constexpr int n=48000;MemoryOutputStream w;w.write("RIFF",4);w.writeInt(36+n*2);w.write("WAVEfmt ",8);
+        w.writeInt(16);w.writeShort(1);w.writeShort(1);w.writeInt(48000);w.writeInt(96000);w.writeShort(2);w.writeShort(16);
+        w.write("data",4);w.writeInt(n*2);
+        for(int i=0;i<n;++i){const double t=double(i)/48000;w.writeShort(short(14000*std::sin(2*3.141592653589793*110*t)+6000*std::sin(2*3.141592653589793*330*t)));}
+        if(!input.replaceWithData(w.getData(),w.getDataSize()))return fail("Write source WAV");
+    }
+    AudioInfo info;if(inspectAudio(input,info).failed()||info.rate!=48000||std::abs(info.seconds-1)>.001)return fail("Inspect recording");
+    AudioImportOptions importOptions;importOptions.durationSeconds=.8;importOptions.referenceHz=110;importOptions.reverse=true;importOptions.seam=true;importOptions.credit="Synthetic integration fixture";
+    for(auto method:{AudioMethod::granular,AudioMethod::wavetable,AudioMethod::additive,AudioMethod::hybrid}){
+        importOptions.method=method;var root;Plan p;String warning;
+        if(makeAudioPreset(input,importOptions,root).failed()||parsePatch(root["preset"]["patch"],p,warning).failed())return fail("Prepare audio-derived synthesis method");
+        const auto* pcm=p.definition.nodes[0].source.layers[0].pcm.get();
+        if((method==AudioMethod::granular||method==AudioMethod::hybrid)!=bool(pcm))return fail("Recording was not embedded");
+        if(pcm&&sspcm_frames(pcm)!=38160)return fail("Trim/crossfade frame count");
+        Runtime runtime(p,48000);if(!runtime.valid())return fail("Audio-derived DSP preparation");runtime.midi(0x90,48,96);
+        float peak=0;for(int block=0;block<400;++block){float l[256]{},r[256]{};runtime.render(l,r,256);
+            for(int i=0;i<256;++i){if(!std::isfinite(l[i])||!std::isfinite(r[i])||std::abs(l[i])>1||std::abs(r[i])>1)return fail("Invalid audio-derived output");peak=jmax(peak,std::abs(l[i]),std::abs(r[i]));}}
+        if(peak<1e-5f)return fail("Silent audio-derived source");
+        if(pcm){auto bad=root["preset"]["patch"].clone();bad["nodes"][0]["embeddedAudio"].getDynamicObject()->setProperty("frames",524289);
+            if(parsePatch(bad,p,warning).wasOk())return fail("Accepted malformed embedded audio");}
+    }
+    importOptions.method=AudioMethod::hybrid;
+    if(plugin->importAudio(input,importOptions).failed())return fail("Hosted audio import");
+    const auto imported=JSON::toString(plugin->getPatch(),true);const auto portable=dir.getChildFile("Portable recording.obsidian");
+    if(plugin->savePreset(portable).failed()||!input.deleteFile()||plugin->selectFactory(0).failed()||plugin->loadPreset(portable).failed()||
+       JSON::toString(plugin->getPatch(),true)!=imported)return fail("Portable audio preset after deleting original");
+    auto bad=plugin->getPatch().clone();bad["nodes"][0]["embeddedAudio"].getDynamicObject()->setProperty("data","bad");
+    if(plugin->editPatch(bad,true).wasOk()||JSON::toString(plugin->getPatch(),true)!=imported)return fail("Invalid audio replaced valid instrument");
+    const auto embeddedProject=dir.getChildFile("Embedded.tracktionedit");
+    if(!te::EditFileOperations(*edit).writeToFile(embeddedProject,false))return fail("Write embedded project");
+    auto embedded=te::loadEditFromFile(engine,embeddedProject);if(!embedded)return fail("Open embedded project");
+    bool embeddedRestored=false;for(auto* inst:te::getAllPlugins(*embedded,true))if(auto* o=dynamic_cast<Plugin*>(inst))
+        embeddedRestored=JSON::toString(o->getPatch(),true)==imported&&o->warning().isEmpty();
+    if(!embeddedRestored||bounce(*embedded,dir.getChildFile("embedded.wav")).empty())return fail("Embedded source project restore/render");
+    if(plugin->selectFactory(1).failed())return fail("Return to factory after audio import");
     auto old=edit->getPluginCache().createNewPlugin(synth::Plugin::xmlTypeName,{});
     if(!dynamic_cast<synth::Plugin*>(old.get()))return fail("Studio Synth identity regressed");
     auto editor=plugin->createEditor();
@@ -141,7 +216,7 @@ int runObsidianIntegrationTest(){
         }
     }
     }}appearance=originalAppearance;installTheme(originalTheme);
-    PropertiesFile::Options options;options.applicationName="Obsidian Z1.1 test";options.filenameSuffix="settings";options.folderName="Studio Obsidian Validation";
+    PropertiesFile::Options options;options.applicationName="Obsidian Z2 test";options.filenameSuffix="settings";options.folderName="Studio Obsidian Validation";
     PropertiesFile preferences(dir.getChildFile("workspace.settings"),options);
     InstrumentWorkspace workspace(preferences);Component host;host.addAndMakeVisible(workspace);host.setSize(1024,640);host.addToDesktop(0);host.setVisible(true);
     if(!workspace.open(*plugin,*tracks[0]))return fail("Dock Obsidian through InstrumentWorkspace");

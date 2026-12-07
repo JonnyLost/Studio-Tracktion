@@ -35,12 +35,15 @@ int main(){
     bad=d;bad.nodes[2].inputs={99};assert(!compile(bad,p,error));
     bad=d;bad.nodes[4].kind=Kind::mixer;assert(!compile(bad,p,error));
     bad=d;bad.nodes[0].gain=std::nanf("");assert(!compile(bad,p,error));
-    bad=d;bad.version=2;assert(!compile(bad,p,error));
+    bad=d;bad.version=4;assert(!compile(bad,p,error));
+    bad=d;bad.evolution.enabled=true;assert(!compile(bad,p,error));
     bad=d;bad.nodes[4].inputs={1};assert(!compile(bad,p,error));
     for(int preset=0;preset<2;++preset)for(int rate:{44100,48000,96000}){
         assert(compile(fixture(preset),p,error));auto a=bounce(p,rate,256);
         for(int block:{17,64,127,128,512,1024})assert(a==bounce(p,rate,block));
         assert(a==bounce(p,rate,256));
+        auto legacy=fixture(preset);legacy.version=2;
+        Plan disabled;assert(compile(legacy,disabled,error));assert(a==bounce(disabled,rate,256));
     }
     assert(compile(fixture(1),p,error));
     Runtime r(p,48000);assert(r.memoryLowerBound()>sizeof(Runtime));assert(r.activeVoices()==0);for(int n=0;n<32;++n)r.midi(0x90,40+n,100);r.midi(0xb0,64,127);

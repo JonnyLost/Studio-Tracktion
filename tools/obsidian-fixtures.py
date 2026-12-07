@@ -5,7 +5,7 @@ import json
 bank=json.loads((p/'ObsidianFactory.json').read_text()); meta=json.loads((p/'SynthDSP/data/StudioSynthFactory.json').read_text())['parameters']
 s='// Generated from ObsidianFactory.json by tools/obsidian-fixtures.py; do not hand edit.\n'
 s+='studio::obsidian::Definition fixture(int preset) {\nusing namespace studio::obsidian;\nDefinition d;\n'
-for index,root in enumerate(bank):
+for index,root in enumerate(bank[:2]): # Legacy golden fixtures; Z2 tests construct explicit evolution settings.
  s+=f'if(preset=={index}) {{\n'
  for node in root['preset']['patch']['nodes']:
   s+='{ Node n;'+f'n.id={node["id"]}; n.kind=Kind::{node["type"]}; n.inputs={{'+','.join(map(str,node['inputs']))+'};'+f'n.gain={node["gain"]}f; n.pan={float(node["pan"])}f; n.cutoff={float(node["cutoff"])}f;\n'
