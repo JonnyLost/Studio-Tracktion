@@ -22,7 +22,7 @@ public:
 private:
     struct Task
     {
-        enum class Kind { scan, convert, relink, verify, auditionProbe, auditionPreview, auditionSave, nativeGpo };
+        enum class Kind { scan, convert, relink, verify, auditionProbe, auditionPreview, auditionSave, nativeGpo, nativeAssembly };
         Progress progress;
         std::thread worker;
         std::atomic<bool> done { false };
@@ -40,6 +40,7 @@ private:
     void startScan (const juce::File& source, bool build = false, const juce::File& sampleRoot = {}, bool recover = false);
     void startConversion (bool batch);
     void chooseNativeGpo();
+    void chooseNativeAssembly();
     void startNativeGpo (juce::File installation, juce::File wavs, juce::File conversionReport, juce::File output, bool candidates);
     void startRelink (const juce::File& preset, const juce::File& newRoot);
     void timerCallback() override;
@@ -76,7 +77,7 @@ private:
     juce::TextButton choose { "Import Library Folder" }, recoverGarritan { "Import Garritan Library" }, chooseInstrument { "Import Instrument" },
         builder { "Build from Samples" }, resume { "Rescan / Resume" }, locate { "Locate Missing Samples" },
         relink { "Relink Studio Preset" }, convertOne { "Convert Selected" }, batchConvert { "Batch Convert" },
-        nativeGpo { "GPO4 Native Translator (NL4)" }, cancel { "Cancel" }, reveal { "View Compatibility Report" }, contentFolder { "Content Folder" };
+        nativeGpo { "GPO4 Native Translator (NL4)" }, nativeAssembly { "Assemble GPO4 Library" }, cancel { "Cancel" }, reveal { "View Compatibility Report" }, contentFolder { "Content Folder" };
     juce::ToggleButton partial { "Approve partial mappings" };
     juce::ComboBox libraryProfile;
     juce::Label definitionPath,recordingPath,destinationPath;

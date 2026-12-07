@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StudioSampler.h"
+#include "StudioLibraryLocation.h"
 #include "SamplerMapping.h"
 #include "SamplerSharedPool.h"
 #include "StudioSfz.h"
@@ -160,7 +161,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     return xml;
 }
 
-Result decode (const XmlElement* xml, const File& base, Instrument& model)
+Result decode (const XmlElement* xml, const File& base, Instrument& model, bool project = false)
 {
     if (xml == nullptr || ! xml->hasTagName (documentTag) || (xml->getIntAttribute ("version") < 1 || xml->getIntAttribute ("version") > version)
         || xml->getNumChildElements() > maxZones + maxGroups)
@@ -172,6 +173,7 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
     model.dirty = xml->getBoolAttribute ("dirty");
     model.sourceLibrary = xml->getStringAttribute ("sourceLibrary");
     model.sourceInstrument = xml->getStringAttribute ("sourceInstrument");
+    std::optional<File> registration;
     if(xml->hasAttribute("sourceStageX")||xml->hasAttribute("sourceStageDepth")){
         const auto x=sfz::number(xml->getStringAttribute("sourceStageX").toStdString());
         const auto depth=sfz::number(xml->getStringAttribute("sourceStageDepth").toStdString());
@@ -244,6 +246,12 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
             const auto candidate = base.getChildFile (relative);
             if (candidate.isAChildOf (base) && (entry.file == File() || (! entry.file.existsAsFile() && candidate.existsAsFile())))
                 entry.file = candidate;
+        }
+        if (project && !entry.file.existsAsFile() && library::isPoolRecording(entry.file))
+        {
+            if (!registration) registration = library::registeredInstrumentRoot(model.sourceLibrary, model.sourceInstrument);
+            if (const auto relocated = library::relocatedRecording(*registration, entry.file); relocated != File())
+                entry.file = relocated;
         }
         if (entry.file == File()) return Result::fail ("Invalid sample reference.");
         if (child->hasAttribute ("sfOffset"))
@@ -670,7 +678,7 @@ void Plugin::loadState()
     if (raw.isNotEmpty())
     {
         auto parsed = raw.getNumBytesAsUTF8() <= maxPresetBytes ? XmlDocument::parse (raw) : nullptr;
-        const auto result = decode (parsed.get(), projectDirectory(), next);
+        const auto result = decode (parsed.get(), projectDirectory(), next, true);
         restoreError = result.getErrorMessage();
         if (result.failed()) next = {};
     }

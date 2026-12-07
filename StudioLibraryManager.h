@@ -11,6 +11,7 @@ class Manager final : public Component, private ListBoxModel, private Timer
 {
 public:
     using Load=std::function<void(sampler::Instrument,Presentation)>;
+    std::function<void()> onCatalogChanged;
     explicit Manager(Load callback,File catalogFile=directory().getChildFile("Catalog.xml")):onLoad(std::move(callback)),indexFile(std::move(catalogFile))
     {
         setLookAndFeel(&look);
@@ -63,13 +64,18 @@ public:
         {
             const int i=roots.getSelectedItemIndex();
             if(i<0||i>=catalog.roots.size())return;
-            catalog.roots.remove(i);
-            for(auto& e:catalog.entries)
+            auto proposal=catalog;
+            const File removed(proposal.roots[i]);
+            proposal.roots.remove(i);
+            std::erase_if(proposal.entries,[&](const auto& e){return e.packageId.isNotEmpty()&&e.source.getParentDirectory()==removed;});
+            for(auto& e:proposal.entries)
             {
-                bool within=false;for(const auto& path:catalog.roots)if(e.source.isAChildOf(File(path))){within=true;break;}
+                bool within=false;for(const auto& path:proposal.roots)if(e.source.isAChildOf(File(path))){within=true;break;}
                 if(!within)e.available=false;
             }
-            persist();refreshRoots();filter();
+            if(auto result=save(proposal,index());result.failed()){status.setText(result.getErrorMessage(),dontSendNotification);return;}
+            catalog=std::move(proposal);refreshRoots();filter();
+            if(onCatalogChanged)onCatalogChanged();
             status.setText("Folder removed from scans; existing catalog entries and converted media retained.",dontSendNotification);
         };
         rescan.onClick=[this]{startScan();};
@@ -287,7 +293,7 @@ private:
         const bool native=entry&&(entry->converted!=File()||entry->source.hasFileExtension("studiosampler"));
         const bool convertible=entry&&entry->available&&(!bank(entry->source)||entry->program>=0);
         loadSelected.setButtonText(native?"Load as new track":"Prepare instrument");
-        loadSelected.setEnabled(validCatalog&&!task&&onLoad&&(native||convertible));
+        loadSelected.setEnabled(validCatalog&&!task&&onLoad&&(native||convertible)&&(!entry||entry->packageId.isEmpty()||entry->available));
         loadSelected.setTooltip(native?"Load this instrument on a new track. Existing tracks are unchanged.":"Prepare a native preset and review its compatibility report before loading.");
         familyEdit.setEnabled(validCatalog&&!task&&!selected.empty());favoriteEntry.setEnabled(validCatalog&&!task&&!selected.empty());
         const ScopedValueSetter<bool> hold(updating,true);
@@ -320,7 +326,7 @@ private:
                 if(safe->catalog.roots.size()>=64){safe->status.setText("64 folder limit reached.",dontSendNotification);return;}
                 if(root==File::getSpecialLocation(File::userHomeDirectory)||root.getParentDirectory()==root)
                 {safe->status.setText("Choose a specific library folder.",dontSendNotification);return;}
-                safe->catalog.roots.addIfNotAlreadyThere(root.getFullPathName());safe->persist();safe->refreshRoots();safe->startScan();
+                safe->startScan(root);
             });
         });
     }
@@ -375,10 +381,11 @@ private:
             });
         });
     }
-    void startScan()
+    void startScan(const File& added = {})
     {
         if(task||!validCatalog)return;
         task=std::make_unique<Task>();auto* t=task.get();t->proposal=catalog;
+        if(added!=File())t->proposal.roots.addIfNotAlreadyThere(added.getFullPathName());
         t->worker=std::thread([t]
         {
             try{auto r=scan(t->proposal,t->cancel,t->progress,t->message);t->error=r.getErrorMessage();}
@@ -461,7 +468,10 @@ private:
         else
         {
             StringArray keep;for(auto i:selectedIndices())keep.add(catalog.entries[i].key());
-            catalog=std::move(t->proposal);rebuildFormats();filter(keep);status.setText(t->message,dontSendNotification);persist();
+            if(auto result=save(t->proposal,index());result.failed())
+            {status.setText(result.getErrorMessage(),dontSendNotification);refreshSelection();return;}
+            catalog=std::move(t->proposal);refreshRoots();rebuildFormats();filter(keep);status.setText(t->message,dontSendNotification);
+            if(onCatalogChanged)onCatalogChanged();
         }
         refreshSelection();
     }

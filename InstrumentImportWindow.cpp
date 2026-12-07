@@ -2,7 +2,7 @@
 #include "InstrumentImportWindow.h"
 #include "StudioUI.h"
 #include "GarritanRecovery.h"
-#include "NativeGpoTranslator.h"
+#include "NativeLibraryAssembly.h"
 
 namespace studio::instrumentimport
 {
@@ -36,7 +36,7 @@ ImportWindow::ImportWindow (File catalogDirectory, File externalRecoveryDirector
     for (Component* component : std::initializer_list<Component*> { &status, &results, &instruments,
          &choose, &recoverGarritan, &chooseInstrument, &builder, &resume, &locate, &relink, &convertOne,
          &batchConvert, &cancel, &reveal, &partial, &contentFolder, &libraryProfile, &definitionPath,&recordingPath,&destinationPath,
-         &chooseDefinitions,&chooseRecordings,&sameFolder,&analyzeLibrary,&backToGeneral,&advancedRecovery,&nativeGpo })
+         &chooseDefinitions,&chooseRecordings,&sameFolder,&analyzeLibrary,&backToGeneral,&advancedRecovery,&nativeGpo,&nativeAssembly })
         content.addAndMakeVisible (*component);
     setResizable (true, false);
     setResizeLimits (650, 520, 1100, 850);
@@ -52,6 +52,7 @@ ImportWindow::ImportWindow (File catalogDirectory, File externalRecoveryDirector
     { choosePath ("Import Library Folder", true, [this] (File file) { startScan (file); }); };
     recoverGarritan.onClick=[this]{setGarritanMode(true);};
     nativeGpo.onClick=[this]{chooseNativeGpo();};
+    nativeAssembly.onClick=[this]{chooseNativeAssembly();};
     for(int i=0;i<int(recovery::profiles.size());++i)libraryProfile.addItem(recovery::profiles[size_t(i)].name,i+1);
     libraryProfile.setSelectedId(1,dontSendNotification);
     libraryProfile.onChange=[this]{const auto n=libraryProfile.getSelectedId()-1;if(isPositiveAndBelow(n,int(recovery::profiles.size()))){
@@ -138,7 +139,7 @@ void ImportWindow::resized()
     }else{
         row ({ &chooseInstrument, &choose, &builder, &resume });
         row ({ &recoverGarritan, &locate, &relink });
-        row ({ &nativeGpo });
+        row ({ &nativeGpo, &nativeAssembly });
         row ({ &contentFolder, &reveal, &cancel });
     }
     status.setBounds (area.removeFromTop (height).reduced (2));
@@ -221,7 +222,7 @@ void ImportWindow::setGarritanMode(bool enabled){
     if(task)return;garritanMode=enabled;
     for(Component* c:std::initializer_list<Component*>{&libraryProfile,&definitionPath,&recordingPath,&destinationPath,&chooseDefinitions,&chooseRecordings,
         &sameFolder,&analyzeLibrary,&backToGeneral,&advancedRecovery})c->setVisible(enabled);
-    for(Component* c:std::initializer_list<Component*>{&chooseInstrument,&choose,&builder,&recoverGarritan,&locate,&relink,&nativeGpo})c->setVisible(!enabled);
+    for(Component* c:std::initializer_list<Component*>{&chooseInstrument,&choose,&builder,&recoverGarritan,&locate,&relink,&nativeGpo,&nativeAssembly})c->setVisible(!enabled);
     convertOne.setButtonText(enabled?"Convert Selected Instruments":"Convert Selected");
     batchConvert.setButtonText(enabled?"Convert Entire Library":"Batch Convert");
     contentFolder.setButtonText(enabled?"Destination Library Folder":"Content Folder");
@@ -370,6 +371,41 @@ void ImportWindow::chooseNativeGpo()
                     dialog->enterModalState(true,ModalCallbackFunction::create([safe,installation,wavs,conversionReport,output](int result){
                         if(safe!=nullptr&&result>0)safe->startNativeGpo(installation,wavs,conversionReport,output,result==1);
                     }),true);
+                });
+            });
+        });
+    });
+}
+
+void ImportWindow::chooseNativeAssembly()
+{
+    if(task||chooser)return;
+    choosePath("Choose the complete NL4.3 review folder",true,[this](File review){
+        choosePath("Choose recovered GPO4 WAV folder",true,[this,review](File wavs){
+            choosePath("Choose the NL1.2 Sample Conversion JSON",false,[this,review,wavs](File conversion){
+                choosePath("Choose where to create the GPO4 Standard library folder",true,[this,review,wavs,conversion](File destination){
+                    if(task)return;
+                    inventory={};instruments.clear(dontSendNotification);report=File();results.clear();
+                    task=std::make_unique<Task>();auto* job=task.get();job->kind=Task::Kind::nativeAssembly;
+                    job->worker=std::thread([job,review,wavs,conversion,destination]{
+                        const auto start=Time::getMillisecondCounterHiRes();
+                        nativeLibrary::AssemblyResult summary;
+                        const auto result=nativeLibrary::assemble({review,review.getChildFile("Translation Report.xml"),wavs,conversion,destination},
+                            nativeLibrary::gpo4,job->progress.cancelled,job->progress.completed,summary);
+                        job->error=result.getErrorMessage();
+                        if(result.wasOk())
+                        {
+                            job->report=summary.root.getChildFile("Library.xml");
+                            job->installed.add(summary.root.getFullPathName()
+                                +"\n295 instruments | 25,568 regions | 3,282 recording paths | "+String(summary.recordings)+" unique WAV contents"
+                                +"\nRecording pool: "+String(summary.after)+" bytes | Savings: "+String(summary.before-summary.after)+" bytes"
+                                +"\nElapsed: "+String((Time::getMillisecondCounterHiRes()-start)*.001,1)+" seconds"
+                                +"\nRegister this folder using Add folder in Sample Library Manager.");
+                        }
+                        job->done.store(true,std::memory_order_release);
+                    });
+                    status.setText("Validating GPO4 review and recording inventory…",dontSendNotification);
+                    refreshButtons();startTimer(100);
                 });
             });
         });
@@ -598,6 +634,7 @@ void ImportWindow::timerCallback()
     {
         const auto completed = String (task->progress.completed.load());
         status.setText (task->progress.cancelled.load() ? "Cancelling..."
+            : task->kind == Task::Kind::nativeAssembly ? "NL5 assembly checks and copies: "+completed
             : task->kind == Task::Kind::nativeGpo ? "NL4: processed "+completed+" Standard programs"
             : task->kind == Task::Kind::scan ? "Scanned " + completed + " entries"
             : task->kind == Task::Kind::relink ? "Checking relocated samples..."
@@ -626,6 +663,13 @@ void ImportWindow::timerCallback()
             startScan(definitionFolder,false,recordingFolder,true);
         }
         return;
+    }
+    if(finished->kind==Task::Kind::nativeAssembly)
+    {
+        report=finished->report;
+        status.setText(finished->error.isNotEmpty()?"Library assembly stopped.":"Portable library assembled.",dontSendNotification);
+        results.setText(finished->error.isNotEmpty()?finished->error:finished->installed.joinIntoString("\n"),false);
+        refreshButtons();return;
     }
     if(finished->kind==Task::Kind::nativeGpo){
         report=finished->report;
@@ -673,7 +717,7 @@ void ImportWindow::timerCallback()
 
 void ImportWindow::refreshButtons()
 {
-    for (auto* button : { &choose, &recoverGarritan, &chooseInstrument, &builder, &relink, &contentFolder, &nativeGpo }) button->setEnabled (! task);
+    for (auto* button : { &choose, &recoverGarritan, &chooseInstrument, &builder, &relink, &contentFolder, &nativeGpo, &nativeAssembly }) button->setEnabled (! task);
     const bool ready=definitionFolder.isDirectory()&&recordingFolder.isDirectory();
     for(auto* b:{&chooseDefinitions,&chooseRecordings,&backToGeneral})b->setEnabled(!task);
     libraryProfile.setEnabled(!task);sameFolder.setEnabled(!task&&definitionFolder.isDirectory());

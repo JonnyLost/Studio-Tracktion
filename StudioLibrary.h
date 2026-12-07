@@ -2,6 +2,8 @@
 #pragma once
 #include "StudioSampler.h"
 #include "StudioLibraryPresentation.h"
+#include "StudioLibraryLocation.h"
+#include "NativeLibraryAssembly.h"
 #include <map>
 #include <set>
 #include <algorithm>
@@ -13,15 +15,16 @@ struct Entry
 {
     File source, converted, artwork;
     String name, format, report, family {"Unclassified"}, portrait;
+    String packageId, instrumentId, hierarchy;
     bool favorite=false;
     int program=-1;
     int64 size=0,time=0;
     bool available=false;
-    String key() const { return source.getFullPathName()+"|"+String(program); }
+    String key() const { return instrumentId.isNotEmpty() ? instrumentId : source.getFullPathName()+"|"+String(program); }
 };
 inline StringArray families()
 {
-    return {"Strings","Woodwinds","Brass","Percussion","Keyboards","Guitars & plucked","Voices","Electronic","Other","Unclassified"};
+    return {"Strings","Woodwinds","Brass","Percussion","Keyboards","Guitars & plucked","Voices","Electronic","Other","Unclassified","Solo Strings","Section Strings","Harps","Pitched Percussion","Unpitched Percussion","Pipe Organs","Choir"};
 }
 inline String normalizedFamily(const String& name)
 {
@@ -56,17 +59,13 @@ inline bool matches(const Entry& e,const String& query,const String& family,bool
     if(favorites&&!e.favorite)return false;
     if(family.isNotEmpty()&&e.family!=family)return false;
     if(format.isNotEmpty()&&e.format!=format)return false;
-    return query.isEmpty()||(e.name+" "+e.family+" "+e.format+" "+e.source.getFullPathName()).containsIgnoreCase(query);
+    return query.isEmpty()||(e.name+" "+e.family+" "+e.format+" "+e.hierarchy+" "+e.source.getFullPathName()).containsIgnoreCase(query);
 }
 struct Catalog
 {
     StringArray roots;
     std::vector<Entry> entries;
 };
-inline File directory()
-{
-    return File::getSpecialLocation(File::userMusicDirectory).getChildFile("Studio").getChildFile("Instrument Library");
-}
 inline bool bank(const File& f){return f.hasFileExtension("sf2;sf3;dls;gig;p1;p3;s1;s3");}
 inline bool instrument(const File& f){return bank(f)||f.hasFileExtension("studiosampler;sfz;exs;dspreset;dslibrary;nki");}
 inline Result save(const Catalog& catalog,const File& target)
@@ -77,6 +76,12 @@ inline Result save(const Catalog& catalog,const File& target)
     for(const auto& e:catalog.entries)
     {
         auto* x=xml.createNewChildElement("ENTRY");
+        if(e.packageId.isNotEmpty())
+        {
+            x->setAttribute("packageId",e.packageId);
+            x->setAttribute("instrumentId",e.instrumentId);
+            x->setAttribute("hierarchy",e.hierarchy);
+        }
         x->setAttribute("source",e.source.getFullPathName());x->setAttribute("name",e.name);
         x->setAttribute("format",e.format);x->setAttribute("program",e.program);
         x->setAttribute("size",String(e.size));x->setAttribute("time",String(e.time));x->setAttribute("available",e.available);
@@ -112,6 +117,12 @@ inline Result read(const File& file,Catalog& result)
             e.time=x->getStringAttribute("time").getLargeIntValue();e.available=x->getBoolAttribute("available");
             for(auto [key,dest]:std::array<std::pair<const char*,File*>,2>{{{"converted",&e.converted},{"artwork",&e.artwork}}})
             {auto p=x->getStringAttribute(key);if(File::isAbsolutePath(p))*dest=File(p);}
+            e.packageId=x->getStringAttribute("packageId");
+            e.instrumentId=x->getStringAttribute("instrumentId");
+            e.hierarchy=x->getStringAttribute("hierarchy");
+            if(e.packageId.isNotEmpty())
+                e.available=e.available && next.roots.contains(e.source.getParentDirectory().getFullPathName())
+                    && e.source.getSiblingFile("Library.xml").existsAsFile() && e.source.existsAsFile();
             e.report=x->getStringAttribute("report");
             e.family=normalizedFamily(x->getStringAttribute("family",suggestedFamily(e.name)));
             e.favorite=x->getBoolAttribute("favorite");
@@ -127,18 +138,64 @@ inline Result scan(Catalog& catalog,std::atomic<bool>& cancelled,std::atomic<int
     // Preserve metadata and previously converted presets, including offline drives.
     for(auto e:catalog.entries){e.available=false;found.emplace(e.key(),std::move(e));}
     int visited=0,errors=0;std::set<String> files;
+    std::set<String> packageIds;
+    StringArray obsoleteRoots;
     for(const auto& path:catalog.roots)
     {
         File root(path);
         if(!root.isDirectory())continue;
         if(root==File::getSpecialLocation(File::userHomeDirectory)||root.getParentDirectory()==root)
             return Result::fail("Choose a specific library folder, not your home or disk root.");
+        const auto manifestFile=root.getChildFile("Library.xml");
+        if(manifestFile.exists()||manifestFile.isSymbolicLink())
+        {
+            try
+            {
+                auto package=nativeLibrary::verify(root,cancelled,progress);
+                const auto packageId=package->getStringAttribute("id");
+                if(!packageIds.insert(packageId).second)
+                    return Result::fail("This library is already registered at another available location.");
+                for(auto* program:package->getChildByName("INSTRUMENTS")->getChildIterator())
+                {
+                    Entry entry;
+                    entry.packageId=packageId;
+                    entry.instrumentId=program->getStringAttribute("id");
+                    entry.hierarchy=program->getStringAttribute("hierarchy");
+                    entry.name=program->getStringAttribute("name");
+                    entry.family=normalizedFamily(program->getStringAttribute("family"));
+                    entry.format="studiosampler";
+                    entry.source=root.getChildFile(program->getStringAttribute("path"));
+                    entry.size=entry.source.getSize();
+                    entry.time=entry.source.getLastModificationTime().toMilliseconds();
+                    entry.available=true;
+                    entry.report=package->getStringAttribute("name")+" | Musical review pending\n"+entry.hierarchy;
+                    if(const auto* compatibility=program->getChildByName("COMPATIBILITY"))
+                        entry.report+="\n"+compatibility->getAllSubText().substring(0,3500);
+                    if(auto old=found.find(entry.key());old!=found.end())
+                    {
+                        entry.favorite=old->second.favorite;
+                        entry.artwork=old->second.artwork;
+                        entry.portrait=old->second.portrait;
+                        const auto prior=old->second.source.getParentDirectory();
+                        if(prior!=root&&!prior.isDirectory())obsoleteRoots.addIfNotAlreadyThere(prior.getFullPathName());
+                    }
+                    found[entry.key()]=std::move(entry);
+                }
+            }
+            catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
+            continue;
+        }
+        if(root.getChildFile("Translation Report.xml").existsAsFile())
+            return Result::fail("Assemble this translation review folder before registering it.");
         for(const auto& item:RangedDirectoryIterator(root,true,"*",File::findFiles,File::FollowSymlinks::no))
         {
             if(cancelled.load())return Result::fail("Scan cancelled; catalog unchanged.");
             if(++visited>100000)return Result::fail("Scan exceeds 100,000 file entries. Choose smaller library folders.");
             progress.store(visited);
-            const auto f=item.getFile();if(!instrument(f)||!files.insert(f.getFullPathName()).second)continue;
+            const auto f=item.getFile();
+            if(!instrument(f)||!files.insert(f.getFullPathName()).second)continue;
+            if(f.getSiblingFile("Translation Report.xml").existsAsFile() || f.getSiblingFile("Library.xml").existsAsFile())continue;
+            if(f.getParentDirectory().getFileName().startsWith(".studio-assembly-"))continue;
             const auto size=f.getSize(),time=f.getLastModificationTime().toMilliseconds();
             auto add=[&](int program,String name,String report)
             {
@@ -170,6 +227,7 @@ inline Result scan(Catalog& catalog,std::atomic<bool>& cancelled,std::atomic<int
         }
     }
     if(cancelled.load())return Result::fail("Scan cancelled; catalog unchanged.");
+    for(const auto& path:obsoleteRoots)catalog.roots.removeString(path);
     catalog.entries.clear();for(auto& [key,e]:found)catalog.entries.push_back(std::move(e));
     std::sort(catalog.entries.begin(),catalog.entries.end(),[](const auto& a,const auto& b){return a.name.compareNatural(b.name)<0;});
     message=String(static_cast<int>(catalog.entries.size()))+" catalog entries; "+String(errors)+" bank catalog errors. Offline and removed sources retained.";

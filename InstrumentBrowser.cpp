@@ -84,10 +84,12 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
             options.dialogBackgroundColour=colours::panel;
             options.useNativeTitleBar=true;options.resizable=true;options.componentToCentreAround=this;
             const auto safe=Component::SafePointer<InstrumentBrowser>(this);
-            options.content.setOwned(new library::Manager([safe](sampler::Instrument instrument,library::Presentation presentation)
+            auto* manager=new library::Manager([safe](sampler::Instrument instrument,library::Presentation presentation)
             {
                 if(safe&&safe->loadLibraryInstrument)safe->loadLibraryInstrument(std::move(instrument),std::move(presentation));
-            }));
+            });
+            manager->onCatalogChanged=[safe]{if(safe)safe->rebuildCatalog();};
+            options.content.setOwned(manager);
             libraryWindow=options.launchAsync();return;
         }
         const int id=libraryView.getSelectedId();
@@ -395,6 +397,12 @@ void InstrumentBrowser::rebuildCatalog()
                 false, false, -1, latest });
             }
     }
+    library::Catalog registered;
+    if(library::read(library::directory().getChildFile("Catalog.xml"),registered).wasOk())
+        for(const auto& instrument:registered.entries)
+            if(instrument.packageId.isNotEmpty())
+                entries.push_back({"native-library:"+instrument.instrumentId,instrument.name,instrument.family,
+                    "Studio Sampler",instrument.hierarchy,instrument.report,{},instrument.available,false,false,-1,instrument.source});
     std::stable_sort (entries.begin(), entries.end(), [] (const Entry& a, const Entry& b)
     {
         if (a.available != b.available) return a.available;

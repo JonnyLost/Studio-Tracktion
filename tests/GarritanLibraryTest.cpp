@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../InstrumentLibrary.h"
 #include "../GarritanRecovery.h"
-#include "../NativeGpoTranslator.h"
+#include "../NativeLibraryAssembly.h"
+#include "../StudioLibrary.h"
 #include "../InstrumentBrowser.h"
 #include <cstdio>
 #include <filesystem>
@@ -226,6 +227,96 @@ int runLibraryTest()
                 || zone.start != static_cast<int>(10*(i+1)) || !zone.sample)
                 return fail("NL4.3 original split mappings and explicit positions retained");
         }
+        // Two independently named source paths with identical recovered bytes.
+        const auto alias = wavs.getChildFile("Alias.wav");
+        const auto destination = sandbox.getChildFile("NL5 Destination");
+        if (!wav.copyFileTo(alias) || destination.createDirectory().failed()) return fail("NL5 fixture paths");
+        const auto firstRow = reportText.fromFirstOccurrenceOf("[",false,false).upToLastOccurrenceOf("]",false,false);
+        if (!json.replaceWithText("{\"operation\":\"convert\",\"cancelled\":false,\"recordings\":["
+            + firstRow + "," + firstRow.replace("Tone","Alias") + "]}")
+            || !defs.getChildFile("Portable.sfz").replaceWithText(
+                "<control> default_path=$sample_dir\n<region> sample=Tone.audio key=60 offset=12\n"
+                "<region> sample=Alias.audio key=61 offset=27\n")
+            || !bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Personal Orchestra 4">
+<AriaProgram id="009" category="Woodwinds" name="Standard/Woodwinds/Portable Flute"><AriaElement path="../../Instruments/Portable.sfz"/></AriaProgram>
+</AriaBank>)xml"))
+            return fail("NL5 fixture definitions");
+        nativegpo::Summary portable;
+        result=nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,portable);
+        if(result.failed()||portable.candidates!=1||portable.verified!=2)return fail("NL5 complete review fixture");
+        const nativeLibrary::Profile fixture{"studio.synthetic.portable", "Portable test", 1, 1, 2, 2};
+        const nativeLibrary::AssemblyInputs inputs{portable.directory,portable.report,wavs,json,destination};
+        nativeLibrary::AssemblyResult assembled;
+        const auto assembly=nativeLibrary::assemble(inputs,fixture,cancelled,done,assembled);
+        if(assembly.failed())
+        {
+            std::fprintf(stderr,"%s\n",assembly.getErrorMessage().toRawUTF8());
+            return fail("NL5 assemble portable library");
+        }
+        if(assembled.recordings!=1||assembled.before!=2*assembled.after||assembled.after!=wav.getSize())
+            return fail("NL5 deduplication and storage accounting");
+        nativeLibrary::AssemblyResult retry;
+        if(nativeLibrary::assemble(inputs,fixture,cancelled,done,retry).wasOk())
+            return fail("NL5 refuse overwrite");
+        const auto closedInputs = sandbox.getChildFile("NL5 archived inputs");
+        if(closedInputs.createDirectory().failed()
+            || !wavs.moveFileTo(closedInputs.getChildFile("wav"))
+            || !portable.directory.moveFileTo(closedInputs.getChildFile("review"))
+            || !install.moveFileTo(closedInputs.getChildFile("installation")))
+            return fail("NL5 disconnect source folders");
+        library::Catalog registrations;
+        registrations.roots.add(assembled.root.getFullPathName());
+        String message;
+        if(library::scan(registrations,cancelled,done,message).failed()||registrations.entries.size()!=1
+           ||!registrations.entries[0].available||registrations.entries[0].family!="Woodwinds")
+            return fail("NL5 verified registration");
+        const auto old=registrations.entries[0].source;
+        const auto stableId=registrations.entries[0].key();
+        registrations.entries[0].favorite=true;
+        const auto relocated=sandbox.getChildFile("Relocated portable library");
+        if(!assembled.root.moveFileTo(relocated))return fail("NL5 move library");
+        if(library::scan(registrations,cancelled,done,message).failed()||registrations.entries[0].available)
+            return fail("NL5 offline status");
+        registrations.roots.add(relocated.getFullPathName());
+        if(library::scan(registrations,cancelled,done,message).failed()||registrations.roots.size()!=1
+            ||registrations.entries.size()!=1||registrations.entries[0].key()!=stableId||!registrations.entries[0].favorite)
+            return fail("NL5 relink stable identity and favorites");
+        const auto registrationFile=sandbox.getChildFile("NL5 Catalog.xml");
+        library::Catalog persisted;
+        if(library::save(registrations,registrationFile).failed()
+            ||library::read(registrationFile,persisted).failed()||persisted.entries.size()!=1
+            ||persisted.entries[0].key()!=stableId)
+            return fail("NL5 registration persistence");
+        sampler::Instrument reopenedPortable;
+        if(sampler::Plugin::preparePreset(persisted.entries[0].source,{},reopenedPortable).failed()
+            ||reopenedPortable.zones.size()!=2 || reopenedPortable.zones[0].file!=reopenedPortable.zones[1].file
+            ||reopenedPortable.zones[0].mapping.sample!=reopenedPortable.zones[1].mapping.sample
+            ||!reopenedPortable.zones[0].mapping.sample
+            ||reopenedPortable.zones[0].mapping.start!=12||reopenedPortable.zones[1].mapping.start!=27)
+            return fail("NL5 relative references, shared sample memory and original offsets");
+        if(library::registeredInstrumentRoot(fixture.id,reopenedPortable.sourceInstrument,registrationFile)!=relocated
+            ||library::relocatedRecording(relocated,old.getSiblingFile("Samples").getChildFile(hash+".wav"))
+                !=reopenedPortable.zones[0].file)
+            return fail("NL5 saved project recording relocation");
+        const auto duplicate=sandbox.getChildFile("Duplicate portable library");
+        if(!relocated.copyDirectoryTo(duplicate))return fail("NL5 duplicate fixture");
+        persisted.roots.add(duplicate.getFullPathName());
+        if(library::scan(persisted,cancelled,done,message).wasOk())return fail("NL5 duplicate live registration");
+        persisted.roots.removeString(duplicate.getFullPathName());
+        const auto poolFile=reopenedPortable.zones[0].file;
+        if(!poolFile.deleteFile()||library::scan(persisted,cancelled,done,message).wasOk())
+            return fail("NL5 missing recording rejected");
+        if(!duplicate.getChildFile("Samples").getChildFile(hash+".wav").copyFileTo(poolFile)
+            || !poolFile.appendText("changed")||library::scan(persisted,cancelled,done,message).wasOk())
+            return fail("NL5 altered recording rejected");
+        const auto cancelledDestination=sandbox.getChildFile("Cancelled assembly");
+        if(cancelledDestination.createDirectory().failed())return fail("NL5 cancel fixture");
+        cancelled=true;
+        if(nativeLibrary::assemble({portable.directory,portable.report,wavs,json,cancelledDestination},
+                                   fixture,cancelled,done,retry).wasOk()
+            ||cancelledDestination.getNumberOfChildFiles(File::findFilesAndDirectories)!=0)
+            return fail("NL5 cancelled staging");
+        std::puts("NL5 synthetic assembly, deduplication, registration, relocation and integrity checks passed.");
         nativegpo::Summary stopped;cancelled=true;
         if(nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,stopped).wasOk()||stopped.directory!=File())return fail("NL4 pre-cancellation");
         std::puts("NL4: Standard-only enumeration, case resolution, bank macros, SHA checks, strict/review separation, native preset reopen and cancellation passed.");
