@@ -1,10 +1,11 @@
-name: Studio Sample Converter NL7.0
+name: Studio Sample Converter NL7.2
 on:
   workflow_dispatch:
   push:
     branches:
       - feature/studio-sample-converter-nl1
       - feature/studio-native-library-gpo5-nl70
+      - feature/studio-native-library-gpo5-nl72
 permissions:
   contents: read
 concurrency:
@@ -41,9 +42,9 @@ jobs:
           test "$(lipo -archs "$app/Contents/MacOS/StudioSampleConverter")" = x86_64
           codesign --force --sign - "$app"
           codesign --verify --strict "$app"
-          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/Studio-Sample-Converter-NL70-Intel.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/Studio-Sample-Converter-NL72-Intel.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: Studio-Sample-Converter-NL70-Intel
-          path: ${{ runner.temp }}/Studio-Sample-Converter-NL70-Intel.zip
+          name: Studio-Sample-Converter-NL72-Intel
+          path: ${{ runner.temp }}/Studio-Sample-Converter-NL72-Intel.zip
           if-no-files-found: error

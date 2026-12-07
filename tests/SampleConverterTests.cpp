@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "../tools/sample-converter/Converter.h"
+#include "../tools/sample-converter/RecoveryInventory.h"
 #include <cassert>
 #include <iostream>
 #include <sstream>
@@ -41,7 +41,8 @@ int main(){
     put(body,out.str());
     assert(!analyze(body,std::nullopt,cancel).raw);
     fs::remove(body);
-    assert(!proposedLayout("Tone_0001102c.audio",profiles[1]));
+    assert(proposedLayout("Tone_0001102c.audio",profiles[1])->channels==1);
+    assert(familyKey("  _0001102C 	")=="0001102c");
     assert(!proposedLayout("Tone_0001102c.audio",profiles[2]));
     assert(garritanSuffix("Tone_abc123ff.audio")=="abc123ff");
     assert(!proposedLayout("Tone_abc123ff.audio",profiles[0]));
@@ -59,6 +60,41 @@ int main(){
     assert(fails([&]{inventory(source,source/"nested",cancel);}));
     auto bad=source/"noise.audio";put(bad,std::string(4096,0));
     assert(fails([&]{analyze(bad,pcm,cancel);}));
+    std::string noise;
+    uint32_t seed=401;
+    for(int j=0;j<32768;++j){
+        seed=1664525u*seed+1013904223u;
+        const auto v=(seed>>18);
+        noise.push_back(char(v&255));noise.push_back(char((v>>8)&255));
+    }
+    const auto perc=source/"Perc.audio";
+    put(perc,noise);
+    assert(fails([&]{analyze(perc,pcm,cancel);}));
+    const auto inspection=analyze(perc,pcm,cancel,true);
+    assert(inspection.score<.15&&inspection.pcm.frames==8192);
+    const Item hit{perc,"Perc.audio",dest/"Perc.wav"};
+    IndividualApproval approval{hit.relative,hash(perc),"Independent synthetic fixture layout and audition",inspection.pcm};
+    assert(fails([&]{convertOne(hit,pcm,hash,cancel,8193,&approval);}));
+    auto rejected=approval;
+    rejected.sourceHash="changed";
+    assert(fails([&]{convertOne(hit,pcm,hash,cancel,0,&rejected);}));
+    const auto approvedHit=convertOne(hit,pcm,hash,cancel,0,&approval);
+    assert(approvedHit.format.pcm.frames==8192&&readAll(perc)==noise);
+    auto fakeSha=[](const fs::path& p){return std::string(64,p.extension()==".wav"?'b':'a');};
+    Receipt hitReceipt{"Perc.audio","Perc.wav",fakeSha(perc),fakeSha(hit.output),approval.evidence,inspection.pcm};
+    RecoveryInventory libraryRecovery;
+    libraryRecovery.accept(hitReceipt,hitReceipt);
+    libraryRecovery.accept(hitReceipt,hitReceipt);
+    assert(libraryRecovery.verified.size()==1&&libraryRecovery.duplicateReceipts==1);
+    assert(reuseVerified(hit,hitReceipt,fakeSha,cancel).reused);
+    auto conflict=hitReceipt;conflict.wavHash=std::string(64,'c');
+    assert(fails([&]{libraryRecovery.accept(hitReceipt,conflict);}));
+    libraryRecovery.accept(conflict,conflict);
+    assert(libraryRecovery.conflicts.count("perc.audio")==1);
+    assert(fails([&]{recordingKey("../Perc.audio");}));
+    cancel=true;
+    assert(fails([&]{reuseVerified(hit,hitReceipt,fakeSha,cancel);}));
+    cancel=false;
     auto linked=dest/"linked.wav";fs::create_symlink(raw,linked);
     assert(fails([&]{convertOne({raw,"linked.audio",linked},pcm,hash,cancel);}));
     // NL1.2: all four suffix proposals, mixed channel/bit-depth data,

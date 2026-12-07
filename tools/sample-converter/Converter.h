@@ -49,7 +49,7 @@ inline void checkRoots(const fs::path& source,const fs::path& destination) {
 struct LibraryProfile { const char* id; const char* name; bool gpo4Proposals, bodyAssets; };
 inline constexpr std::array<LibraryProfile, 3> profiles{{
     {"GPO4", "Personal Orchestra 4", true, false},
-    {"GPO5", "Personal Orchestra 5", false, true},
+    {"GPO5", "Personal Orchestra 5", true, true},
     {"CUSTOM", "Custom PCM library", false, false}
 }};
 inline std::vector<Item> inventory(const fs::path& source,const fs::path& dest,const std::atomic<bool>& cancelled,
@@ -132,12 +132,17 @@ inline LoopEvidence loopEvidence(const fs::path& source,const std::vector<Item>&
     }
     return result;
 }
+inline std::string familyKey(std::string text){
+    text=sfz::trim(text);
+    if(!text.empty()&&text.front()=='_')text.erase(0,1);
+    return lower(text);
+}
 struct Format { Pcm pcm; bool raw=false; double score=-1; };
 inline void validateBounds(const Format& format,std::uint64_t minimumFrames){
     if(minimumFrames&&format.pcm.frames<minimumFrames)
         throw std::runtime_error("Recording is shorter than matched SFZ loop/offset bounds.");
 }
-inline Format analyze(const fs::path& file,std::optional<Pcm> approved,const std::atomic<bool>& cancel) {
+inline Format analyze(const fs::path& file,std::optional<Pcm> approved,const std::atomic<bool>& cancel,bool individualPreview=false) {
     if(cancel.load())throw std::runtime_error("Cancelled.");
     if(fs::is_symlink(file)||!fs::is_regular_file(file))throw std::runtime_error("Not an ordinary recording file.");
     const auto size=fs::file_size(file);
@@ -153,7 +158,7 @@ inline Format analyze(const fs::path& file,std::optional<Pcm> approved,const std
     auto candidate=recovery::auditionLayout(in,size,*approved);
     if(!candidate)throw std::runtime_error("Unsupported or incompatible raw PCM candidate.");
     const auto score=recovery::auditionSignalScore(in,*candidate,cancel);
-    if(score<.15)throw std::runtime_error("Raw signal screening inconclusive; review separately.");
+    if(score<.15&&!individualPreview)throw std::runtime_error("Raw signal screening inconclusive; review separately.");
     return {*candidate,true,score};
 }
 struct TempDirectory {
@@ -203,14 +208,27 @@ inline void verifyHashes(const fs::path& source,const fs::path& destination,
     const auto output=reportPath(destination,wavRelative);
     if(digest(input)!=sourceHash||digest(output)!=wavHash)throw std::runtime_error("Recording checksum differs from conversion report.");
 }
+struct IndividualApproval {
+    fs::path relative;
+    std::string sourceHash, evidence;
+    Pcm pcm;
+};
+inline bool samePcm(const Pcm& a,const Pcm& b){
+    return a.bits==b.bits&&a.channels==b.channels&&a.rate==b.rate&&a.frames==b.frames
+        && a.offset==b.offset&&a.bigEndian==b.bigEndian;
+}
 struct Result { Format format; std::string sourceHash,outputHash; bool reused=false; };
-inline Result convertOne(const Item& item,std::optional<Pcm> approved,const Digest& digest,const std::atomic<bool>& cancel,std::uint64_t minimumFrames=0) {
+inline Result convertOne(const Item& item,std::optional<Pcm> approved,const Digest& digest,const std::atomic<bool>& cancel,std::uint64_t minimumFrames=0,const IndividualApproval* review=nullptr) {
     checkNoLinks(item.source);
     checkNoLinks(item.output);
     if(cancel.load())throw std::runtime_error("Cancelled.");
     const auto sourceHash=digest(item.source);
     const auto size=fs::file_size(item.source);
-    const auto format=analyze(item.source,approved,cancel);
+    if(review&&(review->relative!=item.relative||review->sourceHash!=sourceHash||sfz::trim(review->evidence).empty()))
+        throw std::runtime_error("Individual approval does not match this recording and checksum.");
+    const auto format=analyze(item.source,approved,cancel,review!=nullptr);
+    if(review&&(!format.raw||!samePcm(review->pcm,format.pcm)))
+        throw std::runtime_error("Individual approval does not match the current PCM layout.");
     validateBounds(format,minimumFrames);
     fs::create_directories(item.output.parent_path());
     checkNoLinks(item.output.parent_path());
