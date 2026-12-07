@@ -18,6 +18,7 @@ struct TrackActions
     std::function<void(tracktion::EditItemID)> selectTrack;
     std::function<void(tracktion::EditItemID, TrackMenu, juce::Component&)> showMenu;
     std::function<void(tracktion::EditItemID, juce::Component&)> showGroupEffects;
+    std::function<void(juce::Component&)> showMasterEffects;
     std::function<void(tracktion::EditItemID)> openInstrument, openOriginalInstrument;
     std::function<void(tracktion::EditItemID)> openFullInstrument, openArticulations;
     std::function<void(tracktion::EditItemID, bool solo)> toggleTrackState;

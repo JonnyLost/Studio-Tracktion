@@ -41,6 +41,7 @@ using namespace tracktion::literals;
 #include "SpatialRouting.h"
 #include "StudioSpatialEffect.h"
 #include "StudioReverbEffect.h"
+#include "StudioConvolutionEffect.h"
 #include "SpatialState.h"
 #include "StudioEnvironments.h"
 #include "SamplerEditor.h"
@@ -946,6 +947,7 @@ public:
         {
             spatialEffectWindow.reset();
             reverbWindow.reset();
+        convolutionWindow.reset();
         stopOstinato("Audition stopped.");
             if (edit == nullptr) return;
             if(chaseStarting){cancelPerformanceChase();return;}
@@ -1662,6 +1664,7 @@ public:
         if (midiKeyboardWindow) studio::retintStudioComponent(*midiKeyboardWindow, previous);
         if (spatialEffectWindow) { studio::retintStudioComponent (*spatialEffectWindow, previous); spatialEffectWindow->appearanceChanged(); }
         if (reverbWindow) { studio::retintStudioComponent (*reverbWindow, previous); reverbWindow->appearanceChanged(); }
+        if (convolutionWindow) { studio::retintStudioComponent (*convolutionWindow, previous); convolutionWindow->appearanceChanged(); }
         if (stageWindow) { studio::retintStudioComponent (*stageWindow, previous); stageWindow->appearanceChanged(); }
         if (monitorWindow) studio::retintStudioComponent(*monitorWindow, previous);
         if (articulationWindow) studio::retintStudioComponent(*articulationWindow, previous);
@@ -1720,6 +1723,7 @@ public:
         if (stageWindow) stageWindow->appearanceChanged();
         if (spatialEffectWindow) spatialEffectWindow->appearanceChanged();
         if (reverbWindow) reverbWindow->appearanceChanged();
+        if (convolutionWindow) convolutionWindow->appearanceChanged();
        #if JUCE_MAC
         seatingWorkspace.appearanceChanged();
        #endif
@@ -2452,6 +2456,7 @@ private:
     std::unique_ptr<studio::AuditionKeyboardWindow> midiKeyboardWindow;
     std::unique_ptr<studio::spatial::SourceWindow> spatialEffectWindow;
     std::unique_ptr<studio::spatial::ReverbWindow> reverbWindow;
+    std::unique_ptr<studio::spatial::ConvolutionWindow> convolutionWindow;
     std::unique_ptr<studio::spatial::StageWindow> stageWindow;
     studio::designer::LearnInput designerLearnInput;
     std::unique_ptr<studio::designer::DesignerWindow> designerWindow;
@@ -3788,6 +3793,53 @@ private:
             }), true);
     }
 
+    void showMasterEffects (Component& anchor)
+    {
+        if(edit==nullptr||busy)return;
+        PopupMenu menu;menu.addSectionHeader("Master - Convolution inserts");
+        const auto generation=projectGeneration;
+        const SafePointer<StudioView> safe(this);
+        for(auto* p:edit->getMasterPluginList().getPlugins())
+        {
+            if(dynamic_cast<studio::spatial::ConvolutionPlugin*>(p)==nullptr)continue;
+            const auto id=p->itemID;
+            PopupMenu actions;
+            actions.addItem("Open editor",[safe,generation,id]
+            {
+                if(safe==nullptr||safe->edit==nullptr||safe->projectGeneration!=generation)return;
+                for(auto* current:safe->edit->getMasterPluginList().getPlugins())
+                    if(current->itemID==id){safe->showConvolutionEffect(*current);break;}
+            });
+            actions.addItem("Remove",canInsertPlugin()&&!edit->getTransport().isPlaying(),false,[safe,generation,id]
+            {
+                if(safe==nullptr||safe->edit==nullptr||safe->projectGeneration!=generation||!safe->canInsertPlugin()||
+                   safe->edit->getTransport().isPlaying())return;
+                for(auto* current:safe->edit->getMasterPluginList().getPlugins())
+                    if(current->itemID==id&&dynamic_cast<studio::spatial::ConvolutionPlugin*>(current)!=nullptr)
+                    {
+                        auto& undo=safe->edit->getUndoManager();undo.beginNewTransaction("Remove master convolution");
+                        current->deleteFromParent();undo.beginNewTransaction();break;
+                    }
+            });
+            menu.addSubMenu(p->getName(),actions);
+        }
+        menu.addItem("Add Studio Convolution",canInsertPlugin()&&!edit->getTransport().isPlaying(),false,[safe,generation]
+        {
+            if(safe==nullptr||safe->edit==nullptr||safe->projectGeneration!=generation||!safe->canInsertPlugin()||
+               safe->edit->getTransport().isPlaying())return;
+            auto& ed=*safe->edit;
+            auto p=ed.getPluginCache().createNewPlugin(studio::spatial::ConvolutionPlugin::xmlTypeName,{});
+            if(!p)return;
+            auto& list=ed.getMasterPluginList();auto& undo=ed.getUndoManager();
+            undo.beginNewTransaction("Add master convolution");
+            const auto volume=ed.getMasterVolumePlugin();
+            list.insertPlugin(p,volume?list.indexOf(volume.get()):-1,nullptr);
+            undo.beginNewTransaction();
+            if(list.indexOf(p.get())>=0)safe->showConvolutionEffect(*p);
+        });
+        menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&anchor));
+    }
+
     void showGroupEffects (te::EditItemID id, Component& anchor)
     {
         if (edit == nullptr || busy) return;
@@ -3809,7 +3861,7 @@ private:
                 if (auto* folder = dynamic_cast<te::FolderTrack*> (
                     te::findTrackForID (*safe->edit, id)))
                     for (auto* current : folder->pluginList.getPlugins())
-                        if (current->itemID == pluginId) { current->showWindowExplicitly(); break; }
+                        if (current->itemID == pluginId) { if (!safe->showSpatialEffect(*current)) current->showWindowExplicitly(); break; }
             });
             actions.addItem ("Remove Effect", canInsertPlugin() && ! edit->getTransport().isPlaying(),
                 false, [safe = SafePointer<StudioView> (this), id, pluginId]
@@ -3835,7 +3887,8 @@ private:
         PopupMenu add;
         for (const auto& effect : { std::pair { "EQ", te::EqualiserPlugin::xmlTypeName },
                                      { "Compressor", te::CompressorPlugin::xmlTypeName },
-                                     { "Delay", te::DelayPlugin::xmlTypeName } })
+                                     { "Delay", te::DelayPlugin::xmlTypeName },
+                                     { "Studio Convolution", studio::spatial::ConvolutionPlugin::xmlTypeName } })
         {
             const String label (effect.first), kind (effect.second);
             add.addItem (label, canInsertPlugin() && ! edit->getTransport().isPlaying(), false,
@@ -3853,6 +3906,8 @@ private:
                     const int index = volume != nullptr ? folder->pluginList.indexOf (volume) : -1;
                     folder->pluginList.insertPlugin (effectPlugin, index, nullptr);
                     undo.beginNewTransaction();
+                    if(dynamic_cast<studio::spatial::ConvolutionPlugin*>(effectPlugin.get())!=nullptr)
+                        safe->showConvolutionEffect(*effectPlugin);
                 });
         }
         menu.addSubMenu ("Add Group Effect", add);
@@ -4845,6 +4900,7 @@ private:
 
         spatialEffectWindow.reset();
         reverbWindow.reset();
+        convolutionWindow.reset();
         stopOstinato("Audition stopped for project change.");
         cancelPerformanceChase();
         releaseUniversalNote();
@@ -5368,8 +5424,37 @@ private:
         stageWindow->toFront (true);
     }
 
+    bool showConvolutionEffect (te::Plugin& plug)
+    {
+        if (edit == nullptr || &plug.edit != edit.get()) return false;
+        const auto pluginId=plug.itemID;
+        const auto generation=projectGeneration;
+        const auto trackId=plug.getOwnerTrack()!=nullptr?plug.getOwnerTrack()->itemID:te::EditItemID{};
+        const bool master=edit->getMasterPluginList().indexOf(&plug)>=0;
+        if(!master&&!trackId.isValid())return false;
+        auto resolve=[safe=SafePointer<StudioView>(this),generation,trackId,pluginId,master]() -> studio::spatial::ConvolutionPlugin*
+        {
+            if(safe==nullptr||safe->edit==nullptr||safe->projectGeneration!=generation||safe->busy||
+               safe->ariaReviewPending||safe->edit->getTransport().isRecording())return nullptr;
+            te::PluginList* list=nullptr;
+            if(master)list=&safe->edit->getMasterPluginList();
+            else if(auto* track=te::findTrackForID(*safe->edit,trackId);track!=nullptr&&!track->isFrozen(te::Track::anyFreeze))
+            {
+                if(auto* audio=dynamic_cast<te::AudioTrack*>(track))list=&audio->pluginList;
+                else if(auto* group=dynamic_cast<te::FolderTrack*>(track))list=&group->pluginList;
+            }
+            if(list!=nullptr)for(auto* p:list->getPlugins())
+                if(p->itemID==pluginId)return dynamic_cast<studio::spatial::ConvolutionPlugin*>(p);
+            return nullptr;
+        };
+        convolutionWindow=std::make_unique<studio::spatial::ConvolutionWindow>(resolve);
+        return true;
+    }
+
     bool showSpatialEffect (te::Plugin& plug)
     {
+        if (dynamic_cast<studio::spatial::ConvolutionPlugin*> (&plug) != nullptr)
+            return showConvolutionEffect (plug);
         const bool isReverb = dynamic_cast<studio::spatial::ReverbPlugin*> (&plug) != nullptr;
         if (edit == nullptr || &plug.edit != edit.get()
             || (! isReverb && dynamic_cast<studio::spatial::SourcePlugin*> (&plug) == nullptr)) return false;
@@ -6067,6 +6152,7 @@ private:
             }
             menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&anchor));
         };
+        trackActions.showMasterEffects = [this] (Component& anchor) { showMasterEffects (anchor); };
         trackActions.showGroupEffects = [this] (te::EditItemID id, Component& anchor)
         {
             showGroupEffects (id, anchor);
@@ -6438,7 +6524,8 @@ private:
             status << " Choose the patch in Channel > Open Instrument.";
         pluginStatus (status);
         if (dynamic_cast<studio::spatial::SourcePlugin*> (plugin.get()) != nullptr
-            || dynamic_cast<studio::spatial::ReverbPlugin*> (plugin.get()) != nullptr)
+            || dynamic_cast<studio::spatial::ReverbPlugin*> (plugin.get()) != nullptr
+            || dynamic_cast<studio::spatial::ConvolutionPlugin*> (plugin.get()) != nullptr)
             showSpatialEffect (*plugin);
         if (instrument && (! libraryOpen || workspace == Workspace::instrumentEditor || addNew)
             && workflowTrack() == track) showNativeInstrument (*plugin);
@@ -6653,7 +6740,8 @@ private:
             { "Compressor", te::CompressorPlugin::xmlTypeName },
             { "Delay", te::DelayPlugin::xmlTypeName },
             { "Studio Spatial", studio::spatial::SourcePlugin::xmlTypeName },
-            { "Studio Reverb", studio::spatial::ReverbPlugin::xmlTypeName }
+            { "Studio Reverb", studio::spatial::ReverbPlugin::xmlTypeName },
+            { "Studio Convolution", studio::spatial::ConvolutionPlugin::xmlTypeName }
         };
         for (const auto& [label, type] : builtIns)
             effects.addItem (label, String (type) != studio::spatial::SourcePlugin::xmlTypeName

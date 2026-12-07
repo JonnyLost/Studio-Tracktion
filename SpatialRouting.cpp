@@ -2,6 +2,7 @@
 #include "SpatialRouting.h"
 #include "StudioSpatialEffect.h"
 #include "StudioReverbEffect.h"
+#include "StudioConvolutionEffect.h"
 #include "SpatialReverb.h"
 #include "SpatialState.h"
 #include "SpatialPublication.h"
@@ -797,6 +798,7 @@ void registerPlugins (te::Engine& engine)
     engine.getPluginManager().createBuiltInType<RoomSendPlugin>();
     engine.getPluginManager().createBuiltInType<StageSourcePlugin>();
     engine.getPluginManager().createBuiltInType<ReverbPlugin>();
+    engine.getPluginManager().createBuiltInType<ConvolutionPlugin>();
 }
 
 void prepareRoomPlayback (te::Edit& edit)

@@ -807,6 +807,7 @@ public:
         name.onClick = [this] { mixer.actions.selectTrack (id); };
         inserts.onClick = [this]
         {
+            if(masterStrip){if(mixer.actions.showMasterEffects)mixer.actions.showMasterEffects(inserts);return;}
             if (mixer.edit != nullptr
                 && dynamic_cast<te::FolderTrack*> (te::findTrackForID (*mixer.edit, id)) != nullptr)
             {
@@ -841,6 +842,7 @@ public:
         };
         for (auto* c : { &inserts, &room, &mute, &solo, &arm })
             c->setVisible (! masterStrip);
+        if(masterStrip){inserts.setVisible(true);inserts.setTooltip("Master convolution inserts");}
         name.setEnabled (! masterStrip);
         out.setEnabled (! masterStrip);
         if (masterStrip) identity.setText ("Main output", dontSendNotification);
@@ -866,6 +868,7 @@ public:
             meter.setTooltip ("Master stereo peak levels");
             auto* device = edit != nullptr ? edit->engine.getDeviceManager().getDefaultWaveOutDevice() : nullptr;
             out.setButtonText (device != nullptr ? device->getName() : "Default audio");
+            inserts.setEnabled(ready&&edit!=nullptr&&bool(mixer.actions.showMasterEffects));
             mix.refresh (edit != nullptr ? edit->getMasterVolumePlugin().get() : nullptr, ready);
         }
         else if (track != nullptr)
@@ -1010,7 +1013,7 @@ public:
         }
         else
         {
-            inserts.setBounds ({});
+            inserts.setBounds (area.removeFromTop(m.control(19,10)).reduced(m.px(1),0));
             room.setBounds ({});
         }
         out.setBounds (area.removeFromBottom (m.control (22)));

@@ -5,6 +5,7 @@
 #include "../StageConvolution.h"
 #include "../StudioSpatialEffect.h"
 #include "../StudioReverbEffect.h"
+#include "../StudioConvolutionEffect.h"
 #include <limits>
 
 namespace studio::spatial
@@ -500,6 +501,85 @@ juce::Result verify()
         return Result::fail ("undo route removal");
     return Result::ok();
 }
+Result verifyConvolutionInsert()
+{
+    te::Engine engine("Studio convolution insert tests",{},std::make_unique<OfflineEngine>());
+    registerPlugins(engine);engine.getPluginManager().createBuiltInType<DryPiano>();
+    HostedDevice device(engine);
+    const auto work=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("studio-c8","");
+    struct Cleanup{juce::File f;~Cleanup(){convolution::testRegistryOverride={};f.deleteRecursively();}} cleanup{work};
+    namespace lib=acoustics::library;
+    const auto root=work.getChildFile("IR");
+    convolution::testRegistryOverride=work.getChildFile("Registry.xml");
+    lib::Catalog catalog;juce::String id;
+    if(auto r=lib::create(root,"C8 test fixture",catalog);r.failed())return r;
+    if(auto r=convolution::makeDemo(root,catalog,id);r.failed())return r;
+    lib::Registry registry;
+    if(auto r=lib::registerRoot(convolution::testRegistryOverride,root,registry);r.failed())return r;
+    const auto preset=catalog.presets.front();
+    convolution::Selection room{{catalog.id,id},preset};
+    auto session=work.getChildFile("insert.tracktionedit");
+    auto edit=te::createEmptyEdit(engine,session);
+    if(!edit)return Result::fail("C8 create edit");
+    auto track=edit->insertNewAudioTrack(te::TrackInsertPoint::getEndOfTracks(*edit),nullptr);
+    if(!track)return Result::fail("C8 track");
+    const auto trackId=track->itemID;
+    auto piano=edit->getPluginCache().createNewPlugin(DryPiano::xmlTypeName,{});
+    auto effect=edit->getPluginCache().createNewPlugin(ConvolutionPlugin::xmlTypeName,{});
+    auto* fx=dynamic_cast<ConvolutionPlugin*>(effect.get());
+    if(!piano||!fx)return Result::fail("C8 registration");
+    track->pluginList.insertPlugin(piano,0,nullptr);
+    auto clip=track->insertMIDIClip({{},te::TimePosition::fromSeconds(1.4)},nullptr);
+    if(!clip)return Result::fail("C8 MIDI fixture");
+    clip->getSequence().addNote(60,te::BeatPosition::fromBeats(.5),te::BeatDuration::fromBeats(.2),96,0,nullptr);
+    edit->getMasterVolumePlugin()->setVolumeDb(0);track->getVolumePlugin()->setVolumeDb(0);
+    const auto dry=device.capture(*edit);
+    track->pluginList.insertPlugin(effect,track->pluginList.indexOf(track->getVolumePlugin()),nullptr);
+    if(energyDb(device.capture(*edit).output,0,&dry.output)>-95)return Result::fail("C8 no room dry pass-through");
+    if(auto r=fx->select(convolution::encode(room));r.failed())return r;
+    fx->setControls({1,1,1,false});
+    const auto wet=device.capture(*edit);
+    const auto tail=wet.output.getMagnitude(0,testRate/2,testRate/2);
+    if(!std::isfinite(tail)||tail<.0001f||energyDb(wet.output,0,&dry.output)<-60)
+        return Result::fail("C8 wet response/tail");
+    if(energyDb(wet.output,0)==energyDb(wet.output,1))return Result::fail("C8 matrix stereo output");
+    fx->setControls({.65f,.7f,.8f,true});
+    if(energyDb(device.capture(*edit).output,0,&dry.output)>-90)return Result::fail("C8 bypass dry");
+    fx->setControls({0,1,1,false});
+    if(energyDb(device.capture(*edit).output,0,&dry.output)>-90)return Result::fail("C8 zero mix dry");
+    fx->setControls({.65f,.7f,.8f,false});
+    room.preset.room.preSeconds=.02f;
+    if(auto r=fx->select(convolution::encode(room));r.failed())return r;
+    const auto expected=device.capture(*edit);
+    auto invalid=room;invalid.preset.audioHash=juce::String::repeatedString("f",64);
+    if(fx->select(convolution::encode(invalid)).wasOk()||fx->selection()!=convolution::encode(room))
+        return Result::fail("C8 rejects invalid room without replacing current");
+    Result running=Result::ok();
+    device.capture(*edit,[&]{running=fx->select({});});
+    if(running.wasOk())return Result::fail("C8 stopped-only selection");
+    const auto effectId=fx->itemID;
+    if(!te::EditFileOperations(*edit).writeToFile(session,false))return Result::fail("C8 save");
+    track=nullptr;clip=nullptr;piano=nullptr;effect=nullptr;edit.reset();
+    edit=te::loadEditFromFile(engine,session);
+    if(!edit)return Result::fail("C8 reopen");
+    auto* restored=te::findAudioTrackForID(*edit,trackId);
+    ConvolutionPlugin* again=nullptr;
+    if(restored)for(auto* p:restored->pluginList.getPlugins())if(p->itemID==effectId)again=dynamic_cast<ConvolutionPlugin*>(p);
+    if(!again||again->selection()!=convolution::encode(room)||std::abs(again->controls().mix-.65f)>.001f||
+       energyDb(device.capture(*edit).output,0,&expected.output)>-75)return Result::fail("C8 project recall");
+    const auto asset=lib::audioFile(root,preset);
+    if(!asset.deleteFile())return Result::fail("C8 simulate missing audio");
+    if(energyDb(device.capture(*edit).output,0,&dry.output)>-90)return Result::fail("C8 missing room dry safety");
+    // Master uses the same native processor and its own persistent state.
+    auto master=edit->getPluginCache().createNewPlugin(ConvolutionPlugin::xmlTypeName,{});
+    if(!master)return Result::fail("C8 master creation");
+    edit->getMasterPluginList().insertPlugin(master,-1,nullptr);
+    if(edit->getMasterPluginList().indexOf(master.get())<0)return Result::fail("C8 master insertion");
+    if(energyDb(device.capture(*edit).output,0,&dry.output)>-90)return Result::fail("C8 master empty dry");
+    std::printf("C8 hosted convolution insert: wet tail, bypass, zero mix, stopped selection, failed load, recall and master dry passed.\n");
+    return Result::ok();
+}
+
 Result verifyPhysicalStage()
 {
     te::Engine engine ("Studio physical Stage tests", {}, std::make_unique<OfflineEngine>());
@@ -858,6 +938,7 @@ int runSpatialRoutingTest()
     if (result.wasOk()) result = verifySignal();
     if (result.wasOk()) result = verifySourceInsert();
     if (result.wasOk()) result = verifyPhysicalStage();
+    if (result.wasOk()) result = verifyConvolutionInsert();
     if (result.failed()) fprintf (stderr, "Studio spatial routing test failed: %s\n", result.getErrorMessage().toRawUTF8());
     else fprintf (stdout, "Tracktion room routing, audible stereo wet signal, meters, depth, solo, bypass, project reopen, native inserts, physical Stage, microphone mixer and offline export passed.\n");
     return result.wasOk() ? 0 : 1;
