@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include <JuceHeader.h>
+#include "StudioSfz.h"
+
+namespace studio::recovery
+{
+// Read only local, selected bank metadata. No external entities, URLs,
+// original player code execution, or traversal outside the approved tree.
+struct BankProgram
+{
+    juce::String name, category, path;
+    sfz::MacroBindings macros;
+    int priority=0; // Standard preferred to Notation.
+};
+inline std::vector<BankProgram> readBank(const juce::File& file)
+{
+    if(!file.existsAsFile()||file.isSymbolicLink()||file.getSize()<=0||file.getSize()>2*1024*1024)
+        throw std::runtime_error("Unreadable or oversized Garritan bank.");
+    auto input=file.loadFileAsString().toStdString();
+    // Some legacy banks contain literal <midi> inside a quoted XML
+    // attribute. Escape only a literal '<' within an attribute, not tags.
+    // Ignore comments as a unit so comment quotes cannot affect the parser.
+    std::string escaped;escaped.reserve(input.size());
+    bool inTag=false;char quote=0;
+    for(size_t i=0;i<input.size();++i){
+        if(!quote&&input.compare(i,4,"<!--")==0){
+            const auto end=input.find("-->",i+4);
+            if(end==std::string::npos)throw std::runtime_error("Unclosed bank comment.");
+            escaped.append(input,i,end+3-i);i=end+2;continue;
+        }
+        const char c=input[i];
+        if(quote){
+            if(c==quote){quote=0;escaped+=c;}
+            else if(c=='<')escaped+="&lt;";
+            else escaped+=c;
+        }else{
+            if(c=='<'&&i+1<input.size()&&input[i+1]=='!')
+                throw std::runtime_error("Bank declarations and external entities are unsupported.");
+            if(c=='<')inTag=true;
+            else if(c=='>')inTag=false;
+            else if(inTag&&(c=='"'||c=='\''))quote=c;
+            escaped+=c;
+        }
+    }
+    if(quote)throw std::runtime_error("Unclosed bank attribute.");
+    auto xml=juce::XmlDocument::parse(juce::String::fromUTF8(escaped.data(),int(escaped.size())));
+    if(!xml||!xml->hasTagName("AriaBank")||!xml->getStringAttribute("vendor").equalsIgnoreCase("Garritan"))
+        throw std::runtime_error("Not a readable Garritan AriaBank.");
+    auto collect=[](const juce::XmlElement& e,sfz::MacroBindings macros){
+        for(auto* child:e.getChildIterator())if(child->hasTagName("Define")){
+            auto key=child->getStringAttribute("name").toStdString();
+            auto value=child->getStringAttribute("value").toStdString();
+            if(key.size()<2||key.size()>128||key.front()!='$'||!std::all_of(key.begin()+1,key.end(),sfz::ident)
+               ||value.size()>8192||macros.size()>=1024)throw std::runtime_error("Invalid bank macro.");
+            macros[key]=std::move(value);
+        }
+        return macros;
+    };
+    const auto globals=collect(*xml,{});
+    std::vector<BankProgram> programs;
+    for(auto* program:xml->getChildIterator())if(program->hasTagName("AriaProgram")){
+        auto name=program->getStringAttribute("name");
+        auto category=program->getStringAttribute("category");
+        const int priority=name.startsWithIgnoreCase("Standard/")?2:name.startsWithIgnoreCase("Notation/")?1:0;
+        const auto inherited=collect(*program,globals);
+        int elements=0;
+        for(auto* element:program->getChildIterator())if(element->hasTagName("AriaElement"))++elements;
+        if(elements!=1)continue; // no implicit flattening of layered instruments
+        for(auto* element:program->getChildIterator())if(element->hasTagName("AriaElement")){
+            auto path=element->getStringAttribute("path");
+            if(!path.endsWithIgnoreCase(".sfz")||path.length()>2048||path.containsChar('$'))continue;
+            programs.push_back({name,category,path,collect(*element,inherited),priority});
+            if(programs.size()>8192)throw std::runtime_error("Bank program limit exceeded.");
+        }
+    }
+    return programs;
+}
+}

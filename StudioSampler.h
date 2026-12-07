@@ -6,6 +6,8 @@
 #include "SampleSources.h"
 #include "StudioResources.h"
 #include "ArticulationMappings.h"
+#include <map>
+#include <string>
 
 namespace studio::sampler
 {
@@ -102,8 +104,18 @@ public:
     static juce::Result prepareGuided(const GuidedBuild&, const juce::Array<juce::File>&, Instrument&, juce::String&,
                                       std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr);
     static juce::Result prepareImport (Instrument initial, const juce::Array<juce::File>& paths, bool automatic, Instrument&, juce::String& summary, std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr);
+    struct SfzRecovery
+    {
+        bool allowPartial = false;
+        std::function<bool(const juce::File&)> permits;
+        std::function<juce::Result(const juce::File&, juce::File&)> installSample;
+        std::function<juce::File(const juce::File&)> resolveDefinition;
+        std::map<std::string, std::string> installationMacros;
+        bool fluteDynamicsFallback = false; // Explicitly scoped GPO4 bank approximation.
+    };
     static juce::Result prepareSfz (const juce::File&, const Instrument& cache, Instrument&, juce::String& report,
-                                   std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr);
+                                   std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr,
+                                   const SfzRecovery* recovery = nullptr);
     static juce::Result prepareExs (const juce::File&, const juce::File& sampleRoot, const Instrument& cache,
                                    Instrument&, juce::String& report, std::atomic<bool>* cancelled = nullptr,
                                    std::atomic<int>* progress = nullptr);

@@ -51,6 +51,20 @@ int main()
     assert (note ("G9") == 127 && ! note ("G#9") && ! note ("60garbage"));
     assert (integer ("+12") == 12 && ! integer ("10.2") && ! integer ("9999999999999"));
     assert (number ("-.5") == -0.5 && ! number ("nan") && ! number ("1.2.3"));
+    // Garritan bank/SFZ envelope values may use signed exponent notation.
+    if (number ("1.5E+2") != 150 || number ("-2e1") != -20 || number ("1e+-2") || number ("1e2junk")) return 1;
+    const auto celestaAttack = number ("6.02385e-009");
+    if (! celestaAttack || std::abs (*celestaAttack - 6.02385e-9) > 1e-20
+        || number ("+2.5E+2") != 250.0 || number ("-1.25e-2") != -0.0125
+        || number ("0e-009") != 0.0 || ! number (".5e1")
+        || number ("1e") || number ("1e+") || number ("1e--2")
+        || number ("e-9") || number ("1e2e3") || number ("1e2Hz")
+        || number ("1e309") || number ("9e308") || number ("1e-999999")
+        || integer ("1e2"))
+    {
+        std::fputs ("Scientific notation regression failed.\n", stderr);
+        return 1;
+    }
     assert (path ("foo\\bar.wav").generic_string() == "foo/bar.wav");
     assert (! parser.parse (main, load, 2).error.empty());
     fixtures[main] = "#include \"main.sfz\"\n";
@@ -69,5 +83,85 @@ int main()
     d = parser.parse (main, load);
     assert (d.error.empty() && d.regions.size() == 1 && get (d.regions[0].ops, "sample") == "hello world.wav");
     assert (get (d.regions[0].ops, "loop_mode") == "one_shot");
+    fixtures[main] = "#include \"parts/notes.inc\"\n";
+    fixtures["/library/parts/notes.inc"] = "#include \"nested/mapping.inc\"\n";
+    fixtures["/library/parts/nested/mapping.inc"] = "<region> sample=fixture.wav key=C4";
+    assert (parser.parse (main, load, 128, true).regions.size() == 1);
+    fixtures["/library/parts/nested/mapping.inc"] = "#include \"../notes.inc\"\n";
+    assert (! parser.parse (main, load, 128, true).error.empty());
+    // Installation macros are opt-in and scoped to a single parse.
+    const MacroBindings installed {{"$sample_dir", "/External Disk/Recorded Samples/"}};
+    fixtures[main] = "<control> default_path=$sample_dir\n<region> sample=Steinway/Long A4.audio key=A4\n";
+    d = parser.parse(main,load,128,true,{},installed);
+    assert(d.error.empty() && d.regions.size()==1);
+    assert(samplePath(main,d.regions[0].ops)==path("/External Disk/Recorded Samples/Steinway/Long A4.audio"));
+    fixtures[main] = "<region> sample=\"$sample_dir/Long A4.audio\"\n";
+    d = parser.parse(main,load,128,true,{},installed);
+    assert(d.error.empty() && samplePath(main,d.regions[0].ops)==path("/External Disk/Recorded Samples/Long A4.audio"));
+    assert(!parser.parse(main,load).error.empty());
+    fixtures[main] = "<region> sample=$unrecognized/fixture.wav\n";
+    assert(!parser.parse(main,load,128,true,{},installed).error.empty());
+    fixtures[main] = "#define $sample_dir /Library/Explicit\n<region> sample=$sample_dir/fixture.wav\n";
+    d = parser.parse(main,load,128,true,{},installed);
+    assert(d.error.empty() && samplePath(main,d.regions[0].ops)==path("/Library/Explicit/fixture.wav"));
+
+    // Source-defined CC1 dynamics: curve points, defaults, aliases and fades.
+    fixtures[main] = "<control> set_cc1=64\n<global> amp_veltrack=0\n<group> amplitude=0 amplitude_oncc1=100 amplitude_curvecc1=17\n<region> sample=soft.wav key=C4\n<group> volume_cc1=-12 xfin_locc1=20 xfin_hicc1=80 xf_cccurve=gain\n<region> sample=loud.wav key=C4\n<curve> curve_index=17 v000=0.1 v064=0.6 v127=1\n";
+    d=parser.parse(main,load);
+    const auto close=[](double a,double b){return std::abs(a-b)<1e-5;};
+    if(!d.error.empty()||d.regions.size()!=2||!hasCc1Gain(d)||d.curves.size()!=1)return 1;
+    const auto soft=cc1Gain(d,d.regions[0].ops,false),loud=cc1Gain(d,d.regions[1].ops,false);
+    if(!soft.active||!soft.amplitudeMapped||soft.initial!=64||!close(soft.gain[0],.1)
+       ||!close(soft.gain[64],.6)||!close(soft.gain[127],1)
+       ||!loud.active||loud.amplitudeMapped||loud.gain[20]!=0
+       ||!close(loud.gain[127],std::pow(10.,-12./20.)))return 1;
+    const auto normal=cc1Gain(d,Opcodes{},false);
+    const auto fallback=cc1Gain(d,Opcodes{},true);
+    if(normal.active||!fallback.active||!fallback.approximate||fallback.initial!=96
+       ||!close(fallback.gain[0],2./128)||!close(fallback.gain[1],2./128)||!close(fallback.gain[127],1))return 1;
+    const auto musical=cc1Gain(d,d.regions[0].ops,false,true);
+    if(!musical.musicalRange||!close(musical.gain[0],2./128)
+       ||!close(musical.gain[1],2./128)||!close(musical.gain[127],1)
+       ||!std::is_sorted(musical.gain.begin(),musical.gain.end()))return 1;
+    const auto inverted=cc1Gain(d,Opcodes{{"amplitude","100"},{"amplitude_cc1","-100"}},false,true);
+    if(inverted.musicalRange||inverted.gain[0]!=1||inverted.gain[127]!=0)return 1;
+    const auto fade=cc1Gain(d,Opcodes{{"amplitude","0"},{"amplitude_cc1","100"},{"xfin_locc1","0"},{"xfin_hicc1","127"},{"xf_cccurve","gain"}},false,true);
+    if(!fade.musicalRange||fade.gain[0]!=0||!close(fade.gain[127],1))return 1;
+    const auto onlyFade=cc1Gain(d,Opcodes{{"xfout_locc1","0"},{"xfout_hicc1","127"},{"xf_cccurve","gain"}},false,true);
+    if(onlyFade.musicalRange||onlyFade.gain[0]!=1||onlyFade.gain[127]!=0)return 1;
+    bool rejectedCurve=false;
+    try{cc1Gain(d,Opcodes{{"amplitude_cc1","100"},{"amplitude_curvecc1","42"}},false);}
+    catch(const std::runtime_error&){rejectedCurve=true;}
+    if(!rejectedCurve)return 1;
+    // Source-bank sustain/legato selection: explicit source overrides,
+    // CC64 vs notation CC68, and no broad instrument-name heuristic.
+    MacroBindings legatoBank{{"$sustain_sw","off"},{"$midi_legato","<midi> type=com.Garritan.Legacy.MIDI.Legato"},{"$legato_cc","64"}};
+    fixtures[main]="<global> sustain_sw=$sustain_sw\n<region> sample=flute.wav key=C4\n$midi_legato\n";
+    d=parser.parse(main,load,128,true,{},legatoBank);
+    if(!d.error.empty()||!d.legacyLegato||pedalMapping(d,legatoBank,false).mode!=2)return 1;
+    legatoBank["$legato_cc"]="68";
+    if(pedalMapping(d,legatoBank,false).mode!=1)return 1;
+    fixtures[main]="<global> sustain_sw=on\n<region> sample=piano.wav key=C4\n";
+    d=parser.parse(main,load);
+    if(pedalMapping(d,legatoBank,true).mode!=0)return 1;
+    fixtures[main]="<region> sample=one.wav sustain_sw=off\n<region> sample=two.wav sustain_sw=on\n";
+    d=parser.parse(main,load);
+    if(!pedalMapping(d,{},false).mixed)return 1;
+    fixtures[main]="<region> sample=flute.wav sustain_sw=off\n";
+    d=parser.parse(main,load);
+    if(pedalMapping(d,{},false).mode!=1||pedalMapping(d,{},true).mode!=2)return 1;
+    std::puts ("G1.10: source pedal mode, CC64 legato, keyboard sustain and mixed mapping tests passed.");
+    // Synthetic source-like CC21 mapping, including the original flute default
+    // and observed curve anchors without copying its full definition.
+    fixtures[main]="<control> set_cc21=62 set_cc1=80\n<region> sample=flute.wav amplitude=100 amplitude_oncc1=100 amplitude_curvecc1=7 amplitude_smoothcc1=50 ampeg_release=0 ampeg_release_oncc21=0.157026 ampeg_release_curvecc21=11\n<curve> curve_index=7 v000=0.0844604 v127=1\n<curve> curve_index=11 v000=.197826 v062=.490482 v127=1\n";
+    d=parser.parse(main,load);
+    if(!d.error.empty()||d.regions.size()!=1)return 1;
+    const auto released=cc21Release(d,d.regions[0].ops);
+    const auto expression=cc1Gain(d,d.regions[0].ops,false,true,true);
+    if(!released.active||released.initial!=62||!close(released.seconds[62],.157026*.490482)
+       ||!close(released.seconds[127],.157026)||!close(released.seconds[0],.157026*.197826)
+       ||!close(expression.gain[127],1)||!close(expression.gain[0],2./128)
+       ||expression.initial!=80||expression.smoothMs!=50)return 1;
+    std::puts ("G1.12: source CC21 timing, CC1 gain and smoothing passed.");
     std::puts ("SFZ parser: inheritance, includes, macros, spaces, MIDI notes, aliases and malformed input passed.");
 }

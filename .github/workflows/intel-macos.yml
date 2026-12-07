@@ -4,6 +4,17 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - feature/studio-listening-room
+      - feature/studio-garritan-library-recovery-g1
+      - feature/studio-garritan-library-recovery-g16
+      - feature/studio-garritan-library-recovery-g17
+      - feature/studio-garritan-library-recovery-g18
+      - feature/studio-garritan-library-recovery-g19
+      - feature/studio-garritan-library-recovery-g110
+      - feature/studio-garritan-library-recovery-g111
+      - feature/studio-garritan-library-recovery-g112
+      - integration/studio-unified-desk-g17
+      - integration/studio-unified-u2
       - integration/studio-0.2-complete-stage-instruments
       - feature/studio-stage-designer-usability
       - integration/studio-unified
@@ -169,7 +180,7 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 55
     env:
-      STUDIO_CONFIG: ${{ (github.ref == 'refs/heads/integration/studio-0.2-m44-consolidated' || (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability' || github.ref == 'refs/heads/integration/studio-unified' || startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-'))) && 'Release' || 'Debug' }}
+      STUDIO_CONFIG: ${{ (startsWith(github.ref, 'refs/heads/feature/studio-garritan-library-recovery-') || startsWith(github.head_ref, 'feature/studio-garritan-library-recovery-') || github.ref == 'refs/heads/integration/studio-unified-u2' || github.head_ref == 'integration/studio-unified-u2' || startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-') || github.ref == 'refs/heads/integration/studio-unified-desk-g17' || github.head_ref == 'integration/studio-unified-desk-g17' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g1' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g17' || github.head_ref == 'feature/studio-garritan-library-recovery-g17' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g16' || github.head_ref == 'feature/studio-garritan-library-recovery-g16' || github.ref == 'refs/heads/integration/studio-0.2-m44-consolidated' || (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability' || github.ref == 'refs/heads/integration/studio-unified')) && 'Release' || 'Debug' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -225,7 +236,7 @@ jobs:
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/soundfont/install" \
             -DCMAKE_OSX_ARCHITECTURES=x86_64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
-          cmake --build build --config "$STUDIO_CONFIG" --target Studio StudioSoundFontTests StudioUniversalInstrumentCatalogTests StudioInstrumentProfileTests StudioOstinatoCoreTests StudioAriaCatalogTests StudioEnvironmentTests StudioMidiFocusPolicyTests StudioKeyboardNoteStateTests StudioKeyboardPerformanceStateTests StudioGeneralMidiBankTests StudioMilestoneTests StudioSpatialTests StudioAcousticComparison StudioSamplerEngineTests StudioSamplerStreamingTests StudioSamplerPerformanceTests StudioSfzParserTests StudioSfzPlaybackTests StudioSoundBankTests StudioExsParserTests StudioSamplerArticulationTests StudioSamplerMappingTests StudioSynthValidation StudioObsidianTests StudioObsidianMotion StudioObsidianBench StudioSeatingModelTests StudioFilmScoringTests StudioFilmCueSheetTests StudioFilmPictureSyncTests StudioFilmCueDeliveryTests StudioFilmStemDeliveryTests --parallel 4
+          cmake --build build --config "$STUDIO_CONFIG" --target Studio StudioProjectPackageTests StudioSoundFontTests StudioUniversalInstrumentCatalogTests StudioInstrumentProfileTests StudioOstinatoCoreTests StudioAriaCatalogTests StudioEnvironmentTests StudioMidiFocusPolicyTests StudioKeyboardNoteStateTests StudioKeyboardPerformanceStateTests StudioGeneralMidiBankTests StudioMilestoneTests StudioSpatialTests StudioAcousticComparison StudioSamplerEngineTests StudioSamplerStreamingTests StudioSamplerPerformanceTests StudioSfzParserTests StudioSfzPlaybackTests StudioGarritanAudioTests StudioSoundBankTests StudioExsParserTests StudioSamplerArticulationTests StudioSamplerMappingTests StudioSynthValidation StudioObsidianTests StudioObsidianMotion StudioObsidianBench StudioSeatingModelTests StudioFilmScoringTests StudioFilmCueSheetTests StudioFilmPictureSyncTests StudioFilmCueDeliveryTests StudioFilmStemDeliveryTests --parallel 4
           test "$(lipo -archs build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/MacOS/Studio)" = x86_64
       - name: Bundle native SoundFont playback dependency
         run: |
@@ -233,6 +244,8 @@ jobs:
           mkdir -p build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/Resources/Licenses
           cp cmake/FluidSynth-LICENSE.txt build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/Resources/Licenses/
           codesign --force --deep --sign - build/Studio_artefacts/$STUDIO_CONFIG/Studio.app
+      - name: Verify Studio native document bundle
+        run: tools/verify-intel-studio.sh "build/Studio_artefacts/$STUDIO_CONFIG/Studio.app"
       - name: Test Studio and render interface review
         env:
           STUDIO_INSTRUMENT_SCREENSHOTS: ${{ runner.temp }}/studio-instrument-workspace
@@ -353,12 +366,13 @@ jobs:
           if-no-files-found: error
       - name: Package complete Stage and Instrument Designer Intel Release
         id: complete-studio-package
-        if: (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability' || github.ref == 'refs/heads/integration/studio-unified')
+        if: (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability' || github.ref == 'refs/heads/integration/studio-unified' || github.ref == 'refs/heads/integration/studio-unified-u2' || github.head_ref == 'integration/studio-unified-u2')
         shell: bash
         run: |
           archive=Studio-0.2-Complete-Intel
           if [[ "$GITHUB_REF" == 'refs/heads/feature/studio-stage-designer-usability' ]]; then archive=Studio-0.2-Stage-Designer-Intel; fi
           if [[ "$GITHUB_REF" == 'refs/heads/integration/studio-unified' ]]; then archive=Studio-Unified-Intel; fi
+          if [[ "$GITHUB_REF_NAME" == "integration/studio-unified-u2" || "$GITHUB_HEAD_REF" == "integration/studio-unified-u2" ]]; then archive=Studio-Unified-U2-Intel; fi
           test -s assets/Studio.png
           test -s build/StudioIcon/Studio.png
           export STUDIO_ICON_FILE="$PWD/build/StudioIcon/Studio.png"
@@ -388,13 +402,36 @@ jobs:
             ${{ runner.temp }}/Studio-C3.2-Intel.sha256
           if-no-files-found: error
       - name: Package Intel Studio application
-        if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability' && github.ref != 'refs/heads/integration/studio-unified' && !startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-')
-        run: ditto -c -k --sequesterRsrc --keepParent build/Studio_artefacts/$STUDIO_CONFIG/Studio.app "$RUNNER_TEMP/Studio-M13-Intel.zip"
+        id: intel-app-package
+        if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability' && github.ref != 'refs/heads/integration/studio-unified' && !startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-') && github.ref != 'refs/heads/integration/studio-unified-u2' && github.head_ref != 'integration/studio-unified-u2'
+        run: |
+          name=Studio-M13-Intel
+          if [[ "$GITHUB_REF_NAME" == "feature/studio-garritan-library-recovery-g1" ]]; then
+            name=Studio-G1-Intel
+          elif [[ "$GITHUB_REF_NAME" == "feature/studio-garritan-library-recovery-g16" || "$GITHUB_HEAD_REF" == "feature/studio-garritan-library-recovery-g16" ]]; then
+            name=Studio-G16-Intel
+          elif [[ "$GITHUB_REF_NAME" == "feature/studio-garritan-library-recovery-g17" || "$GITHUB_HEAD_REF" == "feature/studio-garritan-library-recovery-g17" ]]; then
+            name=Studio-G17-Intel
+          elif [[ "$GITHUB_REF_NAME" == "feature/studio-garritan-library-recovery-g18" || "$GITHUB_HEAD_REF" == "feature/studio-garritan-library-recovery-g18" ]]; then
+            name=Studio-G18-Intel
+          elif [[ "$GITHUB_REF_NAME" == "feature/studio-garritan-library-recovery-g19" || "$GITHUB_HEAD_REF" == "feature/studio-garritan-library-recovery-g19" ]]; then
+            name=Studio-G19-Intel
+          elif [[ "$GITHUB_REF_NAME" == "feature/studio-garritan-library-recovery-g110" || "$GITHUB_HEAD_REF" == "feature/studio-garritan-library-recovery-g110" ]]; then
+            name=Studio-G110-Intel
+          elif [[ "$GITHUB_REF_NAME" == "feature/studio-garritan-library-recovery-g111" || "$GITHUB_HEAD_REF" == "feature/studio-garritan-library-recovery-g111" ]]; then
+            name=Studio-G111-Intel
+          elif [[ "$GITHUB_REF_NAME" == "feature/studio-garritan-library-recovery-g112" || "$GITHUB_HEAD_REF" == "feature/studio-garritan-library-recovery-g112" ]]; then
+            name=Studio-G112-Intel
+          elif [[ "$GITHUB_REF_NAME" == "integration/studio-unified-desk-g17" || "$GITHUB_HEAD_REF" == "integration/studio-unified-desk-g17" ]]; then
+            name=Studio-Unified-Desk-G17-Intel
+          fi
+          ditto -c -k --sequesterRsrc --keepParent "build/Studio_artefacts/$STUDIO_CONFIG/Studio.app" "$RUNNER_TEMP/$name.zip"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability' && github.ref != 'refs/heads/integration/studio-unified' && !startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-')
+        if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability' && github.ref != 'refs/heads/integration/studio-unified' && !startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-') && github.ref != 'refs/heads/integration/studio-unified-u2' && github.head_ref != 'integration/studio-unified-u2'
         with:
-          name: Studio-M13-Intel-app
-          path: ${{ runner.temp }}/Studio-M13-Intel.zip
+          name: ${{ steps.intel-app-package.outputs.name }}-app
+          path: ${{ runner.temp }}/${{ steps.intel-app-package.outputs.name }}.zip
           if-no-files-found: error
       - name: Measure optimized native synth block times
         run: |

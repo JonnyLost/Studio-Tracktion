@@ -63,6 +63,7 @@ public:
     }
 
     std::bitset<128> snapshot() noexcept { return notes.snapshot(); }
+    KeyboardActivitySnapshot detailedSnapshot() noexcept { return notes.detailedSnapshot(); }
     KeyboardPerformanceValues consumePerformance() noexcept { return performance.consume(); }
 
 private:
@@ -97,11 +98,11 @@ private:
 // A read-only projection of standard MIDI regions onto the selected track's
 // transport clock. Clip-specific offset and loop translation matches the
 // Piano Roll. Complex MIDI-generating plug-ins are not observed here.
-inline std::bitset<128> keyboardPlaybackNotes (te::AudioTrack& track,
+inline KeyboardActivitySnapshot keyboardPlaybackActivity (te::AudioTrack& track,
                                                te::TimePosition current,
                                                std::optional<te::TimePosition> previous)
 {
-    std::bitset<128> lit;
+    KeyboardActivitySnapshot lit;
     if (track.isMuted (true))
         return lit;
 
@@ -155,6 +156,7 @@ inline std::bitset<128> keyboardPlaybackNotes (te::AudioTrack& track,
             pedalDown = down;
         }
 
+        lit.pedalDown |= pedalDown;
         for (const auto* note : clip->getSequence().getNotes())
         {
             const int pitch = note->getNoteNumber();
@@ -169,13 +171,21 @@ inline std::bitset<128> keyboardPlaybackNotes (te::AudioTrack& track,
                         || (start >= loopStart && start <= nowBeat))));
             const bool sustainedNote = pedalDown && start <= nowBeat
                 && end >= pedalDownBeat && end <= nowBeat;
-            if (sounding || justPlayed || sustainedNote)
-                lit.set (static_cast<std::size_t> (pitch));
+            if (sounding || (justPlayed && ! sustainedNote))
+                lit.pressed.set (static_cast<std::size_t> (pitch));
+            else if (sustainedNote)
+                lit.sustained.set (static_cast<std::size_t> (pitch));
         }
     }
+    lit.sustained &= ~lit.pressed;
     return lit;
 }
 
+inline std::bitset<128> keyboardPlaybackNotes (te::AudioTrack& track, te::TimePosition current,
+                                               std::optional<te::TimePosition> previous)
+{
+    return keyboardPlaybackActivity (track, current, previous).active();
+}
 
 // Visually chase the last relevant MIDI controller event for active standard
 // MIDI regions. This is for UI feedback only; plug-ins receive their normal
