@@ -44,7 +44,16 @@ inline void checkRoots(const fs::path& source,const fs::path& destination) {
     auto a=fs::canonical(source),b=fs::canonical(destination);
     if(within(a,b)||within(b,a))throw std::runtime_error("Source and destination must be separate, non-nested folders.");
 }
-inline std::vector<Item> inventory(const fs::path& source,const fs::path& dest,const std::atomic<bool>& cancelled) {
+// Filename families are inventory labels. Only profiles with independently
+// established proposals may supply a candidate layout for audition.
+struct LibraryProfile { const char* id; const char* name; bool gpo4Proposals, bodyAssets; };
+inline constexpr std::array<LibraryProfile, 3> profiles{{
+    {"GPO4", "Personal Orchestra 4", true, false},
+    {"GPO5", "Personal Orchestra 5", false, true},
+    {"CUSTOM", "Custom PCM library", false, false}
+}};
+inline std::vector<Item> inventory(const fs::path& source,const fs::path& dest,const std::atomic<bool>& cancelled,
+                                   const LibraryProfile& profile=profiles.front()) {
     checkRoots(source,dest);
     auto root=fs::canonical(source),output=fs::canonical(dest);
     std::vector<Item> items; std::map<std::string,fs::path> seen;
@@ -53,7 +62,7 @@ inline std::vector<Item> inventory(const fs::path& source,const fs::path& dest,c
         if(it->is_symlink())throw std::runtime_error("Source contains a symbolic link: "+it->path().string());
         if(!it->is_regular_file())continue;
         const auto ext=lower(it->path().extension().string());
-        if(ext!=".audio"&&ext!=".wav")continue;
+        if(ext!=".audio"&&ext!=".wav"&&!(profile.bodyAssets&&ext==".pwav"))continue;
         const auto rel=it->path().lexically_relative(root);
         auto target=rel;target.replace_extension(".wav");
         // Refuse collision even on a case-insensitive Mac filesystem.
@@ -65,14 +74,6 @@ inline std::vector<Item> inventory(const fs::path& source,const fs::path& dest,c
     std::sort(items.begin(),items.end(),[](const auto& a,const auto& b){return a.relative<b.relative;});
     return items;
 }
-// Filename families are inventory labels. Only profiles with independently
-// established proposals may supply a candidate layout for audition.
-struct LibraryProfile { const char* id; const char* name; bool gpo4Proposals; };
-inline constexpr std::array<LibraryProfile, 3> profiles{{
-    {"GPO4", "Personal Orchestra 4", true},
-    {"GPO5", "Personal Orchestra 5", false},
-    {"CUSTOM", "Custom PCM library", false}
-}};
 inline std::string garritanSuffix(const fs::path& file){
     if(lower(file.extension().string())!=".audio")return {};
     const auto stem=lower(file.stem().string());
@@ -145,6 +146,8 @@ inline Format analyze(const fs::path& file,std::optional<Pcm> approved,const std
     char magic[4]{};
     recovery::read(in,magic,4);in.clear();in.seekg(0);
     if(std::string_view(magic,4)=="RIFF")return {recovery::inspect(in,size),false,-1};
+    if(lower(file.extension().string())==".pwav")
+        throw std::runtime_error("Unidentified body impulse response container; original format evidence required.");
     if(lower(file.extension().string())!=".audio")throw std::runtime_error("Non-WAV recording with WAV extension.");
     if(!approved)throw std::runtime_error("Raw recording needs an explicitly auditioned format.");
     auto candidate=recovery::auditionLayout(in,size,*approved);

@@ -33,6 +33,14 @@ int main(){
     assert(readAll(dest/"Woodwinds"/"Flute.wav")==out.str());
     assert(readAll(raw)==samples&&readAll(wave)==out.str());
     assert(convertOne(items[1],pcm,hash,cancel).reused);
+    const auto body=source/"Body.pwav";
+    put(body,"unidentified body encoding");
+    assert(inventory(source,dest,cancel).size()==2);
+    assert(inventory(source,dest,cancel,profiles[1]).size()==3);
+    assert(fails([&]{analyze(body,pcm,cancel);}));
+    put(body,out.str());
+    assert(!analyze(body,std::nullopt,cancel).raw);
+    fs::remove(body);
     assert(!proposedLayout("Tone_0001102c.audio",profiles[1]));
     assert(!proposedLayout("Tone_0001102c.audio",profiles[2]));
     assert(garritanSuffix("Tone_abc123ff.audio")=="abc123ff");

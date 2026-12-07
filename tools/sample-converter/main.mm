@@ -54,7 +54,7 @@ static NSButton* button(NSString* s,id owner,SEL action){return [NSButton button
     [window.contentView addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[[stack.leadingAnchor constraintEqualToAnchor:window.contentView.leadingAnchor constant:20],[stack.trailingAnchor constraintEqualToAnchor:window.contentView.trailingAnchor constant:-20],[stack.topAnchor constraintEqualToAnchor:window.contentView.topAnchor constant:20],[stack.bottomAnchor constraintEqualToAnchor:window.contentView.bottomAnchor constant:-20]]];
     auto title=label(@"Studio Sample Converter");title.font=[NSFont boldSystemFontOfSize:25];[stack addArrangedSubview:title];
-    auto subtitle=label(@"Convert your local .audio recordings to WAV. Preserve sample data and folder structure. Never overwrite existing recordings.");[stack addArrangedSubview:subtitle];[subtitle.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
+    auto subtitle=label(@"Analyze, convert, and verify local recordings. GPO5 raw PCM requires a confirmed layout and one filename family at a time.");[stack addArrangedSubview:subtitle];[subtitle.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
     source=label(@"No source selected");source.lineBreakMode=NSLineBreakByTruncatingMiddle;
     destination=label(@"No destination selected");destination.lineBreakMode=NSLineBreakByTruncatingMiddle;
     chooseSource=button(@"Choose Source…",self,@selector(selectSource:));chooseDest=button(@"Choose Destination…",self,@selector(selectDest:));
@@ -260,8 +260,12 @@ static NSButton* button(NSString* s,id owner,SEL action){return [NSButton button
                     }catch(const std::exception& e){row[@"status"]=@"unverified";row[@"reason"]=ns(e.what());++failed;}
                     [rows addObject:row];
                 }
-                auto result=@{@"operation":@"verify",@"recordings":rows,@"conversion_report_sha256":ns(sha(reportFile)),
-                    @"cancelled":@(cancelled.load()),@"expected":@([document[@"recordings"] count]),@"verified":@(passed),@"unverified":@(failed)};
+                const auto expected=[document[@"recordings"] count];
+                const bool complete=!cancelled.load()&&![document[@"cancelled"] boolValue]
+                    && failed==0&&passed==expected&&expected>0
+                    && (!document[@"discovered"]||[document[@"discovered"] unsignedLongLongValue]==expected);
+                auto result=@{@"operation":@"verify",@"complete":@(complete),@"recordings":rows,@"conversion_report_sha256":ns(sha(reportFile)),
+                    @"cancelled":@(cancelled.load()),@"expected":@(expected),@"verified":@(passed),@"unverified":@(failed)};
                 auto name=[NSString stringWithFormat:@"Studio Sample Verification %@.json",NSUUID.UUID.UUIDString];
                 auto output=[ns(fs::canonical(dest).string()) stringByAppendingPathComponent:name];
                 NSData* json=[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:nullptr];
@@ -292,7 +296,7 @@ static NSButton* button(NSString* s,id owner,SEL action){return [NSButton button
             std::vector<fs::path> candidates;
             std::map<std::string,std::vector<fs::path>> detected;
             try{
-                const auto items=inventory(root,dest,cancelled);
+                const auto items=inventory(root,dest,cancelled,profile);
                 const auto bounds=loopEvidence(root,items,cancelled);
                 unsigned matched=0;
                 NSString* evidenceSummary=[NSString stringWithFormat:@"SFZ bounds: %zu unique recordings; %u definitions parsed, %u unresolved.",bounds.minimumFrames.size(),bounds.parsed,bounds.unparsed];
