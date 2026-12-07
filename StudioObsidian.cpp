@@ -5,20 +5,42 @@ namespace studio::obsidian {
 using namespace juce;
 namespace te=tracktion;
 namespace {
-constexpr int maximumDocumentBytes=1024*1024;
+constexpr int maximumDocumentBytes=maxAudioDocumentBytes;
 const Identifier stateKey("studioObsidianState");
 var object(){return var(new DynamicObject());}
 void set(const var& o,const Identifier& k,var v){o.getDynamicObject()->setProperty(k,std::move(v));}
 bool integer(const var& v,int a,int b){return (v.isInt()||v.isInt64()||v.isDouble()) && std::isfinite(double(v)) && double(v)>=a && double(v)<=b && double(v)==int(v);}
 bool number(const var& v,float a,float b){return (v.isInt()||v.isInt64()||v.isDouble()) && std::isfinite(double(v)) && double(v)>=a && double(v)<=b;}
 bool validEnvelope(const var& r){return r["format"].toString()=="studio.obsidian.preset" && integer(r["version"],1,1) && r["preset"]["id"].toString().isNotEmpty() && r["preset"]["name"].toString().isNotEmpty() && r["preset"]["name"].toString().length()<=80;}
+// Standalone v2 preset snapshots store performance *base* values, never the
+// timeline automation curves. An absent snapshot is valid for legacy recipes.
+bool readPerformance(const var& root,std::array<float,6>& values){
+    const auto snapshot=root["performance"];
+    if(snapshot.isVoid())return true;
+    if(int(root["preset"]["patch"]["version"])<2||!snapshot.isArray()||snapshot.size()!=6)return false;
+    for(int i=0;i<6;++i){if(!number(snapshot[i],i==0?-1.0f:0.0f,1.0f))return false;values[i]=float(snapshot[i]);}
+    return true;
+}
 var newPreset(String name,var patch){auto r=factoryPreset(0);set(r["preset"],"name",name);set(r["preset"],"patch",patch);return r;}
 }
-var factoryPreset(int i){auto all=JSON::parse(String::fromUTF8(ObsidianData::ObsidianFactory_json,ObsidianData::ObsidianFactory_jsonSize));return all[jlimit(0,1,i)].clone();}
+namespace {
+const var& factoryBank(){static const auto all=JSON::parse(String::fromUTF8(ObsidianData::ObsidianFactory_json,ObsidianData::ObsidianFactory_jsonSize));return all;}
+}
+int factoryPresetCount(){return factoryBank().size();}
+int factoryPresetIndex(const String& id){const auto& bank=factoryBank();for(int i=0;i<bank.size();++i)if(bank[i]["factoryID"].toString()==id)return i;return -1;}
+var factoryPreset(int i){return i>=0&&i<factoryPresetCount()?factoryBank()[i].clone():var{};}
 Result parsePatch(const var& raw,Plan& plan,String& warning){
     warning.clear();
-    if(!integer(raw["version"],1,1)||!raw["nodes"].isArray()||raw["nodes"].size()>maxNodes) return Result::fail("Invalid Obsidian graph schema");
-    Definition d;
+    if(!integer(raw["version"],1,3)||!raw["nodes"].isArray()||raw["nodes"].size()>maxNodes) return Result::fail("Invalid Obsidian graph schema");
+    Definition d;d.version=int(raw["version"]);
+    if(d.version>=2){
+        const auto e=raw["evolution"];
+        if(!e.isObject()||!e["enabled"].isBool()||!e["sync"].isBool()||!number(e["seconds"],8,120)||
+            !number(e["beats"],4,256)||!number(e["depth"],0,1)||!number(e["phase"],0,1))
+            return Result::fail("Invalid Evolution settings");
+        d.evolution={bool(e["enabled"]),bool(e["sync"]),float(e["seconds"]),float(e["beats"]),float(e["depth"]),float(e["phase"])};
+    }else if(!raw["evolution"].isVoid())return Result::fail("Evolution requires graph version 2");
+    int remainingAudio=maxEmbeddedFrames;
     for(const auto& v:*raw["nodes"].getArray()) {
         Node n;
         if(!integer(v["id"],1,1000000)||!v["enabled"].isBool()||!number(v["gain"],0,1)||!number(v["pan"],-1,1)
@@ -26,15 +48,29 @@ Result parsePatch(const var& raw,Plan& plan,String& warning){
         for(const auto* key:{"motionGain","motionOctaves"})if(!v[key].isVoid()&&!number(v[key],-4,4))return Result::fail("Invalid Motion mapping");
         n.motionGain=v["motionGain"].isVoid()?0:float(v["motionGain"]);n.motionOctaves=v["motionOctaves"].isVoid()?0:float(v["motionOctaves"]);
         n.id=int(v["id"]);n.gain=float(v["gain"]);n.pan=float(v["pan"]);n.enabled=bool(v["enabled"]);n.cutoff=float(v["cutoff"]);
+        const auto f=v["field"];
+        if(!f.isVoid()){
+            const StringArray shapes{"legacy","morph","drift","breath","pulse","arc","orbit"};
+            const int shape=shapes.indexOf(f["shape"].toString());
+            if(d.version<2||!f.isObject()||shape<1||!number(f["speed"],.125f,16)||!number(f["phase"],-1,1)||!number(f["tone"],-4,4))
+                return Result::fail("Invalid module Evolution field");
+            for(const auto* key:{"gain","pan","texture","tension","intensity"})if(!number(f[key],-1,1))return Result::fail("Invalid module Evolution depth");
+            n.field={static_cast<FieldShape>(shape),float(f["speed"]),float(f["phase"]),float(f["gain"]),float(f["pan"]),float(f["tone"]),float(f["texture"]),float(f["tension"]),float(f["intensity"])};
+        }
         StringArray kinds{"source","filter","mixer","output"};int kind=kinds.indexOf(v["type"].toString());
         if(kind<0)return Result::fail("Unknown module type");n.kind=static_cast<Kind>(kind);
         for(const auto& id:*v["inputs"].getArray()){if(!integer(id,1,1000000))return Result::fail("Invalid edge");n.inputs.push_back(int(id));}
         if(n.kind==Kind::source){
-            // Z1 assets are procedural only: never silently resolve files or disable a missing source.
-            if(v["source"]["layers"].size()!=1 || v["source"]["layers"][0]["granularPatch"]["importedAudioPath"].toString().isNotEmpty())return Result::fail("Z1 requires one procedural native layer per source");
+            // Standalone Obsidian documents never resolve arbitrary external paths.
+            if(v["source"]["layers"].size()!=1 || v["source"]["layers"][0]["granularPatch"]["importedAudioPath"].toString().isNotEmpty())return Result::fail("Obsidian requires one native layer and self-contained audio");
             if(auto r=synth::makePlan(v["source"],{},n.source,warning);r.failed())return r;
             if(warning.isNotEmpty())return Result::fail(warning);
-        }
+            const auto asset=v["embeddedAudio"];
+            if(!asset.isVoid()){
+                if(d.version!=3||n.source.layers[0].family!=synth::Family::granular)return Result::fail("Embedded audio requires a Z2.2 granular source");
+                if(auto r=decodeEmbeddedAudio(asset,remainingAudio,n.source.layers[0].pcm);r.failed())return r;
+            }
+        }else if(!v["embeddedAudio"].isVoid())return Result::fail("Embedded audio requires a source module");
         d.nodes.push_back(std::move(n));
     }
     std::string error;if(!compile(d,plan,error))return Result::fail(error);return Result::ok();
@@ -47,6 +83,11 @@ Plugin::Plugin (const te::PluginCreationInfo& info) : te::Plugin (info)
     macroOffset = addParam ("obsidianMacroOffset", "Obsidian Motion Offset", { -1.0f, 1.0f, .01f });
     macroValue.referTo (state, Identifier ("obsidianMacroBase"), getUndoManager(), 0.0f);
     macroOffset->attachToCurrentValue (macroValue);
+    for(int i=0;i<5;++i){
+        evolutionParameters[i]=addParam(evolutionParameterIDs[i],String("Obsidian ")+evolutionParameterNames[i],{0.0f,1.0f,.01f});
+        evolutionValues[i].referTo(state,Identifier(String(evolutionParameterIDs[i])+"Base"),getUndoManager(),evolutionDefaults[i]);
+        evolutionParameters[i]->attachToCurrentValue(evolutionValues[i]);
+    }
     clearPerformance();
     restore();
     startTimerHz (20);
@@ -58,6 +99,7 @@ Plugin::~Plugin()
     notifyListenersOfDeletion();
     outputTrim->detachFromCurrentValue();
     macroOffset->detachFromCurrentValue();
+    for(auto& p:evolutionParameters)p->detachFromCurrentValue();
 }
 void registerPlugin (te::Engine& engine) { engine.getPluginManager().createBuiltInType<Plugin>(); }
 const var& Plugin::getPatch() const { return document.getDynamicObject()->getProperty ("preset").getDynamicObject()->getProperty ("patch"); }
@@ -80,10 +122,11 @@ File Plugin::projectDirectory() const
 Result Plugin::build (const var& root, bool rebuild, const File& base, std::unique_ptr<Bank>& next, String& warning)
 {
     if (! validEnvelope (root)) return Result::fail ("Unsupported Studio Obsidian preset.");
+    std::array<float,6> performance{};if(!readPerformance(root,performance))return Result::fail("Invalid performance macro snapshot");
     next = std::make_unique<Bank>();
     if (auto parsed = parsePatch(root["preset"]["patch"], next->plan, warning); parsed.failed()) return parsed;
     next->rate = rate.load();
-    auto signature=[](var patch){patch=patch.clone();for(auto& n:*patch["nodes"].getArray())for(const auto* k:{"gain","pan","enabled","cutoff","motionGain","motionOctaves"})n.getDynamicObject()->removeProperty(k);return JSON::toString(patch,true);};
+    auto signature=[](var patch){patch=patch.clone();patch.getDynamicObject()->removeProperty("evolution");for(auto& n:*patch["nodes"].getArray())for(const auto* k:{"gain","pan","enabled","cutoff","motionGain","motionOctaves"})n.getDynamicObject()->removeProperty(k);return JSON::toString(patch,true);};
     const bool same = !rebuild && current && current->rate == next->rate
         && signature(root["preset"]["patch"]) == signature(getPatch());
     next->engine = same ? current->engine : std::make_shared<Runtime>(next->plan, next->rate);
@@ -151,7 +194,12 @@ Result Plugin::commit (var nextDoc, bool rebuild, const File& base)
     publish (std::move (next));
     return Result::ok();
 }
-Result Plugin::selectFactory(int index) { if(index<0||index>1)return Result::fail("Unknown Obsidian factory sound");return commit(factoryPreset(index),true,projectDirectory()); }
+Result Plugin::selectFactory(int index) { if(index<0||index>=factoryPresetCount())return Result::fail("Unknown Obsidian factory sound");return commit(factoryPreset(index),true,projectDirectory()); }
+Result Plugin::importAudio(const File& file,const AudioImportOptions& options){
+    var prepared;
+    if(auto r=makeAudioPreset(file,options,prepared);r.failed())return r;
+    return commit(std::move(prepared),true,projectDirectory());
+}
 Result Plugin::editPatch (var changed, bool rebuild)
 {
     auto copy = document.clone();
@@ -164,9 +212,16 @@ Result Plugin::loadPreset (const File& file)
     if (! file.existsAsFile() || file.getSize() > maximumDocumentBytes) return Result::fail ("Cannot read this Obsidian preset.");
     auto root = JSON::parse (file.loadFileAsString());
     if (! validEnvelope (root)) return Result::fail ("Unsupported Studio Obsidian preset.");
+    std::array<float,6> performance{};if(!readPerformance(root,performance))return Result::fail("Invalid performance macro snapshot");
+    const bool hasSnapshot=!root["performance"].isVoid();
     set (root, "dirty", false);
     set (root, "userPreset", true);
-    return commit (std::move (root), true, projectDirectory());
+    const auto result=commit (std::move (root), true, projectDirectory());
+    if(result.wasOk()&&hasSnapshot){
+        macroOffset->setParameter(performance[0],sendNotification);
+        for(int i=0;i<5;++i)evolutionParameters[i]->setParameter(performance[i+1],sendNotification);
+    }
+    return result;
 }
 Result Plugin::savePreset (const File& file)
 {
@@ -183,6 +238,11 @@ Result Plugin::savePreset (const File& file)
         set (identity, "createdAt", static_cast<double> (Time::currentTimeMillis()) / 1000 - 978307200.0);
     }
     set (identity, "name", name);
+    if(validated.definition.version>=2){
+        juce::Array<juce::var> performance;performance.add(var(double(macroValue.get())));
+        for(const auto& v:evolutionValues)performance.add(var(double(v.get())));
+        set(next,"performance",var(performance));
+    }
     set (next, "dirty", false);
     set (next, "userPreset", true);
     TemporaryFile temp (file);
@@ -268,6 +328,16 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
     auto* r = context.destBuffer->getNumChannels() >= 2 ? context.destBuffer->getWritePointer (1, start) : nullptr;
     const float trim = Decibels::decibelsToGain (outputTrim->getCurrentValue());
     const float macro = macroOffset->getCurrentValue();
+    EvolutionControls evolution{evolutionParameters[0]->getCurrentValue(),evolutionParameters[1]->getCurrentValue(),
+        evolutionParameters[2]->getCurrentValue(),evolutionParameters[3]->getCurrentValue(),evolutionParameters[4]->getCurrentValue()};
+    // The internal tempo map is safe to query in a Tracktion audio callback.
+    // Interpolate across this short host block, including tempo ramps.
+    if(timed&&(bank->plan.definition.evolution.sync||(bank->fade&&bank->fade->plan.definition.evolution.sync))){
+        const auto& map=edit.tempoSequence.getInternalSequence();
+        auto startBeat=te::toBeats(context.editTime.getStart(),map).inBeats();
+        auto endBeat=te::toBeats(te::TimePosition::fromSeconds(position+context.bufferNumSamples/bank->rate),map).inBeats();
+        evolution.beatStart=startBeat;evolution.beatStep=(endBeat-startBeat)/context.bufferNumSamples;
+    }
     int offset = 0;
     const auto render = [&] (int end)
     {
@@ -275,9 +345,10 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
         int pos=offset;
         while(pos<end){
             const int n=jmin(quantum,end-pos);float nl[quantum]{},nr[quantum]{},ol[quantum]{},orr[quantum]{};
-            engine.render(nl,nr,n,trim,macro,&bank->plan);
+            auto spanEvolution=evolution;spanEvolution.beatStart+=pos*spanEvolution.beatStep;
+            engine.render(nl,nr,n,trim,macro,&bank->plan,spanEvolution);
             auto* fade=bank->fade.get();const int length=jmax(1,int(bank->rate*.005));
-            if(fade&&fade->position<length)fade->engine->render(ol,orr,n,trim,macro,&fade->plan);
+            if(fade&&fade->position<length)fade->engine->render(ol,orr,n,trim,macro,&fade->plan,spanEvolution);
             for(int i=0;i<n;++i){const float mix=fade?jmin(1.0f,float(fade->position)/length):1;if(fade&&fade->position<length)++fade->position;
                 const float a=nl[i]*mix+ol[i]*(1-mix),b=nr[i]*mix+orr[i]*(1-mix);
                 l[pos+i]+=r?a:.5f*(a+b);if(r)r[pos+i]+=b;
