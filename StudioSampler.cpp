@@ -1101,7 +1101,13 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     }
     if(sourceEffects.userEq)warnings.insert("Source instrument-level EQ module controls 1200-1204 are separate from per-region EQ; user EQ module not emulated.");
     std::map<std::string, int> groupIds;
-    struct Sequence { int length = 0; std::map<int, std::vector<int>> positions; };
+    struct Sequence
+    {
+        int folder = 0, length = 0;
+        bool explicitPositions = false;
+        std::map<int, std::vector<int>> positions;
+        bool complete() const { return static_cast<int>(positions.size()) == length; }
+    };
     std::map<std::string, Sequence> sequences;
     int playable = 0, missing = 0, omitted = 0, streamed = 0;
     const auto& supported = sfz::translatedOpcodes();
@@ -1438,6 +1444,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             const auto sequenceKey = groupKey + ":" + std::to_string (z.low) + ":" + std::to_string (z.high)
                 + ":" + std::to_string (z.soft) + ":" + std::to_string (z.hard) + ":" + std::to_string (sequenceLength);
             auto& sequence = sequences[sequenceKey];
+            sequence.folder = z.folder;
             sequence.length = sequenceLength;
             auto& layers=sequence.positions[sequencePosition];
             if(!recovery&&!layers.empty())return Result::fail(String(prefix+"duplicate round-robin position; overlapping sequence layers require recovery."));
@@ -1452,6 +1459,57 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         for (const auto& warning : warnings) report += String (warning) + "\n";
         return Result::fail (report);
     }
+    if (recovery)
+    {
+        // Retain complete exact-range sequences and their existing counter scopes.
+        // For the remaining fragments, accept different sample splits only if
+        // every position covers the same playable keys and velocities. Folder
+        // identity includes the switch, controllers, channel and release trigger.
+        std::map<std::pair<int, int>, Sequence> fragments;
+        for (auto it = sequences.begin(); it != sequences.end();)
+        {
+            const auto& source = it->second;
+            if (source.complete()) { ++it; continue; }
+            auto& combined = fragments[{ source.folder, source.length }];
+            combined.length = source.length;
+            combined.explicitPositions = true;
+            for (const auto& [position, indices] : source.positions)
+            {
+                auto& target = combined.positions[position];
+                target.insert(target.end(), indices.begin(), indices.end());
+            }
+            it = sequences.erase(it);
+        }
+        for (auto& [scope, sequence] : fragments)
+        {
+            if (!sequence.complete())
+                return Result::fail("Incomplete SFZ round-robin sequence. No instrument was replaced.");
+
+            std::bitset<128 * 128> expected;
+            for (auto& [position, indices] : sequence.positions)
+            {
+                std::sort(indices.begin(), indices.end());
+                std::bitset<128 * 128> coverage;
+                for (const auto index : indices)
+                {
+                    const auto& zone = converted.zones[static_cast<std::size_t>(index)].mapping;
+                    for (int note = zone.low; note <= zone.high; ++note)
+                        for (int velocity = zone.soft; velocity <= zone.hard; ++velocity)
+                            coverage.set(static_cast<std::size_t>(note * 128 + velocity));
+                }
+                if (position == 1) expected = coverage;
+                else if (coverage != expected)
+                    return Result::fail("Incomplete SFZ round-robin sequence: position coverage differs. No instrument was replaced.");
+            }
+            sequences.emplace("remapped:" + std::to_string(scope.first) + ":" + std::to_string(scope.second),
+                              std::move(sequence));
+        }
+        if (!fragments.empty())
+        {
+            limitedHeader = true;
+            warnings.insert("Round-robin positions use different sample ranges with identical note/velocity coverage. Original regions and positions are retained; the remapped ranges share a native sequence counter.");
+        }
+    }
     if (sequences.size() > maxGroups)
         return Result::fail ("SFZ exceeds Studio's 128 independent round-robin sequences.");
     // Preserve seq_position order regardless of the source text ordering.
@@ -1461,10 +1519,11 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     std::set<int> sequenced;
     for (const auto& [key, sequence] : sequences)
     {
-        if (static_cast<int> (sequence.positions.size()) != sequence.length)
+        if (!sequence.complete())
             return Result::fail ("Incomplete SFZ round-robin sequence. No instrument was replaced.");
         ++rr;
-        const bool layered=std::any_of(sequence.positions.begin(),sequence.positions.end(),[](const auto& slot){return slot.second.size()>1;});
+        const bool explicitPositions = sequence.explicitPositions
+            || std::any_of(sequence.positions.begin(), sequence.positions.end(), [](const auto& slot) { return slot.second.size() > 1; });
         for (const auto& [position, layers] : sequence.positions)
         for(const auto index:layers)
         {
@@ -1472,7 +1531,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             if (! entry.mapping.sample)
                 return Result::fail ("Round-robin sequence contains an unavailable sample. Relink the source before importing.");
             entry.mapping.group = rr;
-            if(layered){entry.mapping.sequenceLength=sequence.length;entry.mapping.sequencePosition=position;}
+            if(explicitPositions){entry.mapping.sequenceLength=sequence.length;entry.mapping.sequencePosition=position;}
             sequenced.insert (index);
             ordered.push_back (std::move (entry));
         }

@@ -180,6 +180,52 @@ int runLibraryTest()
         for(int i=0;i<3;++i){const auto& f=scopedLoaded.zones[size_t(i)].mapping.sfz;
             if(f.sourcePolyGroup!=(i?1:0)||f.sourcePolyphony!=(i?1:0)||f.sourceNotePolyphony!=(i?1:0))return fail("NL4.2 source quotas reload");}
         std::puts("NL4.2: mixed source-group polyphony and release group native preset reload passed.");
+        const String split = R"sfz(
+<control> default_path=$sample_dir
+<global> sw_lokey=24 sw_hikey=25 sw_default=24
+<master> seq_length=2
+<group> sw_last=25 locc64=0 hicc64=63 seq_position=1
+<region> sample=Tone.audio lokey=60 hikey=62 lovel=1 hivel=100 offset=10
+<group> sw_last=25 locc64=0 hicc64=63 seq_position=2
+<region> sample=Tone.audio key=60 lovel=1 hivel=100 offset=20
+<region> sample=Tone.audio lokey=61 hikey=62 lovel=1 hivel=100 offset=30
+)sfz";
+        if (!defs.getChildFile("Split.sfz").replaceWithText(split)
+            || !defs.getChildFile("Gap.sfz").replaceWithText(split.replace("hivel=100 offset=30", "hivel=99 offset=30"))
+            || !defs.getChildFile("Gate.sfz").replaceWithText(split.replace("hicc64=63 seq_position=2", "hicc64=62 seq_position=2"))
+            || !bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Personal Orchestra 4">
+<AriaProgram id="006" name="Standard/Strings/Split"><AriaElement path="../../Instruments/Split.sfz"/></AriaProgram>
+<AriaProgram id="007" name="Standard/Strings/Gap"><AriaElement path="../../Instruments/Gap.sfz"/></AriaProgram>
+<AriaProgram id="008" name="Standard/Strings/Gate"><AriaElement path="../../Instruments/Gate.sfz"/></AriaProgram>
+</AriaBank>)xml"))
+            return fail("NL4.3 sequence coverage fixtures");
+
+        nativegpo::Summary splitSummary;
+        result = nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,splitSummary);
+        if (result.failed() || splitSummary.candidates != 1 || splitSummary.blocked != 2 || splitSummary.verified != 1)
+        {
+            std::fprintf(stderr, "%s\n", splitSummary.report.loadFileAsString().toRawUTF8());
+            return fail("NL4.3 equal coverage accepted, velocity gap and different CC gate rejected");
+        }
+        const auto splitPresets = splitSummary.directory.findChildFiles(File::findFiles,false,"*.studiosampler");
+        sampler::Instrument splitLoaded;
+        if (splitPresets.size() != 1 || sampler::Plugin::preparePreset(splitPresets[0],{},splitLoaded).failed()
+            || splitLoaded.zones.size() != 3 || splitLoaded.groups.size() != 1)
+            return fail("NL4.3 split sequence preset reload");
+        const auto& splitGroup = splitLoaded.groups.front().playback;
+        if (splitGroup.key != 25 || splitGroup.extraCcCount != 1 || splitGroup.extraCc[0].controller != 64
+            || splitGroup.extraCc[0].high != 63)
+            return fail("NL4.3 keyswitch and controller gate retained");
+        const std::array<int,3> low{60,60,61}, high{62,60,62};
+        const int sequence = splitLoaded.zones.front().mapping.group;
+        for (std::size_t i=0; i<splitLoaded.zones.size(); ++i)
+        {
+            const auto& zone = splitLoaded.zones[i].mapping;
+            if (sequence < 1 || zone.group != sequence || zone.sequenceLength != 2 || zone.sequencePosition != (i==0 ? 1 : 2)
+                || zone.low != low[i] || zone.high != high[i] || zone.soft != 1 || zone.hard != 100
+                || zone.start != static_cast<int>(10*(i+1)) || !zone.sample)
+                return fail("NL4.3 original split mappings and explicit positions retained");
+        }
         nativegpo::Summary stopped;cancelled=true;
         if(nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,stopped).wasOk()||stopped.directory!=File())return fail("NL4 pre-cancellation");
         std::puts("NL4: Standard-only enumeration, case resolution, bank macros, SHA checks, strict/review separation, native preset reopen and cancellation passed.");

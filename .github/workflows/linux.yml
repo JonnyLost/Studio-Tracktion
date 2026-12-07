@@ -19,6 +19,7 @@ on:
       - feature/studio-native-library-gpo4-nl4
       - feature/studio-native-library-gpo4-nl41
       - feature/studio-native-library-gpo4-nl42
+      - feature/studio-native-library-gpo4-nl43
       - integration/studio-0.2-complete-stage-instruments
       - feature/studio-stage-designer-usability
       - integration/studio-unified
