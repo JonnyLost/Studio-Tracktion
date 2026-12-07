@@ -147,7 +147,11 @@ inline bool neutralChoke(const Document& d)
 {
     for(const auto& region:d.regions){
         const auto& o=region.ops;
-        if(o.count("off_by")||o.count("count")||get(o,"group","0")!="0")return false;
+        // A positive group ID alone establishes a source voice scope, not
+        // a choke relationship. Keep explicit off_by/count conservative,
+        // and never classify malformed group IDs as harmless.
+        const auto group=integer(get(o,"group","0"));
+        if(!group||*group<0||o.count("off_by")||o.count("count"))return false;
     }
     return true;
 }
