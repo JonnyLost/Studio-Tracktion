@@ -373,19 +373,19 @@ jobs:
             ${{ runner.temp }}/${{ steps.complete-studio-package.outputs.archive }}.zip
             ${{ runner.temp }}/${{ steps.complete-studio-package.outputs.archive }}.sha256
           if-no-files-found: error
-      - name: Package C8 Intel preview
+      - name: Package C9 Intel preview
         if: startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-')
         run: |
           export STUDIO_ICON_FILE="$PWD/build/StudioIcon/Studio.png"
-          tools/package-intel-studio.sh build/Studio_artefacts/Release/Studio.app "$RUNNER_TEMP/Studio-C8-Intel.zip"
-          shasum -a 256 "$RUNNER_TEMP/Studio-C8-Intel.zip" > "$RUNNER_TEMP/Studio-C8-Intel.sha256"
+          tools/package-intel-studio.sh build/Studio_artefacts/Release/Studio.app "$RUNNER_TEMP/Studio-C9-Intel.zip"
+          shasum -a 256 "$RUNNER_TEMP/Studio-C9-Intel.zip" > "$RUNNER_TEMP/Studio-C9-Intel.sha256"
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-')
         with:
-          name: Studio-C8-Intel-preview
+          name: Studio-C9-Intel-preview
           path: |
-            ${{ runner.temp }}/Studio-C8-Intel.zip
-            ${{ runner.temp }}/Studio-C8-Intel.sha256
+            ${{ runner.temp }}/Studio-C9-Intel.zip
+            ${{ runner.temp }}/Studio-C9-Intel.sha256
           if-no-files-found: error
       - name: Package Intel Studio application
         if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability' && github.ref != 'refs/heads/integration/studio-unified' && !startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-')

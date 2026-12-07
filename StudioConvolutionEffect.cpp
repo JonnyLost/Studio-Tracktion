@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StudioConvolutionEffect.h"
+#include "StudioImpulseWorkshop.h"
 #include "tools/convolution/FactorySpaces.h"
 #include "StudioUI.h"
 
@@ -145,7 +146,7 @@ public:
     explicit Editor(ConvolutionWindow::Resolve r):resolve(std::move(r))
     {
         for(Component* c:std::initializer_list<Component*>{&heading,&search,&rooms,&details,&predelay,&apply,&reload,&install,
-            &clear,&mixLabel,&gainLabel,&widthLabel,&delayLabel,&mix,&gain,&width,&bypass,&undo,&redo,&statusLabel,&meters})
+            &clear,&workshop,&mixLabel,&gainLabel,&widthLabel,&delayLabel,&mix,&gain,&width,&bypass,&undo,&redo,&statusLabel,&meters})
             addAndMakeVisible(*c);
         heading.setText("STUDIO CONVOLUTION  |  Independent stereo insert",dontSendNotification);
         search.setTextToShowWhenEmpty("Search registered acoustic spaces",colours::secondary);
@@ -189,6 +190,13 @@ public:
             notice=r.failed()?r.getErrorMessage():String(report.added)+" added, "+String(report.retained)+" retained, "+String(report.repaired)+" repaired";
             populate();update();
         };
+        workshop.onClick=[this]
+        {
+            if(!resolve())return;
+            const SafePointer<Editor> safe(this);
+            workshopWindow=std::make_unique<WorkshopWindow>([safe]() -> te::Edit*
+            {if(safe!=nullptr)if(auto* p=safe->resolve())return &p->edit;return nullptr;});
+        };
         bypass.onClick=[this]
         {
             if(auto* p=resolve()){auto c=p->controls();c.bypass=!c.bypass;transaction(*p,c,"Toggle convolution bypass");}
@@ -205,6 +213,7 @@ public:
         details.setBounds(b.removeFromTop(appearance.control(27)));
         row=b.removeFromTop(h);delayLabel.setBounds(row.removeFromLeft(appearance.span(100)));predelay.setBounds(row.removeFromLeft(row.getWidth()/2));apply.setBounds(row.reduced(3,0));
         row=b.removeFromTop(h);reload.setBounds(row.removeFromLeft(row.getWidth()/3).reduced(2,0));install.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2,0));clear.setBounds(row.reduced(2,0));
+        workshop.setBounds(b.removeFromTop(h));
         b.removeFromTop(appearance.px(10));
         for(auto pair:{std::pair<Label*,Slider*>{&mixLabel,&mix},{&gainLabel,&gain},{&widthLabel,&width}})
         {row=b.removeFromTop(h);pair.first->setBounds(row.removeFromLeft(appearance.span(110)));pair.second->setBounds(row);}
@@ -218,7 +227,8 @@ private:
     ComboBox rooms;
     Label heading,details,mixLabel,gainLabel,widthLabel,delayLabel,statusLabel,meters;
     Slider mix,gain,width,predelay;
-    TextButton apply{"Apply room / delay"},reload{"Refresh / reload"},install{"Install originals"},clear{"Clear room"},bypass{"Bypass"},undo{"Undo"},redo{"Redo"};
+    TextButton apply{"Apply room / delay"},reload{"Refresh / reload"},install{"Install originals"},clear{"Clear room"},workshop{"Impulse Response Workshop"},bypass{"Bypass"},undo{"Undo"},redo{"Redo"};
+    std::unique_ptr<WorkshopWindow> workshopWindow;
     std::vector<lib::LocatedPreset> entries;
     String notice,lastSelection;
     bool first=true;
@@ -261,7 +271,7 @@ private:
         const bool stopped=available&&!p->edit.getTransport().isPlaying()&&!p->edit.getTransport().isRecording();
         for(auto* c:{&apply,&clear,&reload,&install,&undo,&redo})c->setEnabled(stopped);
         for(Component* c:std::initializer_list<Component*>{&mix,&gain,&width,&bypass})c->setEnabled(available);
-        predelay.setEnabled(stopped);rooms.setEnabled(stopped);
+        predelay.setEnabled(stopped);rooms.setEnabled(stopped);workshop.setEnabled(stopped);
         if(!available){statusLabel.setText("Effect unavailable while project is busy.",dontSendNotification);return;}
         undo.setEnabled(stopped&&p->edit.getUndoManager().canUndo());redo.setEnabled(stopped&&p->edit.getUndoManager().canRedo());
         const auto raw=p->selection();
@@ -296,7 +306,7 @@ private:
 ConvolutionWindow::ConvolutionWindow(Resolve resolve):DocumentWindow("Studio Convolution",colours::canvas,DocumentWindow::closeButton)
 {
     setUsingNativeTitleBar(true);setContentOwned(new Editor(std::move(resolve)),true);
-    setResizable(true,false);setResizeLimits(560,470,1100,750);centreWithSize(760,520);setVisible(true);
+    setResizable(true,false);setResizeLimits(560,510,1100,800);centreWithSize(760,560);setVisible(true);
 }
 void ConvolutionWindow::appearanceChanged()
 {

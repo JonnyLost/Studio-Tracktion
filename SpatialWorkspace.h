@@ -93,6 +93,7 @@ private:
 };
 
 class MicStrip;
+class WorkshopWindow;
 
 class SpatialWorkspace final : public juce::Component, private juce::ListBoxModel
 {
@@ -125,6 +126,7 @@ public:
 
 private:
     tracktion::Edit* edit = nullptr;
+    std::unique_ptr<WorkshopWindow> workshopWindow;
     View view = View::stage;
     bool editable = false, routable = false, mixer = false, roomDraftDirty = false, compactStage = false;
     tracktion::EditItemID selectedTrack, lastArrangementSelection;

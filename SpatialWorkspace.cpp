@@ -9,6 +9,7 @@
 #include "StageConvolution.h"
 #include "tools/convolution/FactorySpaces.h"
 #include "tools/convolution/MeasuredSpaces.h"
+#include "StudioImpulseWorkshop.h"
 
 using namespace juce;
 namespace te = tracktion;
@@ -438,6 +439,7 @@ SpatialWorkspace::SpatialWorkspace()
 
 SpatialWorkspace::~SpatialWorkspace()
 {
+    workshopWindow.reset();
     trackList.setModel (nullptr);
     micBankViewport.setViewedComponent (nullptr);
 }
@@ -450,6 +452,7 @@ void SpatialWorkspace::setFloatAction (std::function<void()> action)
 
 void SpatialWorkspace::setEdit (te::Edit* next)
 {
+    if(next!=edit)workshopWindow.reset();
     if (edit != nullptr) setRoomCheck (*edit, false);
     edit = next;
     liveSeatGesture = false;
@@ -1157,6 +1160,7 @@ void SpatialWorkspace::showAcousticSpaces (bool useHybrid)
     auto& factoryPack = panel->make<TextButton> ("Install / repair 16 Studio Original Spaces");
     auto& demo = panel->make<TextButton> ("Create synthetic true-stereo demo");
     auto& import = panel->make<TextButton> ("Import wet-only WAV");
+    auto& workshop = panel->make<TextButton> ("Open Impulse Response Workshop");
     auto& measuredImport = panel->make<TextButton> ("Prepare measured acoustic WAV");
     auto& measuredSources = panel->make<TextButton> ("Measured sources / Detmold dataset");
     auto& registerFolder = panel->make<TextButton> ("Register / relocate library folder");
@@ -1284,6 +1288,13 @@ void SpatialWorkspace::showAcousticSpaces (bool useHybrid)
                 safe->setStatus (r.failed() ? r.getErrorMessage() : String ("Imported; reopen Acoustic Spaces to select the room."));
             }), true);
         });
+    };
+    workshop.onClick = [safe, project, panel]
+    {
+        if (safe == nullptr || safe->edit != project || ! safe->editable) return;
+        panel->dismiss();
+        safe->workshopWindow = std::make_unique<WorkshopWindow> ([safe,project]() -> te::Edit*
+        { return safe != nullptr && safe->edit == project && safe->editable ? project : nullptr; });
     };
     measuredSources.onClick = [] { URL ("https://zenodo.org/records/4116247").launchInDefaultBrowser(); };
     measuredImport.onClick = [safe, project, panel]
