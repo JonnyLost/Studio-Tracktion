@@ -225,7 +225,7 @@ jobs:
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/soundfont/install" \
             -DCMAKE_OSX_ARCHITECTURES=x86_64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
-          cmake --build build --config "$STUDIO_CONFIG" --target Studio StudioSoundFontTests StudioUniversalInstrumentCatalogTests StudioInstrumentProfileTests StudioOstinatoCoreTests StudioAriaCatalogTests StudioEnvironmentTests StudioMidiFocusPolicyTests StudioKeyboardNoteStateTests StudioKeyboardPerformanceStateTests StudioGeneralMidiBankTests StudioMilestoneTests StudioSpatialTests StudioAcousticComparison StudioSamplerEngineTests StudioSamplerStreamingTests StudioSamplerPerformanceTests StudioSfzParserTests StudioSfzPlaybackTests StudioSoundBankTests StudioExsParserTests StudioSamplerArticulationTests StudioSamplerMappingTests StudioSynthValidation StudioObsidianTests StudioObsidianMotion StudioObsidianBench StudioSeatingModelTests StudioFilmScoringTests StudioFilmCueSheetTests StudioFilmPictureSyncTests StudioFilmCueDeliveryTests StudioFilmStemDeliveryTests --parallel 4
+          cmake --build build --config "$STUDIO_CONFIG" --target Studio StudioProjectPackageTests StudioSoundFontTests StudioUniversalInstrumentCatalogTests StudioInstrumentProfileTests StudioOstinatoCoreTests StudioAriaCatalogTests StudioEnvironmentTests StudioMidiFocusPolicyTests StudioKeyboardNoteStateTests StudioKeyboardPerformanceStateTests StudioGeneralMidiBankTests StudioMilestoneTests StudioSpatialTests StudioAcousticComparison StudioSamplerEngineTests StudioSamplerStreamingTests StudioSamplerPerformanceTests StudioSfzParserTests StudioSfzPlaybackTests StudioSoundBankTests StudioExsParserTests StudioSamplerArticulationTests StudioSamplerMappingTests StudioSynthValidation StudioObsidianTests StudioObsidianMotion StudioObsidianBench StudioSeatingModelTests StudioFilmScoringTests StudioFilmCueSheetTests StudioFilmPictureSyncTests StudioFilmCueDeliveryTests StudioFilmStemDeliveryTests --parallel 4
           test "$(lipo -archs build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/MacOS/Studio)" = x86_64
       - name: Bundle native SoundFont playback dependency
         run: |
@@ -233,6 +233,8 @@ jobs:
           mkdir -p build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/Resources/Licenses
           cp cmake/FluidSynth-LICENSE.txt build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/Resources/Licenses/
           codesign --force --deep --sign - build/Studio_artefacts/$STUDIO_CONFIG/Studio.app
+      - name: Verify Studio native document bundle
+        run: tools/verify-intel-studio.sh "build/Studio_artefacts/$STUDIO_CONFIG/Studio.app"
       - name: Test Studio and render interface review
         env:
           STUDIO_INSTRUMENT_SCREENSHOTS: ${{ runner.temp }}/studio-instrument-workspace

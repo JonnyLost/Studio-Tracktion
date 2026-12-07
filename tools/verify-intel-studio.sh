@@ -11,7 +11,15 @@ test -x "$executable"
 plutil -lint "$plist"
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = org.studioproject.tracktion
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")" = Studio
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDocumentTypes:0:LSItemContentTypes:0' "$plist")" = org.studioproject.project
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDocumentTypes:0:LSTypeIsPackage' "$plist")" = true
+test "$(/usr/libexec/PlistBuddy -c 'Print :UTExportedTypeDeclarations:0:UTTypeTagSpecification:public.filename-extension:0' "$plist")" = studio
+test "$(/usr/libexec/PlistBuddy -c 'Print :UTExportedTypeDeclarations:0:UTTypeConformsTo:0' "$plist")" = com.apple.package
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDocumentTypes:0:CFBundleTypeIconFile' "$plist")" = StudioDocument.icns
+test -s "$app/Contents/Resources/StudioDocument.icns"
 test -n "$(/usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$plist")"
+test -n "$(/usr/libexec/PlistBuddy -c 'Print :NSLocationUsageDescription' "$plist")"
+test -n "$(/usr/libexec/PlistBuddy -c 'Print :NSLocationWhenInUseUsageDescription' "$plist")"
 test "$(lipo -archs "$executable")" = x86_64
 xcrun vtool -show-build "$executable" | grep -Eq '^[[:space:]]+minos 14\.0(\.0)?$'
 otool -L "$executable"

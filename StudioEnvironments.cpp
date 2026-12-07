@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StudioEnvironments.h"
+#include "StudioProjectTemplates.h"
+#include "DailyPreludeCatalog.h"
 #include "StudioUI.h"
+#include "StudioInstrumentIcons.h"
 #include <StudioEnvironmentData.h>
 
 #include <algorithm>
@@ -26,6 +29,9 @@ constexpr auto lastKey = "studio.environments.lastScene";
 constexpr auto rotationKey = "studio.environments.rotation";
 constexpr auto cycleKey = "studio.environments.cycle";
 constexpr auto favouritesKey = "studio.environments.favourites";
+constexpr auto recentKey = "studio.projects.recent";
+constexpr auto preludeKey = "studio.environments.dailyPrelude";
+constexpr double fadeDuration = 850.0;
 
 Rectangle<float> cropToFill (const Image& image, Rectangle<float> destination)
 {
@@ -49,9 +55,47 @@ void drawCover (Graphics& graphics, const Image& image, Rectangle<float> destina
                         source.getX(), source.getY(), source.getWidth(), source.getHeight());
 }
 
-environments::Rotation currentRotation (const ComboBox& box)
+// A low-resolution resample acts as a soft-focus filter. Cache once per
+// decoded scene, never generate blur per frame or alter the original image.
+// Render using the same full-window crop so artwork remains spatially aligned.
+Image soften (const Image& image)
 {
-    switch (box.getSelectedId())
+    if (! image.isValid()) return {};
+    const int longest = jmax (image.getWidth(), image.getHeight());
+    const float scale = jmin (1.0f, 180.0f / (float) longest);
+    return image.rescaled (jmax (1, roundToInt (image.getWidth() * scale)),
+                           jmax (1, roundToInt (image.getHeight() * scale)),
+                           Graphics::highResamplingQuality);
+}
+
+String fromText (std::string_view text)
+{
+    return String::fromUTF8 (text.data(), static_cast<int> (text.size()));
+}
+
+void drawPanel (Graphics& g, Rectangle<int> panel)
+{
+    if (panel.isEmpty()) return;
+    g.setColour (Colour (0xc2191719));
+    g.fillRoundedRectangle (panel.toFloat(), 8.0f);
+    g.setColour (Colour (0x706e563c));
+    g.drawRoundedRectangle (panel.toFloat().reduced (0.5f), 8.0f, 1.0f);
+}
+
+void fitted (Graphics& g, const String& text, Rectangle<int> area, float height,
+             Colour colour, int lines = 1, bool serif = false, int style = Font::plain,
+             Justification alignment = Justification::centredLeft)
+{
+    if (area.isEmpty() || text.isEmpty()) return;
+    g.setColour (colour);
+    g.setFont (serif ? FontOptions ("Georgia", jmax (1.0f, height), style)
+                     : FontOptions (jmax (1.0f, height), style));
+    g.drawFittedText (text, area, alignment, lines, 0.82f);
+}
+
+environments::Rotation currentRotation (int mode)
+{
+    switch (mode)
     {
         case 2: return environments::Rotation::sequential;
         case 3: return environments::Rotation::fixed;
@@ -60,356 +104,719 @@ environments::Rotation currentRotation (const ComboBox& box)
 }
 }
 
-StudioEnvironmentWelcome::SceneTile::SceneTile() : Button ("Studio environment")
+StudioEnvironmentWelcome::SceneTile::SceneTile() : Button ("Project template")
 {
     setWantsKeyboardFocus (true);
     setClickingTogglesState (false);
 }
 
-void StudioEnvironmentWelcome::SceneTile::setPreview (Image image, String title)
+void StudioEnvironmentWelcome::SceneTile::setTemplate (environments::TemplateId templateId, String title, String detail)
 {
-    preview = std::move (image);
+    id = templateId;
     caption = std::move (title);
+    subtitle = std::move (detail);
     setTitle (caption);
-    setDescription ("Show the " + caption + " illustration");
-    repaint();
+    setDescription ("Create a new project from " + caption + ". " + subtitle);
+    setTooltip (getDescription());
 }
 
 void StudioEnvironmentWelcome::SceneTile::paintButton (Graphics& g, bool hovered, bool pressed)
 {
-    auto bounds = getLocalBounds().reduced (1).toFloat();
-    if (bounds.isEmpty()) return;
-    g.setColour (colours::panel);
-    g.fillRoundedRectangle (bounds, 5.0f);
-    if (preview.isValid())
+    using T = environments::TemplateId;
+    auto bounds = getLocalBounds().toFloat().reduced (1.0f);
+    g.setColour (Colour (pressed ? 0xf52c3039 : hovered ? 0xf0272b34 : 0xe51a1e26));
+    g.fillRoundedRectangle (bounds, 7.0f);
+    g.setColour (hovered || hasKeyboardFocus (true) ? Colour (0xffdfc28b) : Colour (0xff64616a));
+    g.drawRoundedRectangle (bounds, 7.0f, hovered || hasKeyboardFocus (true) ? 2.0f : 1.0f);
+    auto content = getLocalBounds().reduced (8);
+    const auto textHeight = jmin (content.getHeight(), appearance.line (14, 1) * 2 + appearance.line (11, 1));
+    auto text = content.removeFromBottom (textHeight);
+    const auto iconBounds = content.toFloat().reduced (3.0f);
+    const auto iconArea = iconBounds.withSizeKeepingCentre (jmin (iconBounds.getWidth(), 76.0f),
+                                                            jmin (iconBounds.getHeight(), 58.0f));
+    if (! iconArea.isEmpty())
     {
-        Graphics::ScopedSaveState state (g);
-        g.reduceClipRegion (bounds.getSmallestIntegerContainer());
-        drawCover (g, preview, bounds);
+        auto icon = InstrumentIcon::other;
+        switch (id)
+        {
+            case T::empty: icon = InstrumentIcon::piano; break;
+            case T::symphony: icon = InstrumentIcon::symphonyOrchestra; break;
+            case T::film: icon = InstrumentIcon::ensemble; break;
+            case T::jazz: icon = InstrumentIcon::saxophone; break;
+            case T::electronic: icon = InstrumentIcon::analogSynth; break;
+            case T::chamber: icon = InstrumentIcon::stringQuartet; break;
+        }
+        if (id == T::film)
+        {
+            // A small film frame, distinct from the orchestral template.
+            const auto side = jmin (iconArea.getWidth(), iconArea.getHeight());
+            auto r = iconArea.withSizeKeepingCentre (side, side * 0.74f);
+            g.setColour (Colour (0xffdfc28b));
+            g.drawRoundedRectangle (r, 3.0f, 1.5f);
+            for (int i = 0; i < 4; ++i)
+            {
+                const float y = r.getY() + r.getHeight() * (i + 0.3f) / 4.0f;
+                g.fillRect (r.getX() + 3.0f, y, 3.0f, 2.5f);
+                g.fillRect (r.getRight() - 6.0f, y, 3.0f, 2.5f);
+            }
+            drawInstrumentIcon (g, r.reduced (9.0f, 4.0f), icon, Colour (0xffdfc28b));
+        }
+        else drawInstrumentIcon (g, iconArea, icon, Colour (0xffdfc28b));
     }
-    auto title = bounds.removeFromBottom ((float) appearance.control (25, 11));
-    g.setColour (Colour (0xe810141c));
-    g.fillRect (title);
-    g.setColour (colours::text);
-    g.setFont (uiFont (11.0f, Font::bold));
-    g.drawFittedText (caption, title.toNearestInt().reduced (appearance.px (6), 0),
-                      Justification::centredLeft, 1);
-    g.setColour (getToggleState() ? colours::focus : hovered || pressed
-                     ? colours::action : colours::divider.withAlpha (0.65f));
-    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.5f), 5.0f,
-                            getToggleState() ? 2.5f : 1.0f);
+    g.setColour (Colour (0xfff4eee4));
+    g.setFont (uiFont (14.0f, Font::bold));
+    g.drawFittedText (caption, text.removeFromTop (jmin (text.getHeight(), appearance.line (14, 1) * 2)),
+                      Justification::centred, 2, 1.0f);
+    g.setColour (Colour (0xffd2c9bb));
+    g.setFont (uiFont (11.0f));
+    g.drawFittedText (subtitle, text, Justification::centred, 1);
 }
 
-StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : preferences (prefs)
+StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : preferences (prefs), weather (prefs)
 {
     setWantsKeyboardFocus (true);
-    setTitle ("Studio Environments welcome screen");
-    setDescription ("Choose a project, browse Studio artwork, or continue to the arrangement.");
+    setTitle ("Studio welcome screen");
+    setDescription ("Choose a musical starting point, recent project, or background settings.");
     setOpaque (true);
-    favourites = environments::eligibleMask (preferences.getIntValue (favouritesKey,
-                                                        environments::allScenesMask));
-
-    for (int i = 0; i < environments::sceneCount; ++i)
+    favourites = environments::eligibleMask (preferences.getIntValue (favouritesKey, environments::allScenesMask));
+    launchEnabled = preferences.getBoolValue (showKey, true);
+    cycleEnabled = preferences.getBoolValue (cycleKey, true);
+    preludeEnabled = preferences.getBoolValue (preludeKey, true);
+    rotationId = jlimit (1, 3, preferences.getIntValue (rotationKey, 1));
+    recentProjects.setMaxNumberOfItems (8);
+    recentProjects.restoreFromString (preferences.getValue (recentKey));
+    for (size_t i = 0; i < environments::templates.size(); ++i)
     {
+        const auto& p = environments::templates[i];
         auto tile = std::make_unique<SceneTile>();
-        const auto decoded = loadArtwork (i);
-        Image preview;
-        if (decoded.isValid())
+        tile->setTemplate (p.id, p.name, String (p.count) + (p.count == 1 ? " track" : " tracks"));
+        tile->onClick = [this, id = p.id]
         {
-            preview = Image (Image::RGB, 300, 175, true);
-            Graphics graphics (preview);
-            drawCover (graphics, decoded, preview.getBounds().toFloat());
-        }
-        tile->setPreview (std::move (preview), scenes[(std::size_t) i].title);
-        tile->setTooltip (scenes[(std::size_t) i].title);
-        tile->onClick = [this, i] { selectScene (i, true); };
+            dismiss();
+            if (onNewProject) onNewProject (id);
+        };
         addAndMakeVisible (*tile);
-        tiles[(std::size_t) i] = std::move (tile);
+        tiles[i] = std::move (tile);
     }
-
-    for (auto* button : { &newProject, &openProject, &continueButton, &previousButton, &nextButton })
-        addAndMakeVisible (*button);
-    for (auto* control : { &launchToggle, &cycleToggle, &favouriteToggle })
+    for (auto* button : { &openProject, &continueButton, &settings, &customTemplates }) addAndMakeVisible (*button);
+    for (size_t i = 0; i < recentButtons.size(); ++i)
     {
-        addAndMakeVisible (*control);
-        control->setColour (ToggleButton::textColourId, colours::text);
-    }
-
-    newProject.setColour (TextButton::buttonColourId, colours::action);
-    newProject.setColour (TextButton::textColourOffId, colours::canvas);
-    newProject.setTooltip ("Choose a musical project template. Artwork rotation does not select a template.");
-    openProject.setTooltip ("Open an existing Studio project");
-    continueButton.setTooltip ("Close the welcome screen and show the arrangement");
-    previousButton.setTooltip ("Previous Studio environment");
-    nextButton.setTooltip ("Next Studio environment");
-    newProject.onClick = [this]
-    {
-        PopupMenu menu;
-        menu.addSectionHeader ("Choose a musical starting point");
-        auto safe = Component::SafePointer<StudioEnvironmentWelcome> (this);
-        for (const auto& p : environments::templates)
+        auto& button = recentButtons[i];
+        addChildComponent (button);
+        button.onClick = [this, i]
         {
-            String label = String (p.name) + " - " + String (p.count) + (p.count == 1 ? " track" : " tracks");
-            if (p.room >= 0) label += " / " + String (spatial::factoryRooms[(size_t) p.room].name);
-            menu.addItem (label, [safe, id = p.id]
-            {
-                if (safe == nullptr) return;
-                safe->dismiss();
-                if (safe->onNewProject) safe->onNewProject (id);
-            });
-        }
-        menu.addSeparator();
-        menu.addSectionHeader ("Tracks start without loaded instruments");
-        menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&newProject));
-    };
+            if (recentFiles[i].exists() && onOpenRecent) onOpenRecent (recentFiles[i]);
+        };
+    }
+    openProject.setTooltip ("Open an existing Studio project");
+    continueButton.setTooltip ("Return to the arrangement");
+    settings.setTitle ("Welcome settings");
+    settings.setTooltip ("Choose background, favourites, rotation, Daily Prelude and startup behaviour");
     openProject.onClick = [this] { dismiss(); if (onOpenProject) onOpenProject(); };
     continueButton.onClick = [this] { dismiss(); if (onContinue) onContinue(); };
-    previousButton.onClick = [this]
-    {
-        selectScene ((scene + environments::sceneCount - 1) % environments::sceneCount, true);
-    };
-    nextButton.onClick = [this]
-    {
-        selectScene ((scene + 1) % environments::sceneCount, true);
-    };
-
-    addAndMakeVisible (rotationMode);
-    addAndMakeVisible (rotationLabel);
-    rotationMode.addItem ("Shuffle", 1);
-    rotationMode.addItem ("In Order", 2);
-    rotationMode.addItem ("Keep Selected", 3);
-    rotationMode.setTitle ("Environment rotation mode");
-    rotationMode.setSelectedId (jlimit (1, 3, preferences.getIntValue (rotationKey, 1)), dontSendNotification);
-    rotationLabel.setText ("Rotation", dontSendNotification);
-    rotationLabel.setColour (Label::textColourId, colours::text);
-    rotationLabel.setFont (uiFont (12.0f));
-
-    launchToggle.setToggleState (preferences.getBoolValue (showKey, true), dontSendNotification);
-    cycleToggle.setToggleState (preferences.getBoolValue (cycleKey, true), dontSendNotification);
-    launchToggle.onClick = [this] { persistPreferences(); };
-    cycleToggle.onClick = [this] { updateRotationTimer(); persistPreferences(); };
-    rotationMode.onChange = [this] { updateRotationTimer(); persistPreferences(); };
-    favouriteToggle.onClick = [this]
-    {
-        const auto bit = 1 << scene;
-        const auto candidate = favouriteToggle.getToggleState() ? favourites | bit : favourites & ~bit;
-        // Keep at least one illustration in the rotation.
-        favourites = candidate != 0 ? candidate : bit;
-        updateFavouriteToggle();
-        persistPreferences();
-    };
-    selectScene (jlimit (0, environments::sceneCount - 1,
-                         preferences.getIntValue (lastKey, 0)), false);
+    settings.onClick = [this] { showBackgroundSettings(); };
+    customTemplates.onClick = [this] { showCustomTemplates(); };
+    customTemplates.setTooltip ("Create from your saved project templates");
+    selectScene (jlimit (0, environments::sceneCount - 1, preferences.getIntValue (lastKey, 0)), false);
     setVisible (false);
 }
+StudioEnvironmentWelcome::~StudioEnvironmentWelcome() { stopTimer(); }
+bool StudioEnvironmentWelcome::showAtLaunch() const { return launchEnabled; }
 
-StudioEnvironmentWelcome::~StudioEnvironmentWelcome()
+void StudioEnvironmentWelcome::rememberProject (const File& file)
 {
-    stopTimer();
+    if (! file.exists()) return;
+    recentProjects.addFile (file);
+    preferences.setValue (recentKey, recentProjects.toString());
+    preferences.saveIfNeeded();
+    if (isVisible()) { refreshRecents(); resized(); repaint(); }
 }
-
-bool StudioEnvironmentWelcome::showAtLaunch() const
+void StudioEnvironmentWelcome::refreshRecents()
 {
-    return preferences.getBoolValue (showKey, true);
+    int displayed = 0;
+    for (int i = 0; i < recentProjects.getNumFiles() && displayed < (int) recentButtons.size(); ++i)
+    {
+        const auto file = recentProjects.getFile (i);
+        if (! file.exists()) continue;
+        auto& button = recentButtons[(size_t) displayed];
+        recentFiles[(size_t) displayed++] = file;
+        button.setButtonText (file.getFileNameWithoutExtension());
+        button.setTooltip (file.getFullPathName());
+        button.setTitle (file.getFileNameWithoutExtension());
+        button.setVisible (true);
+    }
+    for (int i = displayed; i < (int) recentButtons.size(); ++i)
+    {
+        recentFiles[(size_t) i] = File();
+        recentButtons[(size_t) i].setVisible (false);
+    }
 }
-
 void StudioEnvironmentWelcome::open (bool chooseNextArtwork)
 {
     if (chooseNextArtwork)
         selectScene (environments::nextScene (preferences.getIntValue (lastKey, -1), favourites,
-                      currentRotation (rotationMode), (std::uint32_t) Random::getSystemRandom().nextInt()), false);
+                      currentRotation (rotationId), (std::uint32_t) Random::getSystemRandom().nextInt()), false);
+    refreshRecents();
+    refreshPrelude();
     setVisible (true);
+    if (preludeEnabled && getPeer() != nullptr) weather.start();
+    if (onWelcomeVisibility) onWelcomeVisibility (true);
+    resized();
     toFront (false);
     grabKeyboardFocus();
     updateRotationTimer();
     repaint();
 }
-
 void StudioEnvironmentWelcome::dismiss()
 {
+    const bool wasVisible = isVisible();
     stopTimer();
+    weather.stop();
+    previousArtwork = Image();
+    previousSoftenedArtwork = Image();
     setVisible (false);
     persistPreferences();
+    if (wasVisible && onWelcomeVisibility) onWelcomeVisibility (false);
 }
-
-void StudioEnvironmentWelcome::selectForReview (int index)
-{
-    selectScene (index, false);
-}
+void StudioEnvironmentWelcome::selectForReview (int index) { selectScene (index, false); }
 
 bool StudioEnvironmentWelcome::essentialControlsFit() const
 {
-    const auto inside = [this] (const Component& component)
+    const auto inside = [this] (const Component& c)
+    { return ! c.getBounds().isEmpty() && getLocalBounds().contains (c.getBounds()); };
+    for (const Component* c : std::array<const Component*, 4> { &openProject, &continueButton, &settings, &customTemplates })
+        if (! inside (*c)) return false;
+    for (const auto& tile : tiles) if (! inside (*tile)) return false;
+    for (const auto& button : recentButtons) if (button.isVisible() && ! inside (button)) return false;
+    // All six factory cards must stay on one bottom shelf, including at
+    // the largest interface and text settings used by the review.
+    const auto first = tiles.front()->getBounds();
+    const auto footerY = openProject.getY();
+    for (size_t i = 0; i < tiles.size(); ++i)
     {
-        return ! component.getBounds().isEmpty()
-            && getLocalBounds().contains (component.getBounds());
-    };
-    for (const Component* control : std::array<const Component*, 9> {
-             &newProject, &openProject, &continueButton, &launchToggle, &cycleToggle,
-             &favouriteToggle, &rotationMode, &previousButton, &nextButton })
-        if (! inside (*control)) return false;
-    for (const auto& tile : tiles)
-        if (! inside (*tile)) return false;
+        const auto card = tiles[i]->getBounds();
+        if (card.getY() != first.getY() || card.getHeight() != first.getHeight()
+            || card.getBottom() > footerY || card.getHeight() > getHeight() / 3
+            || card.getY() < getHeight() / 2 || card.intersects (recentPanel)) return false;
+        for (size_t j = i + 1; j < tiles.size(); ++j)
+            if (card.intersects (tiles[j]->getBounds())) return false;
+    }
+    if (templateHeading.getBottom() > first.getY() || recentPanel.intersects (settings.getBounds())) return false;
+    if (identityPanel.isEmpty() || ! getLocalBounds().contains (identityPanel)
+        || identityPanel.intersects (recentPanel) || identityPanel.getBottom() > templateHeading.getY()
+        || recentPanel.getBottom() > templateHeading.getY()
+        || settings.getBounds().intersects (openProject.getBounds())
+        || settings.getBounds().intersects (continueButton.getBounds())
+        || settings.getBounds().intersects (customTemplates.getBounds())) return false;
+    if (preludeEnabled && (preludePanel.isEmpty() || ! getLocalBounds().contains (preludePanel)
+        || preludePanel.intersects (identityPanel) || preludePanel.intersects (recentPanel)
+        || preludePanel.getBottom() > templateHeading.getY())) return false;
+    for (const auto& button : recentButtons)
+        if (button.isVisible() && ! recentPanel.contains (button.getBounds())) return false;
     return true;
+}
+
+// Exercise the same callbacks as the real cards without creating projects.
+bool StudioEnvironmentWelcome::reviewTemplateCards()
+{
+    auto original = std::move (onNewProject);
+    const auto initialScene = scene;
+    bool valid = true;
+    for (size_t i = 0; i < tiles.size(); ++i)
+    {
+        bool called = false;
+        onNewProject = [&] (environments::TemplateId selected)
+        {
+            called = selected == environments::templates[i].id;
+        };
+        open (false);
+        if (tiles[i]->onClick) tiles[i]->onClick();
+        valid = valid && called && scene == initialScene && ! isVisible();
+    }
+    onNewProject = std::move (original);
+    return valid;
 }
 
 void StudioEnvironmentWelcome::selectScene (int next, bool persist)
 {
     if (! isPositiveAndBelow (next, environments::sceneCount)) return;
-    scene = next;
-    artwork = loadArtwork (scene); // One full-size decoded image at a time.
-    for (int i = 0; i < environments::sceneCount; ++i)
-        tiles[(std::size_t) i]->setToggleState (scene == i, dontSendNotification);
-    updateFavouriteToggle();
-    repaint();
-    if (persist)
+    if (next != scene || ! artwork.isValid())
     {
-        updateRotationTimer();
-        persistPreferences();
+        auto decoded = loadArtwork (next);
+        if (decoded.isValid())
+        {
+            previousArtwork = isVisible() ? artwork : Image();
+            previousSoftenedArtwork = isVisible() ? softenedArtwork : Image();
+            fadeStarted = Time::getMillisecondCounterHiRes();
+            softenedArtwork = soften (decoded);
+            artwork = std::move (decoded);
+            scene = next;
+        }
     }
+    updateRotationTimer();
+    repaint();
+    if (persist) persistPreferences();
 }
-
-void StudioEnvironmentWelcome::updateFavouriteToggle()
+void StudioEnvironmentWelcome::stepScene (int direction)
 {
-    favouriteToggle.setToggleState ((favourites & (1 << scene)) != 0, dontSendNotification);
+    selectScene ((scene + direction + environments::sceneCount) % environments::sceneCount, true);
+}
+void StudioEnvironmentWelcome::chooseRotation (int mode)
+{
+    rotationId = jlimit (1, 3, mode);
+    updateRotationTimer();
+    persistPreferences();
+}
+void StudioEnvironmentWelcome::showCustomTemplates()
+{
+    const auto files = studio::templates::available();
+    PopupMenu menu;
+    for (int i = 0; i < files.size(); ++i)
+    {
+        const auto image = ImageFileFormat::loadFrom (studio::templates::thumbnail (files[i]));
+        menu.addItem (i + 1, files[i].getFileNameWithoutExtension(), true, false, image);
+    }
+    if (files.isEmpty()) menu.addItem (1, "Save a project as a template from the File menu", false);
+    const Component::SafePointer<StudioEnvironmentWelcome> safe (this);
+    menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&customTemplates), [safe, files] (int choice)
+    {
+        if (safe != nullptr && choice > 0 && choice <= files.size() && safe->onCustomTemplate)
+        {
+            safe->dismiss();
+            safe->onCustomTemplate (files[choice - 1]);
+        }
+    });
 }
 
+void StudioEnvironmentWelcome::showBackgroundSettings()
+{
+    auto safe = Component::SafePointer<StudioEnvironmentWelcome> (this);
+    PopupMenu menu, backgrounds, rotation, favoriteMenu;
+    for (int i = 0; i < environments::sceneCount; ++i)
+    {
+        backgrounds.addItem (scenes[(size_t) i].title, true, i == scene,
+                             [safe, i] { if (safe != nullptr) safe->selectScene (i, true); });
+        favoriteMenu.addItem (scenes[(size_t) i].title, true, (favourites & (1 << i)) != 0,
+            [safe, i]
+            {
+                if (safe == nullptr) return;
+                auto candidate = safe->favourites ^ (1 << i);
+                if (candidate != 0) safe->favourites = candidate;
+                safe->updateRotationTimer();
+                safe->persistPreferences();
+            });
+    }
+    const char* modes[] { "Shuffle", "In Order", "Keep Selected" };
+    for (int i = 1; i <= 3; ++i)
+        rotation.addItem (modes[i - 1], true, rotationId == i,
+                          [safe, i] { if (safe != nullptr) safe->chooseRotation (i); });
+    menu.addSubMenu ("Choose Background", backgrounds);
+    menu.addSubMenu ("Favorites", favoriteMenu);
+    menu.addSubMenu ("Rotation", rotation);
+    menu.addItem ("Cycle while open", true, cycleEnabled, [safe]
+    { if (safe != nullptr) { safe->cycleEnabled = ! safe->cycleEnabled; safe->updateRotationTimer(); safe->persistPreferences(); } });
+    menu.addItem ("Show at startup", true, launchEnabled, [safe]
+    { if (safe != nullptr) { safe->launchEnabled = ! safe->launchEnabled; safe->persistPreferences(); } });
+    menu.addItem ("Show Daily Prelude", true, preludeEnabled, [safe]
+    {
+        if (safe == nullptr) return;
+        safe->preludeEnabled = ! safe->preludeEnabled;
+        if (safe->preludeEnabled && safe->getPeer() != nullptr) safe->weather.start(); else safe->weather.stop();
+        safe->refreshPrelude();
+        safe->resized();
+        safe->updateRotationTimer();
+        safe->persistPreferences();
+        safe->repaint();
+    });
+   #if JUCE_MAC
+    PopupMenu weatherMenu;
+    using Mode = PreludeWeather::Mode;
+    weatherMenu.addItem ("Off", true, weather.selectedMode() == Mode::off, [safe]
+    { if (safe != nullptr) { safe->weather.turnOff(); safe->tickWeather(); } });
+    weatherMenu.addItem ("Use Current Location...", true, weather.selectedMode() == Mode::current, [safe]
+    {
+        if (safe == nullptr || ! safe->preludeEnabled || ! safe->isShowing()) return;
+        AlertWindow::showOkCancelBox (MessageBoxIconType::InfoIcon, "Local weather",
+            "Use macOS Location Services? Studio sends only approximate coordinates to Open-Meteo for weather while Welcome is open. No location history is stored.",
+            "Use Current Location", "Cancel", safe.getComponent(), ModalCallbackFunction::create ([safe] (int result)
+            {
+                if (result != 1 || safe == nullptr || ! safe->preludeEnabled || ! safe->isShowing()) return;
+                safe->weather.start();
+                safe->weather.currentLocation();
+                safe->tickWeather();
+            }));
+    });
+    weatherMenu.addItem ("Choose City...", true, weather.selectedMode() == Mode::city,
+        [safe] { if (safe != nullptr) safe->chooseWeatherCity(); });
+    weatherMenu.addItem ("Refresh Weather", weather.selectedMode() != Mode::off, false,
+        [safe] { if (safe != nullptr && safe->isShowing()) { safe->weather.refresh(); safe->tickWeather(); } });
+    weatherMenu.addSeparator();
+    weatherMenu.addItem ("Fahrenheit", true, weather.usesFahrenheit(),
+        [safe] { if (safe != nullptr) { safe->weather.setFahrenheit (true); safe->tickWeather(); } });
+    weatherMenu.addItem ("Celsius", true, ! weather.usesFahrenheit(),
+        [safe] { if (safe != nullptr) { safe->weather.setFahrenheit (false); safe->tickWeather(); } });
+    weatherMenu.addItem ("Weather data: Open-Meteo", []
+        { URL ("https://open-meteo.com/").launchInDefaultBrowser(); });
+    menu.addSubMenu ("Local Weather", weatherMenu, preludeEnabled);
+   #endif
+    if (preludeEnabled && historySource.isNotEmpty())
+        menu.addItem ("Read today's history source...", [safe]
+        {
+            if (safe != nullptr && safe->historySource.startsWith ("https://"))
+                URL (safe->historySource).launchInDefaultBrowser();
+        });
+    menu.addSeparator();
+    menu.addItem ("Previous background", [safe] { if (safe != nullptr) safe->stepScene (-1); });
+    menu.addItem ("Next background", [safe] { if (safe != nullptr) safe->stepScene (1); });
+    menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&settings));
+}
 void StudioEnvironmentWelcome::persistPreferences()
 {
-    preferences.setValue (showKey, launchToggle.getToggleState());
-    preferences.setValue (cycleKey, cycleToggle.getToggleState());
-    preferences.setValue (rotationKey, rotationMode.getSelectedId());
+    preferences.setValue (showKey, launchEnabled);
+    preferences.setValue (cycleKey, cycleEnabled);
+    preferences.setValue (preludeKey, preludeEnabled);
+    preferences.setValue (rotationKey, rotationId);
     preferences.setValue (lastKey, scene);
     preferences.setValue (favouritesKey, favourites);
     preferences.saveIfNeeded();
 }
-
 void StudioEnvironmentWelcome::updateRotationTimer()
 {
     stopTimer();
-    if (isVisible() && cycleToggle.getToggleState()
-        && currentRotation (rotationMode) != environments::Rotation::fixed)
-        startTimer (12000);
+    if (! isVisible()) return;
+    const bool rotate = cycleEnabled && currentRotation (rotationId) != environments::Rotation::fixed;
+    nextRotationAt = rotate ? Time::getMillisecondCounterHiRes() + 12000.0 : 0.0;
+    if (previousArtwork.isValid()) startTimerHz (30);
+    else if (rotate || preludeEnabled) startTimer (1000);
 }
-
 void StudioEnvironmentWelcome::advanceScene()
 {
-    selectScene (environments::nextScene (scene, favourites, currentRotation (rotationMode),
+    selectScene (environments::nextScene (scene, favourites, currentRotation (rotationId),
                                (std::uint32_t) Random::getSystemRandom().nextInt()), false);
 }
-
 void StudioEnvironmentWelcome::timerCallback()
 {
-    if (isVisible()) advanceScene();
+    if (! isVisible()) { stopTimer(); weather.stop(); return; }
+    const auto now = Time::getMillisecondCounterHiRes();
+    if (preludeEnabled && now >= nextPreludeAt) { refreshPrelude(); tickWeather(); }
+    if (previousArtwork.isValid())
+    {
+        if (now - fadeStarted >= fadeDuration)
+        {
+            previousArtwork = Image();
+            previousSoftenedArtwork = Image();
+            if (nextRotationAt > 0 || preludeEnabled) startTimer (1000); else stopTimer();
+        }
+        repaint();
+    }
+    if (nextRotationAt > 0 && now >= nextRotationAt) advanceScene();
 }
-
 Image StudioEnvironmentWelcome::loadArtwork (int index) const
 {
     if (! isPositiveAndBelow (index, environments::sceneCount)) return {};
     int length = 0;
-    const char* bytes = StudioEnvironmentData::getNamedResource (scenes[(std::size_t) index].resource, length);
+    const char* bytes = StudioEnvironmentData::getNamedResource (scenes[(size_t) index].resource, length);
     if (bytes == nullptr || length <= 0) return {};
-    return ImageFileFormat::loadFrom (bytes, (std::size_t) length);
+    return ImageFileFormat::loadFrom (bytes, (size_t) length);
 }
-
 bool StudioEnvironmentWelcome::keyPressed (const KeyPress& key)
 {
-    if (key == KeyPress::escapeKey || key == KeyPress::returnKey)
-    {
-        continueButton.triggerClick();
-        return true;
-    }
-    if (key == KeyPress::leftKey)
-    {
-        previousButton.triggerClick();
-        return true;
-    }
-    if (key == KeyPress::rightKey)
-    {
-        nextButton.triggerClick();
-        return true;
-    }
+    if (key == KeyPress::escapeKey) { continueButton.triggerClick(); return true; }
+    if (key == KeyPress::leftKey) { stepScene (-1); return true; }
+    if (key == KeyPress::rightKey) { stepScene (1); return true; }
     return false;
+}
+void StudioEnvironmentWelcome::chooseWeatherCity()
+{
+    if (! preludeEnabled || ! isShowing() || getPeer() == nullptr) return;
+    auto* window = new AlertWindow ("Choose weather city",
+        "Search for a city or town. The name you enter is sent to Open-Meteo's geocoding service; no location permission is required.",
+        MessageBoxIconType::NoIcon, this);
+    window->addTextEditor ("city", {}, "City / region");
+    window->addButton ("Search", 1, KeyPress (KeyPress::returnKey));
+    window->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
+    const SafePointer<StudioEnvironmentWelcome> safe (this);
+    window->enterModalState (true, ModalCallbackFunction::create ([safe, window] (int result)
+    {
+        if (result != 1 || safe == nullptr || ! safe->preludeEnabled || ! safe->isShowing()) return;
+        const auto query = window->getTextEditorContents ("city").trim();
+        if (query.length() < 2) return;
+        safe->weather.start();
+        safe->weather.searchCity (query);
+        safe->tickWeather();
+    }), true);
+}
+
+void StudioEnvironmentWelcome::tickWeather()
+{
+    if (! preludeEnabled || ! isVisible() || getPeer() == nullptr) return;
+    weather.tick();
+    auto summary = weather.summary(), attribution = weather.attribution();
+    if (summary != weatherSummary || attribution != weatherAttribution)
+    {
+        weatherSummary = std::move (summary);
+        weatherAttribution = std::move (attribution);
+        repaint (preludePanel);
+    }
+    Array<PreludeWeather::City> choices;
+    if (weather.takeCityChoices (choices))
+    {
+        PopupMenu cities;
+        const SafePointer<StudioEnvironmentWelcome> safe (this);
+        for (int i = 0; i < choices.size(); ++i)
+            cities.addItem (i + 1, choices[i].name);
+        cities.showMenuAsync (PopupMenu::Options().withTargetComponent (&settings), [safe, choices] (int result)
+        {
+            if (safe == nullptr || ! safe->preludeEnabled || ! safe->isShowing()) return;
+            if (result > 0 && result <= choices.size()) safe->weather.selectCity (choices[result - 1]);
+            else safe->weather.cancelCitySelection();
+            safe->tickWeather();
+        });
+    }
+}
+
+void StudioEnvironmentWelcome::refreshPrelude()
+{
+    nextPreludeAt = Time::getMillisecondCounterHiRes() + 1000.0;
+    if (! preludeEnabled) return;
+    const auto now = Time::getCurrentTime();
+    const auto date = now.formatted ("%A, %B %d, %Y");
+    const auto clock = now.formatted ("%I:%M %p").trimCharactersAtStart ("0");
+    if (date == preludeDate && clock == preludeTime) return;
+    if (date != preludeDate)
+    {
+        const prelude::Date civil { now.getYear(), now.getMonth() + 1, now.getDayOfMonth() };
+        if (auto* item = prelude::today (civil))
+        {
+            historyTitle = String (item->year) + "  /  " + fromText (item->title);
+            historyDetail = fromText (item->detail);
+            historySource = fromText (item->sourceUrl);
+        }
+        else
+        {
+            historyTitle = "The musical almanac";
+            historyDetail = "No verified entry for this date yet.";
+            historySource.clear();
+        }
+        constexpr const char* months[] { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+        auto dates = prelude::upcoming (civil);
+        for (std::size_t i = 0; i < dates.size(); ++i)
+        {
+            const auto& row = dates[i];
+            calendarLines[i] = row.entry == nullptr ? String()
+                : String (months[row.date.month - 1]) + " " + String (row.date.day)
+                  + "  /  " + fromText (row.entry->title) + " (" + String (row.entry->year) + ")";
+        }
+    }
+    preludeDate = date;
+    preludeTime = clock;
+    String description = "Choose a project or background. Daily Prelude: " + date + ", " + clock
+                       + ". " + historyTitle + ". " + historyDetail;
+    for (const auto& line : calendarLines)
+        if (line.isNotEmpty()) description += ". " + line;
+    description += ". " + weather.summary() + ". " + weather.attribution();
+    setDescription (description);
+    if (isVisible() && ! preludePanel.isEmpty()) repaint (preludePanel);
+}
+
+void StudioEnvironmentWelcome::paintIdentity (Graphics& g)
+{
+    if (identityPanel.isEmpty()) return;
+    drawPanel (g, identityPanel);
+    auto area = identityPanel.reduced (jmin (appearance.px (14), 15));
+    const auto height = (float) area.getHeight();
+    const auto width = (float) area.getWidth();
+    const auto gold = Colour (0xffdfc28b), cream = Colour (0xfff5eee0);
+    const auto centered = Justification::centred;
+    auto top = area.removeFromTop (roundToInt (height * 0.17f));
+    auto main = area.removeFromTop (roundToInt (height * 0.32f));
+    fitted (g, "THE COMPOSER'S", top, jmin (appearance.fontSize (21.0f), width / 13.0f, (float) top.getHeight() * 0.88f),
+            gold, 1, true, Font::plain, centered);
+    fitted (g, "STUDIO", main, jmin (appearance.fontSize (57.0f), width / 4.6f, (float) main.getHeight() * 0.98f),
+            cream, 1, true, Font::plain, centered);
+    g.setColour (Colour (0xffaa8a56));
+    g.fillRect (area.getX() + area.getWidth() / 8, area.getY(), area.getWidth() * 3 / 4, 1);
+    area.removeFromTop (2);
+    auto motto = area.removeFromTop (roundToInt (height * 0.17f));
+    fitted (g, "Where imagination becomes music.", motto, jmin (appearance.fontSize (15.0f),
+            (float) motto.getHeight() * 0.85f, width / 17.0f), gold, 1, true, Font::italic, centered);
+    fitted (g, "A private space for composition, orchestration, recording and musical discovery. Bring your music to life, from first idea to finished performance.",
+            area, jmin (appearance.fontSize (14.0f), (float) area.getHeight() / 3.3f),
+            cream, 4, false, Font::plain, centered);
+}
+
+void StudioEnvironmentWelcome::paintPrelude (Graphics& g)
+{
+    if (! preludeEnabled || preludePanel.isEmpty()) return;
+    drawPanel (g, preludePanel);
+    auto area = preludePanel.reduced (jmin (appearance.px (12), 14));
+    const auto height = (float) area.getHeight();
+    const auto width = (float) area.getWidth();
+    const auto gold = Colour (0xffdfc28b), cream = Colour (0xfff5eee0), muted = Colour (0xffd2c9bb);
+    const auto centered = Justification::centred;
+    auto take = [&] (float proportion) { return area.removeFromTop (roundToInt (height * proportion)); };
+    auto section = [&] (const String& text, float proportion, float font)
+    {
+        auto row = take (proportion);
+        fitted (g, text, row, jmin (appearance.fontSize (font), (float) row.getHeight() * 0.88f), gold, 1, false, Font::bold, centered);
+    };
+    auto separator = [&]
+    {
+        auto row = take (0.021f);
+        g.setColour (Colour (0x9eaa8a56));
+        g.fillRect (row.getX(), row.getCentreY(), row.getWidth(), 1);
+    };
+    auto name = take (0.083f);
+    fitted (g, "THE DAILY PRELUDE", name, jmin (appearance.fontSize (18.0f), width / 12.0f, (float) name.getHeight() * 0.93f),
+            gold, 1, true, Font::plain, centered);
+    auto date = take (0.071f);
+    fitted (g, preludeDate, date, jmin (appearance.fontSize (14.0f), (float) date.getHeight() * 0.9f),
+            cream, 1, false, Font::plain, centered);
+    auto time = take (0.129f);
+    fitted (g, preludeTime, time, jmin (appearance.fontSize (43.0f), (float) time.getHeight() * 0.95f),
+            cream, 1, true, Font::plain, centered);
+    auto weatherRow = take (0.105f);
+    auto conditions = weatherRow.removeFromTop (weatherRow.getHeight() * 56 / 100);
+    fitted (g, weatherSummary.isEmpty() ? weather.summary() : weatherSummary, conditions,
+            jmin (appearance.fontSize (13.0f), (float) conditions.getHeight() * 0.89f), cream, 1, false, Font::plain, centered);
+    fitted (g, weatherAttribution, weatherRow,
+            jmin (appearance.fontSize (10.0f), (float) weatherRow.getHeight() * 0.85f), muted, 1, false, Font::plain, centered);
+    separator();
+    section ("ON THIS DAY IN MUSIC", 0.072f, 13.0f);
+    auto event = take (0.080f);
+    fitted (g, historyTitle, event, jmin (appearance.fontSize (14.0f), (float) event.getHeight() * 0.9f),
+            cream, 1, false, Font::bold, Justification::centredLeft);
+    auto detail = take (0.152f);
+    fitted (g, historyDetail, detail, jmin (appearance.fontSize (13.0f), (float) detail.getHeight() / 3.25f),
+            cream, 4);
+    separator();
+    section ("COMPOSER'S CALENDAR", 0.07f, 13.0f);
+    const int count = (int) std::count_if (calendarLines.begin(), calendarLines.end(),
+                                         [] (const auto& line) { return line.isNotEmpty(); });
+    if (count == 0)
+        fitted (g, "No upcoming entries in the current catalog.", area,
+                jmin (appearance.fontSize (12.0f), (float) area.getHeight() / 2.3f), muted, 2);
+    else
+        for (const auto& line : calendarLines)
+            if (line.isNotEmpty())
+            {
+                auto row = area.removeFromTop (jmin (area.getHeight(), roundToInt (height * 0.066f)));
+                fitted (g, line, row, jmin (appearance.fontSize (12.0f), (float) row.getHeight() * 0.94f),
+                        cream, 1);
+            }
 }
 
 void StudioEnvironmentWelcome::paint (Graphics& g)
 {
     const auto bounds = getLocalBounds();
-    g.fillAll (colours::canvas);
-    if (artwork.isValid())
-        drawCover (g, artwork, bounds.toFloat());
-
-    // The artwork stays unobstructed toward the right; the left gradient keeps
-    // project actions legible regardless of the selected photograph.
-    g.setGradientFill (ColourGradient (Colour (0xed0b1019), 0.0f, (float) getHeight() / 2,
-                                       Colour (0x000b1019), (float) getWidth() * 0.75f,
-                                       (float) getHeight() / 2, false));
-    g.fillAll();
-    g.setGradientFill (ColourGradient (Colour (0x0010151d), 0.0f, (float) getHeight() * 0.63f,
-                                       Colour (0xf40b1019), 0.0f, (float) getHeight(), false));
-    g.fillAll();
-
-    const auto& m = appearance;
-    const int left = m.px (26);
-    const int top = m.px (27);
-    g.setColour (colours::action);
-    g.setFont (uiFont (11.0f, Font::bold));
-    g.drawText ("WELCOME TO", left, top, m.span (260), m.line (13, 8), Justification::centredLeft);
-    g.setColour (colours::text);
-    g.setFont (uiFont (38.0f, Font::bold));
-    g.drawFittedText ("STUDIO", left, top + m.line (15, 10), jmin (m.span (360), getWidth() * 3 / 5), m.line (43, 8),
-                      Justification::centredLeft, 1);
-    g.setColour (colours::secondary);
-    g.setFont (uiFont (13.0f));
-    const auto subtitleHeight = m.line (14, 8);
-    const auto subtitleTop = jmin (top + m.line (70, 8),
-                                  newProject.getY() - subtitleHeight - m.px (4));
-    String sceneDescription = scenes[(std::size_t) scene].title;
-    if (getWidth() >= m.span (850))
-        sceneDescription += "  |  " + String (scenes[(std::size_t) scene].subtitle);
-    g.drawFittedText (sceneDescription, left, subtitleTop, jmin (getWidth() * 3 / 5, m.span (520)),
-                      m.line (14, 8), Justification::centredLeft, 1);
-
-    g.setColour (colours::secondary.withAlpha (0.65f));
+    g.fillAll (Colour (0xff11151c));
+    const auto fade = previousArtwork.isValid()
+        ? jlimit (0.0, 1.0, (Time::getMillisecondCounterHiRes() - fadeStarted) / fadeDuration) : 1.0;
+    const auto alpha = (float) (fade * fade * (3.0 - 2.0 * fade));
+    auto drawScene = [&] (const Image& current, const Image& previous)
+    {
+        if (previous.isValid()) drawCover (g, previous, bounds.toFloat());
+        Graphics::ScopedSaveState state (g);
+        g.setOpacity (previous.isValid() ? alpha : 1.0f);
+        drawCover (g, current, bounds.toFloat());
+    };
+    drawScene (artwork, previousArtwork);
+    for (auto panel : { identityPanel, recentPanel, preludePanel })
+    {
+        if (panel.isEmpty() || ! softenedArtwork.isValid()) continue;
+        Graphics::ScopedSaveState state (g);
+        Path clip;
+        clip.addRoundedRectangle (panel.toFloat(), 8.0f);
+        g.reduceClipRegion (clip);
+        g.setImageResamplingQuality (Graphics::highResamplingQuality);
+        drawScene (softenedArtwork, previousSoftenedArtwork);
+    }
+    // Keep the middle of the cinematic image unobstructed. Scrims are
+    // localized to the title, recent-project panel and lower template shelf.
+    const float shelfTop = (float) jmax (0, templateHeading.getY() - appearance.px (26));
+    g.setGradientFill (ColourGradient (Colour (0xee11151d), 0.0f, (float) getHeight(),
+                                       Colour (0x0011151d), 0.0f, shelfTop, false));
+    g.fillRect (Rectangle<float> (0.0f, shelfTop, (float) getWidth(), (float) getHeight() - shelfTop));
+    paintIdentity (g);
+    paintPrelude (g);
+    drawPanel (g, recentPanel);
+    g.setColour (Colour (0xfff3eee5));
+    g.setFont (uiFont (15.0f, Font::bold));
+    g.drawFittedText ("New project", templateHeading, Justification::centredLeft, 1);
+    g.drawFittedText ("Recent projects", recentHeading, Justification::centredLeft, 1);
     g.setFont (uiFont (11.0f));
-    auto galleryCaption = Rectangle<int> (m.px (26), tiles[0]->getY() - m.line (13, 8),
-                                          m.span (230), m.line (13, 8));
-    if (galleryCaption.intersects (continueButton.getBounds()))
-        galleryCaption.setX (continueButton.getRight() + m.px (12));
-    g.drawText ("YOUR ENVIRONMENTS", galleryCaption, Justification::centredLeft);
+    if (! recentButtons.front().isVisible())
+        g.drawFittedText ("Your recent compositions will appear here.", recentEmpty, Justification::centredLeft, 2);
+    g.drawFittedText (scenes[(size_t) scene].title, sceneCaption, Justification::centredRight, 1);
 }
-
 void StudioEnvironmentWelcome::resized()
 {
     const auto& m = appearance;
-    const int margin = m.px (26);
-    const int gap = m.px (8);
-    const int buttonWidth = jmin (m.span (220), jmax (100, getWidth() / 3));
-    const int buttonHeight = jmin (m.control (39), jmax (28, getHeight() / 13));
-    const int tileHeight = jmin (m.px (114), jmax (72, getHeight() / 5));
-    const int tileTop = jmax (0, getHeight() - margin - tileHeight);
-    const int preferredButtonTop = jmax (m.px (158), tileTop - m.px (23) - 3 * buttonHeight - 2 * gap);
-    const int buttonTop = jmin (preferredButtonTop, tileTop - 3 * buttonHeight - 3 * gap);
-    newProject.setBounds (margin, buttonTop, buttonWidth, buttonHeight);
-    openProject.setBounds (margin, buttonTop + buttonHeight + gap, buttonWidth, buttonHeight);
-    continueButton.setBounds (margin, buttonTop + 2 * (buttonHeight + gap), buttonWidth, buttonHeight);
-
-    const int tileWidth = jmax (1, (getWidth() - margin * 2 - 4 * gap) / environments::sceneCount);
-    for (int i = 0; i < environments::sceneCount; ++i)
-        tiles[(std::size_t) i]->setBounds (margin + i * (tileWidth + gap), tileTop, tileWidth, tileHeight);
-
-    const int optionWidth = jmin (m.span (200), jmax (115, getWidth() / 3));
-    const int optionX = jmax (margin, getWidth() - margin - optionWidth);
-    const int optionHeight = m.control (24, 12);
-    launchToggle.setBounds (optionX, margin, optionWidth, optionHeight);
-    cycleToggle.setBounds (optionX, margin + optionHeight, optionWidth, optionHeight);
-    favouriteToggle.setBounds (optionX, margin + 2 * optionHeight, optionWidth, optionHeight);
-    rotationLabel.setBounds (optionX, margin + 3 * optionHeight, optionWidth, optionHeight);
-    rotationMode.setBounds (optionX, margin + 4 * optionHeight, optionWidth, m.control (28));
-    const int arrowWidth = jmin (m.span (85), optionWidth / 2);
-    previousButton.setBounds (optionX, margin + 4 * optionHeight + m.control (28) + gap,
-                              arrowWidth - gap / 2, m.control (27));
-    nextButton.setBounds (optionX + arrowWidth, margin + 4 * optionHeight + m.control (28) + gap,
-                          arrowWidth - gap / 2, m.control (27));
+    const int margin = jmin (m.px (20), jmax (8, getHeight() / 20));
+    const int gap = jmax (5, jmin (m.px (8), getHeight() / 45));
+    auto area = getLocalBounds().reduced (margin);
+    auto footer = area.removeFromBottom (jmin (m.control (42, 14), getHeight() / 9));
+    settings.setBounds (footer.removeFromRight (jmin (m.span (112), footer.getWidth() / 5)));
+    footer.removeFromRight (gap);
+    auto buttonWidth = jmin (m.span (190), jmax (1, (footer.getWidth() - 2 * gap) / 3));
+    openProject.setBounds (footer.removeFromLeft (buttonWidth));
+    footer.removeFromLeft (gap);
+    continueButton.setBounds (footer.removeFromLeft (buttonWidth));
+    footer.removeFromLeft (gap);
+    customTemplates.setBounds (footer.removeFromLeft (jmin (buttonWidth, footer.getWidth())));
+    sceneCaption = footer.reduced (gap, 0);
+    area.removeFromBottom (gap);
+    // One compact six-card shelf across the full width, leaving the
+    // central artwork clear. Bound its height even with enlarged text.
+    const int headingHeight = jmin (m.line (15, 6), jmax (1, area.getHeight() / 10));
+    const int cardHeight = jmax (1, jmin (m.control (112, 35), getHeight() / 4,
+                                        jmax (1, area.getHeight() / 2 - headingHeight - gap)));
+    auto shelf = area.removeFromBottom (cardHeight);
+    templateHeading = area.removeFromBottom (headingHeight);
+    area.removeFromBottom (gap);
+    const int tileGap = jmin (gap, jmax (0, (shelf.getWidth() - (int) tiles.size()) / ((int) tiles.size() - 1)));
+    const int widthForCards = shelf.getWidth() - tileGap * ((int) tiles.size() - 1);
+    for (size_t i = 0; i < tiles.size(); ++i)
+    {
+        const int left = (int) i * widthForCards / (int) tiles.size();
+        const int right = ((int) i + 1) * widthForCards / (int) tiles.size();
+        tiles[i]->setBounds (shelf.getX() + left + (int) i * tileGap, shelf.getY(),
+                             jmax (1, right - left), cardHeight);
+    }
+    // Two independent side columns over a full-window image. About four
+    // inches in nominal desktop points, with room for the center artwork.
+    const int sideWidth = jmax (1, jmin (m.span (376), area.getWidth() * 35 / 100));
+    auto left = area.removeFromLeft (sideWidth);
+    auto right = area.removeFromRight (sideWidth);
+    const int identityHeight = jmax (1, jmin (m.px (230), left.getHeight() * 57 / 100));
+    identityPanel = left.removeFromTop (identityHeight);
+    left.removeFromTop (gap);
+    auto recent = left;
+    preludePanel = preludeEnabled
+        ? right.removeFromTop (jmin (m.px (424), right.getHeight())) : Rectangle<int>();
+    const int count = (int) std::count_if (recentButtons.begin(), recentButtons.end(),
+                                         [] (const auto& button) { return button.isVisible(); });
+    const int pad = jmin (jmax (4, gap), jmax (1, recent.getHeight() / 12));
+    const int rows = jmax (1, count);
+    const int recentTitleHeight = jmax (1, jmin (headingHeight, recent.getHeight() / 4));
+    const int rowGap = jmin (gap, jmax (1, recent.getHeight() / 16));
+    const int rowHeight = jmax (1, jmin (m.control (34, 10),
+                                      (recent.getHeight() - recentTitleHeight - 2 * pad - rows * rowGap) / rows));
+    const int panelHeight = jmin (recent.getHeight(), recentTitleHeight + 2 * pad
+                                  + rows * (rowHeight + rowGap));
+    recentPanel = recent.removeFromTop (panelHeight);
+    recent = recentPanel.reduced (pad);
+    recentHeading = recent.removeFromTop (recentTitleHeight);
+    recentEmpty = recent;
+    for (auto& button : recentButtons)
+    {
+        if (button.isVisible())
+        {
+            recent.removeFromTop (rowGap);
+            button.setBounds (recent.removeFromTop (rowHeight));
+        }
+        else button.setBounds (Rectangle<int>());
+    }
 }
 }
