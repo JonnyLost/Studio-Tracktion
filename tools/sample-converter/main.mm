@@ -235,9 +235,13 @@ static NSButton* button(NSString* s,id owner,SEL action){return [NSButton button
                 auto reportFile=path(reportURL.path);
                 if(!fs::is_regular_file(reportFile)||fs::file_size(reportFile)>32*1024*1024)
                     throw std::runtime_error("Missing or oversized conversion report.");
-                id document=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:reportURL] options:0 error:nullptr];
+                NSData* reportData=[NSData dataWithContentsOfURL:reportURL];
+                if(!reportData)throw std::runtime_error("Could not read conversion report.");
+                id document=[NSJSONSerialization JSONObjectWithData:reportData options:0 error:nullptr];
                 if(![document isKindOfClass:NSDictionary.class]||![document[@"operation"] isEqual:@"convert"]
-                   ||![document[@"recordings"] isKindOfClass:NSArray.class])
+                   ||![document[@"recordings"] isKindOfClass:NSArray.class]
+                   ||![document[@"cancelled"] isKindOfClass:NSNumber.class]
+                   ||(document[@"discovered"]&&![document[@"discovered"] isKindOfClass:NSNumber.class]))
                     throw std::runtime_error("Choose a conversion report.");
                 auto rows=[NSMutableArray array];unsigned passed=0,failed=0;
                 std::set<std::string> paths;
