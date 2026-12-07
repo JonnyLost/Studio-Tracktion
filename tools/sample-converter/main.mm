@@ -306,6 +306,7 @@ static void writeReport(NSDictionary* report,const fs::path& dest,NSString* labe
                 [fingerprints addObject:@{@"sha256":ns(hash),@"operation":ns(kind)}];
             }
             if(!conversions.count)throw std::runtime_error("Select the original conversion reports.");
+            std::map<std::string,Receipt> conversionsByPath;
             for(NSString* hash in conversions){
                 id report=conversions[hash];
                 auto rows=[NSMutableDictionary dictionary];
@@ -317,6 +318,14 @@ static void writeReport(NSDictionary* report,const fs::path& dest,NSString* labe
                     rows[ns(key)]=row;
                     gathered->discover(name);
                     const auto state=field(row,@"status");
+                    if(state=="converted"||state=="reused"){
+                        const auto item=receipt(row,true);
+                        checkReceipt(item);
+                        const auto [existing,added]=conversionsByPath.emplace(key,item);
+                        if(!added&&(existing->second.sourceHash!=item.sourceHash
+                           ||existing->second.wavHash!=item.wavHash||existing->second.output!=item.output
+                           ||!samePcm(existing->second.pcm,item.pcm)))gathered->conflicts.insert(key);
+                    }
                     if(state=="skipped"&&(filter.empty()||garritanSuffix(name)==filter))
                         gathered->failures[key]=field(row,@"reason");
                 }
@@ -460,11 +469,19 @@ static void writeReport(NSDictionary* report,const fs::path& dest,NSString* labe
                    ||![document[@"cancelled"] isKindOfClass:NSNumber.class]
                    ||(document[@"discovered"]&&![document[@"discovered"] isKindOfClass:NSNumber.class]))
                     throw std::runtime_error("Choose a conversion report.");
-                auto rows=[NSMutableArray array];unsigned passed=0,failed=0;
+                auto rows=[NSMutableArray array];unsigned passed=0,failed=0,outside=0;
+                const auto filter=familyKey(field(document,@"raw_family_filter"));
                 std::set<std::string> paths;
                 for(id entry in document[@"recordings"]){
                     if(cancelled.load())break;
                     auto row=[NSMutableDictionary dictionary];
+                    const auto state=field(entry,@"status");
+                    const auto name=field(entry,@"source");
+                    if(state=="outside_batch"||(state=="skipped"&&!filter.empty()&&garritanSuffix(name)!=filter)){
+                        [rows addObject:@{@"source":ns(name),@"status":@"outside_batch"}];
+                        ++outside;
+                        continue;
+                    }
                     try{
                         if(![entry isKindOfClass:NSDictionary.class])throw std::runtime_error("Invalid recording row.");
                         for(NSString* key in @[@"source",@"output",@"source_sha256",@"wav_sha256"])
@@ -486,12 +503,12 @@ static void writeReport(NSDictionary* report,const fs::path& dest,NSString* labe
                     && failed==0&&passed==expected&&expected>0
                     && (!document[@"discovered"]||[document[@"discovered"] unsignedLongLongValue]==expected);
                 auto result=@{@"operation":@"verify",@"complete":@(complete),@"recordings":rows,@"conversion_report_sha256":ns(sha(reportFile)),
-                    @"cancelled":@(cancelled.load()),@"expected":@(expected),@"verified":@(passed),@"unverified":@(failed)};
+                    @"cancelled":@(cancelled.load()),@"expected":@(expected),@"verified":@(passed),@"unverified":@(failed),@"outside_batch":@(outside)};
                 auto name=[NSString stringWithFormat:@"Studio Sample Verification %@.json",NSUUID.UUID.UUIDString];
                 auto output=[ns(fs::canonical(dest).string()) stringByAppendingPathComponent:name];
                 NSData* json=[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:nullptr];
                 if(![json writeToFile:output options:NSDataWritingWithoutOverwriting error:nullptr])throw std::runtime_error("Could not write verification report.");
-                message=[NSString stringWithFormat:@"%u verified, %u unverified. Report: %@",passed,failed,output];
+                message=[NSString stringWithFormat:@"%u verified, %u unverified, %u outside batch. Report: %@",passed,failed,outside,output];
             }catch(const std::exception& e){message=ns(e.what());}
             dispatch_async(dispatch_get_main_queue(), ^{busy=NO;status.stringValue=@"Verification finished";[self append:message];[self refresh];});
         }

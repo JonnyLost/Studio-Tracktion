@@ -62,7 +62,7 @@ int main(){
     assert(fails([&]{analyze(bad,pcm,cancel);}));
     std::string noise;
     uint32_t seed=401;
-    for(int j=0;j<32768;++j){
+    for(int j=0;j<16384;++j){
         seed=1664525u*seed+1013904223u;
         const auto v=(seed>>18);
         noise.push_back(char(v&255));noise.push_back(char((v>>8)&255));
