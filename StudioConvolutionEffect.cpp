@@ -48,7 +48,7 @@ void ConvolutionPlugin::valueTreePropertyChanged(ValueTree& node,const Identifie
             selectionRevision.fetch_add(1);loadState.store(3);
             // Undo/redo requests a normal Tracktion graph refresh. Until an
             // appropriate graph prepares, the mismatched insert passes dry.
-            edit.restartPlayback();
+            if(!explicitSelectionChange)edit.restartPlayback();
         }
     }
     Plugin::valueTreePropertyChanged(node,key);
@@ -69,7 +69,9 @@ Result ConvolutionPlugin::select(const String& encoded)
     te::Plugin::Ptr keep(this);
     transport.freePlaybackContext();
     auto& undo=edit.getUndoManager();undo.beginNewTransaction("Change convolution acoustic space");
-    state.setProperty(irKey,encoded,&undo);undo.beginNewTransaction();
+    explicitSelectionChange=true;
+    state.setProperty(irKey,encoded,&undo);
+    explicitSelectionChange=false;undo.beginNewTransaction();
     edit.dispatchPendingUpdatesSynchronously();transport.ensureContextAllocated();
     return Result::ok();
 }

@@ -507,7 +507,7 @@ Result verifyConvolutionInsert()
     registerPlugins(engine);engine.getPluginManager().createBuiltInType<DryPiano>();
     HostedDevice device(engine);
     const auto work=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("studio-c8","");
-    struct Cleanup{juce::File f;~Cleanup(){convolution::testRegistryOverride={};f.deleteRecursively();}} cleanup{work};
+    struct Cleanup{juce::File f;~Cleanup(){convolution::testRegistryOverride=juce::File();f.deleteRecursively();}} cleanup{work};
     namespace lib=acoustics::library;
     const auto root=work.getChildFile("IR");
     convolution::testRegistryOverride=work.getChildFile("Registry.xml");
@@ -542,7 +542,13 @@ Result verifyConvolutionInsert()
     const auto tail=wet.output.getMagnitude(0,testRate/2,testRate/2);
     if(!std::isfinite(tail)||tail<.0001f||energyDb(wet.output,0,&dry.output)<-60)
         return Result::fail("C8 wet response/tail");
-    if(energyDb(wet.output,0)==energyDb(wet.output,1))return Result::fail("C8 matrix stereo output");
+    double stereoDifference=0;
+    for(int i=0;i<wet.output.getNumSamples();++i)
+        stereoDifference+=std::abs(wet.output.getSample(0,i)-wet.output.getSample(1,i));
+    if(stereoDifference<.001)return Result::fail("C8 matrix stereo output");
+    fx->setControls({0,1,1,false});
+    const auto live=device.capture(*edit,{},-1,[&](int block){if(block==5)fx->setControls({1,1,1,false});});
+    if(energyDb(live.output,0,&wet.output)>-75)return Result::fail("C8 live control publication");
     fx->setControls({.65f,.7f,.8f,true});
     if(energyDb(device.capture(*edit).output,0,&dry.output)>-90)return Result::fail("C8 bypass dry");
     fx->setControls({0,1,1,false});
@@ -567,16 +573,24 @@ Result verifyConvolutionInsert()
     if(restored)for(auto* p:restored->pluginList.getPlugins())if(p->itemID==effectId)again=dynamic_cast<ConvolutionPlugin*>(p);
     if(!again||again->selection()!=convolution::encode(room)||std::abs(again->controls().mix-.65f)>.001f||
        energyDb(device.capture(*edit).output,0,&expected.output)>-75)return Result::fail("C8 project recall");
-    const auto asset=lib::audioFile(root,preset);
-    if(!asset.deleteFile())return Result::fail("C8 simulate missing audio");
-    if(energyDb(device.capture(*edit).output,0,&dry.output)>-90)return Result::fail("C8 missing room dry safety");
-    // Master uses the same native processor and its own persistent state.
+    // Independently configured master processor, with track insert dry.
+    again->setControls({0,1,1,false});
     auto master=edit->getPluginCache().createNewPlugin(ConvolutionPlugin::xmlTypeName,{});
-    if(!master)return Result::fail("C8 master creation");
+    auto* masterFX=dynamic_cast<ConvolutionPlugin*>(master.get());
+    if(!masterFX)return Result::fail("C8 master creation");
     edit->getMasterPluginList().insertPlugin(master,-1,nullptr);
     if(edit->getMasterPluginList().indexOf(master.get())<0)return Result::fail("C8 master insertion");
     if(energyDb(device.capture(*edit).output,0,&dry.output)>-90)return Result::fail("C8 master empty dry");
-    std::printf("C8 hosted convolution insert: wet tail, bypass, zero mix, stopped selection, failed load, recall and master dry passed.\n");
+    if(auto r=masterFX->select(convolution::encode(room));r.failed())return r;
+    masterFX->setControls({1,1,1,false});
+    const auto masterWet=device.capture(*edit);
+    if(masterWet.output.getMagnitude(0,testRate/2,testRate/2)<.0001f||
+       energyDb(masterWet.output,0,&dry.output)<-60)return Result::fail("C8 master wet playback");
+    again->setControls({.65f,.7f,.8f,false});
+    const auto asset=lib::audioFile(root,preset);
+    if(!asset.deleteFile())return Result::fail("C8 simulate missing audio");
+    if(energyDb(device.capture(*edit).output,0,&dry.output)>-90)return Result::fail("C8 missing room dry safety on track and master");
+    std::printf("C8 hosted convolution insert: wet tail, bypass, zero mix, live controls, stopped selection, failed load, recall and master playback passed.\n");
     return Result::ok();
 }
 

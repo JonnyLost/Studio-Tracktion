@@ -20,5 +20,5 @@ shared returns for orchestras. No parameter automation lanes yet. Controls persi
 Editor resolver keyed to project generation and plugin ID, guards busy/frozen/recording and deleted
 tracks. Controls live during playback; room changes, library installation and undo/redo stopped only.
 Tests use synthetic fixtures in hosted device: neutral, wet tail, bypass, zero mix, selection gate,
-missing resource dry, save/reopen, master empty insertion. Physical Mac tests and large-session
+missing resource dry, live control publication, save/reopen, master dry/wet playback. Physical Mac tests and large-session
 benchmark outstanding. C9 Workshop, real-world recordings and Ambience remain deferred.

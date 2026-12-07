@@ -43,6 +43,7 @@ private:
     std::unique_ptr<acoustics::Core> dsp;
     Publication<acoustics::Controls> publication;
     unsigned accepted=0;
+    bool explicitSelectionChange=false; // settings-thread only
     int maximum=1;
     float meterTime=14400;
     std::atomic<float> input{0},output{0};
