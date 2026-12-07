@@ -158,6 +158,7 @@ public:
     ~Editor() override{stopTimer();stopPreview();}
     void stopPreview()
     {
+        if(activeAuditioner==this)activeAuditioner=nullptr;
         if(manager!=nullptr){manager->removeAudioCallback(&player);manager=nullptr;}
         player.setSource(nullptr);memorySource.reset();preview.setSize(0,0);
     }
@@ -204,6 +205,7 @@ private:
     TextEditor name,credit;
     ToggleButton rights;
     Waveform wave;
+    inline static Editor* activeAuditioner=nullptr; // settings-thread only, one Workshop audition at a time
     AudioDeviceManager* manager=nullptr;
     AudioBuffer<float> preview;
     std::unique_ptr<MemoryAudioSource> memorySource;
@@ -263,7 +265,10 @@ private:
             summary+="Ch "+String(int(i+1))+": "+String(Decibels::gainToDecibels(s.peak,-160.f),1)+" dBFS peak at "+String(s.peakMs,2)+" ms"
                 +(i+1==metrics.size()?"":i%2==0?"   |   ":"\n");
         }
-        stats.setText(summary,dontSendNotification);stats.setTooltip("Peak times are not verified direct-arrival times. RMS and energy are calculated by the analysis core.");
+        stats.setText(summary,dontSendNotification);
+        String report="Peak times are not verified direct arrivals. Full-source RMS and sum-of-squares:";
+        for(size_t i=0;i<metrics.size();++i)report+="\nCh "+String(int(i+1))+" | RMS "+String(Decibels::gainToDecibels(float(metrics[i].rms),-160.f),1)+" dBFS | Energy "+String(metrics[i].energy,6);
+        stats.setTooltip(report);
         for(auto* s:{&origin,&directEnd,&end})s->setRange(0,std::floor(duration*1000.)/1000.,.001);
         origin.setValue(0,dontSendNotification);directEnd.setValue(0,dontSendNotification);end.setValue(std::min(4000.,duration),dontSendNotification);
         fadeIn.setValue(std::min(5.,duration*.05),dontSendNotification);fadeOut.setValue(std::min(100.,duration*.1),dontSendNotification);
@@ -292,8 +297,11 @@ private:
     }
     void invalidate()
     {
+        const bool displayedPrepared=validPrepared&&view.getSelectedId()==2;
         stopPreview();validPrepared=false;prepared={};view.setSelectedId(1,dontSendNotification);
-        refreshWave();refreshState();setStatus("Edit changed; prepare before audition or save.");
+        // Marker/gain dragging does not rescan a potentially 30-second source.
+        if(displayedPrepared)refreshWave();else updateMarks();
+        refreshState();setStatus("Edit changed; prepare before audition or save.");
     }
     void refreshWave()
     {
@@ -324,10 +332,11 @@ private:
         {setStatus("An active stereo output device is required.");return;}
         const double rate=device->getCurrentSampleRate();
         if(auto r=w::audition(prepared,rate,dryOnly,preview);r.failed()){setStatus(r.getErrorMessage());return;}
+        if(activeAuditioner!=nullptr&&activeAuditioner!=this)activeAuditioner->stopPreview();
         memorySource=std::make_unique<MemoryAudioSource>(preview,false,false);
         player.setSource(memorySource.get());manager=&devices;previewRate=rate;
         previewDeadline=Time::getMillisecondCounterHiRes()+1000.*preview.getNumSamples()/rate+150.;
-        manager->addAudioCallback(&player);
+        manager->addAudioCallback(&player);activeAuditioner=this;
         setStatus(dryOnly?"Dry reference audition (monitor only).":"Wet audition (monitor only; capped level).");
     }
     void saveNow()
