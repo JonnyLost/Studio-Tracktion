@@ -411,6 +411,148 @@ int runLibraryTest()
     sampler::Instrument offline;
     if(sampler::Plugin::preparePreset(portable.getChildFile(first.getFileName()),{},offline).failed()||offline.zones.size()!=1)
         return fail("G1.6 offline source reload");
+
+    // G1.8: original headerless PCM only, no identical reference WAV.
+    {
+    const auto reviewDefs=sandbox.getChildFile("G18 definitions");
+    const auto reviewSamples=sandbox.getChildFile("G18 samples");
+    const auto reviewDest=sandbox.getChildFile("G18 destination");
+    if(reviewDefs.createDirectory().failed()||reviewSamples.createDirectory().failed())
+        return fail("audition fixture folders");
+    const auto reviewPatch=reviewDefs.getChildFile("Celesta synthetic.sfz");
+    const auto unrelatedPatch=reviewDefs.getChildFile("Other synthetic.sfz");
+    const auto rawOne=reviewSamples.getChildFile("Note A.audio");
+    const auto rawTwo=reviewSamples.getChildFile("Note B.audio");
+    auto makeTone=[&](const File& file,double hz){
+        std::ofstream out(recovery::localPath(file),std::ios::binary);
+        if(!out)return false;
+        for(int i=0;i<16000;++i){
+            const auto v=std::int32_t(12000.0*std::sin(6.283185307179586*hz*i/44100.0));
+            recovery::writeLittle(out,std::uint32_t(v),2);
+            recovery::writeLittle(out,std::uint32_t(v/2),2);
+        }
+        return bool(out.flush());
+    };
+    if(!makeTone(rawOne,440)||!makeTone(rawTwo,660)||
+       !reviewPatch.replaceWithText("<region> sample=Note A.audio key=A4 ampeg_attack=6.02385e-009 loop_mode=loop_continuous loop_start=100 loop_end=15000\n<region> sample=Note B.audio key=E5 ampeg_attack=6.02385e-009\n")||
+       !unrelatedPatch.replaceWithText("<region> sample=Note A.audio key=A4\n"))
+        return fail("audition fixture data");
+    Progress reviewBeforeProgress;auto reviewBefore=scan(reviewDefs,reviewBeforeProgress,{},reviewSamples,reviewDest,"GPO4");
+    const auto findReview=[&](const Inventory& list,const File& file)->const Definition*{
+        const auto canonical=recovery::localFile(std::filesystem::canonical(recovery::localPath(file)));
+        for(const auto& d:list.definitions)if(d.source==canonical)return &d;return nullptr;
+    };
+    auto* reviewItem=findReview(reviewBefore,reviewPatch);
+    if(!reviewBefore.complete||!reviewBefore.recoverySources||!reviewItem||
+       reviewItem->pendingRaw.size()!=2||reviewItem->compatibility!=Compatibility::unsupported||
+       reviewBefore.auditionSupported!=0||reviewBefore.uniqueVerified!=0)
+    {
+        std::fprintf(stderr,"G1.8 discovery: complete=%d, roots=%d, item=%d, pending=%zu, verified=%d, audition=%d\n",int(reviewBefore.complete),int(bool(reviewBefore.recoverySources)),int(reviewItem!=nullptr),reviewItem?reviewItem->pendingRaw.size():std::size_t(0),reviewBefore.uniqueVerified,reviewBefore.auditionSupported);
+        if(reviewItem)std::fprintf(stderr,"%s\n",reviewItem->issues.joinIntoString("\n").toRawUTF8());
+        return fail("unapproved raw discovery");
+    }
+    recovery::AuditionReview review;
+    review.roots=reviewBefore.recoverySources;review.definition=reviewItem->source;
+    review.destination=reviewDest;review.recordings=reviewItem->pendingRaw;
+    std::atomic<bool> reviewCancelled{true},reviewRunning{false};
+    if(recovery::prepareAudition(review,reviewCancelled).wasOk()||
+       recovery::saveAudition(review,reviewRunning).wasOk())
+        return fail("audition cancellation and approval gate");
+    if(auto result=recovery::prepareAudition(review,reviewRunning);result.failed()){
+        std::fprintf(stderr,"%s\n",result.getErrorMessage().toRawUTF8());return fail("candidate screening");
+    }
+    int choice=-1;
+    for(std::size_t i=0;i<review.choices.size();++i){
+        const auto& p=review.choices[i].format;
+        if(p.bits==16&&p.channels==2&&!p.bigEndian)choice=int(i);
+    }
+    if(choice<0||recovery::previewAudition(review,choice,44100,reviewRunning).failed()||
+       !review.preview.existsAsFile()||recovery::saveAudition(review,reviewCancelled).wasOk()||
+       recovery::saveAudition(review,reviewRunning).failed())
+        return fail("preview and explicit checksum-scoped approval");
+    {
+        std::ifstream audition(recovery::localPath(review.preview),std::ios::binary);
+        const auto p=recovery::inspect(audition,std::uint64_t(review.preview.getSize()));
+        if(p.bits!=16||p.channels!=2||p.rate!=44100)return fail("preview WAV layout");
+    }
+    Progress reviewAfterProgress;auto reviewAfter=scan(reviewDefs,reviewAfterProgress,{},reviewSamples,reviewDest,"GPO4");
+    const auto* accepted=findReview(reviewAfter,reviewPatch);
+    const auto* unrelated=findReview(reviewAfter,unrelatedPatch);
+    if(!accepted||!unrelated||accepted->compatibility!=Compatibility::partial||
+       unrelated->compatibility!=Compatibility::unsupported||reviewAfter.uniqueVerified!=0||
+       reviewAfter.auditionSupported!=2||!accepted->pendingRaw.empty())
+        return fail("audition scope and independent verification separation");
+    File auditionPreset;
+    if(convert(reviewAfter,*accepted,reviewDest,false,reviewAfterProgress,auditionPreset).wasOk()||
+       convert(reviewAfter,*accepted,reviewDest,true,reviewAfterProgress,auditionPreset).failed()||
+       !auditionPreset.existsAsFile())
+        return fail("explicit partial approval and native audition conversion");
+    if(!makeTone(rawOne,442))return fail("changed source fixture");
+    Progress reviewChangedProgress;auto reviewChanged=scan(reviewDefs,reviewChangedProgress,{},reviewSamples,reviewDest,"GPO4");
+    const auto* changed=findReview(reviewChanged,reviewPatch);
+    if(!changed||changed->compatibility!=Compatibility::unsupported||changed->pendingRaw.size()!=1||
+       reviewChanged.auditionSupported!=1)
+        return fail("changed original invalidates only its own approval");
+    const auto noise=reviewSamples.getChildFile("Noise.audio");
+    std::vector<char> noiseBytes(16384);std::uint32_t rng=0x13572468;
+    for(auto& x:noiseBytes){rng=rng*1664525u+1013904223u;x=char(rng>>24);}
+    if(!noise.replaceWithData(noiseBytes.data(),noiseBytes.size()))return fail("noise fixture");
+    recovery::AuditionReview rejected;rejected.roots=reviewBefore.recoverySources;
+    rejected.definition=reviewItem->source;rejected.destination=reviewDest;
+    rejected.recordings.emplace(recovery::localFile(std::filesystem::canonical(recovery::localPath(noise))),1);
+    if(recovery::prepareAudition(rejected,reviewRunning).wasOk())
+        return fail("noise-like unknown data must not be approved");
+
+    }
+
+    {
+        // G1.9: source-defined curves survive a recovered preset round-trip;
+        // a named bank fallback is scoped to one exact flute program.
+        const auto dd=sandbox.getChildFile("G19 definitions");
+        const auto ss=sandbox.getChildFile("G19 recordings");
+        const auto dest19=sandbox.getChildFile("G19 installed");
+        if(dd.createDirectory().failed()||ss.createDirectory().failed())return fail("CC1 fixture folders");
+        const auto explicitPatch=dd.getChildFile("Explicit dynamics.sfz");
+        const auto flutePatch=dd.getChildFile("Flute Solo V.sfz");
+        const auto pianoPatch=dd.getChildFile("Celesta.sfz");
+        const auto bank19=dd.getChildFile("GPO.FLT.bank.xml");
+        if(!reference.copyFileTo(ss.getChildFile("Tone.wav"))
+           ||!explicitPatch.replaceWithText("<control> set_cc1=64 set_cc21=62\n<region> sample=Tone.wav key=C4 amplitude=0 amplitude_cc1=100 amplitude_curvecc1=17 amplitude_smoothcc1=50 amp_veltrack=0 ampeg_release=0 ampeg_release_oncc21=0.157026 ampeg_release_curvecc21=18\n<curve> curve_index=17 v000=0.1 v064=0.6 v127=1\n<curve> curve_index=18 v000=.197826 v062=.490482 v127=1\n")
+           ||!flutePatch.replaceWithText("<region> sample=Tone.wav key=C4 amp_veltrack=0\n")
+           ||!pianoPatch.replaceWithText("<region> sample=Tone.wav key=C4\n")
+           ||!bank19.replaceWithText("<AriaBank vendor=\"Garritan\"><AriaProgram name=\"Standard/1. Woodwinds/1. Flutes/Flute Solo Vib\"><AriaElement path=\"Flute Solo V.sfz\"/></AriaProgram></AriaBank>"))
+            return fail("CC1 fixture data");
+        Progress p19;auto inv19=scan(dd,p19,{},ss,dest19,"GPO4");
+        auto lookup=[&](const File& file)->const Definition*{
+            for(const auto& entry:inv19.definitions)if(entry.source.getFileName()==file.getFileName())return &entry;
+            return nullptr;
+        };
+        auto* exp=lookup(explicitPatch);auto* fl=lookup(flutePatch);auto* pc=lookup(pianoPatch);
+        if(!inv19.complete||!exp||!fl||!pc||exp->compatibility!=Compatibility::partial
+           ||fl->compatibility!=Compatibility::partial||pc->compatibility!=Compatibility::supported)
+            return fail("CC1 compatibility and bank scope");
+        File explicitPreset,flutePreset,pianoPreset;
+        if(convert(inv19,*fl,dest19,false,p19,flutePreset).wasOk()
+           ||convert(inv19,*exp,dest19,true,p19,explicitPreset).failed()
+           ||convert(inv19,*fl,dest19,true,p19,flutePreset).failed()
+           ||convert(inv19,*pc,dest19,false,p19,pianoPreset).failed())
+            return fail("CC1 native conversion and fallback approval");
+        sampler::Instrument em,fm,pm;
+        if(sampler::Plugin::preparePreset(explicitPreset,{},em).failed()
+           ||sampler::Plugin::preparePreset(flutePreset,{},fm).failed()
+           ||sampler::Plugin::preparePreset(pianoPreset,{},pm).failed()
+           ||em.zones.size()!=1||fm.zones.size()!=1||pm.zones.size()!=1)
+            return fail("CC1 native preset reload");
+        const auto& e=em.zones[0].mapping.sfz;const auto& f=fm.zones[0].mapping.sfz;
+        if(!e.cc1GainEnabled||e.cc1Default!=64||std::abs(e.cc1Gain[0]-2.f/128)>1e-5f||std::abs(e.cc1Gain[1]-2.f/128)>1e-5f||std::abs(e.cc1Gain[127]-1.f)>1e-5f
+           ||!f.cc1GainEnabled||f.cc1Default!=96||std::abs(f.cc1Gain[0]-2.f/128)>1e-5f||std::abs(f.cc1Gain[1]-2.f/128)>1e-5f||std::abs(f.cc1Gain[127]-1.f)>1e-5f
+           ||!e.cc21ReleaseEnabled||e.cc21Default!=62||std::abs(e.cc21ReleaseSeconds[62]-.157026f*.490482f)>1e-6f||e.cc1SmoothMs!=50.f
+           ||pm.zones[0].mapping.sfz.cc21ReleaseEnabled||pm.zones[0].mapping.sfz.cc1GainEnabled
+           ||fm.settings.pedalMode!=sampler::PedalMode::legato
+           ||pm.settings.pedalMode!=sampler::PedalMode::sustain
+           ||em.settings.pedalMode!=sampler::PedalMode::sustain)
+            return fail("CC1 gain and CC64 pedal-mode serialization; unaffected Celesta");
+    }
     std::puts ("Garritan read-only inventory, sampler conversion, MIDI and memory sharing passed.");
     return 0;
 }

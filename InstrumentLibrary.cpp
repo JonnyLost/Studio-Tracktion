@@ -837,6 +837,7 @@ static Inventory scanRecovery(const File& chosen,Progress& progress,const File& 
                 const auto a=recovery::analyze(inventory.root,file,destination,progress.cancelled,roots.get());
                 item.issues=a.issues;item.recoveryRegions=a.regions;item.recoveryBytes=a.estimatedBytes;
                 item.supportedRecordings=a.supported;item.unsupportedRecordings=a.unsupported;
+                item.pendingRaw=a.pendingRaw;
                 if(a.complete)item.compatibility=a.limited?Compatibility::partial:Compatibility::supported;
                 includes.insert(a.dependencies.begin(),a.dependencies.end());
                 if(a.fragment)fragments.insert(file);

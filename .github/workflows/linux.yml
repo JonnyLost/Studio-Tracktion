@@ -8,6 +8,11 @@ on:
       - feature/studio-garritan-library-recovery-g1
       - feature/studio-garritan-library-recovery-g16
       - feature/studio-garritan-library-recovery-g17
+      - feature/studio-garritan-library-recovery-g18
+      - feature/studio-garritan-library-recovery-g19
+      - feature/studio-garritan-library-recovery-g110
+      - feature/studio-garritan-library-recovery-g111
+      - feature/studio-garritan-library-recovery-g112
       - integration/studio-unified-desk-g17
       - integration/studio-unified-u2
       - integration/studio-0.2-complete-stage-instruments

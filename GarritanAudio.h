@@ -135,6 +135,69 @@ inline bool pianoPcmSignal(std::istream& input,std::uint64_t frames,int midi,con
     return !cancelled.load()&&le>=.35&&le-be>=.20;
 }
 
+
+// G1.8: conservative, bounded screening for ordinary headerless PCM.
+// A score is evidence of signal continuity, NOT proof of codec, rate or
+// channel layout. No encrypted/opaque format is decrypted or guessed.
+inline double auditionSample(const char* bytes,unsigned bits,bool big)
+{
+    const auto width=bits/8;
+    std::uint32_t u=0;
+    for(unsigned j=0;j<width;++j)
+        u|=std::uint32_t(static_cast<unsigned char>(bytes[big?width-1-j:j]))<<(8*j);
+    const auto full=std::int64_t(1)<<bits;
+    const auto value=(u&(std::uint32_t(1)<<(bits-1)))?std::int64_t(u)-full:std::int64_t(u);
+    return double(value)/double(full/2);
+}
+inline std::optional<Pcm> auditionLayout(std::istream& input,std::uint64_t size,Pcm layout)
+{
+    if((layout.bits!=16&&layout.bits!=24)||(layout.channels!=1&&layout.channels!=2)
+       ||layout.rate<8000||layout.rate>96000||size<512||size>64*1024*1024||layout.offset!=0)return {};
+    const auto width=layout.channels*(layout.bits/8);
+    if(size%width)return {};
+    input.clear();input.seekg(0);
+    char magic[4]{};read(input,magic,4);
+    const std::string_view tag(magic,4);
+    if(tag=="RIFF"||tag=="RIFX"||tag=="RF64"||tag=="FORM"||tag=="OggS"||tag=="fLaC"
+       ||tag.substr(0,2)=="PK"||tag.substr(0,3)=="ID3"||tag=="MThd")return {};
+    layout.frames=size/width;
+    input.clear();
+    try{return inspect(input,size,layout);}catch(const std::exception&){return {};}
+}
+inline double auditionSignalScore(std::istream& input,const Pcm& p,const std::atomic<bool>& cancelled)
+{
+    if(p.frames<128||p.offset!=0||(p.bits!=16&&p.bits!=24)||(p.channels!=1&&p.channels!=2))return -1;
+    const unsigned bytes=p.bits/8, width=bytes*p.channels;
+    // Multiple windows keep a short silence or decay from dominating.
+    const std::array<std::uint64_t,3> starts{{0,p.frames/8,p.frames/2}};
+    double best=-1;
+    for(auto start:starts){
+        if(cancelled.load())throw std::runtime_error("Audition cancelled.");
+        const auto n=std::size_t(std::min<std::uint64_t>(8192,p.frames-start));
+        if(n<128)continue;
+        std::vector<char> data(n*width);
+        input.clear();input.seekg(std::streamoff(start*width));read(input,data.data(),std::streamsize(data.size()));
+        double combined=0;bool plausible=true;
+        for(unsigned ch=0;ch<p.channels;++ch){
+            double sum=0,energy=0,diff=0,previous=0;std::size_t clipped=0;
+            for(std::size_t i=0;i<n;++i){
+                const auto v=auditionSample(data.data()+i*width+ch*bytes,p.bits,p.bigEndian);
+                sum+=v;energy+=v*v;
+                if(i){const auto d=v-previous;diff+=d*d;}
+                previous=v;if(std::abs(v)>0.995)++clipped;
+            }
+            const auto variance=energy-sum*sum/double(n);
+            // Refuse constant/DC, near-silent, clipped or noise-like windows.
+            if(variance/double(n)<1e-10||clipped>n/20){plausible=false;break;}
+            const auto continuity=1.0-diff/(2.0*variance);
+            if(continuity<0.15){plausible=false;break;}
+            combined+=std::min(1.0,continuity);
+        }
+        if(plausible)best=std::max(best,combined/p.channels);
+    }
+    return best;
+}
+
 inline void writeLittle (std::ostream& output, std::uint32_t value, unsigned count)
 {
     for (unsigned i = 0; i < count; ++i)

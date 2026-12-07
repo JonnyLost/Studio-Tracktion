@@ -18,7 +18,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 5;
+constexpr int version = 8;
 constexpr auto maxPresetBytes = 8 * 1024 * 1024;
 
 float bounded (const XmlElement& xml, const char* key, float fallback, float min, float max)
@@ -30,7 +30,9 @@ float bounded (const XmlElement& xml, const char* key, float fallback, float min
 XmlElement encode (const Instrument& model, const File& base, bool project)
 {
     XmlElement xml (documentTag);
-    xml.setAttribute ("version", std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?version:4);
+    const bool cc1=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.cc1GainEnabled;});
+    const bool expression=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){const auto& f=e.mapping.sfz;return f.cc21ReleaseEnabled||f.cc1SmoothMs!=5.f;});
+    xml.setAttribute ("version", expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -45,6 +47,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     xml.setAttribute ("tune", s.semitones);
     xml.setAttribute ("bend", s.bendRange);
     xml.setAttribute ("voices", s.polyphony);
+    if(s.pedalMode!=PedalMode::sustain)xml.setAttribute("pedalMode",static_cast<int>(s.pedalMode));
     for (const auto& group : model.groups)
     {
         auto* child = xml.createNewChildElement ("GROUP");
@@ -100,6 +103,19 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
             node.setAttribute ("sfzSustain", f.sustain); node.setAttribute ("sfzRelease", f.release);
             if(f.hold!=0)node.setAttribute("sfzHold",f.hold);
             if(f.lowpassHz!=0)node.setAttribute("sfzLowpass",f.lowpassHz);
+            if(f.cc1GainEnabled){
+                StringArray gain;
+                for(auto v:f.cc1Gain)gain.add(String(v,8));
+                node.setAttribute("sfzCC1Default",f.cc1Default);
+                node.setAttribute("sfzCC1Gain",gain.joinIntoString(","));
+            }
+            if(f.cc1SmoothMs!=5.f)node.setAttribute("sfzCC1SmoothMs",f.cc1SmoothMs);
+            if(f.cc21ReleaseEnabled){
+                StringArray times;
+                for(auto v:f.cc21ReleaseSeconds)times.add(String(v,8));
+                node.setAttribute("sfzCC21Default",f.cc21Default);
+                node.setAttribute("sfzCC21Release",times.joinIntoString(","));
+            }
             node.setAttribute ("sfzSustainLoop", f.sustainLoop); node.setAttribute ("sfzPowerFade", f.powerFade);
             node.setAttribute ("sfzVelocityTrack", f.velocityTrack); node.setAttribute ("sfzPan", f.pan);
             node.setAttribute ("sfzTranspose", f.transpose); node.setAttribute ("sfzKeyTrack", f.keyTrack);
@@ -131,6 +147,12 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
     s.semitones = bounded (*xml, "tune", s.semitones, -24, 24);
     s.bendRange = bounded (*xml, "bend", s.bendRange, 0, 24);
     s.polyphony = jlimit (1, maxVoices, xml->getIntAttribute ("voices", s.polyphony));
+    if(xml->hasAttribute("pedalMode")){
+        auto mode=sfz::integer(xml->getStringAttribute("pedalMode").toStdString());
+        if(xml->getIntAttribute("version")<7||!mode||*mode<0||*mode>2)
+            return Result::fail("Invalid native sampler pedal mode.");
+        s.pedalMode=static_cast<PedalMode>(*mode);
+    }
     if (xml->getChildByName ("GROUP")) model.groups.clear();
     for (auto* child : xml->getChildIterator())
     {
@@ -209,6 +231,41 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
             f.release = bounded (*child, "sfzRelease", 0.001f, 0, 100);
             f.hold=bounded(*child,"sfzHold",0,0,100);
             f.lowpassHz=bounded(*child,"sfzLowpass",0,0,20000);
+            if(child->hasAttribute("sfzCC1SmoothMs")||child->hasAttribute("sfzCC21Release")){
+                if(xml->getIntAttribute("version")<8)return Result::fail("Source controller timing requires schema 8.");
+                if(child->hasAttribute("sfzCC1SmoothMs")){
+                    const auto smooth=sfz::number(child->getStringAttribute("sfzCC1SmoothMs").toStdString());
+                    if(!smooth||*smooth<0||*smooth>10000)return Result::fail("Invalid CC1 smoothing.");
+                    f.cc1SmoothMs=float(*smooth);
+                }
+                if(child->hasAttribute("sfzCC21Release")){
+                    const auto raw=child->getStringAttribute("sfzCC21Release");
+                    if(raw.length()>4096)return Result::fail("Oversized CC21 release table.");
+                    const auto fields=StringArray::fromTokens(raw,",","");
+                    const auto initial=sfz::integer(child->getStringAttribute("sfzCC21Default").toStdString());
+                    if(fields.size()!=128||!initial||*initial<0||*initial>127)return Result::fail("Invalid CC21 release table/default.");
+                    f.cc21ReleaseEnabled=true;f.cc21Default=*initial;
+                    for(int i=0;i<128;++i){
+                        const auto t=sfz::number(fields[i].toStdString());
+                        if(!t||*t<0||*t>100)return Result::fail("Invalid CC21 release time.");
+                        f.cc21ReleaseSeconds[static_cast<std::size_t>(i)]=float(*t);
+                    }
+                }
+            }
+            if(child->hasAttribute("sfzCC1Gain")){
+                if(xml->getIntAttribute("version")<6)return Result::fail("CC1 gain requires Studio Sampler schema 6.");
+                const auto raw=child->getStringAttribute("sfzCC1Gain");
+                if(raw.length()>4096)return Result::fail("Oversized CC1 gain table.");
+                const auto fields=StringArray::fromTokens(raw,",","");
+                const auto initial=sfz::integer(child->getStringAttribute("sfzCC1Default").toStdString());
+                if(fields.size()!=128||!initial||*initial<0||*initial>127)return Result::fail("Invalid CC1 gain table or default.");
+                f.cc1GainEnabled=true;f.cc1Default=*initial;
+                for(int i=0;i<128;++i){
+                    const auto gain=sfz::number(fields[i].toStdString());
+                    if(!gain||*gain<0||*gain>16)return Result::fail("Invalid CC1 gain value.");
+                    f.cc1Gain[static_cast<std::size_t>(i)]=static_cast<float>(*gain);
+                }
+            }
             f.sustainLoop = child->getBoolAttribute ("sfzSustainLoop");
             f.powerFade = child->getBoolAttribute ("sfzPowerFade", true);
             f.velocityTrack = bounded (*child, "sfzVelocityTrack", 100, -100, 100);
@@ -887,12 +944,27 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     std::optional<int> bend;
     std::size_t bendRegions=0;
     const bool neutralChoke=sfz::neutralChoke(document);
+    const bool fluteFallback=recovery&&recovery->fluteDynamicsFallback&&!sfz::hasCc1Gain(document);
     std::size_t polyphonyRegions = 0;
     converted.name = definition.getFileNameWithoutExtension().substring (0, 120);
     converted.settings.gainDb = 0;
     converted.groups.clear();
     std::set<std::string> warnings = std::move (document.warnings);
     bool limitedHeader = false;
+    if(recovery){
+        const auto pedal=sfz::pedalMapping(document,recovery->installationMacros,recovery->fluteDynamicsFallback);
+        converted.settings.pedalMode=static_cast<PedalMode>(pedal.mode);
+        if(pedal.mixed){
+            limitedHeader=true;
+            warnings.insert("Mixed or unspecified sustain switches: native instrument-level pedal mode not applied.");
+        }
+        if(pedal.mode==1)warnings.insert("Source sustain switch off: CC64 will not sustain released notes.");
+        if(pedal.mode==2){
+            limitedHeader=true;
+            warnings.insert("Garritan manual CC64 legato: pedal down softens sample attack using bounded 20 ms offset and minimum 5 ms ramp; longer source envelope and hold retained; note-off releases normally. Approximation, not original ARIA processing.");
+            classifications["Studio CC64 legato"]="approximate native manual legato; polyphonic note overlap preserved";
+        }
+    }
     for (const auto& warning : warnings)
         if (warning.starts_with ("Unsupported header") || warning.starts_with ("Unsupported opcode in ignored header"))
             limitedHeader = true;
@@ -1006,7 +1078,29 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 if(up!=-down||(bend&&*bend!=up))return Result::fail("Asymmetric or region-dependent pitch bend is unsupported.");
                 bend=up;++bendRegions;
             }
-            const float a=number("amplitude",100,.1,200)*.01f;
+            sfz::Cc1Gain cc1;
+            try{cc1=sfz::cc1Gain(document,o,fluteFallback,true,recovery->fluteDynamicsFallback);}
+            catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
+            if(cc1.active){
+                x.cc1GainEnabled=true;x.cc1Default=cc1.initial;x.cc1Gain=cc1.gain;x.cc1SmoothMs=cc1.smoothMs;
+                warnings.insert(fluteFallback
+                    ?"GPO4 Flute Solo Vib: approved fallback CC1 dynamics ppp–fff (2/128–128/128 gain, not original ARIA curve)."
+                    :"CC1 amplitude/volume/crossfade translated to continuous native gain; 5 ms smoothing.");
+                if(cc1.approximate){
+                    limitedHeader=true; // Explicit approval for fallback or approximate source curves.
+                    if(cc1.musicalRange)warnings.insert("Owner-requested musical dynamics: CC1 0/1 = ppp (2/128 of full gain), CC1 127 = fff; source curve shape retained for rising gain, explicit crossfade zeros preserved.");
+                    if(!fluteFallback&&!cc1.musicalRange)warnings.insert("CC1 built-in curve shape or gain limit approximated; compare with original player.");
+                }
+            }
+            try{
+                const auto release=sfz::cc21Release(document,o);
+                if(release.active){
+                    x.cc21ReleaseEnabled=true;x.cc21Default=release.initial;x.cc21ReleaseSeconds=release.seconds;
+                    warnings.insert("Source CC21 release-time curve mapped at note-off; native envelope shape remains approximate.");
+                    if(release.approximate)limitedHeader=true;
+                }
+            }catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
+            const float a=cc1.amplitudeMapped?1.f:number("amplitude",100,.1,200)*.01f;
             const float groupA=number("group_amplitude",100,.1,200)*.01f;
             z.gainDb=std::clamp(z.gainDb+20.f*std::log10(a*groupA),-60.f,12.f);
             x.hold=number("ampeg_hold",0,0,100);
@@ -1017,6 +1111,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             }
             if(has("amplitude")||has("group_amplitude"))warnings.insert("Garritan amplitude percentages use native linear gain approximation.");
             if(x.lowpassHz>0)warnings.insert("Base one-pole low-pass translated; proprietary cutoff modulation and EQ require further validation.");
+            if(fluteFallback)classifications["Studio CC1 fallback"]="approximate owner-requested dynamics for exact GPO4 Flute Solo Vib bank program";
         }
         x.fadeInLow = integer ("xfin_lovel", 0, 0, 127); x.fadeInHigh = integer ("xfin_hivel", 0, 0, 127);
         x.fadeOutLow = integer ("xfout_lovel", 127, 0, 127); x.fadeOutHigh = integer ("xfout_hivel", 127, 0, 127);
@@ -1203,6 +1298,29 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         + " omitted.\n" + String (converted.groups.size()) + " articulation groups. "
         + String (sequences.size()) + " round-robin sequences.\n"
         + "Import replaces this sampler instrument only after confirmation. Source files are not modified.\n\n";
+    if(recovery){
+        int releaseRegions=0, sustainTails=0, shortReleases=0;
+        std::set<String> releaseFiles;
+        for(const auto& entry:converted.zones){
+            const auto& z=entry.mapping;
+            if(!z.sample)continue;
+            const bool release=std::any_of(converted.groups.begin(),converted.groups.end(),
+                [&](const auto& g){return g.id==entry.folder&&g.playback.releaseTrigger;});
+            if(release){++releaseRegions;releaseFiles.insert(entry.file.getFullPathName());}
+            else {
+                const int end=z.end>0?z.end:z.sample->frameCount();
+                if(z.loop&&z.sfz.sustainLoop&&end>z.loopEnd)++sustainTails;
+                if(!z.oneShot&&z.sfz.release<.005f)++shortReleases;
+            }
+        }
+        report+="Release inventory: "+String(releaseRegions)+" playable release-trigger regions, "
+            +String(int(releaseFiles.size()))+" distinct installed release recording paths; "
+            +String(sustainTails)+" sustain-loop regions with recorded post-loop audio; "
+            +String(shortReleases)+" note regions with programmed release shorter than 5 ms.\n";
+        if(converted.settings.pedalMode==PedalMode::legato)
+            warnings.insert("G1.11 orchestral playback: minimum 5 ms note release, 3 ms release-trigger onset and blended-loop exit smoothing; longer original envelopes and recorded tails retained. Conservative pedal-down pitch-overlap compensation may reduce chords; unmapped release gain inherits consistent sounding CC1 at note-off when available.");
+        report+="\n";
+    }
     if (! warnings.empty()) report += "Compatibility notes (review before import):\n";
     for (const auto& warning : warnings) report += String (warning) + "\n";
     for (const auto& entry : converted.zones)

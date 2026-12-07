@@ -8,6 +8,11 @@ on:
       - feature/studio-garritan-library-recovery-g1
       - feature/studio-garritan-library-recovery-g16
       - feature/studio-garritan-library-recovery-g17
+      - feature/studio-garritan-library-recovery-g18
+      - feature/studio-garritan-library-recovery-g19
+      - feature/studio-garritan-library-recovery-g110
+      - feature/studio-garritan-library-recovery-g111
+      - feature/studio-garritan-library-recovery-g112
       - integration/studio-unified-desk-g17
       - integration/studio-unified-u2
       - integration/studio-0.2-complete-stage-instruments
@@ -175,7 +180,7 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 55
     env:
-      STUDIO_CONFIG: ${{ (github.ref == 'refs/heads/integration/studio-unified-u2' || github.head_ref == 'integration/studio-unified-u2' || startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-') || github.ref == 'refs/heads/integration/studio-unified-desk-g17' || github.head_ref == 'integration/studio-unified-desk-g17' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g1' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g17' || github.head_ref == 'feature/studio-garritan-library-recovery-g17' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g16' || github.head_ref == 'feature/studio-garritan-library-recovery-g16' || github.ref == 'refs/heads/integration/studio-0.2-m44-consolidated' || (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability' || github.ref == 'refs/heads/integration/studio-unified')) && 'Release' || 'Debug' }}
+      STUDIO_CONFIG: ${{ (startsWith(github.ref, 'refs/heads/feature/studio-garritan-library-recovery-') || startsWith(github.head_ref, 'feature/studio-garritan-library-recovery-') || github.ref == 'refs/heads/integration/studio-unified-u2' || github.head_ref == 'integration/studio-unified-u2' || startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-') || github.ref == 'refs/heads/integration/studio-unified-desk-g17' || github.head_ref == 'integration/studio-unified-desk-g17' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g1' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g17' || github.head_ref == 'feature/studio-garritan-library-recovery-g17' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g16' || github.head_ref == 'feature/studio-garritan-library-recovery-g16' || github.ref == 'refs/heads/integration/studio-0.2-m44-consolidated' || (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability' || github.ref == 'refs/heads/integration/studio-unified')) && 'Release' || 'Debug' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -407,6 +412,16 @@ jobs:
             name=Studio-G16-Intel
           elif [[ "$GITHUB_REF_NAME" == "feature/studio-garritan-library-recovery-g17" || "$GITHUB_HEAD_REF" == "feature/studio-garritan-library-recovery-g17" ]]; then
             name=Studio-G17-Intel
+          elif [[ "$GITHUB_REF_NAME" == "feature/studio-garritan-library-recovery-g18" || "$GITHUB_HEAD_REF" == "feature/studio-garritan-library-recovery-g18" ]]; then
+            name=Studio-G18-Intel
+          elif [[ "$GITHUB_REF_NAME" == "feature/studio-garritan-library-recovery-g19" || "$GITHUB_HEAD_REF" == "feature/studio-garritan-library-recovery-g19" ]]; then
+            name=Studio-G19-Intel
+          elif [[ "$GITHUB_REF_NAME" == "feature/studio-garritan-library-recovery-g110" || "$GITHUB_HEAD_REF" == "feature/studio-garritan-library-recovery-g110" ]]; then
+            name=Studio-G110-Intel
+          elif [[ "$GITHUB_REF_NAME" == "feature/studio-garritan-library-recovery-g111" || "$GITHUB_HEAD_REF" == "feature/studio-garritan-library-recovery-g111" ]]; then
+            name=Studio-G111-Intel
+          elif [[ "$GITHUB_REF_NAME" == "feature/studio-garritan-library-recovery-g112" || "$GITHUB_HEAD_REF" == "feature/studio-garritan-library-recovery-g112" ]]; then
+            name=Studio-G112-Intel
           elif [[ "$GITHUB_REF_NAME" == "integration/studio-unified-desk-g17" || "$GITHUB_HEAD_REF" == "integration/studio-unified-desk-g17" ]]; then
             name=Studio-Unified-Desk-G17-Intel
           fi

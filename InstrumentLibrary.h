@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include <map>
+#include <cstdint>
 #include "StudioSampler.h"
 
 namespace studio::recovery { struct Sources; }
@@ -17,6 +19,7 @@ struct Definition
     std::size_t decodedBytes = 0;
     int64_t recoveryBytes = 0;
     int recoveryRegions = 0, supportedRecordings = 0, unsupportedRecordings = 0;
+    std::map<juce::File,std::uint64_t> pendingRaw;
     bool managedRecovery = false;
     Compatibility compatibility = Compatibility::unsupported;
     juce::StringArray issues;
