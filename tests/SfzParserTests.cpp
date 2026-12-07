@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../StudioSfz.h"
+#include "../StudioSfzModulation.h"
 #include <cassert>
 #include <cstdio>
 
@@ -129,6 +130,22 @@ int main()
     if(!fade.musicalRange||fade.gain[0]!=0||!close(fade.gain[127],1))return 1;
     const auto onlyFade=cc1Gain(d,Opcodes{{"xfout_locc1","0"},{"xfout_hicc1","127"},{"xf_cccurve","gain"}},false,true);
     if(onlyFade.musicalRange||onlyFade.gain[0]!=1||onlyFade.gain[127]!=0)return 1;
+    // Source group identity alone does not imply a timed choke.
+    Document scopedGroups;
+    scopedGroups.regions.push_back({Opcodes{{"group","1"},{"polyphony","1"}},1});
+    if(!neutralChoke(scopedGroups))return 1;
+    scopedGroups.regions[0].ops["off_by"]="1";
+    if(neutralChoke(scopedGroups))return 1;
+    scopedGroups.regions[0].ops.erase("off_by");
+    scopedGroups.regions[0].ops["count"]="2";
+    if(neutralChoke(scopedGroups))return 1;
+    scopedGroups.regions[0].ops.erase("count");
+    scopedGroups.regions[0].ops["group"]="-1";
+    if(neutralChoke(scopedGroups))return 1;
+    const auto high=cc1Gain(d,Opcodes{{"amplitude","319.32"},{"amplitude_oncc1","100"}},false);
+    if(!high.amplitudeMapped||!close(high.gain[0],3.1932)||!close(high.gain[127],4.1932))return 1;
+    const auto highMusical=cc1Gain(d,Opcodes{{"amplitude","319.32"},{"amplitude_oncc1","100"}},false,true);
+    if(!highMusical.musicalRange||!close(highMusical.gain[0],4.1932*2/128)||!close(highMusical.gain[127],4.1932))return 1;
     bool rejectedCurve=false;
     try{cc1Gain(d,Opcodes{{"amplitude_cc1","100"},{"amplitude_curvecc1","42"}},false);}
     catch(const std::runtime_error&){rejectedCurve=true;}
@@ -163,5 +180,54 @@ int main()
        ||!close(expression.gain[127],1)||!close(expression.gain[0],2./128)
        ||expression.initial!=80||expression.smoothMs!=50)return 1;
     std::puts ("G1.12: source CC21 timing, CC1 gain and smoothing passed.");
+    fixtures[main]=R"sfz(
+<control> set_cc22=64 set_cc20=127
+<region> sample=tone.wav ampeg_attack_oncc131=.02 ampeg_release_oncc102=.1
+lfo06_wave=1 lfo06_freq=5 lfo06_pitch_oncc22=40 lfo06_pitch_smoothcc22=100
+eg07_level0=-1 eg07_time0=0 eg07_level1=0 eg07_time1=.05 eg07_sustain=1
+eg07_pitch_oncc140=100 eg07_time1_oncc20=.2
+eg07_time1_curvecc20=8 lfo06_eq1freq_oncc23=100
+<curve> curve_index=8 v0=0 v127=.5
+)sfz";
+    d=parser.parse(main,load);
+    if(!d.error.empty()||d.regions.size()!=1)return 1;
+    const auto translated=translateModulation(d,d.regions[0].ops);
+    const auto& p=translated.program;
+    using namespace studio::sampler;
+    if(!p.active||p.count!=6||!p.lfos[0].enabled||p.egs[0].count!=2||p.egs[0].sustain!=1
+        ||!translated.consumed.count("eg07_pitch_oncc140")||!translated.consumed.count("lfo06_eq1freq_oncc23")
+        ||!translated.consumed.count("set_cc22"))return 1;
+    const auto encoded=encodeMod(p);ModProgram decoded;
+    if(encoded.empty()||!decodeMod(encoded,decoded)||encodeMod(decoded)!=encoded||decodeMod(encoded+" trailing",decoded))return 1;
+    auto invalid=d.regions[0].ops;invalid["lfo06_freq"]="9999";
+    bool rejected=false;try{(void)translateModulation(d,invalid);}catch(const std::exception&){rejected=true;}
+    if(!rejected)return 1;
+    std::puts("NL3.2/3.3: modulation translation, EQ LFO destinations and bounded codec passed.");
+    fixtures[main]=R"sfz(
+<effect> type=com.Garritan.Stage.Effect.First vendor_specific=1|2|3|4|5|6|7|8|9|10|.25|.8
+<effect> type=com.Plogue.Saturation.Basic param_offset=16
+<control> set_cc1=64 set_cc16=0
+<region> sample=tone.wav eq1_freq=3000 eq1_bw=4 eq1_gain=-12 eq1_gain_oncc1=18 eq1_gain_smoothcc1=75
+fil_type=lpf_4p cutoff=1000 cutoff_oncc131=1200 resonance=.5 pan_law=no_law
+lfo07_wave=-1 lfo07_freq=.02 lfo07_eq1freq_oncc23=195000
+)sfz";
+    d=parser.parse(main,load);
+    if(!d.error.empty()||d.regions.size()!=1)return 1;
+    const auto timbre=translateModulation(d,d.regions[0].ops);
+    const auto effect=sourceEffects(d);
+    if(!effect.stageHint||std::abs((*effect.stageHint)[0]+.5f)>1e-6f||std::abs((*effect.stageHint)[1]-.8f)>1e-6f
+       ||!timbre.timbre.saturation||timbre.timbre.lowpass!=4||!timbre.timbre.eqEnabled[0]||!timbre.consumed.count("pan_law")||!hasTimbreMod(timbre.program))return 1;
+    const auto newCodec=encodeMod(timbre.program);
+    if(!decodeMod(newCodec,decoded)||encodeMod(decoded)!=newCodec||!hasTimbreMod(decoded))return 1;
+    ModProgram old;old.active=true;old.base[modPitch]=12;
+    const auto oldCodec=encodeMod(old);
+    if(!oldCodec.starts_with("1 ")||!decodeMod(oldCodec,decoded)||encodeMod(decoded)!=oldCodec||hasTimbreMod(decoded))return 1;
+    Opcodes staticFilter{{"fil_type","lpf_1p"},{"cutoff","1200"},{"resonance","0"}};
+    const auto legacyFilter=translateModulation(d,staticFilter);
+    if(legacyFilter.legacyLowpassHz!=1200||legacyFilter.timbre.lowpass!=0)return 1;
+    staticFilter["cutoff_oncc1"]="1200";
+    const auto dynamicFilter=translateModulation(d,staticFilter);
+    if(dynamicFilter.legacyLowpassHz!=0||dynamicFilter.timbre.lowpass!=1||!dynamicFilter.consumed.count("cutoff_oncc1"))return 1;
+    std::puts("NL3.3: timbre import, stage hint and v1/v2 codec passed.");
     std::puts ("SFZ parser: inheritance, includes, macros, spaces, MIDI notes, aliases and malformed input passed.");
 }

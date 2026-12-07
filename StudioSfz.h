@@ -26,6 +26,7 @@ struct Document
 {
     std::vector<Region> regions;
     std::map<int,Opcodes> curves;
+    std::vector<Opcodes> effects; // Audit metadata, never execute vendor DSP.
     std::set<int> ambiguousCurves;
     bool legacyLegato=false;
     std::set<std::string> warnings;
@@ -135,7 +136,7 @@ inline const std::set<std::string>& translatedOpcodes()
         "volume", "tune", "transpose", "pitch_keytrack", "pan", "amp_veltrack",
         "ampeg_attack", "ampeg_decay", "ampeg_sustain", "ampeg_release",
         "xfin_lovel", "xfin_hivel", "xfout_lovel", "xfout_hivel", "xf_velcurve",
-        "trigger", "seq_length", "seq_position", "sw_last", "sw_default", "sw_lokey", "sw_hikey",
+        "trigger", "seq_length", "seq_position", "sw_last", "sw_lolast", "sw_hilast", "sw_default", "sw_lokey", "sw_hikey",
         "sw_label", "group_label", "region_label", "lochan", "hichan"
     };    return supported;
 }
@@ -146,7 +147,11 @@ inline bool neutralChoke(const Document& d)
 {
     for(const auto& region:d.regions){
         const auto& o=region.ops;
-        if(o.count("off_by")||o.count("count")||get(o,"group","0")!="0")return false;
+        // A positive group ID alone establishes a source voice scope, not
+        // a choke relationship. Keep explicit off_by/count conservative,
+        // and never classify malformed group IDs as harmless.
+        const auto group=integer(get(o,"group","0"));
+        if(!group||*group<0||o.count("off_by")||o.count("count"))return false;
     }
     return true;
 }
@@ -263,7 +268,7 @@ inline bool neutralChoke(const Document& d)
      result.amplitudeMapped=amp.has_value();
      const auto ac=cc1Curve(d,amp?whole("amplitude_curvecc1",0,0,254):0,result.approximate);
      const auto vc=cc1Curve(d,db?whole("volume_curvecc1",0,0,254):0,result.approximate);
-     const double base=amp?val("amplitude",100,0,200)/100:1;
+     const double base=amp?val("amplitude",100,0,2000)/100:1;
      const bool fadeIn=o.count("xfin_locc1")||o.count("xfin_hicc1");
      const bool fadeOut=o.count("xfout_locc1")||o.count("xfout_hicc1");
      const int il=whole("xfin_locc1",0,0,127),ih=whole("xfin_hicc1",127,0,127);
@@ -371,6 +376,17 @@ inline Cc21Release cc21Release(const Document& d,const Opcodes& o)
         result.seconds[i]=float(std::clamp(seconds,0.,100.));
     }
     return result;
+}
+// NL3.1: known GPO4 timed choke family. Do not silently accept other
+// proprietary shapes, modes or controller-driven group relationships.
+inline bool timedChokeOpcode(const std::string& key,const std::string& value)
+{
+    if(key=="group"||key=="off_by"){const auto v=integer(value);return v&&*v>=0;}
+    if(key=="off_mode")return lower(value)=="time";
+    if(key=="off_time"){const auto v=number(value);return v&&*v>=0&&*v<=100;}
+    if(key=="off_shape")return number(value)==std::optional<double>(0.0);
+    if(key=="off_curve")return integer(value)==std::optional<int>(10);
+    return false;
 }
 inline bool recoveryOpcode(const std::string& key,const std::string& value,bool neutral)
 {
@@ -553,7 +569,9 @@ private:
         else if (name == "group") { section = Section::group; group.clear(); }
         else if (name == "region") { section = Section::region; region.clear(); regionLine = line; }
         else if (name == "curve") { section = Section::curve; curve.clear(); doc.warnings.insert ("Unsupported header <curve>"); }
-        else { section = Section::ignored; ignoredHeader=name; doc.warnings.insert ("Unsupported header <" + name + ">"); }
+        else { section = Section::ignored; ignoredHeader=name; doc.warnings.insert ("Unsupported header <" + name + ">");
+            if(name=="effect"&&doc.effects.size()<64)doc.effects.emplace_back();
+        }
     }
     void assign (std::string key, std::string value)
     {
@@ -571,6 +589,8 @@ private:
             case Section::region: target = &region; break;
             case Section::curve: target = &curve; break;
             case Section::ignored:
+                if(ignoredHeader=="effect"&&!doc.effects.empty()&&doc.effects.size()<64)
+                    doc.effects.back()[key]=value;
                 if(ignoredHeader=="midi"&&key=="type"&&trim(value)=="com.Garritan.Legacy.MIDI.Legato")
                     doc.legacyLegato=true;
                 if (relativeIncludes) doc.warnings.insert ("Unsupported opcode in ignored header: " + key);

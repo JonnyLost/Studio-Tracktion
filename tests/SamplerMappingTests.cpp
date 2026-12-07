@@ -23,7 +23,14 @@ int main()
     check (z[0].low == z[2].low && z[0].high == z[2].high);
     check (validMapping (z[0]));
     z[0].start = 100; z[0].end = 200; z[0].loopStart = 99; z[0].loopEnd = 150;
-    check (! validLoop (z[0], 300)); z[0].loopStart = 100; check (validLoop (z[0], 300));
-    z[0].loopEnd = 201; check (! validLoop (z[0], 300));
+    // Playback offset and loop head are independent: a valid loop may
+    // return to frames before the initial offset (authored legato samples).
+    check (validLoop (z[0], 300));
+    z[0].loopStart = 100; check (validLoop (z[0], 300));
+    z[0].loopStart = -1; check (! validLoop (z[0], 300));
+    z[0].loopStart = 99; z[0].start = 150; check (! validLoop (z[0], 300));
+    z[0].start = 100; z[0].loopStart = 149; check (! validLoop (z[0], 300));
+    z[0].loopStart = 100; z[0].loopEnd = 201; check (! validLoop (z[0], 300));
+    z[0].end = 0; z[0].loopEnd = 301; check (! validLoop (z[0], 300));
     std::cout << "Filename note detection, deterministic boundaries and trimmed loop validation passed.\n";
 }

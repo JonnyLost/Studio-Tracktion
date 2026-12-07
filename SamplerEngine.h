@@ -2,16 +2,19 @@
 #pragma once
 
 #include <array>
+#include <bitset>
 #include <atomic>
 #include <cstdint>
 #include <memory>
 #include <vector>
 #include "SamplerStream.h"
+#include "SamplerModulation.h"
+#include "SamplerTimbre.h"
 #include <limits>
 
 namespace studio::sampler
 {
-constexpr int maxVoices = 128, maxZones = 1024, maxGroups = 16;
+constexpr int maxVoices = 128, maxZones = 2048, maxGroups = 128;
 constexpr std::size_t maxSampleBytes = 64 * 1024 * 1024;
 constexpr std::size_t maxBankBytes = 256 * 1024 * 1024;
 
@@ -62,6 +65,12 @@ struct SfzRegion
     std::array<float,128> cc1Gain {}; // G1.9: native linear amplitude lookup.
     int transpose = 0, keyTrack = 100;
     int fadeInLow = 0, fadeInHigh = 0, fadeOutLow = 127, fadeOutHigh = 127;
+    bool sourceBend=false;
+    int bendUpCents=200,bendDownCents=-200;
+    float sourceGainDb=0; // Imported gain above legacy zone slider range.
+    int sourcePolyGroup=0,sourcePolyphony=0,sourceNotePolyphony=0; // Source group, not articulation or RR.
+    ModProgram mod;
+    TimbreSpec timbre;
 };
 
 struct Zone
@@ -71,13 +80,23 @@ struct Zone
     bool oneShot = false, loop = false;
     int start = 0, end = 0; // Zero end means the complete sample (legacy presets).
     int loopStart = 0, loopEnd = 0, group = 0; // End is exclusive, group zero layers.
+    int sequenceLength=0,sequencePosition=0; // Explicit positions can contain multiple simultaneous layers.
     int folder = 0, loopCrossfade = -1; // -1 preserves legacy 64-frame smoothing.
     int fadeIn = 0, fadeOut = 0; // Velocity steps inside the zone range.
+    int chokeGroup=0, offBy=0; // Independent of articulation folder and sequence.
+    float chokeSeconds=.01f; // Native timed linear fade; zero uses a one-frame cutoff.
     std::shared_ptr<const Sample> sample;
     SfzRegion sfz;
 };
 
 enum class GroupTrigger { normal, keyswitch, controller };
+constexpr int maxAdditionalConditions = 8;
+struct CcCondition
+{
+    int controller = 0, low = 0, high = 127;
+    bool operator== (const CcCondition&) const = default;
+};
+using GroupMask = std::bitset<maxGroups>;
 struct Group
 {
     int id = 0;
@@ -86,6 +105,11 @@ struct Group
     int channel = 0; // Zero accepts any MIDI channel; otherwise 1-16.
     bool mute = false, solo = false, releaseTrigger = false;
     int switchDefault = -2; // -2 legacy first switch; -1 no initial switch.
+    int keyHigh = -1; // -1 keeps the legacy single-note condition.
+    int switchLow = -1, switchHigh = -1; // Optional consumed switch-note domain.
+    bool releaseKey = false; // Physical key-up, independent of sustain.
+    std::array<CcCondition,maxAdditionalConditions> extraCc {};
+    int extraCcCount = 0;
 };
 bool validGroup (const Group&) noexcept;
 float velocityWeight (const Zone&, int velocity) noexcept;
@@ -134,7 +158,9 @@ private:
         bool pedal = false, modulationReceived = false, releaseReceived=false;
         float overlapGain=1.f; // G1.11: smooth channel-level legato overlap compensation.
         int selectedKey = -1;
-        std::array<unsigned char, 128> cc {};
+        std::array<unsigned char, 128> cc {}, polyPressure {};
+        std::bitset<128> received {};
+        int lastMusicalNote=-1, keyDelta=0;
     };
 
     struct Voice
@@ -144,6 +170,12 @@ private:
         float velocityGain = 0, level = 0, releaseStep = 0;
         float streamGain = 1, lastLeft = 0, lastRight = 0;
         float controllerGain = 1;
+        int strikeVelocity=0, keyDelta=0;
+        std::array<float,modParamCount> modValues{};
+        std::array<float,modRoutes> modCurrent{};
+        std::array<ModLfoState,modLfos> modLfoState{};
+        std::array<ModEgState,modEnvelopes> modEgState{};
+        TimbreState timbreState;
         SfzRegion sfz;
         double position = 0, baseStep = 0;
         std::uint64_t age = 0;
@@ -153,11 +185,13 @@ private:
         float filterL = 0, filterR = 0;
         float lastOutputL=0, lastOutputR=0, exitL=0, exitR=0;
         int exitFrames=0, exitTotal=0;
-        bool orchestral=false, authoredLegato=false;
+        bool orchestral=false, authoredLegato=false, sourceReleaseTrigger=false;
+        int chokeGroup=0, offBy=0;
+        float chokeSeconds=.01f;
         enum Stage { attack, hold, decay, sustain, release } stage = attack;
     };
 
-    struct Held { unsigned short mask = 0; unsigned char velocity = 0; bool pending = false; };
+    struct Held { GroupMask mask {}; unsigned char velocity = 0; bool pending = false, keyReleased = false; };
     std::array<std::array<std::array<Held, 128>, 16>, 4> held {};
     std::array<Channel, 16> channels {};
     std::array<Voice, maxVoices> voices {};
@@ -177,10 +211,11 @@ private:
     bool audible (int id) const noexcept;
     bool groupMatches (const Group&, int channel) const noexcept;
     bool controlNote (int channel, int note, bool on) noexcept;
-    void releaseSamples (int source, int channel, int note) noexcept;
-    void playZones (int source, int channel, int note, int velocity, bool releasing, unsigned short mask, bool legato = false, float inheritedReleaseGain = -1) noexcept;
+    void releaseSamples (int source, int channel, int note, bool keyOnly = false) noexcept;
+    void playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato = false, float inheritedReleaseGain = -1, bool keyOnly = false) noexcept;
     void start (int source, int channel, int note, int velocity) noexcept;
     void stop (int source, int channel, int note) noexcept;
+    float modulationValue(const ModRoute&,const Voice&,const Channel&) const noexcept;
     void release (Voice&) noexcept;
     void trigger (const Zone&, int source, int channel, int note, int velocity, bool releasing = false, int first = -1, int end = -1, bool direct = false, bool legato = false, float inheritedReleaseGain = -1) noexcept;
 };

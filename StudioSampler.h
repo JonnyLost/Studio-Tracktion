@@ -9,6 +9,8 @@
 #include <map>
 #include <string>
 
+namespace studio::sfz { struct Document; }
+
 namespace studio::sampler
 {
 struct SampleZone
@@ -47,6 +49,7 @@ struct Instrument
     juce::String name { "Studio Sampler" }, preset;
     bool dirty = false;
     juce::String sourceLibrary, sourceInstrument;
+    std::optional<std::array<float,2>> sourceStageHint; // normalized native x/depth; user opt-in placement
     Settings settings;
     std::vector<SampleZone> zones;
     std::vector<InstrumentGroup> groups { {} };
@@ -112,6 +115,7 @@ public:
         std::function<juce::File(const juce::File&)> resolveDefinition;
         std::map<std::string, std::string> installationMacros;
         bool fluteDynamicsFallback = false; // Explicitly scoped GPO4 bank approximation.
+        std::function<juce::Result(studio::sfz::Document&)> reviewSourceRepair; // Local evidence only; no source mutation.
     };
     static juce::Result prepareSfz (const juce::File&, const Instrument& cache, Instrument&, juce::String& report,
                                    std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr,
@@ -178,6 +182,8 @@ private:
 
 juce::String instrumentDocument (const Instrument&, const juce::File& base);
 juce::Result readInstrumentDocument (const juce::String&, const juce::File& base, Instrument&);
+juce::Result readProjectInstrumentDocument (const juce::String&, const juce::File& base, Instrument&,
+                                            const juce::File& registrationCatalog);
 juce::Result writeImportedPreset (Instrument, const juce::File&, std::atomic<bool>& cancelled);
 void registerPlugin (tracktion::Engine&);
 }

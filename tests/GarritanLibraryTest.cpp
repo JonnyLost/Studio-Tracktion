@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../InstrumentLibrary.h"
 #include "../GarritanRecovery.h"
+#include "../NativeLibraryAssembly.h"
+#include "../StudioLibrary.h"
 #include "../InstrumentBrowser.h"
 #include <cstdio>
 #include <filesystem>
@@ -37,6 +39,306 @@ int runLibraryTest()
             audio.setSample (0, i, 0.25f);
         if (! writer || ! writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()))
             return fail ("write synthetic PCM");
+    }
+    // NL4 end-to-end fixture uses only synthetic recordings and bank metadata.
+    {
+        const auto install=sandbox.getChildFile("NL4 Source");
+        const auto defs=install.getChildFile("Instruments");
+        const auto banks=install.getChildFile("Banks").getChildFile("Standard");
+        const auto notation=install.getChildFile("Banks").getChildFile("Notation");
+        const auto wavs=sandbox.getChildFile("NL4 WAVs");
+        const auto output=sandbox.getChildFile("NL4 Output");
+        for(const auto& f:{defs,banks,notation,wavs,output})if(f.createDirectory().failed())return fail("NL4 fixture roots");
+        const auto wav=wavs.getChildFile("Tone.wav");
+        if(!sample.copyFileTo(wav))return fail("NL4 fixture WAV");
+        if(!defs.getChildFile("Tone.sfz").replaceWithText("<control> default_path=$sample_dir\n<global> polyphony=$polyphony\n<region> sample=Tone.audio key=C4 loop_mode=loop_continuous loop_start=12 loop_end=300\n")||
+            !defs.getChildFile("Unresolved.sfz").replaceWithText("<control> default_path=$sample_dir\n<region> sample=Tone.audio locc$missing_cc=0\n")||
+            !defs.getChildFile("Partial.sfz").replaceWithText("<control> default_path=$sample_dir\n<region> sample=Tone.audio key=C4 ampeg_attack_shape=1\n"))
+            return fail("NL4 synthetic definitions");
+        const auto bank=banks.getChildFile("Synthetic.bank.xml");
+        if(!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Personal Orchestra 4">
+<Define name="$sample_dir" value="$Banks/synthetic"/>
+<Define name="$polyphony" value="16"/>
+<AriaProgram id="001" name="Standard/Strings/Native Tone" category="Strings">
+<AriaElement id="0" path="../../Instruments/tone.sfz"><Define name="$polyphony" value="32"/></AriaElement>
+</AriaProgram>
+<AriaProgram id="002" name="Standard/Strings/Unresolved"><AriaElement id="0" path="../../Instruments/Unresolved.sfz"/></AriaProgram>
+<AriaProgram id="003" name="Standard/Strings/Partial"><AriaElement id="0" path="../../Instruments/Partial.sfz"/></AriaProgram>
+</AriaBank>)xml")||!notation.getChildFile("Ignored.bank.xml").replaceWithText("Must never be parsed"))
+            return fail("NL4 bank fixture and Notation exclusion");
+        std::atomic<bool> cancelled{false};std::atomic<int> done{0},percent{0};
+        const auto hash=recovery::checksum(wav,cancelled);
+        const auto json=wav.getSiblingFile("Conversion.json");
+        const auto reportText=String(R"json({"operation":"convert","cancelled":false,"recordings":[{"status":"converted","source":"Tone.audio","output":"Tone.wav","bits":16,"channels":1,"rate":48000,"frames":4800,"source_sha256":")json")+hash+"\",\"wav_sha256\":\""+hash+"\"}]}";
+        if(!json.replaceWithText(reportText))return fail("NL4 report fixture");
+        nativegpo::Summary strict;
+        auto result=nativegpo::run({install,wavs,json,output},false,cancelled,done,percent,strict);
+        if(result.failed()){std::fprintf(stderr,"%s\n",result.getErrorMessage().toRawUTF8());return fail("NL4 strict run");}
+        if(strict.banks!=1||strict.programs!=3||strict.candidates!=1||strict.blocked!=2||strict.verified!=1||done!=3){
+            std::fprintf(stderr,"NL4 strict report:\n%s\n",strict.report.loadFileAsString().toRawUTF8());
+            return fail("NL4 strict enumeration and quarantined definitions");
+        }
+        const auto presets=strict.directory.findChildFiles(File::findFiles,false,"*.studiosampler");
+        sampler::Instrument loaded;
+        if(presets.size()!=1)return fail("NL4 strict candidate file count");
+        const auto reopened=sampler::Plugin::preparePreset(presets[0],{},loaded);
+        if(reopened.failed()){
+            std::fprintf(stderr,"NL4 reopen: %s\n",reopened.getErrorMessage().toRawUTF8());
+            return fail("NL4 native preset reopen");
+        }
+        if(loaded.settings.polyphony!=32||loaded.name!="Native Tone"||loaded.zones.size()!=1){
+            std::fprintf(stderr,"NL4 metadata: voices=%d name=%s zones=%zu\n",loaded.settings.polyphony,loaded.name.toRawUTF8(),loaded.zones.size());
+            return fail("NL4 native preset bank macro override");
+        }
+        // macOS may spell the temporary directory /var or /private/var.
+        // The translator canonicalizes the selected roots; compare actual
+        // filesystem identity rather than the spelling of the pathname.
+        std::error_code sameError;
+        if(!std::filesystem::equivalent(recovery::localPath(loaded.zones[0].file),recovery::localPath(wav),sameError)||sameError
+            ||recovery::checksum(loaded.zones[0].file,cancelled)!=hash||loaded.zones[0].mapping.loopEnd!=301){
+            std::fprintf(stderr,"NL4 mapping: expected=%s actual=%s loopEnd=%d filesystem error=%s\n",
+                wav.getFullPathName().toRawUTF8(),loaded.zones[0].file.getFullPathName().toRawUTF8(),
+                loaded.zones[0].mapping.loopEnd,sameError.message().c_str());
+            return fail("NL4 native preset loop and original WAV identity");
+        }
+        const auto xml=XmlDocument::parse(strict.report);
+        if(!xml||xml->getStringAttribute("state")!="review-complete"||xml->getIntAttribute("unprocessed")!=0)return fail("NL4 structured review report");
+        nativegpo::Summary review;done=0;
+        result=nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,review);
+        if(result.failed()||review.candidates!=2||review.blocked!=1||review.directory==strict.directory){
+            std::fprintf(stderr,"NL4 review error: %s\n%s\n",result.getErrorMessage().toRawUTF8(),review.report.loadFileAsString().toRawUTF8());
+            return fail("NL4 explicit partial review and unique output");
+        }
+        auto tampered=reportText.replace(hash,String::repeatedString("0",64));
+        if(!json.replaceWithText(tampered))return fail("NL4 tampered report fixture");
+        nativegpo::Summary rejected;done=0;
+        result=nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,rejected);
+        if(result.failed()||rejected.candidates!=0||rejected.blocked!=3||rejected.verified!=0)return fail("NL4 reject SHA mismatch");
+        if(recovery::checksum(wav,cancelled)!=hash)return fail("NL4 source WAV unchanged");
+        // Repeat the local conversion with a single synthetic bank whose
+        // region values cover the owner's NL4 first-failure patterns.
+        if(!json.replaceWithText(reportText)||!defs.getChildFile("Extended.sfz").replaceWithText(R"sfz(
+<control> default_path=$sample_dir
+<global> polyphony=32 loop_mode=loop_continuous loop_start=20 loop_end=300 offset=80 key=C4 seq_length=2
+<region> sample=Tone.audio seq_position=1 bend_up=1200 bend_down=-200 group_amplitude=1500 tune=-101
+<region> sample=Tone.audio seq_position=1 bend_up=0 bend_down=0 group_amplitude=100
+<region> sample=Tone.audio seq_position=2 bend_up=200 bend_down=-1200 group_amplitude=350
+<region> sample=Tone.audio seq_position=2 group_amplitude=100
+)sfz")||!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Personal Orchestra 4">
+<AriaProgram id="004" name="Standard/Brass/Extended"><AriaElement id="0" path="../../Instruments/Extended.sfz"/></AriaProgram>
+</AriaBank>)xml"))return fail("NL4.1 extended source fixture");
+        nativegpo::Summary extended;done=0;
+        result=nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,extended);
+        if(result.failed()||extended.candidates!=1||extended.blocked!=0){
+            std::fprintf(stderr,"NL4.1 extended report: %s\n%s\n",result.getErrorMessage().toRawUTF8(),extended.report.loadFileAsString().toRawUTF8());
+            return fail("NL4.1 extended translation");
+        }
+        const auto extendedPresets=extended.directory.findChildFiles(File::findFiles,false,"*.studiosampler");
+        sampler::Instrument restored;
+        if(extendedPresets.size()!=1||sampler::Plugin::preparePreset(extendedPresets[0],{},restored).failed()||restored.zones.size()!=4)
+            return fail("NL4.1 reload four native layers");
+        const auto extendedXml=XmlDocument::parse(extendedPresets[0]);
+        if(!extendedXml||extendedXml->getIntAttribute("version")!=12)return fail("NL4.1 preset schema");
+        const auto& first=restored.zones[0].mapping;
+        const auto& second=restored.zones[1].mapping;
+        const auto& third=restored.zones[2].mapping;
+        const auto& fourth=restored.zones[3].mapping;
+        if(!first.sfz.sourceBend||first.sfz.bendUpCents!=1200||first.sfz.bendDownCents!=-200||
+           !second.sfz.sourceBend||second.sfz.bendUpCents!=0||second.sfz.bendDownCents!=0||
+           !third.sfz.sourceBend||third.sfz.bendUpCents!=200||third.sfz.bendDownCents!=-1200||fourth.sfz.sourceBend||
+           first.start!=80||first.loopStart!=20||first.loopEnd!=301||first.sfz.transpose!=-1||std::abs(first.cents+1)>.001||
+           std::abs(first.gainDb+first.sfz.sourceGainDb-20*std::log10(15.0))>.001||
+           std::abs(second.gainDb+second.sfz.sourceGainDb)>.001||std::abs(restored.settings.gainDb+first.sfz.sourceGainDb)>.001)
+            return fail("NL4.1 source bend, tune, loop, relative gain and common headroom roundtrip");
+        for(int i=0;i<4;++i){const auto& z=restored.zones[size_t(i)].mapping;
+            if(z.sequenceLength!=2||z.sequencePosition!=i/2+1||z.group!=first.group)return fail("NL4.1 layered sequence roundtrip");}
+        std::puts("NL4.1: complete local translation and schema 12 preset reload passed.");
+        // NL4.2: original group 0 has a bank-wide six-voice limit,
+        // source group 1 shares a one-voice quota across articulation folders.
+        if(!defs.getChildFile("Scoped.sfz").replaceWithText(R"sfz(
+<control> default_path=$sample_dir
+<global> polyphony=6 group=0 sw_lokey=24 sw_hikey=25 sw_default=24
+<group> sw_last=24
+<region> sample=Tone.audio key=C4
+<group> sw_last=25 group=1 polyphony=1 note_polyphony=1
+<region> sample=Tone.audio key=C4
+<group> sw_last=25 group=1 polyphony=1 note_polyphony=1 trigger=release
+<region> sample=Tone.audio key=C4
+)sfz")||!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Personal Orchestra 4">
+<AriaProgram id="005" name="Standard/Strings/Scoped"><AriaElement id="0" path="../../Instruments/Scoped.sfz"/></AriaProgram>
+</AriaBank>)xml"))return fail("NL4.2 scoped fixture");
+        nativegpo::Summary scoped;done=0;
+        result=nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,scoped);
+        if(result.failed()||scoped.candidates!=1||scoped.blocked){
+            std::fprintf(stderr,"NL4.2 scoped report: %s\n%s\n",result.getErrorMessage().toRawUTF8(),scoped.report.loadFileAsString().toRawUTF8());
+            return fail("NL4.2 scoped translation");
+        }
+        const auto scopedPresets=scoped.directory.findChildFiles(File::findFiles,false,"*.studiosampler");
+        sampler::Instrument scopedLoaded;
+        if(scopedPresets.size()!=1||sampler::Plugin::preparePreset(scopedPresets[0],{},scopedLoaded).failed()||scopedLoaded.zones.size()!=3||scopedLoaded.settings.polyphony!=6)return fail("NL4.2 global polyphony reload");
+        const auto scopedXml=XmlDocument::parse(scopedPresets[0]);
+        if(!scopedXml||scopedXml->getIntAttribute("version")!=13)return fail("NL4.2 schema 13");
+        for(int i=0;i<3;++i){const auto& f=scopedLoaded.zones[size_t(i)].mapping.sfz;
+            if(f.sourcePolyGroup!=(i?1:0)||f.sourcePolyphony!=(i?1:0)||f.sourceNotePolyphony!=(i?1:0))return fail("NL4.2 source quotas reload");}
+        std::puts("NL4.2: mixed source-group polyphony and release group native preset reload passed.");
+        const String split = R"sfz(
+<control> default_path=$sample_dir
+<global> sw_lokey=24 sw_hikey=25 sw_default=24
+<master> seq_length=2
+<group> sw_last=25 locc64=0 hicc64=63 seq_position=1
+<region> sample=Tone.audio lokey=60 hikey=62 lovel=1 hivel=100 offset=10
+<group> sw_last=25 locc64=0 hicc64=63 seq_position=2
+<region> sample=Tone.audio key=60 lovel=1 hivel=100 offset=20
+<region> sample=Tone.audio lokey=61 hikey=62 lovel=1 hivel=100 offset=30
+)sfz";
+        if (!defs.getChildFile("Split.sfz").replaceWithText(split)
+            || !defs.getChildFile("Gap.sfz").replaceWithText(split.replace("hivel=100 offset=30", "hivel=99 offset=30"))
+            || !defs.getChildFile("Gate.sfz").replaceWithText(split.replace("hicc64=63 seq_position=2", "hicc64=62 seq_position=2"))
+            || !bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Personal Orchestra 4">
+<AriaProgram id="006" name="Standard/Strings/Split"><AriaElement path="../../Instruments/Split.sfz"/></AriaProgram>
+<AriaProgram id="007" name="Standard/Strings/Gap"><AriaElement path="../../Instruments/Gap.sfz"/></AriaProgram>
+<AriaProgram id="008" name="Standard/Strings/Gate"><AriaElement path="../../Instruments/Gate.sfz"/></AriaProgram>
+</AriaBank>)xml"))
+            return fail("NL4.3 sequence coverage fixtures");
+
+        nativegpo::Summary splitSummary;
+        result = nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,splitSummary);
+        if (result.failed() || splitSummary.candidates != 1 || splitSummary.blocked != 2 || splitSummary.verified != 1)
+        {
+            std::fprintf(stderr, "%s\n", splitSummary.report.loadFileAsString().toRawUTF8());
+            return fail("NL4.3 equal coverage accepted, velocity gap and different CC gate rejected");
+        }
+        const auto splitPresets = splitSummary.directory.findChildFiles(File::findFiles,false,"*.studiosampler");
+        sampler::Instrument splitLoaded;
+        if (splitPresets.size() != 1 || sampler::Plugin::preparePreset(splitPresets[0],{},splitLoaded).failed()
+            || splitLoaded.zones.size() != 3 || splitLoaded.groups.size() != 1)
+            return fail("NL4.3 split sequence preset reload");
+        const auto& splitGroup = splitLoaded.groups.front().playback;
+        if (splitGroup.key != 25 || splitGroup.extraCcCount != 1 || splitGroup.extraCc[0].controller != 64
+            || splitGroup.extraCc[0].high != 63)
+            return fail("NL4.3 keyswitch and controller gate retained");
+        const std::array<int,3> low{60,60,61}, high{62,60,62};
+        const int sequence = splitLoaded.zones.front().mapping.group;
+        for (std::size_t i=0; i<splitLoaded.zones.size(); ++i)
+        {
+            const auto& zone = splitLoaded.zones[i].mapping;
+            if (sequence < 1 || zone.group != sequence || zone.sequenceLength != 2 || zone.sequencePosition != (i==0 ? 1 : 2)
+                || zone.low != low[i] || zone.high != high[i] || zone.soft != 1 || zone.hard != 100
+                || zone.start != static_cast<int>(10*(i+1)) || !zone.sample)
+                return fail("NL4.3 original split mappings and explicit positions retained");
+        }
+        // Two independently named source paths with identical recovered bytes.
+        const auto alias = wavs.getChildFile("Alias.wav");
+        const auto destination = sandbox.getChildFile("NL5 Destination");
+        if (!wav.copyFileTo(alias) || destination.createDirectory().failed()) return fail("NL5 fixture paths");
+        const auto firstRow = reportText.fromFirstOccurrenceOf("[",false,false).upToLastOccurrenceOf("]",false,false);
+        if (!json.replaceWithText("{\"operation\":\"convert\",\"cancelled\":false,\"recordings\":["
+            + firstRow + "," + firstRow.replace("Tone","Alias") + "]}")
+            || !defs.getChildFile("Portable.sfz").replaceWithText(
+                "<control> default_path=$sample_dir\n<region> sample=Tone.audio key=60 offset=12\n"
+                "<region> sample=Alias.audio key=61 offset=27\n")
+            || !bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Personal Orchestra 4">
+<AriaProgram id="009" category="Woodwinds" name="Standard/Woodwinds/Portable Flute"><AriaElement path="../../Instruments/Portable.sfz"/></AriaProgram>
+</AriaBank>)xml"))
+            return fail("NL5 fixture definitions");
+        nativegpo::Summary portable;
+        result=nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,portable);
+        if(result.failed()||portable.candidates!=1||portable.verified!=2)return fail("NL5 complete review fixture");
+        const nativeLibrary::Profile fixture{"studio.synthetic.portable", "Portable test", 1, 1, 2, 2};
+        const nativeLibrary::AssemblyInputs inputs{portable.directory,portable.report,wavs,json,destination};
+        nativeLibrary::AssemblyResult assembled;
+        const auto assembly=nativeLibrary::assemble(inputs,fixture,cancelled,done,assembled);
+        if(assembly.failed())
+        {
+            std::fprintf(stderr,"%s\n",assembly.getErrorMessage().toRawUTF8());
+            return fail("NL5 assemble portable library");
+        }
+        if(assembled.recordings!=1||assembled.before!=2*assembled.after||assembled.after!=wav.getSize())
+            return fail("NL5 deduplication and storage accounting");
+        nativeLibrary::AssemblyResult retry;
+        if(nativeLibrary::assemble(inputs,fixture,cancelled,done,retry).wasOk())
+            return fail("NL5 refuse overwrite");
+        const auto closedInputs = sandbox.getChildFile("NL5 archived inputs");
+        if(closedInputs.createDirectory().failed()
+            || !wavs.moveFileTo(closedInputs.getChildFile("wav"))
+            || !portable.directory.moveFileTo(closedInputs.getChildFile("review"))
+            || !install.moveFileTo(closedInputs.getChildFile("installation")))
+            return fail("NL5 disconnect source folders");
+        library::Catalog registrations;
+        registrations.roots.add(assembled.root.getFullPathName());
+        String message;
+        if(library::scan(registrations,cancelled,done,message).failed()||registrations.entries.size()!=1
+           ||!registrations.entries[0].available||registrations.entries[0].family!="Woodwinds")
+            return fail("NL5 verified registration");
+        const auto old=registrations.entries[0].source;
+        const auto stableId=registrations.entries[0].key();
+        registrations.entries[0].favorite=true;
+        const auto relocated=sandbox.getChildFile("Relocated portable library");
+        if(!assembled.root.moveFileTo(relocated))return fail("NL5 move library");
+        if(library::scan(registrations,cancelled,done,message).failed()||registrations.entries[0].available)
+            return fail("NL5 offline status");
+        registrations.roots.add(relocated.getFullPathName());
+        if(library::scan(registrations,cancelled,done,message).failed()||registrations.roots.size()!=1
+            ||registrations.entries.size()!=1||registrations.entries[0].key()!=stableId||!registrations.entries[0].favorite)
+            return fail("NL5 relink stable identity and favorites");
+        const auto registrationFile=sandbox.getChildFile("NL5 Catalog.xml");
+        library::Catalog persisted;
+        if(library::save(registrations,registrationFile).failed()
+            ||library::read(registrationFile,persisted).failed()||persisted.entries.size()!=1
+            ||persisted.entries[0].key()!=stableId)
+            return fail("NL5 registration persistence");
+        sampler::Instrument reopenedPortable;
+        if(sampler::Plugin::preparePreset(persisted.entries[0].source,{},reopenedPortable).failed()
+            ||reopenedPortable.zones.size()!=2 || reopenedPortable.zones[0].file!=reopenedPortable.zones[1].file
+            ||reopenedPortable.zones[0].mapping.sample!=reopenedPortable.zones[1].mapping.sample
+            ||!reopenedPortable.zones[0].mapping.sample
+            ||reopenedPortable.zones[0].mapping.start!=12||reopenedPortable.zones[1].mapping.start!=27)
+            return fail("NL5 relative references, shared sample memory and original offsets");
+        if(library::registeredInstrumentRoot(fixture.id,reopenedPortable.sourceInstrument,registrationFile)!=relocated
+            ||library::relocatedRecording(relocated,old.getSiblingFile("Samples").getChildFile(hash+".wav"))
+                !=reopenedPortable.zones[0].file)
+            return fail("NL5 saved project recording relocation");
+        auto editedProjectInstrument = reopenedPortable;
+        for(auto& zone:editedProjectInstrument.zones)
+            zone.file=old.getSiblingFile("Samples").getChildFile(hash+".wav");
+        editedProjectInstrument.zones[0].mapping.start=16;
+        sampler::Instrument restoredProjectInstrument;
+        if(sampler::readProjectInstrumentDocument(sampler::instrumentDocument(editedProjectInstrument,{}),{},
+            restoredProjectInstrument,registrationFile).failed() || restoredProjectInstrument.zones.size()!=2
+            || restoredProjectInstrument.zones[0].file!=reopenedPortable.zones[0].file
+            || restoredProjectInstrument.zones[0].mapping.start!=16)
+            return fail("NL5 retain project edits when resolving relocated recordings");
+        auto removed=persisted;
+        library::unregisterFolder(removed,relocated);
+        if(!removed.roots.isEmpty()||!removed.entries.empty()||!persisted.entries[0].source.existsAsFile())
+            return fail("NL5 removal leaves recordings and presets in place");
+        const auto duplicate=sandbox.getChildFile("Duplicate portable library");
+        if(!relocated.copyDirectoryTo(duplicate))return fail("NL5 duplicate fixture");
+        persisted.roots.add(duplicate.getFullPathName());
+        if(library::scan(persisted,cancelled,done,message).wasOk())return fail("NL5 duplicate live registration");
+        persisted.roots.removeString(duplicate.getFullPathName());
+        const auto poolFile=reopenedPortable.zones[0].file;
+        if(!poolFile.deleteFile()||library::scan(persisted,cancelled,done,message).wasOk())
+            return fail("NL5 missing recording rejected");
+        if(!duplicate.getChildFile("Samples").getChildFile(hash+".wav").copyFileTo(poolFile)
+            || !poolFile.appendText("changed")||library::scan(persisted,cancelled,done,message).wasOk())
+            return fail("NL5 altered recording rejected");
+        library::Catalog invalidPreset;
+        invalidPreset.roots.add(duplicate.getFullPathName());
+        if(!duplicate.getChildFile(persisted.entries[0].source.getFileName()).appendText("altered")
+            || library::scan(invalidPreset,cancelled,done,message).wasOk())
+            return fail("NL5 altered portable preset rejected");
+        const auto cancelledDestination=sandbox.getChildFile("Cancelled assembly");
+        if(cancelledDestination.createDirectory().failed())return fail("NL5 cancel fixture");
+        cancelled=true;
+        if(nativeLibrary::assemble({portable.directory,portable.report,wavs,json,cancelledDestination},
+                                   fixture,cancelled,done,retry).wasOk()
+            ||cancelledDestination.getNumberOfChildFiles(File::findFilesAndDirectories)!=0)
+            return fail("NL5 cancelled staging");
+        std::puts("NL5 synthetic assembly, deduplication, registration, relocation and integrity checks passed.");
+        nativegpo::Summary stopped;cancelled=true;
+        if(nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,stopped).wasOk()||stopped.directory!=File())return fail("NL4 pre-cancellation");
+        std::puts("NL4: Standard-only enumeration, case resolution, bank macros, SHA checks, strict/review separation, native preset reopen and cancellation passed.");
     }
     MemoryBlock originalAudio;
     if (! sample.loadFileAsData (originalAudio)) return fail ("read synthetic PCM before discovery");
@@ -128,6 +430,29 @@ int runLibraryTest()
         browser.setLoadContext (true, "Test Track", {});
         File selected;
         browser.loadImportedSampler = [&] (const File& file, bool addNew) { if (addNew) selected = file; };
+        ComboBox* sourceView = nullptr;
+        ListBox* resultList = nullptr;
+        for (auto* component : browser.getChildren())
+        {
+            if (auto* box = dynamic_cast<ComboBox*> (component); box != nullptr
+                && box->getNumItems() == 5 && box->getItemText(0) == "Native Studio"
+                && box->getItemText(4) == "All Sources (Legacy)") sourceView = box;
+            if (auto* list = dynamic_cast<ListBox*> (component); list != nullptr
+                && list->getName() == "Instrument results") resultList = list;
+        }
+        if (sourceView == nullptr || resultList == nullptr || sourceView->getSelectedId() != 1)
+            return fail ("Native Studio is the default browser source");
+        const auto contains = [&] (const String& name)
+        {
+            for (int row = 0; row < resultList->getModel()->getNumRows(); ++row)
+                if (resultList->getModel()->getNameForRow(row).contains(name)) return true;
+            return false;
+        };
+        if (contains("Synthetic Violin") || !contains("Studio Sampler"))
+            return fail ("default native browser hides legacy presets but retains Studio Sampler");
+        sourceView->setSelectedId(5, sendNotificationSync);
+        if (!contains("Synthetic Violin"))
+            return fail ("legacy source view restores imported native presets");
         for (auto* component : browser.getChildren())
             if (auto* results = dynamic_cast<ListBox*> (component); results != nullptr && results->getName() == "Instrument results")
                 for (int row = 0; row < results->getModel()->getNumRows(); ++row)
@@ -136,6 +461,10 @@ int runLibraryTest()
             if (auto* add = dynamic_cast<TextButton*> (component); add != nullptr
                 && add->getButtonText() == "Add as New Track" && add->isEnabled()) add->onClick();
         if (selected != preset) return fail ("native preset is registered and selectable in the Instrument Browser");
+        sourceView->setSelectedId(1, sendNotificationSync);
+        if (contains("Synthetic Violin") || !contains("Studio Sampler"))
+            return fail ("switching back restores clean native browser");
+
     }
 
     sampler::Instrument instrument;

@@ -181,6 +181,150 @@ void mappingAndStealing()
              && h.engine.activeVoices() == 2, "then steal oldest active voice");
 }
 
+void modulation()
+{
+    auto h=std::make_unique<Harness>(); // Expanded fixed voice state is heap-owned here.
+    Zone z;z.sample=tone();z.sfz.enabled=true;z.sfz.velocityTrack=0;z.sfz.attack=z.sfz.decay=z.sfz.release=0;
+    auto& p=z.sfz.mod;p.active=true;
+    const auto route=[&](int target,int source,float depth,int initial=0,float smooth=0){
+        auto& r=p.routes[p.count++];r.target=target;r.source=source;r.depth=depth;r.initial=initial;r.smoothMs=smooth;
+        for(int i=0;i<128;++i)r.curve[i]=static_cast<std::int16_t>(std::lround(i*32767./127));
+    };
+    route(modAttack,131,.02f);
+    route(modRelease,102,.04f);
+    route(modVolume,22,6,0,20);
+    h->bank.zones={z};h->use();h->on();
+    require(std::abs(h->render(240).back()-.25f)<.002f,"velocity-latched attack duration");
+    require(h->render(800).back()>.99f,"attack reaches sustain");
+    h->cc(22,127);
+    const float early=h->render(64).back();
+    require(early>1&&early<1.2,"live gain smoothing prevents jump");
+    require(h->render(4800).back()>1.95f,"controller gain approaches target");
+    h->cc(102,127);h->off();
+    require(h->render(480).back()>1.4f,"note-off reads current release route");
+    require(h->render(1600).back()==0,"modulated release terminates");
+    // Voice-local channel pressure drives pitch while a note sounds.
+    h->engine.panic();z.sample=tone(1,48000,true);p={};p.active=true;
+    route(modPitch,129,1200);
+    h->bank.zones={z};++h->bank.sampleRevision;h->use();h->on();
+    require(std::abs(frequency(h->render(4800))-440)<15,"unmodulated pitch");
+    h->engine.midi(0xd0,127,0);
+    require(std::abs(frequency(h->render(4800))-880)<15,"live channel pressure pitch");
+    // Flexible amplitude envelope and pitch LFO on a constant tone.
+    h->engine.panic();z.sample=tone(.5f);p={};p.active=true;
+    p.egs[0].count=3;p.egs[0].sustain=1;p.base[egParam(0,0)]=0;
+    p.base[egParam(0,1)]=.01f;p.base[egParam(0,2)]=.02f;
+    p.base[egParam(0,4)]=0;p.base[egParam(0,5)]=1;p.base[egParam(0,6)]=0;p.base[egParam(0,9)]=100;
+    z.sfz.release=.1f;h->bank.zones={z};++h->bank.sampleRevision;h->use();h->on();
+    require(std::abs(h->render(240).back()-.75f)<.005f,"multi-point amplitude envelope ramps");
+    require(h->render(500).back()>.99f,"flex envelope holds at sustain point");
+    h->off();require(h->render(960).back()<.5f,"flex release moves to final point while ADSR releases");
+    // Sine LFO tremolo at a programmable rate; independent of the mod wheel.
+    h->engine.panic();p={};p.active=true;p.lfos[0].enabled=true;p.lfos[0].wave=1;
+    p.base[lfoParam(0,0)]=5;p.base[lfoParam(0,2)]=6;z.sfz.release=0;
+    h->bank.zones={z};++h->bank.sampleRevision;h->use();h->on();
+    const auto trem=h->render(9600);
+    require(*std::max_element(trem.begin(),trem.end())>.98f&&*std::min_element(trem.begin(),trem.end())<.26f,"programmable tremolo");
+    // Signed note interval, not a 0-127 MIDI CC: a new note glides from the previous pitch.
+    h->engine.panic();auto ramp=tone();for(std::size_t i=0;i<ramp->left.size();++i)ramp->left[i]=float(i)/24000;
+    z.sample=ramp;z.sfz.keyTrack=0;p={};p.active=true;p.egs[0].count=2;p.egs[0].sustain=1;
+    p.base[egParam(0,4)]=-1;p.base[egParam(0,5)]=0;p.base[egParam(0,1)]=.02f;
+    route(egParam(0,8),140,100);
+    h->bank.zones={z};++h->bank.sampleRevision;h->use();h->on(60);
+    const auto normal=h->render(256).back();h->off(60);h->render(32);h->on(72);
+    const auto glide=h->render(256).back();
+    require(glide>normal*.45f&&glide<normal*.8f,"upward portamento begins below target pitch");
+    h->off(72);h->render(32);h->on(60);
+    require(h->render(256).back()>normal*1.5f,"downward portamento begins above target pitch");
+    // Deterministic native random waveform stays bounded and reproduces seed.
+    ModLfo l;l.enabled=true;l.wave=-1;ModLfoState a,b;a.reset(l,123);b.reset(l,123);
+    for(int i=0;i<1000;++i){auto x=a.tick(l,20,48000),y=b.tick(l,20,48000);require(x==y&&x>=-1&&x<=1,"bounded deterministic random LFO");}
+    std::cout<<"NL3.2 modulation: event envelopes, smoothing, aftertouch, tremolo, interval glides and deterministic LFO passed.\\n";
+}
+
+void timbre()
+{
+    constexpr double rate=48000;
+    std::array<float,modParamCount> p{};std::array<float,3> lfo{};
+    TimbreSpec t;t.eqEnabled[0]=true;p[eqParam(0,0)]=2000;p[eqParam(0,1)]=1;
+    const auto rms=[&](float gain,float frequency,int lowpass){
+        TimbreState s;auto spec=t;spec.lowpass=lowpass;p[eqParam(0,2)]=gain;p[modCutoff]=1000;
+        double power=0;
+        for(int i=0;i<16000;++i){
+            float l=.1f*std::sin(2*std::numbers::pi*frequency*i/rate),r=0;
+            s.process(spec,p,lfo,rate,l,r);
+            require(std::isfinite(l)&&r==0,"stable stereo-independent timbre filter");
+            if(i>=8000)power+=l*l;
+        }
+        return std::sqrt(power/8000);
+    };
+    const auto neutral=rms(0,2000,0),boost=rms(12,2000,0),cut=rms(-12,2000,0);
+    require(boost>neutral*3.5&&cut<neutral*.30,"parametric EQ gain at center frequency");
+    require(rms(0,8000,4)<rms(0,8000,1)*.1,"four-pole lowpass rolloff");
+    TimbreSpec width;width.panWidth=true;TimbreState w;p[modWidth]=0;p[modPan]=0;
+    float l=.5f,r=-.25f;w.process(width,p,lfo,rate,l,r);
+    require(std::abs(l-.125f)<1e-6f&&l==r,"mono width preserves mid signal");
+    TimbreSpec sat;sat.saturation=true;TimbreState s;p[modDrive]=0;
+    l=.5f;r=-.5f;s.process(sat,p,lfo,rate,l,r);require(l==.5f&&r==-.5f,"zero drive dry");
+    p[modDrive]=1;
+    for(int i=0;i<10000;++i){l=.5f;r=-.5f;s.process(sat,p,lfo,rate,l,r);}
+    require(l>0&&l<.5f&&std::abs(l+r)<1e-6f,"native saturation symmetric and bounded");
+    auto h=std::make_unique<Harness>();Zone z;z.sample=tone(1,48000,true);z.sfz.enabled=true;z.sfz.velocityTrack=0;
+    z.sfz.timbre.eqEnabled[0]=true;auto& mod=z.sfz.mod;mod.active=true;
+    mod.base[eqParam(0,0)]=440;mod.base[eqParam(0,1)]=1;mod.base[eqParam(0,2)]=-12;
+    mod.count=1;auto& route=mod.routes[0];route.target=eqParam(0,2);route.source=1;route.depth=24;route.smoothMs=20;
+    for(int i=0;i<128;++i)route.curve[i]=static_cast<std::int16_t>(i*32767/127);
+    h->bank.zones={z};h->use();h->on();
+    const auto before=h->render(4800);h->cc(1,127);h->render(4800);const auto after=h->render(4800);
+    auto peak=[](const auto& x){return *std::max_element(x.begin()+x.size()/2,x.end());};
+    require(peak(after)>peak(before)*8,"CC1 drives timbre independent of amplitude curve");
+    std::cout<<"NL3.3: EQ response, lowpass slopes, stereo independence, width, saturation and live CC timbre passed.\n";
+}
+
+void nl41()
+{
+    auto h=std::make_unique<Harness>();
+    Zone z;z.sample=tone(1,48000,true);z.sfz.enabled=true;z.sfz.velocityTrack=0;
+    z.sfz.sourceBend=true;z.sfz.bendUpCents=1200;z.sfz.bendDownCents=-200;
+    h->bank.zones={z};h->use();h->on();
+    require(std::abs(frequency(h->render(4800))-440)<15,"NL4.1 center pitch");
+    h->engine.midi(0xe0,127,127);
+    require(std::abs(frequency(h->render(4800))-880)<15,"NL4.1 upward octave bend");
+    h->engine.midi(0xe0,0,0);
+    require(std::abs(frequency(h->render(4800))-392)<15,"NL4.1 downward two semitone bend");
+    // Release and reload a deliberately asymmetric sample waveform. The
+    // first pass begins at frame 80; on wrap we must hear earlier frames.
+    h->engine.panic();
+    auto loop=tone(0);loop->left.resize(200);
+    std::fill(loop->left.begin()+20,loop->left.begin()+80,.25f);
+    std::fill(loop->left.begin()+80,loop->left.begin()+120,.75f);
+    z={};z.sample=loop;z.start=80;z.loop=true;z.loopStart=20;z.loopEnd=120;z.loopCrossfade=0;
+    require(validLoop(z,200),"NL4.1 offset inside loop is valid");
+    auto bad=z;bad.start=120;require(!validLoop(bad,200),"NL4.1 reject offset after loop");
+    bad=z;bad.loopStart=-1;require(!validLoop(bad,200),"NL4.1 reject negative loop start");
+    h->bank.zones={z};++h->bank.sampleRevision;h->use();h->on();
+    const auto audio=h->render(100);
+    require(std::abs(audio[10]-.75f)<1e-6f&&std::abs(audio[45]-.25f)<1e-6f,"NL4.1 wrap to earlier recorded loop frames");
+    h->engine.panic();
+    // A source gain adjustment above the editable +12 dB zone gain must
+    // affect actual playback, not just preset metadata.
+    z={};z.sample=tone(.1f);z.sfz.enabled=true;z.sfz.velocityTrack=0;
+    z.gainDb=12;z.sfz.sourceGainDb=8;h->bank.zones={z};++h->bank.sampleRevision;h->use();h->on();
+    require(std::abs(h->render(64).back()-1.f)<.0001f,"NL4.1 extended source gain reaches render");
+    h->engine.panic();
+    // Two source layers share each explicit position. Both must sound;
+    // advance the sequence once per strike, not once per matched layer.
+    std::vector<Zone> layers;
+    for(int i=0;i<4;++i){Zone e;e.sample=tone(.1f*float(i+1));e.group=1;e.sequenceLength=2;e.sequencePosition=i/2+1;layers.push_back(e);}
+    h->bank.zones=layers;++h->bank.sampleRevision;h->use();h->on();
+    require(std::abs(h->render(32).back()-.3f)<.0001f&&h->engine.activeVoices()==2,"NL4.1 both first-slot layers");
+    h->off();h->render(600);h->on();
+    require(std::abs(h->render(32).back()-.7f)<.0001f&&h->engine.activeVoices()==2,"NL4.1 both second-slot layers");
+    h->off();h->render(600);h->on();
+    require(std::abs(h->render(32).back()-.3f)<.0001f,"NL4.1 layered sequence wraps");
+    std::cout<<"NL4.1: asymmetric pitch bend, offset-loop playback, extended gain and layered round robin passed.\n";
+}
+
 void loopsAndOneShots()
 {
     Harness h;
@@ -211,6 +355,9 @@ int main()
     envelopeAndPitch();
     mappingAndStealing();
     loopsAndOneShots();
+    modulation();
+    timbre();
+    nl41();
     {
         Harness h;
         auto sample = tone();
