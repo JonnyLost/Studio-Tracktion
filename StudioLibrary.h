@@ -122,7 +122,8 @@ inline Result read(const File& file,Catalog& result)
             e.hierarchy=x->getStringAttribute("hierarchy");
             if(e.packageId.isNotEmpty())
                 e.available=e.available && next.roots.contains(e.source.getParentDirectory().getFullPathName())
-                    && e.source.getSiblingFile("Library.xml").existsAsFile() && e.source.existsAsFile();
+                    && e.source.getSiblingFile("Library.xml").existsAsFile() && e.source.existsAsFile()
+                    && e.source.getSize()==e.size && e.source.getLastModificationTime().toMilliseconds()==e.time;
             e.report=x->getStringAttribute("report");
             e.family=normalizedFamily(x->getStringAttribute("family",suggestedFamily(e.name)));
             e.favorite=x->getBoolAttribute("favorite");
@@ -177,7 +178,7 @@ inline Result scan(Catalog& catalog,std::atomic<bool>& cancelled,std::atomic<int
                         entry.artwork=old->second.artwork;
                         entry.portrait=old->second.portrait;
                         const auto prior=old->second.source.getParentDirectory();
-                        if(prior!=root&&!prior.isDirectory())obsoleteRoots.addIfNotAlreadyThere(prior.getFullPathName());
+                        if(prior!=root&&!prior.getChildFile("Library.xml").existsAsFile())obsoleteRoots.addIfNotAlreadyThere(prior.getFullPathName());
                     }
                     found[entry.key()]=std::move(entry);
                 }

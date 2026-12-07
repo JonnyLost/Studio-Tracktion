@@ -236,6 +236,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             require(recovery::checksum(preset.input, cancel) == preset.hash, "Candidate changed during assembly.");
             auto xml = readXml(preset.input, 40ll * 1024 * 1024);
             xml->setAttribute("sourceLibrary", profile.id);
+            xml->setAttribute("preset", staging.getChildFile(preset.path).getFileNameWithoutExtension());
             std::vector<File> sampleFiles;
             for (auto* zone : xml->getChildIterator())
             {
@@ -305,6 +306,10 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
             && media->getNumChildElements() == manifest->getIntAttribute("sourceRecordings")
             && programs->getNumChildElements() == manifest->getIntAttribute("programs"),
             "Incomplete native library manifest.");
+    if (id == gpo4.id)
+        require(media->getNumChildElements() == gpo4.recordings && programs->getNumChildElements() == gpo4.programs
+                && manifest->getIntAttribute("regions") == gpo4.regions,
+                "GPO4 package is missing part of its accepted Standard inventory.");
     std::map<String, String> recordings;
     std::set<String> hashes, paths, ids, used;
     int64 bytes = 0;

@@ -69,7 +69,7 @@ public:
             if(auto result=save(proposal,index());result.failed()){status.setText(result.getErrorMessage(),dontSendNotification);return;}
             catalog=std::move(proposal);refreshRoots();filter();
             if(onCatalogChanged)onCatalogChanged();
-            status.setText("Folder removed from scans; existing catalog entries and converted media retained.",dontSendNotification);
+            status.setText("Folder registration removed. Presets and recordings remain on disk.",dontSendNotification);
         };
         rescan.onClick=[this]{startScan();};
         convertSelected.onClick=[this]{startBatch();};
