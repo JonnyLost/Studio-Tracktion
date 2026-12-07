@@ -29,8 +29,16 @@ int main()
     state.noteOff (1, 64);
     state.snapshot(); state.snapshot();
     assert (state.snapshot().test (64));
+    auto held = state.detailedSnapshot();
+    assert (held.pedalDown && held.sustained.test (64) && ! held.pressed.test (64));
+    state.noteOn (2, 64);
+    auto both = state.detailedSnapshot();
+    assert (both.pressed.test (64) && ! both.sustained.test (64));
+    state.noteOff (2, 64);
+    assert (state.detailedSnapshot().sustained.test (64));
     state.sustain (1, false);
     assert (! state.snapshot().test (64));
+    assert (! state.detailedSnapshot().pedalDown);
 
     state.noteOn (2, 67);
     state.snapshot(); state.snapshot();

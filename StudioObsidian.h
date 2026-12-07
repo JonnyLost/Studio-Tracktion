@@ -2,9 +2,12 @@
 #pragma once
 #include "StudioSynth.h"
 #include "ObsidianEngine.h"
+#include "ObsidianAudio.h"
 #include "StudioResources.h"
 namespace studio::obsidian {
 juce::var factoryPreset(int index);
+int factoryPresetCount();
+int factoryPresetIndex(const juce::String& id);
 juce::Result parsePatch(const juce::var&, Plan&, juce::String&);
 class Plugin final : public tracktion::Plugin, public InstrumentDiagnostics, private juce::Timer
 {
@@ -31,6 +34,7 @@ public:
     std::unique_ptr<EditorComponent> createEditor() override;
 
     juce::Result selectFactory (const int index);
+    juce::Result importAudio(const juce::File&,const AudioImportOptions&);
     juce::Result loadPreset (const juce::File&);
     juce::Result savePreset (const juce::File&);
     juce::Result editPatch (juce::var changed, bool rebuild);
@@ -86,6 +90,8 @@ private:
     std::atomic<unsigned> sent { 0 }, received { 0 };
     std::atomic<bool> overflow { false };
     juce::CachedValue<float> trimValue, macroValue;
+    std::array<tracktion::AutomatableParameter::Ptr,5> evolutionParameters;
+    std::array<juce::CachedValue<float>,5> evolutionValues;
     std::uint64_t nextSerial=0, audioSerial=0;
     std::array<std::array<int,128>,16> down{}, held{}, cc{}; // Audio-owner MIDI chase for live patch replacement.
     std::array<int,16> bends{}, pressures{};

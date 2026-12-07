@@ -3,6 +3,7 @@
 
 #include <JuceHeader.h>
 #include "StudioKeyboardPerformanceState.h"
+#include "StudioKeyboardNoteState.h"
 #include "StudioUI.h"
 #include <algorithm>
 #include <array>
@@ -198,7 +199,7 @@ public:
         repaint();
     }
 
-    void showActivity (const std::bitset<128>& notes)
+    void showActivity (const KeyboardActivitySnapshot& notes)
     {
         if (activity == notes) return;
         activity = notes;
@@ -209,20 +210,30 @@ public:
                         bool down, bool over, juce::Colour line, juce::Colour text) override
     {
         juce::MidiKeyboardComponent::drawWhiteNote (note, g, area,
-            down || (note >= 0 && note < 128 && activity.test (static_cast<std::size_t> (note))),
+            down || (note >= 0 && note < 128 && activity.pressed.test (static_cast<std::size_t> (note))),
             over, line, text);
+        if (! down && note >= 0 && note < 128 && activity.sustained.test (static_cast<std::size_t> (note)))
+        {
+            g.setColour (findColour (keyDownOverlayColourId).withAlpha (0.38f));
+            g.fillRect (area.reduced (1.0f));
+        }
     }
 
     void drawBlackNote (int note, juce::Graphics& g, juce::Rectangle<float> area,
                         bool down, bool over, juce::Colour fill) override
     {
         juce::MidiKeyboardComponent::drawBlackNote (note, g, area,
-            down || (note >= 0 && note < 128 && activity.test (static_cast<std::size_t> (note))),
+            down || (note >= 0 && note < 128 && activity.pressed.test (static_cast<std::size_t> (note))),
             over, fill);
+        if (! down && note >= 0 && note < 128 && activity.sustained.test (static_cast<std::size_t> (note)))
+        {
+            g.setColour (findColour (keyDownOverlayColourId).withAlpha (0.38f));
+            g.fillRect (area.reduced (1.0f));
+        }
     }
 
 private:
-    std::bitset<128> activity;
+    KeyboardActivitySnapshot activity;
 };
 
 class AuditionKeyboardPanel final : public juce::Component,
@@ -396,7 +407,8 @@ public:
     }
 
     void releaseNotes() { state.allNotesOff (activeChannel); }
-    void displayActivity (const std::bitset<128>& notes) { keys.showActivity (notes); }
+    void displayActivity (const KeyboardActivitySnapshot& notes) { keys.showActivity (notes); }
+    void displayActivity (const std::bitset<128>& notes) { KeyboardActivitySnapshot a; a.pressed = notes; keys.showActivity (a); }
     void clearActivity() { keys.showActivity ({}); }
 
     void reflectPerformance (const KeyboardPerformanceValues& values)

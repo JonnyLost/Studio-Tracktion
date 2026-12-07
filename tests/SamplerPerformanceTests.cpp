@@ -29,12 +29,14 @@ int main()
 
     auto sample=std::make_shared<Sample>();sample->rate=48000;sample->left.resize(8192,0.01f);
     Bank bank;bank.sampleRevision=1;bank.settings.polyphony=maxVoices;bank.settings.attack=0;bank.settings.gainDb=0;
-    for(int note=0;note<128;++note)for(int layer=0;layer<8;++layer)
+    constexpr int layers=maxZones/128;
+    static_assert(maxZones%128==0&&layers<=127);
+    for(int note=0;note<128;++note)for(int layer=0;layer<layers;++layer)
     {
-        Zone z;z.sample=sample;z.root=z.low=z.high=note;z.soft=layer*16+1;z.hard=std::min(127,(layer+1)*16);bank.zones.push_back(z);
+        Zone z;z.sample=sample;z.root=z.low=z.high=note;z.soft=layer*127/layers+1;z.hard=(layer+1)*127/layers;bank.zones.push_back(z);
     }
     assert(bank.zones.size()==maxZones);
-    auto slow=bank;bank.buildIndex();assert(bank.indexed&&bank.noteZones[60].size()==8);
+    auto slow=bank;bank.buildIndex();assert(bank.indexed&&bank.noteZones[60].size()==layers);
     Engine indexed,reference;indexed.prepare(48000);reference.prepare(48000);
     constexpr int block=128;
     std::array<float,block> il{},rl{};
@@ -63,5 +65,27 @@ int main()
             for(auto v:il)assert(std::isfinite(v));
         }
     const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-    std::printf("Sampler M26: shared allocation, budget, adaptive page capacity, 1024-zone indexed parity, 128 voices, 32-engine stress passed (%.1f ms synthetic workload).\n",ms);
+    // NL3.2: measure a real active modulation workload separately from
+    // the legacy 32-engine fixture. No hard wall-clock threshold on CI hosts.
+    Bank modBank;modBank.sampleRevision=2;modBank.settings=bank.settings;
+    Zone z;z.sample=sample;z.loop=true;z.loopEnd=8192;z.sfz.enabled=true;z.sfz.velocityTrack=0;
+    auto& p=z.sfz.mod;p.active=true;p.count=2;
+    p.lfos[0].enabled=true;p.lfos[1].enabled=true;p.lfos[1].wave=-1;
+    p.base[lfoParam(0,0)]=5;p.base[lfoParam(0,1)]=12;p.base[lfoParam(1,0)]=.2f;p.base[lfoParam(1,2)]=1;
+    for(int i=0;i<2;++i){auto& route=p.routes[i];route.source=22;route.target=lfoParam(i,1);route.depth=30;route.smoothMs=100;for(int n=0;n<128;++n)route.curve[n]=static_cast<std::int16_t>(n*32767/127);}
+    p.egs[0].count=2;p.egs[0].sustain=1;p.base[egParam(0,1)]=.1f;p.base[egParam(0,4)]=-1;p.base[egParam(0,8)]=25;
+    z.sfz.timbre.eqEnabled={true,true,true};z.sfz.timbre.lowpass=4;
+    p.base[modCutoff]=10000;
+    for(int i=0;i<3;++i){p.base[eqParam(i,0)]=float(500*(i+1));p.base[eqParam(i,1)]=3;p.base[eqParam(i,2)]=-4;}
+    p.count=3;p.routes[2]=p.routes[0];p.routes[2].source=22;p.routes[2].target=eqLfoParam(1,0);p.routes[2].depth=150000;
+    modBank.zones={z};modBank.buildIndex();
+    for(int i=0;i<4;++i){auto& e=*tracks[i];e.panic();e.use(modBank);for(int n=48;n<64;++n)e.midi(0x90,n,100);}
+    const auto modStart=std::chrono::steady_clock::now();
+    for(int b=0;b<64;++b)for(int i=0;i<4;++i){
+        auto& e=*tracks[i];e.use(modBank);e.midi(0xb0,22,b*2);il.fill(0);e.render(il.data(),nullptr,block);e.publishMeters();
+        assert(e.activeVoices()==16);for(auto v:il)assert(std::isfinite(v));
+    }
+    const auto modMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-modStart).count();
+    std::printf("NL3.3: 64 active modulated voices, 3 EQ bands, four-pole filters, EQ LFO sweep and flexible envelope (%.1f ms synthetic workload).\\n",modMs);
+    std::printf("Sampler M26: shared allocation, budget, adaptive page capacity, %d-zone indexed parity, 128 voices, 32-engine stress passed (%.1f ms synthetic workload).\n",maxZones,ms);
 }

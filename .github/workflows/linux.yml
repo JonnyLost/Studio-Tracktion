@@ -4,6 +4,27 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - feature/studio-listening-room
+      - feature/studio-garritan-library-recovery-g1
+      - feature/studio-garritan-library-recovery-g16
+      - feature/studio-garritan-library-recovery-g17
+      - feature/studio-garritan-library-recovery-g18
+      - feature/studio-garritan-library-recovery-g19
+      - feature/studio-garritan-library-recovery-g110
+      - feature/studio-garritan-library-recovery-g111
+      - feature/studio-garritan-library-recovery-g112
+      - integration/studio-unified-desk-g17
+      - integration/studio-unified-u2
+      - integration/studio-unified-u21
+      - feature/studio-native-library-gpo4-nl0
+      - feature/studio-native-library-gpo4-nl31
+      - feature/studio-native-library-gpo4-nl32
+      - feature/studio-native-library-gpo4-nl33
+      - feature/studio-native-library-gpo4-nl4
+      - feature/studio-native-library-gpo4-nl41
+      - feature/studio-native-library-gpo4-nl42
+      - feature/studio-native-library-gpo4-nl43
+      - feature/studio-native-library-gpo4-nl5
       - integration/studio-0.2-complete-stage-instruments
       - feature/studio-stage-designer-usability
       - integration/studio-unified

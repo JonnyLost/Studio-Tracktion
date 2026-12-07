@@ -226,6 +226,43 @@ xfin_lovel=20 xfin_hivel=80 xf_velcurve=gain
         || sampler.instrument().groups[0].playback.switchDefault != 24
         || ! sampler.instrument().zones[0].mapping.sample->stream)
         return Result::fail ("persist native SFZ region parameters and streaming");
+    const auto extended=directory.getChildFile("Extended SFZ.sfz");
+    if(!extended.replaceWithText(R"sfz(
+<control> default_path=SFZ test samples
+<group> key=C4 sw_lolast=C1 sw_hilast=D1 sw_lokey=C1 sw_hikey=E1 sw_default=C1 locc1=64 hicc1=127 locc20=10 hicc20=40
+<region> sample=Long note C4.wav
+<group> key=C4 trigger=release_key sw_lolast=C1 sw_hilast=D1 sw_default=C1 locc1=64
+<region> sample=Long note C4.wav
+)sfz"))return Result::fail("write extended SFZ fixture");
+    Instrument compound; String compoundReport;
+    if(auto result=Plugin::prepareSfz(extended,sampler.instrument(),compound,compoundReport);result.failed())return result;
+    if(compound.zones.size()!=2||compound.groups.size()!=2||compound.groups[0].playback.keyHigh!=26
+        ||compound.groups[0].playback.extraCcCount!=2||!compound.groups[1].playback.releaseKey)
+        return Result::fail("import compound keyswitch and release_key");
+    sampler.commitImport(compound);
+    const auto extendedPreset=directory.getChildFile("Extended.studiosampler");
+    if(sampler.savePreset(extendedPreset).failed()||sampler.loadPreset(extendedPreset).failed()
+        ||sampler.instrument().groups.size()!=2||sampler.instrument().groups[0].playback.extraCcCount!=2
+        ||sampler.instrument().groups[0].playback.keyHigh!=26||!sampler.instrument().groups[1].playback.releaseKey)
+        return Result::fail("persist extended SFZ conditions");
+    const auto modFile=directory.getChildFile("Modulated SFZ.sfz");
+    if(!modFile.replaceWithText(R"sfz(
+<effect> type=com.Garritan.Stage.Effect.First vendor_specific=1|2|3|4|5|6|7|8|9|10|.25|.8
+<control> default_path=SFZ test samples set_cc22=64
+<region> sample=Long note C4.wav key=C4 ampeg_attack_oncc131=.02 lfo06_wave=1 lfo06_freq=5 lfo06_pitch_oncc22=40 lfo06_pitch_smoothcc22=100
+eg07_level0=-1 eg07_time0=0 eg07_level1=0 eg07_time1=.05 eg07_sustain=1 eg07_pitch_oncc140=100
+eq1_freq=3000 eq1_bw=4 eq1_gain=-12 eq1_gain_oncc1=18
+)sfz"))return Result::fail("write modulated SFZ fixture");
+    Instrument modded;String modReport;
+    if(auto result=Plugin::prepareSfz(modFile,sampler.instrument(),modded,modReport);result.failed())return result;
+    if(modded.zones.size()!=1||!modded.zones[0].mapping.sfz.mod.active||modded.zones[0].mapping.sfz.mod.count!=4||!modded.sourceStageHint||!modded.zones[0].mapping.sfz.timbre.eqEnabled[0])
+        return Result::fail("native SFZ modulation import");
+    const auto savedMod=encodeMod(modded.zones[0].mapping.sfz.mod);
+    sampler.commitImport(modded);
+    const auto modPreset=directory.getChildFile("Modulated.studiosampler");
+    if(sampler.savePreset(modPreset).failed()||sampler.loadPreset(modPreset).failed()||sampler.instrument().zones.size()!=1
+        ||encodeMod(sampler.instrument().zones[0].mapping.sfz.mod)!=savedMod||!sampler.instrument().sourceStageHint||!sampler.instrument().zones[0].mapping.sfz.timbre.eqEnabled[0])
+        return Result::fail("native version 11 timbre and Stage hint preset roundtrip");
     std::atomic<bool> cancel { true };
     Instrument cancelled; String cancelledReport;
     if (Plugin::prepareSfz (definition, sampler.instrument(), cancelled, cancelledReport, &cancel).wasOk())

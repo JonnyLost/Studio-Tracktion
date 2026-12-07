@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "NativeGpoTranslator.h"
+
+namespace studio::nativeLibrary
+{
+using namespace nativegpo;
+using sfz::path;
+
+struct Profile
+{
+    const char* id;
+    const char* name;
+    int banks, programs, regions, recordings;
+};
+inline constexpr Profile gpo4{"studio.garritan.gpo4.standard", "GPO4 Standard", 27, 295, 25568, 3282};
+struct AssemblyInputs { File review, report, wavs, conversion, destination; };
+struct AssemblyResult { File root; int recordings = 0; int64 before = 0, after = 0, packageBytes = 0; };
+
+inline std::unique_ptr<XmlElement> readXml(const File& file, int64 maxBytes)
+{
+    require(file.existsAsFile() && !file.isSymbolicLink() && file.getSize() > 0
+            && file.getSize() <= maxBytes, "Missing, unsafe or oversized XML document.");
+    const auto text = file.loadFileAsString();
+    require(!text.containsIgnoreCase("<!DOCTYPE"), "XML document types are unsupported.");
+    auto xml = XmlDocument::parse(text);
+    require(bool(xml), "Invalid XML document.");
+    return xml;
+}
+
+inline String familyFor(const String& name, const String& category)
+{
+    if (category == "Pipe Organ") return "Pipe Organs";
+    if (category != "Percussion") return category;
+    for (const auto* word : {"timpani", "marimba", "xylophone", "glockenspiel", "vibraphone",
+                             "celesta", "tubular bells", "crotales", "bell lyra"})
+        if (name.containsIgnoreCase(word)) return "Pitched Percussion";
+    return "Unpitched Percussion";
+}
+
+inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bool>& cancel,
+                       std::atomic<int>& progress, AssemblyResult& summary)
+{
+    File staging;
+    const auto started = Time::getMillisecondCounterHiRes();
+    try
+    {
+        const auto checkCancel = [&] { require(!cancel.load(), "Library assembly cancelled."); };
+        checkCancel();
+        in.review = canonicalDirectory(in.review);
+        in.wavs = canonicalDirectory(in.wavs);
+        in.destination = canonicalDirectory(in.destination);
+        require(recovery::separateDestination(in.review, in.destination)
+                && recovery::separateDestination(in.wavs, in.destination), "Choose a separate library destination.");
+        const auto target = in.destination.getChildFile(profile.name);
+        require(!target.exists() && !target.isSymbolicLink(), "A library already exists at this destination.");
+        require(safeFile(in.review, in.report), "Choose the report inside the review directory.");
+        const auto report = readXml(in.report, 32ll * 1024 * 1024);
+        require(report->hasTagName("STUDIO_NL4_REPORT") && report->getIntAttribute("version") == 1
+                && report->getStringAttribute("translatorRevision") == "NL4.3"
+                && report->getStringAttribute("scope") == "Standard only"
+                && report->getStringAttribute("state") == "review-complete"
+                && report->getIntAttribute("bankCount") == profile.banks
+                && report->getIntAttribute("programCount") == profile.programs
+                && report->getIntAttribute("candidates") == profile.programs
+                && report->getStringAttribute("blocked") == "0"
+                && report->getStringAttribute("unprocessed") == "0"
+                && report->getIntAttribute("verifiedRecordings") == profile.recordings,
+                "A complete NL4.3 Standard review report is required.");
+        const auto conversionHash = report->getStringAttribute("conversionReportSha256");
+        const auto conversion = readReport(in.conversion);
+        require(sha(conversionHash) && recovery::checksum(in.conversion, cancel) == conversionHash,
+                "Conversion JSON checksum differs from the review report.");
+        const auto* rows = report->getChildByName("PROGRAMS");
+        const auto* verified = report->getChildByName("VERIFIED_RECORDINGS");
+        require(rows && verified && rows->getNumChildElements() == profile.programs
+                && verified->getNumChildElements() == profile.recordings, "Incomplete program or recording inventory.");
+        const auto originalWavs = path(report->getStringAttribute("wavRoot").toStdString());
+        require(originalWavs.is_absolute(), "Missing original WAV root in report.");
+
+        XmlElement manifest("STUDIO_NATIVE_LIBRARY");
+        manifest.setAttribute("version", 1);
+        manifest.setAttribute("id", profile.id);
+        manifest.setAttribute("name", profile.name);
+        manifest.setAttribute("musicalReview", "pending");
+        manifest.setAttribute("conversionReportSha256", conversionHash);
+        manifest.setAttribute("translationReportSha256", recovery::checksum(in.report, cancel));
+        auto* media = manifest.createNewChildElement("RECORDINGS");
+        auto* instruments = manifest.createNewChildElement("INSTRUMENTS");
+
+        std::map<String, File> unique;
+        std::map<String, String> outputs;
+        std::set<String> sourcePaths;
+        for (auto* row : verified->getChildIterator())
+        {
+            checkCancel();
+            const auto source = row->getStringAttribute("source");
+            const auto found = conversion.find(source);
+            require(row->hasTagName("WAV") && found != conversion.end()
+                    && sourcePaths.insert(source).second, "Invalid or duplicate verified recording.");
+            const auto& rec = found->second;
+            require(row->getStringAttribute("output") == key(rec.output)
+                    && row->getStringAttribute("sha256") == rec.wavSha
+                    && row->getStringAttribute("sourceSha256") == rec.sourceSha,
+                    "Recording provenance differs from the conversion JSON.");
+            const auto wav = verifyRecording(in.wavs, rec, cancel);
+            outputs.emplace(key(rec.output), source);
+            summary.before += wav.bytes;
+            if (unique.emplace(rec.wavSha, wav.file).second) summary.after += wav.bytes;
+            auto* entry = media->createNewChildElement("RECORDING");
+            entry->setAttribute("source", source);
+            entry->setAttribute("output", key(rec.output));
+            entry->setAttribute("sourceSha256", rec.sourceSha);
+            entry->setAttribute("sha256", rec.wavSha);
+            entry->setAttribute("bits", int(rec.pcm.bits));
+            entry->setAttribute("channels", int(rec.pcm.channels));
+            entry->setAttribute("rate", int(rec.pcm.rate));
+            entry->setAttribute("frames", String(int64(rec.pcm.frames)));
+            ++progress;
+        }
+        summary.recordings = static_cast<int>(unique.size());
+
+        struct Preset { File input; String hash, path; };
+        std::vector<Preset> presets;
+        std::set<String> ids, banks, names, usedRecordings;
+        int regions = 0;
+        int64 presetBytes = 0;
+        for (auto* row : rows->getChildIterator())
+        {
+            checkCancel();
+            const auto id = row->getStringAttribute("id");
+            const auto name = row->getStringAttribute("name");
+            const auto hash = row->getStringAttribute("presetSha256");
+            const auto preset = row->getStringAttribute("preset");
+            const auto bank = id.upToLastOccurrenceOf(":", false, false);
+            const auto sourceDefinition = row->getStringAttribute("resolvedDefinition");
+            require(row->hasTagName("PROGRAM") && id.startsWith("Banks/Standard/")
+                    && bank.endsWith(".bank.xml") && safeRelative(path(bank.toStdString()))
+                    && name.startsWith("Standard/") && ids.insert(id).second
+                    && safeRelative(path(sourceDefinition.toStdString()))
+                    && sha(row->getStringAttribute("bankSha256")) && sha(row->getStringAttribute("definitionSha256"))
+                    && row->getStringAttribute("status") == "review-candidate"
+                    && preset == recovery::digest(id).substring(0, 16) + ".studiosampler" && sha(hash),
+                    "Invalid or duplicate Standard program identity.");
+            const auto input = in.review.getChildFile(preset);
+            require(safeFile(in.review, input) && input.getSize() <= 40ll * 1024 * 1024
+                    && recovery::checksum(input, cancel) == hash, "Candidate preset checksum mismatch.");
+            auto xml = readXml(input, 40ll * 1024 * 1024);
+            require(xml->hasTagName("STUDIO_SAMPLER") && xml->getStringAttribute("sourceInstrument") == id,
+                    "Candidate preset identity differs from report.");
+            const auto detail = row->getChildByName("COMPATIBILITY");
+            const auto deps = row->getChildByName("DEPENDENCIES");
+            const auto refs = row->getChildByName("RECORDINGS");
+            require(detail && detail->getAllSubText().contains("0 unavailable | 0 omitted") && deps && refs,
+                    "Program has incomplete validation or provenance.");
+            std::set<String> dependencies, expected, actual;
+            for (auto* dep : deps->getChildIterator())
+            {
+                const auto pathText = dep->getStringAttribute("path");
+                const auto digest = dep->getStringAttribute("sha256");
+                require(dep->hasTagName("FILE") && safeRelative(path(pathText.toStdString()))
+                        && sha(digest) && dependencies.insert(pathText).second
+                        && (pathText != sourceDefinition || digest == row->getStringAttribute("definitionSha256")),
+                        "Invalid definition dependency.");
+            }
+            require(dependencies.count(sourceDefinition) != 0, "Missing source definition dependency.");
+            for (auto* ref : refs->getChildIterator())
+                require(ref->hasTagName("REF") && expected.insert(ref->getStringAttribute("source")).second,
+                        "Invalid or duplicate program recording reference.");
+
+            int count = 0;
+            for (auto* zone : xml->getChildIterator())
+            {
+                if (!zone->hasTagName("ZONE")) continue;
+                ++count;
+                const auto file = path(zone->getStringAttribute("file").toStdString());
+                const auto rel = file.lexically_relative(originalWavs);
+                require(file.is_absolute() && safeRelative(rel) && !zone->hasAttribute("relative")
+                        && !zone->hasAttribute("sfOffset"), "Candidate refers outside the original WAV inventory.");
+                const auto found = outputs.find(key(rel));
+                require(found != outputs.end(), "Unresolved preset recording.");
+                actual.insert(found->second);
+            }
+            require(count > 0 && count == row->getIntAttribute("regions")
+                    && int(expected.size()) == row->getIntAttribute("recordings") && actual == expected,
+                    "Candidate region or recording inventory differs from report.");
+            regions += count;
+            usedRecordings.insert(actual.begin(), actual.end());
+            banks.insert(bank);
+            const auto stem = File::createLegalFileName(name.fromLastOccurrenceOf("/", false, false)).trim().substring(0, 110);
+            require(stem.isNotEmpty(), "Program has no usable display name.");
+            auto relative = stem + ".studiosampler";
+            for (int suffix = 2; !names.insert(relative.toLowerCase()).second; ++suffix)
+                relative = stem + " (" + String(suffix) + ").studiosampler";
+            presets.push_back({input, hash, relative});
+            presetBytes += input.getSize();
+            auto* entry = instruments->createNewChildElement("INSTRUMENT");
+            entry->setAttribute("id", String(profile.id) + ":" + id);
+            entry->setAttribute("sourceId", id);
+            entry->setAttribute("name", name.fromLastOccurrenceOf("/", false, false));
+            entry->setAttribute("hierarchy", name.fromFirstOccurrenceOf("/", false, false));
+            entry->setAttribute("family", familyFor(name, row->getStringAttribute("category")));
+            entry->setAttribute("path", relative);
+            entry->setAttribute("regions", count);
+            entry->setAttribute("reviewPresetSha256", hash);
+            entry->setAttribute("bankSha256", row->getStringAttribute("bankSha256"));
+            if (row->hasAttribute("sourceRepair")) entry->setAttribute("sourceRepair", row->getStringAttribute("sourceRepair"));
+            entry->addChildElement(new XmlElement(*deps));
+            entry->addChildElement(new XmlElement(*refs));
+            entry->addChildElement(new XmlElement(*detail));
+            ++progress;
+        }
+        require(regions == profile.regions && int(banks.size()) == profile.banks && usedRecordings == sourcePaths,
+                "Library totals differ from the accepted Standard inventory.");
+        require(in.destination.getBytesFreeOnVolume() >= summary.after + 2 * presetBytes + 16ll * 1024 * 1024,
+                "Insufficient free space for the staged library.");
+        checkCancel();
+        const auto scratch = in.destination.getChildFile(".studio-assembly-" + Uuid().toString());
+        require(fs::create_directory(recovery::localPath(scratch)), "Could not create staging directory.");
+        staging = scratch;
+        const auto samples = staging.getChildFile("Samples");
+        require(samples.createDirectory().wasOk(), "Could not create recording pool.");
+        for (const auto& [hash, source] : unique)
+        {
+            checkCancel();
+            const auto copy = samples.getChildFile(hash + ".wav");
+            require(source.copyFileTo(copy) && recovery::checksum(copy, cancel) == hash,
+                    "Recording copy failed or changed during assembly.");
+            ++progress;
+        }
+        int index = 0;
+        for (auto* entry : instruments->getChildIterator())
+        {
+            checkCancel();
+            const auto& preset = presets[static_cast<std::size_t>(index++)];
+            require(recovery::checksum(preset.input, cancel) == preset.hash, "Candidate changed during assembly.");
+            auto xml = readXml(preset.input, 40ll * 1024 * 1024);
+            xml->setAttribute("sourceLibrary", profile.id);
+            xml->setAttribute("preset", staging.getChildFile(preset.path).getFileNameWithoutExtension());
+            std::vector<File> sampleFiles;
+            for (auto* zone : xml->getChildIterator())
+            {
+                if (!zone->hasTagName("ZONE")) continue;
+                const auto absolute = path(zone->getStringAttribute("file").toStdString());
+                const auto hash = conversion.at(outputs.at(key(absolute.lexically_relative(originalWavs)))).wavSha;
+                const auto relative = "Samples/" + hash + ".wav";
+                zone->removeAttribute("file");
+                zone->setAttribute("relative", relative);
+                sampleFiles.push_back(staging.getChildFile(relative));
+            }
+            const auto out = staging.getChildFile(preset.path);
+            require(xml->writeTo(out), "Could not write portable preset.");
+            const auto reopened = readXml(out, 40ll * 1024 * 1024);
+            require(xml->isEquivalentTo(reopened.get(), false), "Preset programming changed on write.");
+            sampler::Instrument instrument;
+            require(sampler::Plugin::preparePreset(out, {}, instrument, &cancel).wasOk()
+                    && instrument.zones.size() == sampleFiles.size(), "Could not reopen assembled preset.");
+            for (std::size_t i = 0; i < sampleFiles.size(); ++i)
+                require(instrument.zones[i].file == sampleFiles[i] && instrument.zones[i].problem.isEmpty()
+                        && bool(instrument.zones[i].mapping.sample), "Assembled preset has an unavailable recording.");
+            entry->setAttribute("sha256", recovery::checksum(out, cancel));
+            summary.packageBytes += out.getSize();
+            ++progress;
+        }
+        manifest.setAttribute("programs", profile.programs);
+        manifest.setAttribute("regions", regions);
+        manifest.setAttribute("sourceRecordings", profile.recordings);
+        manifest.setAttribute("uniqueRecordings", summary.recordings);
+        manifest.setAttribute("originalBytes", String(summary.before));
+        manifest.setAttribute("poolBytes", String(summary.after));
+        manifest.setAttribute("assemblySeconds", (Time::getMillisecondCounterHiRes()-started)*.001);
+        manifest.setAttribute("presetBytes", String(summary.packageBytes));
+        const auto manifestFile = staging.getChildFile("Library.xml");
+        require(manifest.writeTo(manifestFile), "Could not write library manifest.");
+        summary.packageBytes += summary.after + manifestFile.getSize();
+        checkCancel();
+        require(!target.exists() && !target.isSymbolicLink(), "Destination is already occupied.");
+        fs::rename(recovery::localPath(staging), recovery::localPath(target));
+        summary.root = target;
+        return Result::ok();
+    }
+    catch (const std::exception& e)
+    {
+        auto message = String::fromUTF8(e.what());
+        if (staging != File() && !staging.deleteRecursively()) message += "\nRemove abandoned staging folder: " + staging.getFullPathName();
+        return Result::fail(message);
+    }
+}
+
+// Registration and rescan verify the complete package before publishing catalog entries.
+inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bool>& cancel,
+                                         std::atomic<int>& progress)
+{
+    const auto canonical = canonicalDirectory(root);
+    const auto file = canonical.getChildFile("Library.xml");
+    require(safeFile(canonical, file), "Missing or unsafe native library manifest.");
+    auto manifest = readXml(file, 64ll * 1024 * 1024);
+    const auto id = manifest->getStringAttribute("id");
+    require(manifest->hasTagName("STUDIO_NATIVE_LIBRARY") && manifest->getIntAttribute("version") == 1
+            && id.isNotEmpty() && id.length() < 128 && manifest->getStringAttribute("musicalReview") == "pending",
+            "Invalid native library manifest.");
+    const auto* media = manifest->getChildByName("RECORDINGS");
+    const auto* programs = manifest->getChildByName("INSTRUMENTS");
+    require(media && programs && media->getNumChildElements() > 0 && media->getNumChildElements() <= 20000
+            && programs->getNumChildElements() > 0 && programs->getNumChildElements() <= 4096
+            && media->getNumChildElements() == manifest->getIntAttribute("sourceRecordings")
+            && programs->getNumChildElements() == manifest->getIntAttribute("programs"),
+            "Incomplete native library manifest.");
+    if (id == gpo4.id)
+        require(media->getNumChildElements() == gpo4.recordings && programs->getNumChildElements() == gpo4.programs
+                && manifest->getIntAttribute("regions") == gpo4.regions,
+                "GPO4 package is missing part of its accepted Standard inventory.");
+    std::map<String, String> recordings;
+    std::set<String> hashes, paths, ids, used;
+    int64 bytes = 0;
+    for (auto* row : media->getChildIterator())
+    {
+        require(!cancel.load(), "Library verification cancelled.");
+        const auto hash = row->getStringAttribute("sha256");
+        const auto source = row->getStringAttribute("source");
+        require(row->hasTagName("RECORDING") && sha(hash) && sha(row->getStringAttribute("sourceSha256"))
+                && safeRelative(path(source.toStdString())) && recordings.emplace(source, hash).second,
+                "Invalid library recording identity.");
+        const auto sample = canonical.getChildFile("Samples/" + hash + ".wav");
+        require(safeFile(canonical, sample), "A shared library recording is missing.");
+        const auto size = sample.getSize();
+        std::ifstream stream(recovery::localPath(sample), std::ios::binary);
+        const auto pcm = recovery::inspect(stream, std::uint64_t(size));
+        require(int(pcm.bits) == row->getIntAttribute("bits") && int(pcm.channels) == row->getIntAttribute("channels")
+                && int(pcm.rate) == row->getIntAttribute("rate")
+                && int64(pcm.frames) == row->getStringAttribute("frames").getLargeIntValue(), "Shared recording format changed.");
+        if (hashes.insert(hash).second)
+        {
+            require(recovery::checksum(sample, cancel) == hash, "A shared library recording has changed.");
+            bytes += size;
+        }
+        ++progress;
+    }
+    int regions = 0;
+    for (auto* row : programs->getChildIterator())
+    {
+        require(!cancel.load(), "Library verification cancelled.");
+        const auto rel = row->getStringAttribute("path");
+        const auto sourceId = row->getStringAttribute("sourceId");
+        const auto identity = row->getStringAttribute("id");
+        require(row->hasTagName("INSTRUMENT") && sourceId.isNotEmpty() && identity == id + ":" + sourceId
+                && ids.insert(identity).second && safeRelative(path(rel.toStdString()))
+                && !rel.containsAnyOf("/\\") && paths.insert(rel.toLowerCase()).second,
+                "Invalid library instrument identity or path.");
+        const auto preset = canonical.getChildFile(rel);
+        require(preset.hasFileExtension("studiosampler") && safeFile(canonical, preset)
+                && sha(row->getStringAttribute("sha256"))
+                && recovery::checksum(preset, cancel) == row->getStringAttribute("sha256"), "Library preset missing or changed.");
+        const auto presetXml = readXml(preset, 40ll * 1024 * 1024);
+        require(presetXml->hasTagName("STUDIO_SAMPLER") && presetXml->getStringAttribute("sourceLibrary") == id
+                && presetXml->getStringAttribute("sourceInstrument") == sourceId, "Library preset identity mismatch.");
+        std::set<String> expected, actual;
+        const auto* refs = row->getChildByName("RECORDINGS");
+        require(refs != nullptr, "Missing instrument recording dependencies.");
+        for (auto* ref : refs->getChildIterator())
+        {
+            const auto source = ref->getStringAttribute("source");
+            const auto rec = recordings.find(source);
+            require(ref->hasTagName("REF") && rec != recordings.end(), "Unknown recording dependency.");
+            used.insert(source);
+            expected.insert("Samples/" + rec->second + ".wav");
+        }
+        int count = 0;
+        for (auto* zone : presetXml->getChildIterator())
+        {
+            if (!zone->hasTagName("ZONE")) continue;
+            const auto relative = zone->getStringAttribute("relative");
+            require(!zone->hasAttribute("file") && !zone->hasAttribute("sfOffset") && expected.count(relative),
+                    "Non-portable or unknown sample path in library preset.");
+            actual.insert(relative);
+            ++count;
+        }
+        require(count > 0 && count == row->getIntAttribute("regions") && actual == expected,
+                "Library preset region or dependency count mismatch.");
+        sampler::Instrument decoded;
+        require(sampler::readInstrumentDocument(presetXml->toString(), canonical, decoded).wasOk()
+                && int(decoded.zones.size()) == count, "Invalid native instrument programming.");
+        regions += count;
+        ++progress;
+    }
+    require(regions == manifest->getIntAttribute("regions") && used.size() == recordings.size()
+            && int(hashes.size()) == manifest->getIntAttribute("uniqueRecordings")
+            && bytes == manifest->getStringAttribute("poolBytes").getLargeIntValue(),
+            "Native library manifest totals do not match the package.");
+    return manifest;
+}
+}

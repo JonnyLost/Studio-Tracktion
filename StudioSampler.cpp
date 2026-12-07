@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StudioSampler.h"
+#include "StudioLibraryLocation.h"
 #include "SamplerMapping.h"
 #include "SamplerSharedPool.h"
 #include "StudioSfz.h"
+#include "StudioSfzModulation.h"
 #include "StudioSoundBank.h"
 #include "StudioExs.h"
 #include "ComposerFiles.h"
@@ -18,8 +20,8 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 4;
-constexpr auto maxPresetBytes = 8 * 1024 * 1024;
+constexpr int version = 13;
+constexpr auto maxPresetBytes = 40 * 1024 * 1024; // Bounded expanded v10 modulation payload.
 
 float bounded (const XmlElement& xml, const char* key, float fallback, float min, float max)
 {
@@ -30,12 +32,20 @@ float bounded (const XmlElement& xml, const char* key, float fallback, float min
 XmlElement encode (const Instrument& model, const File& base, bool project)
 {
     XmlElement xml (documentTag);
-    xml.setAttribute ("version", version);
+    const bool cc1=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.cc1GainEnabled;});
+    const bool expression=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){const auto& f=e.mapping.sfz;return f.cc21ReleaseEnabled||f.cc1SmoothMs!=5.f;});
+    const bool extended=model.zones.size()>1024||model.groups.size()>16||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.folder>=16||e.mapping.group>16||e.mapping.chokeGroup>0||e.mapping.offBy>0;})||std::any_of(model.groups.begin(),model.groups.end(),[](const auto& g){const auto& p=g.playback;return g.id>=16||p.keyHigh!=-1||p.switchLow!=-1||p.switchHigh!=-1||p.releaseKey||p.extraCcCount>0;});
+    const bool modulation=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.mod.active;});
+    const bool timbre=model.sourceStageHint.has_value()||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.timbre.active()||hasTimbreMod(e.mapping.sfz.mod);});
+    const bool nl41=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){const auto& z=e.mapping;return z.sfz.sourceBend||z.sfz.sourceGainDb!=0||z.sequenceLength>0||(z.loop&&z.loopStart<z.start);});
+    const bool nl42=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){const auto& f=e.mapping.sfz;return f.sourcePolyGroup||f.sourcePolyphony||f.sourceNotePolyphony;});
+    xml.setAttribute ("version", nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
     if (model.sourceLibrary.isNotEmpty()) xml.setAttribute ("sourceLibrary", model.sourceLibrary);
     if (model.sourceInstrument.isNotEmpty()) xml.setAttribute ("sourceInstrument", model.sourceInstrument);
+    if(model.sourceStageHint){xml.setAttribute("sourceStageX",(*model.sourceStageHint)[0]);xml.setAttribute("sourceStageDepth",(*model.sourceStageHint)[1]);}
     const auto& s = model.settings;
     xml.setAttribute ("attack", s.attack);
     xml.setAttribute ("decay", s.decay);
@@ -45,6 +55,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     xml.setAttribute ("tune", s.semitones);
     xml.setAttribute ("bend", s.bendRange);
     xml.setAttribute ("voices", s.polyphony);
+    if(s.pedalMode!=PedalMode::sustain)xml.setAttribute("pedalMode",static_cast<int>(s.pedalMode));
     for (const auto& group : model.groups)
     {
         auto* child = xml.createNewChildElement ("GROUP");
@@ -56,6 +67,15 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         child->setAttribute ("channel", g.channel); child->setAttribute ("mute", g.mute); child->setAttribute ("solo", g.solo);
         child->setAttribute ("releaseTrigger", g.releaseTrigger);
         child->setAttribute ("switchDefault", g.switchDefault);
+        if(g.keyHigh!=-1)child->setAttribute("keyHigh",g.keyHigh);
+        if(g.switchLow!=-1)child->setAttribute("switchLow",g.switchLow);
+        if(g.switchHigh!=-1)child->setAttribute("switchHigh",g.switchHigh);
+        if(g.releaseKey)child->setAttribute("releaseKey",true);
+        if(g.extraCcCount>0){
+            StringArray conditions;
+            for(int i=0;i<g.extraCcCount;++i){const auto& cc=g.extraCc[static_cast<std::size_t>(i)];conditions.add(String(cc.controller)+":"+String(cc.low)+":"+String(cc.high));}
+            child->setAttribute("extraCC",conditions.joinIntoString(","));
+        }
     }
     for (const auto& entry : model.zones)
     {
@@ -90,14 +110,47 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         node.setAttribute ("loopStart", z.loopStart);
         node.setAttribute ("loopEnd", z.loopEnd);
         node.setAttribute ("group", z.group);
+        if(z.sequenceLength){node.setAttribute("sequenceLength",z.sequenceLength);node.setAttribute("sequencePosition",z.sequencePosition);}
+        if(z.chokeGroup||z.offBy){
+            node.setAttribute("chokeGroup",z.chokeGroup);node.setAttribute("offBy",z.offBy);node.setAttribute("chokeSeconds",z.chokeSeconds);
+        }
         node.setAttribute ("loopCrossfade", z.loopCrossfade);
         node.setAttribute ("fadeIn", z.fadeIn); node.setAttribute ("fadeOut", z.fadeOut);
         if (z.sfz.enabled)
         {
             const auto& f = z.sfz;
             node.setAttribute ("sfz", true);
+            if(f.sourcePolyGroup||f.sourcePolyphony||f.sourceNotePolyphony){
+                node.setAttribute("sourcePolyGroup",f.sourcePolyGroup);
+                node.setAttribute("sourcePolyphony",f.sourcePolyphony);
+                node.setAttribute("sourceNotePolyphony",f.sourceNotePolyphony);
+            }
+            if(f.sourceBend){node.setAttribute("sourceBendUp",f.bendUpCents);node.setAttribute("sourceBendDown",f.bendDownCents);}
+            if(f.sourceGainDb!=0)node.setAttribute("sourceGainDb",f.sourceGainDb);
+            if(f.mod.active)node.setAttribute("modProgram",String(encodeMod(f.mod)));
+            if(f.timbre.active()){
+                int flags=0;
+                for(int i=0;i<3;++i){if(f.timbre.eqEnabled[i])flags|=1<<i;if(f.timbre.eqCents[i])flags|=1<<(i+3);}
+                if(f.timbre.panWidth)flags|=64;if(f.timbre.saturation)flags|=128;
+                node.setAttribute("timbreFlags",flags);node.setAttribute("timbreLowpass",f.timbre.lowpass);
+            }
             node.setAttribute ("sfzAttack", f.attack); node.setAttribute ("sfzDecay", f.decay);
             node.setAttribute ("sfzSustain", f.sustain); node.setAttribute ("sfzRelease", f.release);
+            if(f.hold!=0)node.setAttribute("sfzHold",f.hold);
+            if(f.lowpassHz!=0)node.setAttribute("sfzLowpass",f.lowpassHz);
+            if(f.cc1GainEnabled){
+                StringArray gain;
+                for(auto v:f.cc1Gain)gain.add(String(v,8));
+                node.setAttribute("sfzCC1Default",f.cc1Default);
+                node.setAttribute("sfzCC1Gain",gain.joinIntoString(","));
+            }
+            if(f.cc1SmoothMs!=5.f)node.setAttribute("sfzCC1SmoothMs",f.cc1SmoothMs);
+            if(f.cc21ReleaseEnabled){
+                StringArray times;
+                for(auto v:f.cc21ReleaseSeconds)times.add(String(v,8));
+                node.setAttribute("sfzCC21Default",f.cc21Default);
+                node.setAttribute("sfzCC21Release",times.joinIntoString(","));
+            }
             node.setAttribute ("sfzSustainLoop", f.sustainLoop); node.setAttribute ("sfzPowerFade", f.powerFade);
             node.setAttribute ("sfzVelocityTrack", f.velocityTrack); node.setAttribute ("sfzPan", f.pan);
             node.setAttribute ("sfzTranspose", f.transpose); node.setAttribute ("sfzKeyTrack", f.keyTrack);
@@ -108,7 +161,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     return xml;
 }
 
-Result decode (const XmlElement* xml, const File& base, Instrument& model)
+Result decode (const XmlElement* xml, const File& base, Instrument& model, const File* registrationCatalog = nullptr)
 {
     if (xml == nullptr || ! xml->hasTagName (documentTag) || (xml->getIntAttribute ("version") < 1 || xml->getIntAttribute ("version") > version)
         || xml->getNumChildElements() > maxZones + maxGroups)
@@ -120,6 +173,13 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
     model.dirty = xml->getBoolAttribute ("dirty");
     model.sourceLibrary = xml->getStringAttribute ("sourceLibrary");
     model.sourceInstrument = xml->getStringAttribute ("sourceInstrument");
+    std::optional<File> registration;
+    if(xml->hasAttribute("sourceStageX")||xml->hasAttribute("sourceStageDepth")){
+        const auto x=sfz::number(xml->getStringAttribute("sourceStageX").toStdString());
+        const auto depth=sfz::number(xml->getStringAttribute("sourceStageDepth").toStdString());
+        if(xml->getIntAttribute("version")<11||!x||!depth||*x< -1||*x>1||*depth<0||*depth>1)return Result::fail("Invalid source Stage position.");
+        model.sourceStageHint=std::array<float,2>{float(*x),float(*depth)};
+    }
     auto& s = model.settings;
     s.attack = bounded (*xml, "attack", s.attack, 0, 10);
     s.decay = bounded (*xml, "decay", s.decay, 0, 10);
@@ -129,6 +189,12 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
     s.semitones = bounded (*xml, "tune", s.semitones, -24, 24);
     s.bendRange = bounded (*xml, "bend", s.bendRange, 0, 24);
     s.polyphony = jlimit (1, maxVoices, xml->getIntAttribute ("voices", s.polyphony));
+    if(xml->hasAttribute("pedalMode")){
+        auto mode=sfz::integer(xml->getStringAttribute("pedalMode").toStdString());
+        if(xml->getIntAttribute("version")<7||!mode||*mode<0||*mode>2)
+            return Result::fail("Invalid native sampler pedal mode.");
+        s.pedalMode=static_cast<PedalMode>(*mode);
+    }
     if (xml->getChildByName ("GROUP")) model.groups.clear();
     for (auto* child : xml->getChildIterator())
     {
@@ -148,6 +214,22 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
                 p.channel = child->getIntAttribute ("channel"); p.mute = child->getBoolAttribute ("mute"); p.solo = child->getBoolAttribute ("solo");
                 p.releaseTrigger = child->getBoolAttribute ("releaseTrigger");
                 p.switchDefault = child->getIntAttribute ("switchDefault", -2);
+                if(child->hasAttribute("keyHigh")||child->hasAttribute("switchLow")||child->hasAttribute("switchHigh")||child->hasAttribute("releaseKey")||child->hasAttribute("extraCC")){
+                    if(xml->getIntAttribute("version")<9)return Result::fail("Extended conditions require native sampler version 9.");
+                    p.keyHigh=child->getIntAttribute("keyHigh",-1);p.switchLow=child->getIntAttribute("switchLow",-1);p.switchHigh=child->getIntAttribute("switchHigh",-1);
+                    p.releaseKey=child->getBoolAttribute("releaseKey");
+                    if(child->hasAttribute("extraCC")){
+                        StringArray entries;entries.addTokens(child->getStringAttribute("extraCC"),",","");
+                        if(entries.isEmpty()||entries.size()>maxAdditionalConditions)return Result::fail("Invalid extended controller conditions.");
+                        for(const auto& entry:entries){
+                            StringArray parts;parts.addTokens(entry,":","");
+                            if(parts.size()!=3)return Result::fail("Invalid extended controller condition.");
+                            const auto cc=sfz::integer(parts[0].toStdString()),lo=sfz::integer(parts[1].toStdString()),hi=sfz::integer(parts[2].toStdString());
+                            if(!cc||!lo||!hi)return Result::fail("Invalid extended controller condition.");
+                            p.extraCc[static_cast<std::size_t>(p.extraCcCount++)]={*cc,*lo,*hi};
+                        }
+                    }
+                }
                 if (! validGroup (p)) return Result::fail ("Invalid group trigger configuration.");
                 model.groups.push_back (std::move (g));
             }
@@ -164,6 +246,12 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
             const auto candidate = base.getChildFile (relative);
             if (candidate.isAChildOf (base) && (entry.file == File() || (! entry.file.existsAsFile() && candidate.existsAsFile())))
                 entry.file = candidate;
+        }
+        if (registrationCatalog && !entry.file.existsAsFile() && library::isPoolRecording(entry.file))
+        {
+            if (!registration) registration = library::registeredInstrumentRoot(model.sourceLibrary, model.sourceInstrument, *registrationCatalog);
+            if (const auto relocated = library::relocatedRecording(*registration, entry.file); relocated != File())
+                entry.file = relocated;
         }
         if (entry.file == File()) return Result::fail ("Invalid sample reference.");
         if (child->hasAttribute ("sfOffset"))
@@ -196,15 +284,97 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
         z.loopStart = child->getIntAttribute ("loopStart");
         z.loopEnd = child->getIntAttribute ("loopEnd");
         z.group = child->getIntAttribute ("group");
+        if(child->hasAttribute("sequenceLength")||child->hasAttribute("sequencePosition")){
+            const auto length=sfz::integer(child->getStringAttribute("sequenceLength").toStdString());
+            const auto position=sfz::integer(child->getStringAttribute("sequencePosition").toStdString());
+            if(xml->getIntAttribute("version")<12||!length||!position||*length<2||*length>100||*position<1||*position>*length||z.group<1)return Result::fail("Invalid explicit sequence position.");
+            z.sequenceLength=*length;z.sequencePosition=*position;
+        }
+        if(z.loop&&z.loopStart<z.start&&xml->getIntAttribute("version")<12)return Result::fail("Playback inside loop requires native sampler version 12.");
+        if(child->hasAttribute("chokeGroup")||child->hasAttribute("offBy")||child->hasAttribute("chokeSeconds")){
+            if(xml->getIntAttribute("version")<9)return Result::fail("Choke mapping requires native sampler version 9.");
+            const auto group=sfz::integer(child->getStringAttribute("chokeGroup","0").toStdString());
+            const auto off=sfz::integer(child->getStringAttribute("offBy","0").toStdString());
+            const auto duration=sfz::number(child->getStringAttribute("chokeSeconds","0.01").toStdString());
+            if(!group||!off||!duration||*group<0||*off<0||*duration<0||*duration>100)return Result::fail("Invalid timed choke mapping.");
+            z.chokeGroup=*group;z.offBy=*off;z.chokeSeconds=float(*duration);
+        }
         z.loopCrossfade = child->getIntAttribute ("loopCrossfade", -1);
         z.fadeIn = child->getIntAttribute ("fadeIn"); z.fadeOut = child->getIntAttribute ("fadeOut");
         if (child->getBoolAttribute ("sfz"))
         {
             auto& f = z.sfz; f.enabled = true;
+            if(child->hasAttribute("sourcePolyGroup")||child->hasAttribute("sourcePolyphony")||child->hasAttribute("sourceNotePolyphony")){
+                const auto group=sfz::integer(child->getStringAttribute("sourcePolyGroup").toStdString());
+                const auto count=sfz::integer(child->getStringAttribute("sourcePolyphony").toStdString());
+                const auto notes=sfz::integer(child->getStringAttribute("sourceNotePolyphony").toStdString());
+                if(xml->getIntAttribute("version")<13||!group||!count||!notes||*group<0||*count<0||*count>maxVoices||*notes<0||*notes>maxVoices||(*count&&!*group))
+                    return Result::fail("Invalid source polyphony scope.");
+                f.sourcePolyGroup=*group;f.sourcePolyphony=*count;f.sourceNotePolyphony=*notes;
+            }
+            if(child->hasAttribute("sourceBendUp")||child->hasAttribute("sourceBendDown")){
+                const auto up=sfz::integer(child->getStringAttribute("sourceBendUp").toStdString()),down=sfz::integer(child->getStringAttribute("sourceBendDown").toStdString());
+                if(xml->getIntAttribute("version")<12||!up||!down||*up<0||*up>2400||*down>0||*down< -2400)return Result::fail("Invalid source pitch bend.");
+                f.sourceBend=true;f.bendUpCents=*up;f.bendDownCents=*down;
+            }
+            if(child->hasAttribute("sourceGainDb")){
+                const auto gain=sfz::number(child->getStringAttribute("sourceGainDb").toStdString());
+                if(xml->getIntAttribute("version")<12||!gain||*gain<0||*gain>48)return Result::fail("Invalid source gain.");
+                f.sourceGainDb=float(*gain);
+            }
+            if(child->hasAttribute("modProgram")){
+                if(xml->getIntAttribute("version")<10||!decodeMod(child->getStringAttribute("modProgram").toStdString(),f.mod))return Result::fail("Invalid native modulation program.");
+            }
+            if(child->hasAttribute("timbreFlags")||child->hasAttribute("timbreLowpass")){
+                const auto flags=sfz::integer(child->getStringAttribute("timbreFlags").toStdString());
+                const auto lowpass=sfz::integer(child->getStringAttribute("timbreLowpass").toStdString());
+                if(xml->getIntAttribute("version")<11||!flags||*flags<0||*flags>255||!lowpass)return Result::fail("Invalid native timbre configuration.");
+                for(int i=0;i<3;++i){f.timbre.eqEnabled[i]=(*flags&(1<<i))!=0;f.timbre.eqCents[i]=(*flags&(1<<(i+3)))!=0;}
+                f.timbre.panWidth=(*flags&64)!=0;f.timbre.saturation=(*flags&128)!=0;f.timbre.lowpass=*lowpass;
+                if(!validTimbre(f.timbre)||!f.mod.active)return Result::fail("Invalid native timbre program.");
+            }
+            if(xml->getIntAttribute("version")<11&&hasTimbreMod(f.mod))return Result::fail("Timbre modulation requires schema 11.");
             f.attack = bounded (*child, "sfzAttack", 0, 0, 100);
             f.decay = bounded (*child, "sfzDecay", 0, 0, 100);
             f.sustain = bounded (*child, "sfzSustain", 1, 0, 1);
             f.release = bounded (*child, "sfzRelease", 0.001f, 0, 100);
+            f.hold=bounded(*child,"sfzHold",0,0,100);
+            f.lowpassHz=bounded(*child,"sfzLowpass",0,0,20000);
+            if(child->hasAttribute("sfzCC1SmoothMs")||child->hasAttribute("sfzCC21Release")){
+                if(xml->getIntAttribute("version")<8)return Result::fail("Source controller timing requires schema 8.");
+                if(child->hasAttribute("sfzCC1SmoothMs")){
+                    const auto smooth=sfz::number(child->getStringAttribute("sfzCC1SmoothMs").toStdString());
+                    if(!smooth||*smooth<0||*smooth>10000)return Result::fail("Invalid CC1 smoothing.");
+                    f.cc1SmoothMs=float(*smooth);
+                }
+                if(child->hasAttribute("sfzCC21Release")){
+                    const auto raw=child->getStringAttribute("sfzCC21Release");
+                    if(raw.length()>4096)return Result::fail("Oversized CC21 release table.");
+                    const auto fields=StringArray::fromTokens(raw,",","");
+                    const auto initial=sfz::integer(child->getStringAttribute("sfzCC21Default").toStdString());
+                    if(fields.size()!=128||!initial||*initial<0||*initial>127)return Result::fail("Invalid CC21 release table/default.");
+                    f.cc21ReleaseEnabled=true;f.cc21Default=*initial;
+                    for(int i=0;i<128;++i){
+                        const auto t=sfz::number(fields[i].toStdString());
+                        if(!t||*t<0||*t>100)return Result::fail("Invalid CC21 release time.");
+                        f.cc21ReleaseSeconds[static_cast<std::size_t>(i)]=float(*t);
+                    }
+                }
+            }
+            if(child->hasAttribute("sfzCC1Gain")){
+                if(xml->getIntAttribute("version")<6)return Result::fail("CC1 gain requires Studio Sampler schema 6.");
+                const auto raw=child->getStringAttribute("sfzCC1Gain");
+                if(raw.length()>4096)return Result::fail("Oversized CC1 gain table.");
+                const auto fields=StringArray::fromTokens(raw,",","");
+                const auto initial=sfz::integer(child->getStringAttribute("sfzCC1Default").toStdString());
+                if(fields.size()!=128||!initial||*initial<0||*initial>127)return Result::fail("Invalid CC1 gain table or default.");
+                f.cc1GainEnabled=true;f.cc1Default=*initial;
+                for(int i=0;i<128;++i){
+                    const auto gain=sfz::number(fields[i].toStdString());
+                    if(!gain||*gain<0||*gain>16)return Result::fail("Invalid CC1 gain value.");
+                    f.cc1Gain[static_cast<std::size_t>(i)]=static_cast<float>(*gain);
+                }
+            }
             f.sustainLoop = child->getBoolAttribute ("sfzSustainLoop");
             f.powerFade = child->getBoolAttribute ("sfzPowerFade", true);
             f.velocityTrack = bounded (*child, "sfzVelocityTrack", 100, -100, 100);
@@ -221,6 +391,21 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model)
             return Result::fail ("A sample zone has an invalid key, velocity or loop range.");
         model.zones.push_back (std::move (entry));
     }
+    struct ExplicitSequence { int length=0; bool legacy=false; std::set<int> positions; };
+    std::map<int,ExplicitSequence> explicitSequences;
+    for(const auto& e:model.zones){
+        const auto& z=e.mapping;
+        if(!z.group)continue;
+        auto& seq=explicitSequences[z.group];
+        if(z.sequenceLength==0)seq.legacy=true;
+        else{
+            if(seq.length&&seq.length!=z.sequenceLength)return Result::fail("Inconsistent explicit sequence length.");
+            seq.length=z.sequenceLength;seq.positions.insert(z.sequencePosition);
+        }
+    }
+    for(const auto& [id,seq]:explicitSequences)
+        if(seq.length&&(seq.legacy||int(seq.positions.size())!=seq.length))
+            return Result::fail("Incomplete or mixed explicit sequence positions.");
     for (const auto& z : model.zones)
         if (std::none_of (model.groups.begin(), model.groups.end(), [&] (auto& g) { return g.id == z.folder; })) return Result::fail ("Zone references a missing group.");
     return Result::ok();
@@ -492,8 +677,7 @@ void Plugin::loadState()
     const auto raw = state.getProperty (presetState).toString();
     if (raw.isNotEmpty())
     {
-        auto parsed = raw.getNumBytesAsUTF8() <= maxPresetBytes ? XmlDocument::parse (raw) : nullptr;
-        const auto result = decode (parsed.get(), projectDirectory(), next);
+        const auto result = readProjectInstrumentDocument(raw, projectDirectory(), next, library::directory().getChildFile("Catalog.xml"));
         restoreError = result.getErrorMessage();
         if (result.failed()) next = {};
     }
@@ -540,7 +724,8 @@ void Plugin::publish (Instrument next)
         const auto& x = a.playback; const auto& y = b.playback;
         return a.id == b.id && x.trigger == y.trigger && x.key == y.key && x.controller == y.controller
             && x.ccLow == y.ccLow && x.ccHigh == y.ccHigh && x.channel == y.channel && x.releaseTrigger == y.releaseTrigger
-             && x.switchDefault == y.switchDefault;
+             && x.switchDefault == y.switchDefault && x.keyHigh==y.keyHigh && x.switchLow==y.switchLow && x.switchHigh==y.switchHigh
+             && x.releaseKey==y.releaseKey && x.extraCcCount==y.extraCcCount && x.extraCc==y.extraCc;
     });
     if (! sameSwitches) ++switchRevision;
     auto bank = std::make_unique<Bank>();
@@ -621,7 +806,7 @@ std::vector<studio::ArticulationMapping> Plugin::articulations() const
     for (const auto& group : model.groups)
     {
         const auto& g = group.playback;
-        if (g.trigger == GroupTrigger::normal || g.releaseTrigger) continue;
+        if (g.trigger == GroupTrigger::normal || g.releaseTrigger || g.extraCcCount>0) continue; // Compound gates cannot be represented by one articulation message.
         studio::ArticulationMapping mapping { "sampler-group-" + String (group.id), group.name,
             g.trigger == GroupTrigger::keyswitch ? studio::ArticulationMessage::keyswitch : studio::ArticulationMessage::controller,
             g.channel ? g.channel : 1, g.trigger == GroupTrigger::keyswitch ? g.key : g.controller,
@@ -843,7 +1028,8 @@ Result Plugin::prepareGuided (const GuidedBuild& options, const juce::Array<File
 }
 
 Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Instrument& next, String& report,
-                           std::atomic<bool>* cancelled, std::atomic<int>* progress)
+                           std::atomic<bool>* cancelled, std::atomic<int>* progress,
+                           const SfzRecovery* recovery)
 {
     const auto aborted = [&] { return cancelled && cancelled->load(); };
     if (aborted()) return Result::fail ("Import cancelled.");
@@ -862,38 +1048,80 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             {
                 if (aborted()) return {};
                 const auto file = pathToFile (path);
-                if (! file.existsAsFile() || file.getSize() > 8 * 1024 * 1024) return {};
+                if ((recovery && ! recovery->permits (file)) || ! file.existsAsFile() || file.getSize() > 8 * 1024 * 1024) return {};
                 MemoryBlock bytes;
                 if (! file.loadFileAsData (bytes)) return {};
                 if (bytes.getSize() == 0) return std::string();
                 return std::string (static_cast<const char*> (bytes.getData()), bytes.getSize());
-            }, maxZones);
+            }, maxZones, recovery != nullptr, recovery && recovery->resolveDefinition
+                ? sfz::Resolver([&](const sfz::Path& path) {
+                    const auto file=recovery->resolveDefinition(pathToFile(path));
+                    return file==File()?sfz::Path{}:sfz::path(file.getFullPathName().toStdString());
+                }) : sfz::Resolver{}, recovery ? recovery->installationMacros : sfz::MacroBindings{});
     }
     catch (const std::exception& e) { return Result::fail ("Cannot parse SFZ: " + String (e.what())); }
     if (aborted()) return Result::fail ("Import cancelled.");
     if (! document.error.empty()) return Result::fail (String (document.error));
+    if(recovery&&recovery->allowPartial&&recovery->reviewSourceRepair){
+        if(auto repaired=recovery->reviewSourceRepair(document);repaired.failed())return repaired;
+    }
     Instrument converted;
+    std::map<std::string, std::string> classifications;
+    std::optional<int> polyphony;
+    std::optional<int> bend;
+    bool uniformBend=true;
+    float extraHeadroom=0;
+    std::size_t bendRegions=0;
+    const bool neutralChoke=sfz::neutralChoke(document);
+    const bool fluteFallback=recovery&&recovery->fluteDynamicsFallback&&!sfz::hasCc1Gain(document);
+    std::size_t polyphonyRegions = 0;
+    std::size_t ungroupedRegions=0;
+    std::map<int,int> sourceGroupLimits;
+    bool scopedPolyphony=false;
     converted.name = definition.getFileNameWithoutExtension().substring (0, 120);
     converted.settings.gainDb = 0;
     converted.groups.clear();
     std::set<std::string> warnings = std::move (document.warnings);
+    bool limitedHeader = false;
+    if(recovery){
+        const auto pedal=sfz::pedalMapping(document,recovery->installationMacros,recovery->fluteDynamicsFallback);
+        converted.settings.pedalMode=static_cast<PedalMode>(pedal.mode);
+        if(pedal.mixed){
+            limitedHeader=true;
+            warnings.insert("Mixed or unspecified sustain switches: native instrument-level pedal mode not applied.");
+        }
+        if(pedal.mode==1)warnings.insert("Source sustain switch off: CC64 will not sustain released notes.");
+        if(pedal.mode==2){
+            limitedHeader=true;
+            warnings.insert("Garritan manual CC64 legato: pedal down softens sample attack using bounded 20 ms offset and minimum 5 ms ramp; longer source envelope and hold retained; note-off releases normally. Approximation, not original ARIA processing.");
+            classifications["Studio CC64 legato"]="approximate native manual legato; polyphonic note overlap preserved";
+        }
+    }
+    for (const auto& warning : warnings)
+        if (warning.starts_with ("Unsupported header") || warning.starts_with ("Unsupported opcode in ignored header"))
+            limitedHeader = true;
+    const auto sourceEffects=sfz::sourceEffects(document);
+    converted.sourceStageHint=sourceEffects.stageHint;
+    if(sourceEffects.stageHint){
+        warnings.insert("Source Stage pan/depth retained as an optional normalized native seat. Use Stage > Atlas > Use source instrument position; no automatic room, microphone or routing changes.");
+        if(recovery)classifications["Source Stage"]="native seat hint only; proprietary microphone/room effect not reproduced";
+    }
+    if(sourceEffects.userEq)warnings.insert("Source instrument-level EQ module controls 1200-1204 are separate from per-region EQ; user EQ module not emulated.");
     std::map<std::string, int> groupIds;
-    struct Sequence { int length = 0; std::map<int, int> positions; };
+    struct Sequence
+    {
+        int folder = 0, length = 0;
+        bool explicitPositions = false;
+        std::map<int, std::vector<int>> positions;
+        bool complete() const { return static_cast<int>(positions.size()) == length; }
+    };
     std::map<std::string, Sequence> sequences;
     int playable = 0, missing = 0, omitted = 0, streamed = 0;
-    const std::set<std::string> supported {
-        "sample", "default_path", "lokey", "hikey", "pitch_keycenter", "lovel", "hivel",
-        "offset", "end", "loop_mode", "loop_start", "loop_end", "loop_crossfade", "loop_type",
-        "volume", "tune", "transpose", "pitch_keytrack", "pan", "amp_veltrack",
-        "ampeg_attack", "ampeg_decay", "ampeg_sustain", "ampeg_release",
-        "xfin_lovel", "xfin_hivel", "xfout_lovel", "xfout_hivel", "xf_velcurve",
-        "trigger", "seq_length", "seq_position", "sw_last", "sw_default", "sw_lokey", "sw_hikey",
-        "sw_label", "group_label", "region_label", "lochan", "hichan"
-    };
+    const auto& supported = sfz::translatedOpcodes();
     for (std::size_t n = 0; n < document.regions.size(); ++n)
     {
         if (aborted()) return Result::fail ("Import cancelled.");
-        if (progress) progress->store (static_cast<int> (100 * (n + 1) / document.regions.size()));
+        if (progress) progress->store (static_cast<int> (95 * n / document.regions.size()));
         const auto& o = document.regions[n].ops;
         std::string invalid;
         const auto prefix = "Region " + std::to_string (n + 1) + ": ";
@@ -921,15 +1149,64 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             if (! v) { if (invalid.empty()) invalid = k + "=" + get (k); return fallback; }
             return *v;
         };
+        sfz::ModTranslation modulation;
+        try{modulation=sfz::translateModulation(document,o);}
+        catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
+        for(const auto& message:modulation.warnings){warn(message);limitedHeader=true;}
         std::set<int> controllers;
         bool unsupportedCondition = false;
         for (const auto& [key, value] : o)
         {
-            if (supported.count (key)) continue;
+            if(modulation.consumed.count(key)){
+                if(recovery)classifications[key]="native modulation mapping; event/curve semantics require playback validation";
+                continue;
+            }
+            if(recovery&&key=="note_polyphony"){
+                const auto count=sfz::integer(value);
+                if(!count||*count<1||*count>maxVoices)return Result::fail("Invalid source per-note polyphony.");
+                classifications[key]="native per-note voice quota; short oldest-voice fade, separate release cohort";
+                continue;
+            }
+            if (key == "polyphony" && recovery)
+            {
+                const auto count = sfz::integer (value);
+                if (!count||*count<1||*count>maxVoices)return Result::fail("Invalid or out-of-range SFZ polyphony.");
+                const auto sourceGroup=sfz::integer(get("group","0"));
+                if(!sourceGroup||*sourceGroup<0)return Result::fail("Invalid source polyphony group.");
+                if(*sourceGroup==0){
+                    if(polyphony&&*polyphony!=*count)return Result::fail("Conflicting ungrouped SFZ polyphony.");
+                    polyphony=*count;++polyphonyRegions;
+                    classifications["polyphony (group 0)"]="translated to instrument-wide voice limit";
+                }else{
+                    const auto [it,inserted]=sourceGroupLimits.emplace(*sourceGroup,*count);
+                    if(!inserted&&it->second!=*count)return Result::fail("Conflicting polyphony in the same source group.");
+                    scopedPolyphony=true;
+                    classifications["polyphony (positive group)"]="native source-group voice quota; separate attack and release cohorts";
+                }
+                continue;
+            }
+            if(recovery&&!neutralChoke&&sfz::timedChokeOpcode(key,value)){
+                classifications[key]="native timed choke approximation";
+                continue;
+            }
+            if(recovery&&sfz::recoveryOpcode(key,value,neutralChoke)){
+                classifications[key]=(key=="group"||key.starts_with("off_"))?"inert: no choke relationships":"translated or approximated by native playback";
+                continue;
+            }
+            if (supported.count (key))
+            {
+                if (recovery)
+                    classifications[key] = key.ends_with ("_label") ? "display metadata"
+                        : key.starts_with ("ampeg_") || key == "pan" ? "approximation using native playback"
+                        : "handled by the native translator";
+                continue;
+            }
             if (key.rfind ("locc", 0) == 0 || key.rfind ("hicc", 0) == 0)
             {
                 const auto cc = sfz::integer (std::string_view (key).substr (4));
-                if (cc && *cc >= 0 && *cc < 120) { controllers.insert (*cc); continue; }
+                if (cc && *cc >= 0 && *cc < 120) { controllers.insert (*cc);
+                    if (recovery) classifications[key] = "translated to native controller gating";
+                    continue; }
                 unsupportedCondition = true;
             }
             // Never turn an unsupported gating condition into an always-on layer.
@@ -938,10 +1215,12 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 || key == "group" || key == "off_by" || key == "off_mode" || key == "count")
                 unsupportedCondition = true;
             warn ("Unsupported opcode: " + key);
+            if (recovery) classifications[key] = "unsupported or requires investigation";
         }
         const auto trigger = sfz::lower (get ("trigger", "attack"));
-        if (unsupportedCondition || (trigger != "attack" && trigger != "release")
-            || controllers.size() > 1 || (! controllers.empty() && has ("sw_last")))
+        if(recovery&&!neutralChoke&&(has("off_by")||has("group"))&&get("off_mode")!="time")unsupportedCondition=true;
+        if (unsupportedCondition || (trigger != "attack" && trigger != "release" && trigger != "release_key")
+            || controllers.size() > maxAdditionalConditions)
         {
             ++omitted;
             warn (prefix + "omitted: unsupported or combined trigger/condition (including choke groups).");
@@ -955,16 +1234,79 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         SampleZone entry;
         auto& z = entry.mapping;
         z.sfz.enabled = true;
+        if(recovery&&!neutralChoke){
+            z.chokeGroup=integer("group",0,0,std::numeric_limits<int>::max());
+            z.offBy=integer("off_by",0,0,std::numeric_limits<int>::max());
+            z.chokeSeconds=number("off_time",.01,0,100);
+            if(z.chokeGroup||z.offBy){
+                limitedHeader=true;
+                warn("Source timed choke mapped to a linear native fade; original shape/curve is approximate.");
+            }
+        }
         auto& x = z.sfz;
+        if(recovery){
+            x.sourcePolyGroup=integer("group",0,0,std::numeric_limits<int>::max());
+            if(x.sourcePolyGroup==0)++ungroupedRegions;
+            if(x.sourcePolyGroup>0&&has("polyphony"))x.sourcePolyphony=integer("polyphony",0,1,maxVoices);
+            if(has("note_polyphony")){x.sourceNotePolyphony=integer("note_polyphony",0,1,maxVoices);scopedPolyphony=true;}
+        }
+        x.mod=std::move(modulation.program);
+        x.timbre=modulation.timbre;
+        x.lowpassHz=modulation.legacyLowpassHz;
         z.root = note ("pitch_keycenter", 60);
         z.low = note ("lokey", 0); z.high = note ("hikey", 127);
         z.soft = std::max (1, integer ("lovel", 1, 0, 127)); z.hard = integer ("hivel", 127, 1, 127);
-        z.gainDb = number ("volume", 0, -60, 12); z.cents = number ("tune", 0, -100, 100);
+        z.gainDb = number ("volume", 0, -60, 12); z.cents = number ("tune", 0, recovery?-2400:-100, recovery?2400:100);
         x.transpose = integer ("transpose", 0, -48, 48); x.keyTrack = integer ("pitch_keytrack", 100, 0, 200);
+        if(recovery&&std::abs(z.cents)>100){const int semis=int(z.cents/100);x.transpose+=semis;z.cents-=100*semis;}
         x.pan = number ("pan", 0, -100, 100); x.velocityTrack = number ("amp_veltrack", 100, -100, 100);
         x.attack = number ("ampeg_attack", 0, 0, 100); x.decay = number ("ampeg_decay", 0, 0, 100);
         x.sustain = number ("ampeg_sustain", 100, 0, 100) / 100;
         x.release = number ("ampeg_release", 0.001, 0, 100);
+        if(recovery){
+            if(has("bend_up")||has("bend_down")){
+                const int up=integer("bend_up",200,0,2400),down=integer("bend_down",-200,-2400,0);
+                if(up!=-down||(bend&&*bend!=up))uniformBend=false;
+                bend=up;++bendRegions;x.sourceBend=true;x.bendUpCents=up;x.bendDownCents=down;
+            }
+            sfz::Cc1Gain cc1;
+            try{cc1=sfz::cc1Gain(document,o,fluteFallback,true,recovery->fluteDynamicsFallback);}
+            catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
+            if(cc1.active){
+                x.cc1GainEnabled=true;x.cc1Default=cc1.initial;x.cc1Gain=cc1.gain;x.cc1SmoothMs=cc1.smoothMs;
+                warnings.insert(fluteFallback
+                    ?"GPO4 Flute Solo Vib: approved fallback CC1 dynamics ppp–fff (2/128–128/128 gain, not original ARIA curve)."
+                    :"CC1 amplitude/volume/crossfade translated to continuous native gain; 5 ms smoothing.");
+                if(cc1.approximate){
+                    limitedHeader=true; // Explicit approval for fallback or approximate source curves.
+                    if(cc1.musicalRange)warnings.insert("Owner-requested musical dynamics: CC1 0/1 = ppp (2/128 of full gain), CC1 127 = fff; source curve shape retained for rising gain, explicit crossfade zeros preserved.");
+                    if(!fluteFallback&&!cc1.musicalRange)warnings.insert("CC1 built-in curve shape or gain limit approximated; compare with original player.");
+                }
+            }
+            try{
+                const auto release=sfz::cc21Release(document,o);
+                if(release.active){
+                    x.cc21ReleaseEnabled=true;x.cc21Default=release.initial;x.cc21ReleaseSeconds=release.seconds;
+                    warnings.insert("Source CC21 release-time curve mapped at note-off; native envelope shape remains approximate.");
+                    if(release.approximate)limitedHeader=true;
+                }
+            }catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
+            const float a=cc1.amplitudeMapped?1.f:number("amplitude",100,.1,2000)*.01f;
+            const float groupA=number("group_amplitude",100,.1,2000)*.01f;
+            const float authored=z.gainDb+20.f*std::log10(a*groupA);
+            z.gainDb=std::clamp(authored,-60.f,12.f);
+            x.sourceGainDb=std::max(0.f,authored-12.f);
+            extraHeadroom=std::max(extraHeadroom,x.sourceGainDb);
+            x.hold=number("ampeg_hold",0,0,100);
+            if(!x.timbre.lowpass&&sfz::lower(get("fil_type"))=="lpf_1p")x.lowpassHz=number("cutoff",20000,20,20000);
+            else if(!x.timbre.lowpass&&has("cutoff")){
+                warnings.insert("Base cutoff not applied: unsupported filter type.");
+                classifications["cutoff"]="unsupported or requires investigation";
+            }
+            if(has("amplitude")||has("group_amplitude"))warnings.insert("Garritan amplitude percentages use native linear gain approximation.");
+            if(x.lowpassHz>0)warnings.insert("Base one-pole low-pass translated; proprietary cutoff modulation and EQ require further validation.");
+            if(fluteFallback)classifications["Studio CC1 fallback"]="approximate owner-requested dynamics for exact GPO4 Flute Solo Vib bank program";
+        }
         x.fadeInLow = integer ("xfin_lovel", 0, 0, 127); x.fadeInHigh = integer ("xfin_hivel", 0, 0, 127);
         x.fadeOutLow = integer ("xfout_lovel", 127, 0, 127); x.fadeOutHigh = integer ("xfout_hivel", 127, 0, 127);
         const auto curve = sfz::lower (get ("xf_velcurve", "power"));
@@ -977,7 +1319,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             invalid = "loop_mode=" + mode;
         if (sfz::lower (get ("loop_type", "forward")) != "forward")
         { ++omitted; warn (prefix + "omitted: non-forward loop."); continue; }
-        z.oneShot = mode == "one_shot" || trigger == "release";
+        z.oneShot = mode == "one_shot" || trigger == "release" || trigger == "release_key";
         z.loop = ! z.oneShot && (mode == "loop_continuous" || mode == "loop_sustain");
         x.sustainLoop = mode == "loop_sustain";
         if (has ("loop_start")) z.loopStart = integer ("loop_start", 0, 0, std::numeric_limits<int>::max() - 2);
@@ -986,26 +1328,32 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         const auto crossfade = number ("loop_crossfade", 0, 0, 10);
 
         Group g;
-        g.releaseTrigger = trigger == "release";
+        g.releaseTrigger = trigger == "release" || trigger == "release_key";
+        g.releaseKey = trigger == "release_key";
         const int lowChannel = integer ("lochan", 1, 1, 16), highChannel = integer ("hichan", 16, 1, 16);
         if (lowChannel == highChannel) g.channel = lowChannel;
         else if (lowChannel != 1 || highChannel != 16)
         { ++omitted; warn (prefix + "omitted: channel range not representable."); continue; }
-        if (has ("sw_last"))
+        const bool rangeSwitch=has("sw_lolast")||has("sw_hilast");
+        if (has ("sw_last") || rangeSwitch)
         {
             g.trigger = GroupTrigger::keyswitch;
-            g.key = note ("sw_last", 24);
+            if(rangeSwitch){
+                if(has("sw_last")||!has("sw_lolast")||!has("sw_hilast"))invalid="incomplete or conflicting keyswitch range";
+                g.key=note("sw_lolast",24);g.keyHigh=note("sw_hilast",g.key);
+            }else g.key = note ("sw_last", 24);
             g.switchDefault = note ("sw_default", -1);
-            const auto lo = note ("sw_lokey", g.key), hi = note ("sw_hikey", g.key);
-            if (g.key < lo || g.key > hi) invalid = "sw_last outside switch range";
+            const auto lo = note ("sw_lokey", g.key), hi = note ("sw_hikey", std::max(g.key,g.keyHigh));
+            if (g.key < lo || std::max(g.key,g.keyHigh) > hi || (g.keyHigh!=-1&&g.keyHigh<g.key)) invalid = "keyswitch outside switch range";
+            if(rangeSwitch||has("sw_lokey")||has("sw_hikey")){g.switchLow=lo;g.switchHigh=hi;}
         }
-        else if (! controllers.empty())
-        {
-            g.trigger = GroupTrigger::controller;
-            g.controller = *controllers.begin();
-            const auto suffix = std::to_string (g.controller);
-            g.ccLow = integer ("locc" + suffix, 0, 0, 127);
-            g.ccHigh = integer ("hicc" + suffix, 127, 0, 127);
+        for(const auto cc:controllers){
+            const auto suffix=std::to_string(cc);
+            const auto lo=integer("locc"+suffix,0,0,127),hi=integer("hicc"+suffix,127,0,127);
+            if(lo>hi)invalid="reversed controller range";
+            if(g.trigger==GroupTrigger::normal){g.trigger=GroupTrigger::controller;g.controller=cc;g.ccLow=lo;g.ccHigh=hi;}
+            else if(g.extraCcCount<maxAdditionalConditions)g.extraCc[static_cast<std::size_t>(g.extraCcCount++)]={cc,lo,hi};
+            else invalid="too many controller conditions";
         }
         const int sequenceLength = integer ("seq_length", 1, 1, 100);
         const int sequencePosition = integer ("seq_position", 1, 1, 100);
@@ -1014,23 +1362,25 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             || (z.end && z.end <= z.start))
             return Result::fail (String (prefix + "invalid or out-of-range mapping: " + invalid));
 
-        const auto groupKey = std::to_string (static_cast<int> (g.trigger)) + ":" + std::to_string (g.key)
+        auto groupKey = std::to_string (static_cast<int> (g.trigger)) + ":" + std::to_string (g.key)
             + ":" + std::to_string (g.switchDefault) + ":" + std::to_string (g.controller)
             + ":" + std::to_string (g.ccLow) + ":" + std::to_string (g.ccHigh)
             + ":" + std::to_string (g.channel) + ":" + std::to_string (g.releaseTrigger)
-            + ":" + get ("group_label") + ":" + get ("sw_label");
+            + ":" + get ("group_label") + ":" + get ("sw_label")
+            + ":" + std::to_string(g.keyHigh)+":"+std::to_string(g.switchLow)+":"+std::to_string(g.switchHigh)+":"+std::to_string(g.releaseKey);
+        for(int i=0;i<g.extraCcCount;++i){const auto& cc=g.extraCc[static_cast<std::size_t>(i)];groupKey+=":"+std::to_string(cc.controller)+":"+std::to_string(cc.low)+":"+std::to_string(cc.high);}
         auto existingGroup = groupIds.find (groupKey);
         if (existingGroup == groupIds.end())
         {
             if (converted.groups.size() >= maxGroups)
-                return Result::fail ("SFZ exceeds Studio's 16 articulation-group limit. No changes made.");
+                return Result::fail ("SFZ exceeds Studio's 128 articulation-group limit. No changes made.");
             g.id = static_cast<int> (converted.groups.size());
             const auto label = get ("sw_label", get ("group_label"));
             String name (label);
             if (name.isEmpty())
-                name = g.trigger == GroupTrigger::keyswitch ? "Keyswitch " + String (g.key)
+                name = g.trigger == GroupTrigger::keyswitch ? "Keyswitch " + String (g.key) + (g.keyHigh<0?String():("-"+String(g.keyHigh)))
                      : g.trigger == GroupTrigger::controller ? "CC " + String (g.controller) + " " + String (g.ccLow) + "-" + String (g.ccHigh)
-                     : g.releaseTrigger ? "Release" : "Main";
+                     : g.releaseKey ? "Key Release" : g.releaseTrigger ? "Release" : "Main";
             converted.groups.push_back ({ g.id, name.substring (0, 120), g });
             groupIds.emplace (groupKey, g.id);
             entry.folder = g.id;
@@ -1040,14 +1390,16 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
 
         try
         {
-            const auto samplePath = sfz::path (sampleName);
-            const auto base = sfz::path (definition.getParentDirectory().getFullPathName().toStdString());
-            const auto defaultPath = sfz::path (get ("default_path"));
-            // Absolute sample paths override default_path; relative paths
-            // resolve against the main SFZ definition, including includes.
-            entry.file = pathToFile ((base / defaultPath / samplePath).lexically_normal());
+            entry.file = pathToFile (sfz::samplePath (sfz::path (definition.getFullPathName().toStdString()), o));
         }
         catch (const std::exception&) { return Result::fail (String (prefix + "invalid sample path.")); }
+        if (recovery)
+        {
+            File installed;
+            if (auto result = recovery->installSample (entry.file, installed); result.failed())
+                return Result::fail (String (prefix) + result.getErrorMessage());
+            entry.file = installed;
+        }
         const auto reuse = [&] (const auto& e) { return currentSample (e, entry.file); };
         auto found = std::find_if (converted.zones.begin(), converted.zones.end(), reuse);
         if (found != converted.zones.end()) z.sample = found->mapping.sample;
@@ -1099,9 +1451,11 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             const auto sequenceKey = groupKey + ":" + std::to_string (z.low) + ":" + std::to_string (z.high)
                 + ":" + std::to_string (z.soft) + ":" + std::to_string (z.hard) + ":" + std::to_string (sequenceLength);
             auto& sequence = sequences[sequenceKey];
+            sequence.folder = z.folder;
             sequence.length = sequenceLength;
-            if (! sequence.positions.emplace (sequencePosition, static_cast<int> (converted.zones.size())).second)
-                return Result::fail (String (prefix + "duplicate round-robin position; overlapping sequence layers are not supported."));
+            auto& layers=sequence.positions[sequencePosition];
+            if(!recovery&&!layers.empty())return Result::fail(String(prefix+"duplicate round-robin position; overlapping sequence layers require recovery."));
+            layers.push_back(static_cast<int>(converted.zones.size()));
         }
         converted.zones.push_back (std::move (entry));
     }
@@ -1112,8 +1466,59 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         for (const auto& warning : warnings) report += String (warning) + "\n";
         return Result::fail (report);
     }
+    if (recovery)
+    {
+        // Retain complete exact-range sequences and their existing counter scopes.
+        // For the remaining fragments, accept different sample splits only if
+        // every position covers the same playable keys and velocities. Folder
+        // identity includes the switch, controllers, channel and release trigger.
+        std::map<std::pair<int, int>, Sequence> fragments;
+        for (auto it = sequences.begin(); it != sequences.end();)
+        {
+            const auto& source = it->second;
+            if (source.complete()) { ++it; continue; }
+            auto& combined = fragments[{ source.folder, source.length }];
+            combined.length = source.length;
+            combined.explicitPositions = true;
+            for (const auto& [position, indices] : source.positions)
+            {
+                auto& target = combined.positions[position];
+                target.insert(target.end(), indices.begin(), indices.end());
+            }
+            it = sequences.erase(it);
+        }
+        for (auto& [scope, sequence] : fragments)
+        {
+            if (!sequence.complete())
+                return Result::fail("Incomplete SFZ round-robin sequence. No instrument was replaced.");
+
+            std::bitset<128 * 128> expected;
+            for (auto& [position, indices] : sequence.positions)
+            {
+                std::sort(indices.begin(), indices.end());
+                std::bitset<128 * 128> coverage;
+                for (const auto index : indices)
+                {
+                    const auto& zone = converted.zones[static_cast<std::size_t>(index)].mapping;
+                    for (int note = zone.low; note <= zone.high; ++note)
+                        for (int velocity = zone.soft; velocity <= zone.hard; ++velocity)
+                            coverage.set(static_cast<std::size_t>(note * 128 + velocity));
+                }
+                if (position == 1) expected = coverage;
+                else if (coverage != expected)
+                    return Result::fail("Incomplete SFZ round-robin sequence: position coverage differs. No instrument was replaced.");
+            }
+            sequences.emplace("remapped:" + std::to_string(scope.first) + ":" + std::to_string(scope.second),
+                              std::move(sequence));
+        }
+        if (!fragments.empty())
+        {
+            limitedHeader = true;
+            warnings.insert("Round-robin positions use different sample ranges with identical note/velocity coverage. Original regions and positions are retained; the remapped ranges share a native sequence counter.");
+        }
+    }
     if (sequences.size() > maxGroups)
-        return Result::fail ("SFZ exceeds Studio's 16 independent round-robin sequences.");
+        return Result::fail ("SFZ exceeds Studio's 128 independent round-robin sequences.");
     // Preserve seq_position order regardless of the source text ordering.
     // The native counter is per sequence group (not a complete SFZ state machine).
     int rr = 0;
@@ -1121,15 +1526,19 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     std::set<int> sequenced;
     for (const auto& [key, sequence] : sequences)
     {
-        if (static_cast<int> (sequence.positions.size()) != sequence.length)
+        if (!sequence.complete())
             return Result::fail ("Incomplete SFZ round-robin sequence. No instrument was replaced.");
         ++rr;
-        for (const auto& [position, index] : sequence.positions)
+        const bool explicitPositions = sequence.explicitPositions
+            || std::any_of(sequence.positions.begin(), sequence.positions.end(), [](const auto& slot) { return slot.second.size() > 1; });
+        for (const auto& [position, layers] : sequence.positions)
+        for(const auto index:layers)
         {
             auto& entry = converted.zones[static_cast<std::size_t> (index)];
             if (! entry.mapping.sample)
                 return Result::fail ("Round-robin sequence contains an unavailable sample. Relink the source before importing.");
             entry.mapping.group = rr;
+            if(explicitPositions){entry.mapping.sequenceLength=sequence.length;entry.mapping.sequencePosition=position;}
             sequenced.insert (index);
             ordered.push_back (std::move (entry));
         }
@@ -1141,6 +1550,25 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         converted.zones = std::move (ordered);
         warnings.insert ("Round robin uses Studio's sequence-group counter; complex SFZ region counters are not emulated.");
     }
+    if(recovery&&bend){
+        if(uniformBend&&bendRegions==document.regions.size()){
+            converted.settings.bendRange=float(*bend)/100.f;
+            for(auto& e:converted.zones)e.mapping.sfz.sourceBend=false;
+        }else{
+            warnings.insert("Source asymmetric or region-dependent pitch bend retained in native per-region cents.");
+        }
+    }
+    if(scopedPolyphony){
+        limitedHeader=true;
+        classifications["group"]="source-group polyphony identity, separate from native articulation and choke mapping";
+        warnings.insert("Source group and note polyphony translated as native voice quotas: oldest matching live voice fades within 5 ms; channel/source isolated, attack and recorded release cohorts separate, natural tails excluded until global pool exhaustion. Vendor stealing behavior requires A/B.");
+        for(const auto& [group,limit]:sourceGroupLimits)
+            if(polyphony&&limit>*polyphony)return Result::fail("Source group quota exceeds global instrument voice limit.");
+    }else for(auto& e:converted.zones)e.mapping.sfz.sourcePolyGroup=0;
+    if(extraHeadroom>0){
+        converted.settings.gainDb=-extraHeadroom;
+        warnings.insert("High source group amplitude retained above the legacy zone slider; common instrument attenuation "+std::to_string(extraHeadroom)+" dB preserves relative gains. Adjust mixer gain after audition.");
+    }
     warnings.insert ("Studio uses native linear ADSR and stereo balance; exact SFZ-player envelope/pan curves and CC behavior can differ.");
     warnings.insert ("WAV forward-loop metadata is read; implicit AIFF loop markers are not converted.");
     report = "SFZ: " + converted.name + "\n" + String (playable) + " playable regions | "
@@ -1148,12 +1576,58 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         + " omitted.\n" + String (converted.groups.size()) + " articulation groups. "
         + String (sequences.size()) + " round-robin sequences.\n"
         + "Import replaces this sampler instrument only after confirmation. Source files are not modified.\n\n";
+    if(recovery){
+        int releaseRegions=0, sustainTails=0, shortReleases=0;
+        std::set<String> releaseFiles;
+        for(const auto& entry:converted.zones){
+            const auto& z=entry.mapping;
+            if(!z.sample)continue;
+            const bool release=std::any_of(converted.groups.begin(),converted.groups.end(),
+                [&](const auto& g){return g.id==entry.folder&&g.playback.releaseTrigger;});
+            if(release){++releaseRegions;releaseFiles.insert(entry.file.getFullPathName());}
+            else {
+                const int end=z.end>0?z.end:z.sample->frameCount();
+                if(z.loop&&z.sfz.sustainLoop&&end>z.loopEnd)++sustainTails;
+                if(!z.oneShot&&z.sfz.release<.005f)++shortReleases;
+            }
+        }
+        report+="Release inventory: "+String(releaseRegions)+" playable release-trigger regions, "
+            +String(int(releaseFiles.size()))+" distinct installed release recording paths; "
+            +String(sustainTails)+" sustain-loop regions with recorded post-loop audio; "
+            +String(shortReleases)+" note regions with programmed release shorter than 5 ms.\n";
+        if(converted.settings.pedalMode==PedalMode::legato)
+            warnings.insert("G1.11 orchestral playback: minimum 5 ms note release, 3 ms release-trigger onset and blended-loop exit smoothing; longer original envelopes and recorded tails retained. Conservative pedal-down pitch-overlap compensation may reduce chords; unmapped release gain inherits consistent sounding CC1 at note-off when available.");
+        report+="\n";
+    }
     if (! warnings.empty()) report += "Compatibility notes (review before import):\n";
     for (const auto& warning : warnings) report += String (warning) + "\n";
     for (const auto& entry : converted.zones)
         report += entry.file.getFileName() + ": root " + String (entry.mapping.root)
             + ", keys " + String (entry.mapping.low) + "-" + String (entry.mapping.high)
             + (entry.problem.isNotEmpty() ? " | " + entry.problem : String()) + "\n";
+    if (recovery)
+    {
+
+        if (polyphony)
+        {
+            if(polyphonyRegions!=ungroupedRegions)return Result::fail("Mixed default and explicit ungrouped polyphony is unsupported.");
+            converted.settings.polyphony = *polyphony;
+        }
+        if (missing != 0 || omitted != 0)
+            return Result::fail ("Incomplete instrument; no preset installed.\n" + report);
+        const bool limited = limitedHeader || std::any_of (classifications.begin(), classifications.end(), [] (const auto& entry)
+            { return entry.second == "unsupported or requires investigation"; });
+        if (limited && ! recovery->allowPartial)
+            return Result::fail ("Unsupported programming requires explicit approval.\n" + report);
+        if (limited)
+            report = "Imported with limitations. Review unsupported programming before use.\n" + report;
+        else
+            report = "Imported, awaiting playback validation.\n" + report;
+        report += "\nOpcode compatibility\n";
+        for (const auto& [key, status] : classifications)
+            report += String (key) + ": " + String (status) + "\n";
+    }
+    if (progress && ! recovery) progress->store (100);
     next = std::move (converted);
     return Result::ok();
 }
@@ -1308,7 +1782,7 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         auto existing=groupIds.find(r.group);
         if(existing==groupIds.end())
         {
-            if(converted.groups.size()>=maxGroups) return Result::fail("EXS exceeds Studio's 16 group limit.");
+            if(converted.groups.size()>=maxGroups) return Result::fail("EXS exceeds Studio's 128 group limit.");
             const int id=static_cast<int>(converted.groups.size());
             Group playback; playback.id=id; playback.mute=g.mute; playback.releaseTrigger=g.release;
             if(g.condition==1){playback.trigger=GroupTrigger::keyswitch;playback.key=g.key;playback.switchDefault=-1;}
@@ -1387,7 +1861,7 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         for(const auto& w:warnings)report+=String(w)+"\n";
         return Result::fail(report);
     }
-    if(sequences.size()>maxGroups)return Result::fail("EXS exceeds native 16 round-robin sequence limit.");
+    if(sequences.size()>maxGroups)return Result::fail("EXS exceeds native 128 round-robin sequence limit.");
     if(!sequences.empty())
     {
         std::vector<SampleZone> ordered;
@@ -1800,7 +2274,7 @@ Result Plugin::prepareXmlInstrument (const File& input, const Instrument& cache,
                 auto existing=groupIds.find(groupKey);
                 if(existing==groupIds.end())
                 {
-                    if(converted.groups.size()>=maxGroups)fail("Instrument exceeds Studio's 16 group limit.");
+                    if(converted.groups.size()>=maxGroups)fail("Instrument exceeds Studio's 128 group limit.");
                     g.id=static_cast<int>(converted.groups.size());
                     auto label=group->getStringAttribute("name","Group "+String(groupIndex));
                     converted.groups.push_back({g.id,label.substring(0,120),g});groupIds.emplace(groupKey,g.id);e.folder=g.id;
@@ -2142,6 +2616,12 @@ Result readInstrumentDocument (const String& text, const File& base, Instrument&
 {
     auto xml = text.getNumBytesAsUTF8() <= maxPresetBytes && ! text.containsIgnoreCase ("<!DOCTYPE") ? XmlDocument::parse (text) : nullptr;
     return decode (xml.get(), base, model);
+}
+
+Result readProjectInstrumentDocument (const String& text, const File& base, Instrument& model, const File& registrationCatalog)
+{
+    auto xml = text.getNumBytesAsUTF8() <= maxPresetBytes && !text.containsIgnoreCase("<!DOCTYPE") ? XmlDocument::parse(text) : nullptr;
+    return decode(xml.get(), base, model, &registrationCatalog);
 }
 
 Result writeImportedPreset (Instrument model, const File& file, std::atomic<bool>& cancelled)
