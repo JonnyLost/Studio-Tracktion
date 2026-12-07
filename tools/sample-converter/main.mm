@@ -91,7 +91,7 @@ static void writeReport(NSDictionary* report,const fs::path& dest,NSString* labe
     }
     profileMenu=[[NSPopUpButton alloc]init];
     for(const auto& profile:profiles)[profileMenu addItemWithTitle:ns(profile.name)];
-    profileMenu.target=self;profileMenu.action=@selector(layoutChanged:);
+    profileMenu.target=self;profileMenu.action=@selector(profileChanged:);
     familyFilter=[NSTextField textFieldWithString:@""];
     familyFilter.placeholderString=@"Raw filename suffix, e.g. 0001102c";
     familyFilter.target=self;familyFilter.action=@selector(layoutChanged:);
@@ -200,9 +200,10 @@ static void writeReport(NSDictionary* report,const fs::path& dest,NSString* labe
     cancelButton.enabled=busy;
 }
 -(void)layoutChanged:(id)sender{(void)sender;auditioned=NO;analyzed=NO;auditionCandidates.clear();groups.clear();approvals.clear();lastAuditionGroup.clear();auditionIndex=0;[sound stop];sound=nil;preview.reset();[self updateGroups];[self refresh];}
+-(void)profileChanged:(id)sender{previousRecovery.reset();[self layoutChanged:sender];}
 -(void)choose:(NSTextField*)field{
     auto p=[NSOpenPanel openPanel];p.canChooseDirectories=YES;p.canChooseFiles=NO;p.allowsMultipleSelection=NO;p.canCreateDirectories=field==destination;
-    if([p runModal]==NSModalResponseOK){field.stringValue=p.URL.path;[self layoutChanged:nil];}
+    if([p runModal]==NSModalResponseOK){field.stringValue=p.URL.path;previousRecovery.reset();[self layoutChanged:nil];}
 }
 -(void)selectSource:(id)sender{(void)sender;[self choose:source];}
 -(void)selectDest:(id)sender{(void)sender;[self choose:destination];}
@@ -431,7 +432,7 @@ static void writeReport(NSDictionary* report,const fs::path& dest,NSString* labe
         [dialog addButtonWithTitle:@"Approve and Convert This File"];[dialog addButtonWithTitle:@"Cancel"];
         if([dialog runModal]!=NSAlertFirstButtonReturn){[sound stop];return;}
         [sound stop];
-        const auto detail=sfz::trim(evidence.stringValue.UTF8String);
+        const auto detail=studio::sfz::trim(evidence.stringValue.UTF8String);
         if(detail.empty())throw std::runtime_error("Enter layout verification evidence before approval.");
         const IndividualApproval review{relative,digest,detail,format.pcm};
         const auto bounds=loopEvidence(root,{item},stop);
@@ -580,7 +581,8 @@ static void writeReport(NSDictionary* report,const fs::path& dest,NSString* labe
                             if(minimum)row[@"sfz_bounds_fit"]=@YES;
                             ++ok;
                         }catch(const std::exception& e){
-                            const bool outside=!automatic&&!family.empty()&&family!=key;
+                            const bool outside=(!automatic&&!family.empty()&&family!=key)
+                                ||(automatic&&writing&&!key.empty()&&proposedLayout(item.source,profile)&&!approved.count(key));
                             row[@"status"]=outside?@"outside_batch":@"skipped";
                             row[@"reason"]=outside?@"Outside the selected raw filename family":ns(e.what());
                             if(!outside)++failed;
