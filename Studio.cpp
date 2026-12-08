@@ -37,6 +37,7 @@ using namespace tracktion::literals;
 #include "StudioMixing.h"
 #include "StudioResources.h"
 #include "ArticulationPalette.h"
+#include "NoteArticulations.h"
 #include "SpatialWorkspace.h"
 #include "SpatialRouting.h"
 #include "StudioSpatialEffect.h"
@@ -8499,6 +8500,29 @@ int StudioView::runInstrumentWorkspaceReview (const File& output)
     if (! phrase) return fail ("create violin phrase");
     const auto phraseId = phrase->itemID;
     phrase->setMidiChannel (te::MidiChannel (1));
+    {
+        auto test=violinTrack->insertMIDIClip("Note articulation fixture",{3_tp,5_tp},nullptr);
+        if(!test)return fail("create per-note articulation fixture");
+        test->setMidiChannel(te::MidiChannel(1));
+        auto* note=test->getSequence().addNote(60,te::BeatPosition::fromBeats(.5),te::BeatDuration::fromBeats(.25),100,0,nullptr);
+        const auto maps=studio::noteart::mappings(*test);
+        if(!note||maps.size()!=3)return fail("per-note native mappings");
+        studio::noteart::assign(note->state,&maps[2],nullptr);
+        if(studio::noteart::rebuild(*test,nullptr).failed())return fail("compile per-note switch");
+        int switches=0;
+        for(auto* n:test->getSequence().getNotes())
+            if(studio::noteart::generated(n->state)){
+                ++switches;if(n->getNoteNumber()!=26||n->getStartBeat()>=note->getStartBeat())return fail("switch precedes note");
+            }
+        if(switches!=1||studio::noteart::label(note->state)!="Pizzicato")return fail("stored note articulation");
+        note->setStartAndLength(te::BeatPosition::fromBeats(.75),note->getLengthBeats(),nullptr);
+        if(studio::noteart::rebuild(*test,nullptr).failed())return fail("move assigned note");
+        for(auto* n:test->getSequence().getNotes())
+            if(studio::noteart::generated(n->state)&&n->getStartBeat().inBeats()<.7)return fail("switch follows note move");
+        studio::noteart::assign(note->state,nullptr,nullptr);
+        if(studio::noteart::rebuild(*test,nullptr).failed()||test->getSequence().getNumNotes()!=1)return fail("clear generated switch");
+        test->removeFromParent();
+    }
     showWorkspace (Workspace::closed); selection.selectOnly (violinTrack);
     articulation.refresh (violinTrack, phrase.get(), true);
     if (! articulation.selectReviewMapping ("Pizzicato")) return fail ("native violin mappings follow selected track");
