@@ -42,6 +42,7 @@ using namespace tracktion::literals;
 #include "StudioSpatialEffect.h"
 #include "StudioReverbEffect.h"
 #include "StudioConvolutionEffect.h"
+#include "StudioImpulseWorkshop.h"
 #include "SpatialState.h"
 #include "StudioEnvironments.h"
 #include "SamplerEditor.h"
@@ -529,7 +530,10 @@ public:
         };
         dockMenu.onClick = [this]
         {
-            if (workspaceLinks[0].isVisible() || collapsedDockLinks)
+            if (collapsedDockLinks && contextLinks()[2].destination != Workspace::closed)
+                showCommandMenu (dockMenu, { &workspaceLinks[0], &workspaceLinks[1], &workspaceLinks[2],
+                                             &compactButton, &splitButton, &expandedButton, &closeWorkspace });
+            else if (workspaceLinks[0].isVisible() || collapsedDockLinks)
                 showCommandMenu (dockMenu, { &compactButton, &splitButton, &expandedButton, &closeWorkspace,
                                              &workspaceLinks[0], &workspaceLinks[1] });
             else
@@ -2089,7 +2093,7 @@ public:
                 add (mPiano, "Piano Roll  (Command-1)");
                 add (mOstinato, "Ostinato Engine...", project);
                 add (mStage, "Stage  (Command-3)");
-                add (mRooms, "Rooms");
+                add (mRooms, "Acoustic Space");
                 add (mVirtualMics, "Virtual Microphones");
                 add (mPicture, "Picture  (Command-4)");
                 add (mMixer, "Mixer  (Command-2)");
@@ -2373,7 +2377,7 @@ public:
         for (auto* button : commands)
         {
             const SafePointer<TextButton> safe (button);
-            menu.addItem (button->getButtonText(), button->isEnabled(), false, [safe]
+            menu.addItem (button->getButtonText(), button->isEnabled(), button->getToggleState(), [safe]
             {
                 if (safe != nullptr && safe->isEnabled() && safe->onClick) safe->onClick();
             });
@@ -2549,7 +2553,7 @@ private:
                        mixButton { "Mixer", studio::RailIcon::mixer };
     TextButton compactButton { "Compact" }, splitButton { "Split" },
                expandedButton { "Expanded" }, closeWorkspace { "Hide" };
-    std::array<TextButton, 2> workspaceLinks;
+    std::array<TextButton, 3> workspaceLinks;
     studio::TrackActions trackActions;
     studio::MidiPerformanceFocus midiFocus;
     bool followSelectedMidi = true;
@@ -2729,17 +2733,20 @@ private:
                   { DockMode::expanded, &expandedButton } }};
     }
 
-    std::array<WorkspaceEntry, 2> contextLinks() const
+    std::array<WorkspaceEntry, 3> contextLinks() const
     {
+        const WorkspaceEntry none { Workspace::closed, "" };
         switch (workspace)
         {
-            case Workspace::stage:       return {{ { Workspace::rooms, "Rooms" }, { Workspace::microphones, "Microphones" } }};
-            case Workspace::rooms:       return {{ { Workspace::stage, "Stage" }, { Workspace::microphones, "Microphones" } }};
-            case Workspace::microphones: return {{ { Workspace::stage, "Stage" }, { Workspace::rooms, "Rooms" } }};
-            case Workspace::instrumentEditor: return {{ { Workspace::instruments, "Browser" }, { Workspace::channel, "Inspector" } }};
-            case Workspace::orchestraSeating: return {{ { Workspace::stage, "Stage" }, { Workspace::rooms, "Rooms" } }};
-            case Workspace::channel:     return {{ { Workspace::instruments, "Instruments" }, { Workspace::stage, "Stage" } }};
-            default:                    return {{ { Workspace::closed, "" }, { Workspace::closed, "" } }};
+            case Workspace::stage:
+            case Workspace::rooms:
+            case Workspace::microphones:
+                return {{ { Workspace::stage, "Stage" }, { Workspace::rooms, "Acoustic Space" },
+                          { Workspace::microphones, "Microphones" } }};
+            case Workspace::instrumentEditor: return {{ { Workspace::instruments, "Browser" }, { Workspace::channel, "Inspector" }, none }};
+            case Workspace::orchestraSeating: return {{ { Workspace::stage, "Stage" }, { Workspace::rooms, "Acoustic Space" }, none }};
+            case Workspace::channel: return {{ { Workspace::instruments, "Instruments" }, { Workspace::stage, "Stage" }, none }};
+            default: return {{ none, none, none }};
         }
     }
 
@@ -2832,8 +2839,10 @@ private:
         workspaceDivider.setBounds (panelHeight > 0 ? arrangement.removeFromBottom (dividerHeight) : Rectangle<int>());
         auto body = workspacePanel;
         auto header = body.removeFromTop (headerHeight).reduced (m.px (9), m.px (3));
-        const bool hasLinks = contextLinks()[0].destination != Workspace::closed;
-        const bool collapse = header.getWidth() < m.span (hasLinks ? 676 : 470);
+        const auto links = contextLinks();
+        const bool hasLinks = links[0].destination != Workspace::closed;
+        const bool spatialLinks = links[2].destination != Workspace::closed;
+        const bool collapse = header.getWidth() < m.span (spatialLinks ? 810 : hasLinks ? 696 : 470);
         collapsedDockLinks = hasLinks && collapse;
         dockMenu.setVisible (panelHeight > 0 && collapse);
         for (const auto& item : dockItems())
@@ -2848,11 +2857,13 @@ private:
             splitButton.setBounds (header.removeFromRight (m.span (48)).reduced (m.px (2), 0));
             compactButton.setBounds (header.removeFromRight (m.span (76)).reduced (m.px (2), 0));
         }
-        for (auto it = workspaceLinks.rbegin(); it != workspaceLinks.rend(); ++it)
+        for (int i = (int) workspaceLinks.size() - 1; i >= 0; --i)
         {
-            it->setVisible (panelHeight > 0 && hasLinks && ! collapse);
-            if (it->isVisible())
-                it->setBounds (header.removeFromRight (m.span (94)).reduced (m.px (2), 0));
+            auto& button = workspaceLinks[(size_t) i];
+            const auto destination = links[(size_t) i].destination;
+            button.setVisible (panelHeight > 0 && destination != Workspace::closed && ! collapse);
+            if (button.isVisible())
+                button.setBounds (header.removeFromRight (m.span (destination == Workspace::rooms ? 122 : 96)).reduced (m.px (2), 0));
         }
         if (unifiedInstrumentHeader)
         {
@@ -3111,7 +3122,7 @@ private:
             case Workspace::instruments:       name = "Instrument Browser"; break;
             case Workspace::instrumentEditor: name = "Instrument Editor"; break;
             case Workspace::stage:             name = "Orchestral Stage"; break;
-            case Workspace::rooms:             name = "Rooms"; break;
+            case Workspace::rooms:             name = "Acoustic Space"; break;
             case Workspace::microphones:       name = "Virtual Microphones"; break;
             case Workspace::orchestraSeating:  name = "Arrangement Reference"; break;
             case Workspace::midi:              name = "MIDI Monitor"; break;
@@ -3146,6 +3157,7 @@ private:
         {
             workspaceLinks[index].setVisible (links[index].destination != Workspace::closed);
             workspaceLinks[index].setButtonText (links[index].name);
+            workspaceLinks[index].setToggleState (links[index].destination == workspace, dontSendNotification);
         }
         closeWorkspace.setVisible (open);
         workspaceTitle.setVisible (open);
@@ -7914,7 +7926,7 @@ int StudioView::runUnifiedStageReview (const File& output)
     timerCallback();
     refresh (legacy);
     if (output != File() && output.createDirectory().failed()) return fail ("create screenshot directory");
-    const auto capture = [&] (const char* name)
+    const auto capture = [&] (const String& name)
     {
         if (output == File()) return true;
         FileOutputStream file (output.getChildFile (name));
@@ -7931,6 +7943,63 @@ int StudioView::runUnifiedStageReview (const File& output)
             return fail ("present the same acoustic Stage in all three workspace modes");
     }
 
+    setDockMode (DockMode::expanded);
+    showWorkspace (Workspace::rooms);
+    refresh (legacy);
+    if (!spatialWorkspace.verifyAcousticComposerForReview())
+        return fail ("search, select and adjust a modeled acoustic space from Composer");
+    if (output != File())
+    {
+        for (const auto size : { Point<int>{1280,720}, Point<int>{1366,768}, Point<int>{1920,1080}, Point<int>{2240,1260} })
+        {
+            setSize (size.x, size.y);
+            const auto suffix = String(size.x) + "x" + String(size.y) + ".png";
+            spatialWorkspace.setAcousticPanelForReview (0);
+            if (!capture ("acoustic-space-composer-" + suffix)) return fail ("capture Composer");
+            spatialWorkspace.setAcousticPanelForReview (1);
+            if (!capture ("acoustic-space-engineer-" + suffix)) return fail ("capture Engineer");
+            spatialWorkspace.setAcousticPanelForReview (2);
+            if (!capture ("acoustic-space-designer-" + suffix)) return fail ("capture Designer");
+        }
+        applyAppearance (125, 130, false);
+        setSize (1366,768);
+        spatialWorkspace.setAcousticPanelForReview (0);
+        if (!capture ("acoustic-space-accessibility-1366x768.png")) return fail ("capture accessibility layout");
+        applyAppearance (100, 100, false);
+        setSize (1280,800);
+        auto savePanel = [&] (Component& component, const String& name)
+        {
+            FileOutputStream png (output.getChildFile (name));
+            return png.openedOk() && png.setPosition (0) && png.truncate().wasOk()
+                && PNGImageFormat().writeImageToStream (component.createComponentSnapshot (component.getLocalBounds()), png);
+        };
+        namespace lib = studio::acoustics::library;
+        const auto root = folder.getChildFile ("Acoustic fixture");
+        const ScopedValueSetter<File> useTestRegistry (convolution::testRegistryOverride, folder.getChildFile ("Acoustic registry.xml"));
+        lib::Catalog catalog;
+        lib::Registry registry;
+        String demoId;
+        if (lib::create (root, "Interface fixture", catalog).failed()
+            || convolution::makeDemo (root, catalog, demoId).failed()
+            || lib::registerRoot (convolution::testRegistryOverride, root, registry).failed())
+            return fail ("create synthetic acoustic browser fixture");
+        const auto* demo = lib::find (catalog, demoId);
+        auto insertEdit = te::createEmptyEdit (engine, folder.getChildFile ("Insert review.tracktionedit"));
+        if (!demo || !insertEdit) return fail ("create the separate insert project");
+        auto track = insertEdit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*insertEdit), nullptr);
+        auto plugin = insertEdit->getPluginCache().createNewPlugin (ConvolutionPlugin::xmlTypeName, {});
+        auto* effect = dynamic_cast<ConvolutionPlugin*> (plugin.get());
+        if (!track || !effect) return fail ("prepare insert review track");
+        track->pluginList.insertPlugin (plugin, 0, nullptr);
+        if (effect->select (convolution::encode ({ { catalog.id, demoId }, *demo })).failed())
+            return fail ("load synthetic insert space");
+        ConvolutionWindow insert ([effect] { return effect; });
+        if (!savePanel (*insert.getContentComponent(), "convolution-insert.png")) return fail ("capture convolution insert");
+        insert.setVisible (false);
+        WorkshopWindow workshop ([&] { return insertEdit.get(); });
+        if (!savePanel (*workshop.getContentComponent(), "impulse-workshop.png")) return fail ("capture Workshop");
+    }
+    spatialWorkspace.setAcousticPanelForReview (0);
     if (! saveToDisk()) return fail ("save updated project");
     loadProject (fixture, false);
     legacy = trackById (legacyID);
@@ -7939,6 +8008,9 @@ int StudioView::runUnifiedStageReview (const File& output)
         || hasRoomSend (*unplaced) || studio::seating::read (edit->state) != archived || roomReturnTrack (*edit) == nullptr
         || ! waitForArrangementRows (te::getAudioTracks (*edit).size() - 1))
         return fail ("restore positions, acoustic send, hidden room return and unmodified reference");
+    const auto recalledRoom = edit->state.getChildWithName (sceneType).getChildWithName (roomType);
+    if (recalledRoom["name"].toString() != "Stone Cathedral" || std::abs (readRoom (recalledRoom).late - .38f) > .0001f)
+        return fail ("reopen Composer acoustic space and amount");
     mixer.refresh (te::getAudioTracks (*edit), legacy, true, true);
     if (! mixer.hasChannelForTrack (roomReturnTrack (*edit)->itemID))
         return fail ("reopened project keeps its Stage Reverb Mixer return");
@@ -8782,8 +8854,9 @@ int StudioView::runInterfaceReview (const File& output)
     const int expectedStageHeight = jmax (studio::appearance.defaultWorkspaceHeight (getHeight()), getHeight() * 55 / 100);
     if (dockMode != DockMode::split || workspaceHeight != expectedStageHeight
         || ! stageButton.getToggleState() || ! spatialWorkspace.isVisible()
-        || contextLinks()[0].destination != Workspace::rooms
-        || contextLinks()[1].destination != Workspace::microphones)
+        || contextLinks()[0].destination != Workspace::stage
+        || contextLinks()[1].destination != Workspace::rooms
+        || contextLinks()[2].destination != Workspace::microphones)
         return fail ("Stage opens at its larger default and exposes Rooms and Microphones");
     // Switching acoustic pages must preserve a custom split height and the
     // expanded view instead of resetting to the standard workspace dock.

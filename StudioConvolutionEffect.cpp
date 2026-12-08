@@ -3,6 +3,7 @@
 #include "StudioImpulseWorkshop.h"
 #include "tools/convolution/FactorySpaces.h"
 #include "StudioUI.h"
+#include "AcousticSpaceBrowser.h"
 
 namespace studio::spatial
 {
@@ -105,8 +106,8 @@ void ConvolutionPlugin::deinitialise()
 void ConvolutionPlugin::reset(){if(dsp)dsp->reset();input.store(0);output.store(0);}
 String ConvolutionPlugin::status() const
 {
-    if(!hasSelection.load())return "No acoustic space — dry pass-through";
-    if(loadState.load()==2)return "Impulse unavailable or invalid — dry pass-through";
+    if(!hasSelection.load())return "No acoustic space - dry pass-through";
+    if(loadState.load()==2)return "Impulse unavailable or invalid - dry pass-through";
     if(loadState.load()==3||preparedRevision.load()!=selectionRevision.load())return "Selection changed — stop and reapply if needed";
     if(loadState.load()==1)return "Ready";
     return "Selected — prepared at playback";
@@ -140,55 +141,92 @@ void ConvolutionPlugin::applyToBuffer(const te::PluginRenderContext& context)
 }
 namespace
 {
+class InsertMeters final : public Component
+{
+public:
+    InsertMeters() { setTitle("Convolution input and output peak levels"); }
+
+    void update(std::array<float,2> peaks)
+    {
+        for (size_t i=0; i<db.size(); ++i) db[i]=Decibels::gainToDecibels(peaks[i],-90.f);
+        setDescription("Input " + String(db[0],1) + " dBFS, output " + String(db[1],1) + " dBFS");
+        repaint();
+    }
+
+    void paint(Graphics& g) override
+    {
+        auto area=getLocalBounds();
+        g.setFont(uiFont(11.f));
+        for (size_t i=0; i<db.size(); ++i)
+        {
+            auto row=area.removeFromLeft(area.getWidth()/int(db.size()-i)).reduced(appearance.px(4),0);
+            g.setColour(colours::text);
+            g.drawText(i==0?"Input":"Output",row.removeFromLeft(appearance.span(45)),Justification::centredLeft);
+            g.drawText(String(db[i],1)+" dBFS",row.removeFromRight(appearance.span(76)),Justification::centredRight);
+            auto bar=row.withSizeKeepingCentre(row.getWidth(),appearance.px(6)).toFloat();
+            g.setColour(colours::well);
+            g.fillRoundedRectangle(bar,3);
+            g.setColour(db[i]>=0?colours::warning:colours::signal);
+            g.fillRoundedRectangle(bar.withWidth(bar.getWidth()*jlimit(0.f,1.f,(db[i]+60.f)/60.f)),3);
+        }
+    }
+private:
+    std::array<float,2> db {-90.f,-90.f};
+};
+
 class Editor final : public Component,private Timer
 {
 public:
     explicit Editor(ConvolutionWindow::Resolve r):resolve(std::move(r))
     {
-        for(Component* c:std::initializer_list<Component*>{&heading,&search,&rooms,&details,&predelay,&apply,&reload,&install,
-            &clear,&workshop,&mixLabel,&gainLabel,&widthLabel,&delayLabel,&mix,&gain,&width,&bypass,&undo,&redo,&statusLabel,&meters})
+        for (Component* c : std::initializer_list<Component*>{ &heading, &scope, &browser,
+             &predelay, &apply, &maintenance, &workshop, &mixLabel, &gainLabel, &widthLabel, &delayLabel,
+             &mix, &gain, &width, &bypass, &undo, &redo, &statusLabel, &meters })
             addAndMakeVisible(*c);
-        heading.setText("STUDIO CONVOLUTION  |  Independent stereo insert",dontSendNotification);
-        search.setTextToShowWhenEmpty("Search registered acoustic spaces",colours::secondary);
-        rooms.setName("Acoustic space");rooms.setTextWhenNothingSelected("Choose acoustic space");
+        heading.setFont(uiFont(20.f));
+        heading.setText("Studio Convolution", dontSendNotification);
+        scope.setText("Mixer insert / affects this channel only", dontSendNotification);
+        scope.setColour(Label::textColourId, colours::secondary);
         init(mix,mixLabel,"Wet mix",0,100,1,"%");
         init(gain,gainLabel,"Wet gain",0,4,.01," x");
         init(width,widthLabel,"Stereo width",0,200,1,"%");
         init(predelay,delayLabel,"Pre-delay",0,250,1," ms");
-        for(auto* s:{&mix,&gain,&width})s->onValueChange=[this]{changeControls();};
-        search.onTextChange=[this]{populate();};
-        rooms.onChange=[this]
+        for(auto* slider : {&mix, &gain, &width}) slider->onValueChange = [this]{changeControls();};
+        browser.onChoose = [this](const lib::LocatedPreset& item)
         {
-            const int i=rooms.getSelectedId()-1;
-            if(!isPositiveAndBelow(i,int(entries.size())))return;
-            const auto& p=entries[size_t(i)].preset;
-            predelay.setValue(p.room.preSeconds*1000,dontSendNotification);
-            details.setText(String(double(p.frames)/p.rate,2)+" s | "+lib::layoutName(p.room.layout)+" | "+lib::originName(p.origin),dontSendNotification);
-            details.setTooltip(p.description+"\n"+p.source+"\n"+p.license);
+            convolution::Selection selection {item.ref, item.preset};
+            select(convolution::encode(selection));
         };
-        apply.onClick=[this]
+        apply.onClick = [this]
         {
-            auto* p=resolve();if(!p)return;
-            const int i=rooms.getSelectedId()-1;
-            convolution::Selection s;
-            if(isPositiveAndBelow(i,int(entries.size())))
+            auto* plugin = resolve();
+            convolution::Selection selection;
+            if (plugin == nullptr || !convolution::decode(plugin->selection(), selection)) return;
+            selection.preset.room.preSeconds = float(predelay.getValue() * .001);
+            select(convolution::encode(selection));
+        };
+        maintenance.onClick = [this]
+        {
+            PopupMenu menu;
+            const auto* plugin = resolve();
+            const bool ready = plugin && !plugin->edit.getTransport().isPlaying() && !plugin->edit.getTransport().isRecording();
+            menu.addItem(1, "Refresh and reload space", ready);
+            menu.addItem(2, "Install or repair Original Spaces", ready);
+            menu.addItem(3, "Clear space", ready && plugin->selection().isNotEmpty());
+            if (plugin)
+                menu.addItem(4, "Convolution memory: " + String(double(plugin->wrapperBytes()) / 1024., 1) + " KiB", false);
+            const SafePointer<Editor> safe(this);
+            menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&maintenance), [safe](int choice)
             {
-                const auto& item=entries[size_t(i)];s={item.ref,item.preset};
-            }
-            else if(!convolution::decode(p->selection(),s)){notice="Choose a room first.";return;}
-            s.hybrid=false;s.preset.room.preSeconds=float(predelay.getValue()*.001);
-            const auto result=p->select(convolution::encode(s));notice=result.failed()?result.getErrorMessage():String();
-            update();
-        };
-        clear.onClick=[this]{if(auto* p=resolve()){const auto r=p->select({});notice=r.failed()?r.getErrorMessage():String();update();}};
-        reload.onClick=[this]{populate();notice.clear();if(auto* p=resolve()){const auto r=p->select(p->selection());if(r.failed())notice=r.getErrorMessage();}update();};
-        install.onClick=[this]
-        {
-            auto* p=resolve();if(!p||p->edit.getTransport().isPlaying()||p->edit.getTransport().isRecording())return;
-            acoustics::factory::InstallReport report;
-            auto r=acoustics::factory::install(acoustics::factory::root(),lib::defaultRegistry(),report);
-            notice=r.failed()?r.getErrorMessage():String(report.added)+" added, "+String(report.retained)+" retained, "+String(report.repaired)+" repaired";
-            populate();update();
+                if (!safe) return;
+                if (choice == 1)
+                {
+                    safe->browser.refresh();
+                    if (auto* plugin = safe->resolve()) safe->select(plugin->selection());
+                }
+                if (choice == 2) safe->installOriginals();
+                if (choice == 3) safe->select({});
+            });
         };
         workshop.onClick=[this]
         {
@@ -203,54 +241,79 @@ public:
         };
         undo.onClick=[this]{if(auto* p=resolve()){p->edit.getUndoManager().undo();notice.clear();update();}};
         redo.onClick=[this]{if(auto* p=resolve()){p->edit.getUndoManager().redo();notice.clear();update();}};
-        populate();update();startTimerHz(10);
+        browser.refresh();update();startTimerHz(10);
     }
+    Point<int> minimumSize() const
+    {
+        return { appearance.span(480), appearance.px(51) + AcousticSpaceBrowser::height()
+            + 6*appearance.control(29) + appearance.control(34) + appearance.control(31) + appearance.line(12,4) };
+    }
+
     void resized() override
     {
-        auto b=getLocalBounds().reduced(appearance.px(12));const auto h=appearance.control(30);
-        heading.setBounds(b.removeFromTop(h));
-        auto row=b.removeFromTop(h);search.setBounds(row.removeFromLeft(row.getWidth()/2).withTrimmedRight(5));rooms.setBounds(row);
-        details.setBounds(b.removeFromTop(appearance.control(27)));
-        row=b.removeFromTop(h);delayLabel.setBounds(row.removeFromLeft(appearance.span(100)));predelay.setBounds(row.removeFromLeft(row.getWidth()/2));apply.setBounds(row.reduced(3,0));
-        row=b.removeFromTop(h);reload.setBounds(row.removeFromLeft(row.getWidth()/3).reduced(2,0));install.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2,0));clear.setBounds(row.reduced(2,0));
-        workshop.setBounds(b.removeFromTop(h));
-        b.removeFromTop(appearance.px(10));
-        for(auto pair:{std::pair<Label*,Slider*>{&mixLabel,&mix},{&gainLabel,&gain},{&widthLabel,&width}})
-        {row=b.removeFromTop(h);pair.first->setBounds(row.removeFromLeft(appearance.span(110)));pair.second->setBounds(row);}
-        row=b.removeFromTop(h);bypass.setBounds(row.removeFromLeft(row.getWidth()/3).reduced(2,0));undo.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2,0));redo.setBounds(row.reduced(2,0));
-        statusLabel.setBounds(b.removeFromTop(appearance.control(34)));
+        heading.setFont(uiFont(20.f));
+        auto b = getLocalBounds().reduced(appearance.px(14));
+        const auto h = appearance.control(29);
+        auto row = b.removeFromTop(appearance.control(34));
+        maintenance.setBounds(row.removeFromRight(appearance.span(130)));
+        heading.setBounds(row);
+        scope.setBounds(b.removeFromTop(appearance.line(12, 4)));
+        b.removeFromTop(appearance.px(7));
+        browser.setBounds(b.removeFromTop(AcousticSpaceBrowser::height()));
+        b.removeFromTop(appearance.px(9));
+        for (auto [label, slider] : {std::pair{&mixLabel,&mix}, {&gainLabel,&gain}, {&widthLabel,&width}, {&delayLabel,&predelay}})
+        {
+            row = b.removeFromTop(h);
+            label->setBounds(row.removeFromLeft(appearance.span(110)));
+            if (slider == &predelay) apply.setBounds(row.removeFromRight(appearance.span(116)).reduced(2, 0));
+            slider->setBounds(row);
+        }
+        b.removeFromTop(appearance.px(7));
+        row = b.removeFromTop(h);
+        bypass.setBounds(row.removeFromLeft(appearance.span(90)).reduced(2,0));
+        undo.setBounds(row.removeFromLeft(appearance.span(65)).reduced(2,0));
+        redo.setBounds(row.removeFromLeft(appearance.span(65)).reduced(2,0));
+        workshop.setBounds(row.reduced(2,0));
+        statusLabel.setBounds(b.removeFromTop(appearance.control(31)));
         meters.setBounds(b.removeFromTop(h));
     }
 private:
     ConvolutionWindow::Resolve resolve;
-    TextEditor search;
-    ComboBox rooms;
-    Label heading,details,mixLabel,gainLabel,widthLabel,delayLabel,statusLabel,meters;
+    AcousticSpaceBrowser browser;
+    Label heading, scope, mixLabel, gainLabel, widthLabel, delayLabel, statusLabel;
+    InsertMeters meters;
     Slider mix,gain,width,predelay;
-    TextButton apply{"Apply room / delay"},reload{"Refresh / reload"},install{"Install originals"},clear{"Clear room"},workshop{"Impulse Response Workshop"},bypass{"Bypass"},undo{"Undo"},redo{"Redo"};
+    TextButton apply{"Set pre-delay"}, maintenance{"Library options"}, workshop{"IR Workshop"},
+               bypass{"Bypass"},undo{"Undo"},redo{"Redo"};
     std::unique_ptr<WorkshopWindow> workshopWindow;
-    std::vector<lib::LocatedPreset> entries;
     String notice,lastSelection;
     bool first=true;
+
+    void select(const String& encoded)
+    {
+        if (auto* plugin = resolve())
+        {
+            const auto result = plugin->select(encoded);
+            notice = result.getErrorMessage();
+            if (result.failed()) first = true;
+            update();
+        }
+    }
+    void installOriginals()
+    {
+        auto* plugin = resolve();
+        if (!plugin || plugin->edit.getTransport().isPlaying() || plugin->edit.getTransport().isRecording()) return;
+        acoustics::factory::InstallReport report;
+        const auto result = acoustics::factory::install(acoustics::factory::root(), lib::defaultRegistry(), report);
+        notice = result.failed() ? result.getErrorMessage() : String(report.added) + " added, "
+            + String(report.retained) + " retained, " + String(report.repaired) + " repaired";
+        browser.refresh();
+        update();
+    }
     void init(Slider& s,Label& label,const char* name,double lo,double hi,double step,const char* suffix)
     {
         s.setName(name);label.setText(name,dontSendNotification);s.setRange(lo,hi,step);
-        s.setSliderStyle(Slider::LinearHorizontal);s.setTextBoxStyle(Slider::TextBoxRight,false,75,22);s.setTextValueSuffix(suffix);
-    }
-    void populate()
-    {
-        lib::Registry registry;entries.clear();
-        const auto r=lib::readRegistry(convolution::registryLocation(),registry);
-        if(r.wasOk())entries=lib::browse(registry,search.getText());
-        else notice=r.getErrorMessage();
-        rooms.clear(dontSendNotification);
-        for(size_t i=0;i<entries.size();++i)
-        {
-            const auto& item=entries[i].preset;
-            if(double(item.frames)/item.rate<=4.)rooms.addItem(convolution::displayName(item),int(i+1));
-        }
-        if(rooms.getNumItems()==0)rooms.setTextWhenNothingSelected("No preview-length rooms");
-        else rooms.setTextWhenNothingSelected("Choose acoustic space");
+        s.setSliderStyle(Slider::LinearHorizontal);s.setTextBoxStyle(Slider::TextBoxRight,false,appearance.span(75),appearance.control(21));s.setTextValueSuffix(suffix);
     }
     void transaction(ConvolutionPlugin& p,acoustics::Controls c,const char* action)
     {
@@ -269,9 +332,9 @@ private:
     {
         auto* p=resolve();const bool available=p!=nullptr;
         const bool stopped=available&&!p->edit.getTransport().isPlaying()&&!p->edit.getTransport().isRecording();
-        for(auto* c:{&apply,&clear,&reload,&install,&undo,&redo})c->setEnabled(stopped);
+        apply.setEnabled(stopped && p->selection().isNotEmpty());
         for(Component* c:std::initializer_list<Component*>{&mix,&gain,&width,&bypass})c->setEnabled(available);
-        predelay.setEnabled(stopped);rooms.setEnabled(stopped);workshop.setEnabled(stopped);
+        predelay.setEnabled(stopped && p->selection().isNotEmpty());browser.setEnabled(stopped);workshop.setEnabled(stopped);
         if(!available){statusLabel.setText("Effect unavailable while project is busy.",dontSendNotification);return;}
         undo.setEnabled(stopped&&p->edit.getUndoManager().canUndo());redo.setEnabled(stopped&&p->edit.getUndoManager().canRedo());
         const auto raw=p->selection();
@@ -282,14 +345,13 @@ private:
             if(convolution::decode(raw,s))
             {
                 predelay.setValue(s.preset.room.preSeconds*1000,dontSendNotification);
-                rooms.setSelectedId(0,dontSendNotification);
-                for(size_t i=0;i<entries.size();++i)
-                    if(entries[i].ref.libraryId==s.ref.libraryId&&entries[i].ref.presetId==s.ref.presetId)
-                    {rooms.setSelectedId(int(i+1),dontSendNotification);break;}
-                details.setText(convolution::displayName(s.preset)+" | "+lib::layoutName(s.preset.room.layout),dontSendNotification);
-                details.setTooltip(s.preset.description+"\n"+s.preset.source+"\n"+s.preset.license);
+                browser.setActive(s.ref);
             }
-            else {rooms.setSelectedId(0,dontSendNotification);details.setText("No room selected",dontSendNotification);}
+            else
+            {
+                predelay.setValue(0, dontSendNotification);
+                browser.setActive({});
+            }
         }
         const auto c=p->controls();
         if(!mix.isMouseButtonDown()&&!mix.hasKeyboardFocus(true))mix.setValue(c.mix*100,dontSendNotification);
@@ -297,15 +359,13 @@ private:
         if(!width.isMouseButtonDown()&&!width.hasKeyboardFocus(true))width.setValue(c.width*100,dontSendNotification);
         bypass.setButtonText(c.bypass?"Enable":"Bypass");bypass.setToggleState(c.bypass,dontSendNotification);
         statusLabel.setText(notice.isEmpty()?p->status():notice,dontSendNotification);
-        const auto v=p->levels();
-        meters.setText("Input "+String(Decibels::gainToDecibels(v[0],-90.f),1)+" dBFS  |  Output "+
-            String(Decibels::gainToDecibels(v[1],-90.f),1)+" dBFS  |  Wrapper "+String(double(p->wrapperBytes())/1024.,1)+" KiB",dontSendNotification);
+        meters.update(p->levels());
     }
 };
 }
 ConvolutionWindow::ConvolutionWindow(Resolve resolve):DocumentWindow("Studio Convolution",colours::canvas,DocumentWindow::closeButton)
 {
-    setUsingNativeTitleBar(true);setContentOwned(new Editor(std::move(resolve)),true);
+    setUsingNativeTitleBar(true);setContentOwned(new AcousticEditorViewport<Editor>(std::move(resolve)),true);
     setResizable(true,false);setResizeLimits(560,510,1100,800);centreWithSize(760,560);setVisible(true);
 }
 void ConvolutionWindow::appearanceChanged()

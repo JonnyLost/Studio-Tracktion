@@ -2,6 +2,7 @@
 #include "StudioImpulseWorkshop.h"
 #include "StudioUI.h"
 #include "StageConvolution.h"
+#include "AcousticSpaceBrowser.h"
 #include "tools/convolution/ImpulseWorkshop.h"
 
 namespace studio::spatial
@@ -98,9 +99,15 @@ public:
     {
         for(Component* c:std::initializer_list<Component*>{&open,&library,&refresh,&sourceLabel,&stats,&wave,&view,&zoom,&marker,
             &format,&wetType,&origin,&directEnd,&end,&fadeIn,&fadeOut,&gain,&originLabel,&directLabel,&endLabel,&fadeInLabel,&fadeOutLabel,&gainLabel,
-            &prepareButton,&dry,&wet,&stop,&name,&category,&credit,&rights,&save,&status})
+            &prepareButton,&dry,&wet,&stop,&name,&category,&credit,&rights,&save,&status,
+            &inspectPage,&preparePage,&savePage,&guide})
             addAndMakeVisible(*c);
         sourceLabel.setText("No impulse loaded",dontSendNotification);
+        sourceLabel.setFont(uiFont(16.f));
+        guide.setColour(Label::textColourId,colours::secondary);
+        inspectPage.onClick=[this]{ showPage(Page::inspect); };
+        preparePage.onClick=[this]{ showPage(Page::prepare); };
+        savePage.onClick=[this]{ showPage(Page::save); };
         stats.setJustificationType(Justification::centredLeft);
         stats.setColour(Label::textColourId,colours::secondary);
         view.addItemList({"Original waveform","Prepared waveform"},1);view.setSelectedId(1,dontSendNotification);
@@ -153,7 +160,7 @@ public:
         prepareButton.onClick=[this]{prepareNow();};
         dry.onClick=[this]{play(true);};wet.onClick=[this]{play(false);};stop.onClick=[this]{stopPreview();};
         save.onClick=[this]{saveNow();};
-        populate();setStatus("No downloads. Choose a local source to begin.");refreshState();startTimerHz(10);
+        populate();setStatus("Choose a local WAV or a registered space.");showPage(Page::inspect);refreshState();startTimerHz(10);
     }
     ~Editor() override{stopTimer();stopPreview();}
     void stopPreview()
@@ -162,33 +169,82 @@ public:
         if(manager!=nullptr){manager->removeAudioCallback(&player);manager=nullptr;}
         player.setSource(nullptr);memorySource.reset();preview.setSize(0,0);
     }
+    Point<int> minimumSize() const
+    {
+        return { appearance.span(590), appearance.px(113) + 9*appearance.control(29)
+            + appearance.control(40) + appearance.control(34) };
+    }
+
     void resized() override
     {
-        auto area=getLocalBounds().reduced(appearance.px(10));const int h=appearance.control(30);
+        sourceLabel.setFont(uiFont(16.f));
+        auto area=getLocalBounds().reduced(appearance.px(12));
+        const auto h=appearance.control(29);
         auto row=area.removeFromTop(h);
-        open.setBounds(row.removeFromLeft(appearance.span(120)).reduced(2,0));refresh.setBounds(row.removeFromRight(appearance.span(94)).reduced(2,0));library.setBounds(row);
-        sourceLabel.setBounds(area.removeFromTop(h));stats.setBounds(area.removeFromTop(appearance.control(44)));
-        row=area.removeFromTop(h);
-        view.setBounds(row.removeFromLeft(row.getWidth()/3).reduced(2,0));zoom.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2,0));marker.setBounds(row.reduced(2,0));
-        // Keep editing and save controls visible at the minimum supported height.
-        const int controlsHeight=8*h+appearance.control(34);
-        wave.setBounds(area.removeFromTop(std::max(80,area.getHeight()-controlsHeight)).reduced(2));
-        row=area.removeFromTop(h);format.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2,0));wetType.setBounds(row.reduced(2,0));
-        row=area.removeFromTop(h);
-        for(int i=0;i<4;++i)maps[size_t(i)].setBounds(row.removeFromLeft(row.getWidth()/(4-i)).reduced(2,0));
-        auto pair=[&](Rectangle<int> r,Label& label,Slider& slider)
-        {label.setBounds(r.removeFromLeft(appearance.span(91)));slider.setBounds(r.reduced(2,0));};
-        row=area.removeFromTop(h);pair(row.removeFromLeft(row.getWidth()/2),originLabel,origin);pair(row,directLabel,directEnd);
-        row=area.removeFromTop(h);pair(row.removeFromLeft(row.getWidth()/2),endLabel,end);pair(row,gainLabel,gain);
-        row=area.removeFromTop(h);pair(row.removeFromLeft(row.getWidth()/2),fadeInLabel,fadeIn);pair(row,fadeOutLabel,fadeOut);
-        row=area.removeFromTop(h);
-        for(auto* button:{&prepareButton,&dry,&wet,&stop})
-            button->setBounds(row.removeFromLeft(row.getWidth()/std::max(1,button==&prepareButton?4:button==&dry?3:button==&wet?2:1)).reduced(2,0));
-        row=area.removeFromTop(h);name.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2,0));category.setBounds(row.reduced(2,0));
-        row=area.removeFromTop(h);credit.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2,0));save.setBounds(row.removeFromRight(appearance.span(96)).reduced(2,0));rights.setBounds(row);
-        status.setBounds(area.removeFromTop(appearance.control(34)));
+        inspectPage.setBounds(row.removeFromLeft(row.getWidth()/3).reduced(2,0));
+        preparePage.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2,0));
+        savePage.setBounds(row.reduced(2,0));
+        guide.setBounds(area.removeFromTop(appearance.control(34)));
+        status.setBounds(area.removeFromBottom(appearance.control(40)));
+        sourceLabel.setBounds(area.removeFromTop(h));
+
+        if(page==Page::inspect)
+        {
+            row=area.removeFromTop(h);
+            open.setBounds(row.removeFromLeft(appearance.span(118)).reduced(2,0));
+            refresh.setBounds(row.removeFromRight(appearance.span(88)).reduced(2,0));
+            library.setBounds(row.reduced(2,0));
+            stats.setBounds(area.removeFromTop(appearance.control(53)));
+        }
+
+        if(page!=Page::save)
+        {
+            row=area.removeFromTop(h);
+            view.setBounds(row.removeFromLeft(row.getWidth()/3).reduced(2,0));
+            zoom.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2,0));
+            if(page==Page::prepare) marker.setBounds(row.reduced(2,0));
+            const auto reserved=page==Page::prepare?6*h:0;
+            wave.setBounds(area.removeFromTop(std::max(0,area.getHeight()-reserved)).reduced(2));
+        }
+
+        if(page==Page::prepare)
+        {
+            row=area.removeFromTop(h);
+            format.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2,0));
+            wetType.setBounds(row.reduced(2,0));
+            row=area.removeFromTop(h);
+            for(int i=0;i<4;++i)maps[size_t(i)].setBounds(row.removeFromLeft(row.getWidth()/(4-i)).reduced(2,0));
+            const auto pair=[&](Rectangle<int> r,Label& label,Slider& slider)
+            {
+                label.setBounds(r.removeFromLeft(appearance.span(91)));
+                slider.setBounds(r.reduced(2,0));
+            };
+            row=area.removeFromTop(h);pair(row.removeFromLeft(row.getWidth()/2),originLabel,origin);pair(row,directLabel,directEnd);
+            row=area.removeFromTop(h);pair(row.removeFromLeft(row.getWidth()/2),endLabel,end);pair(row,gainLabel,gain);
+            row=area.removeFromTop(h);pair(row.removeFromLeft(row.getWidth()/2),fadeInLabel,fadeIn);pair(row,fadeOutLabel,fadeOut);
+            prepareButton.setBounds(area.removeFromTop(h).withWidth(appearance.span(140)));
+        }
+
+        if(page==Page::save)
+        {
+            row=area.removeFromTop(h);
+            dry.setBounds(row.removeFromLeft(row.getWidth()/3).reduced(2,0));
+            wet.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2,0));
+            stop.setBounds(row.reduced(2,0));
+            area.removeFromTop(appearance.px(12));
+            row=area.removeFromTop(h);
+            name.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2,0));
+            category.setBounds(row.reduced(2,0));
+            credit.setBounds(area.removeFromTop(h).reduced(2,0));
+            rights.setBounds(area.removeFromTop(h));
+            save.setBounds(area.removeFromTop(h).withWidth(appearance.span(180)));
+        }
     }
 private:
+    enum class Page { inspect, prepare, save };
+    Page page=Page::inspect;
+    TextButton inspectPage{"Import & inspect"}, preparePage{"Prepare"}, savePage{"Audition & register"};
+    Label guide;
     WorkshopWindow::Resolve resolve;
     File source;
     String sourceHash,sourceCredit,sourceRights;
@@ -197,7 +253,7 @@ private:
     w::Recipe preparedRecipe;
     bool validPrepared=false;
     std::vector<lib::LocatedPreset> entries;
-    TextButton open{"Open WAV"},refresh{"Refresh"},prepareButton{"Prepare"},dry{"Audition dry"},wet{"Audition wet"},stop{"Stop"},save{"Save copy"};
+    TextButton open{"Open WAV"},refresh{"Refresh"},prepareButton{"Prepare"},dry{"Audition dry"},wet{"Audition wet"},stop{"Stop"},save{"Save & register"};
     ComboBox library,view,zoom,marker,format,wetType,category;
     std::array<ComboBox,4> maps;
     Label sourceLabel,stats,originLabel,directLabel,endLabel,fadeInLabel,fadeOutLabel,gainLabel,status;
@@ -211,6 +267,27 @@ private:
     std::unique_ptr<MemoryAudioSource> memorySource;
     AudioSourcePlayer player;
     double previewDeadline=0,previewRate=0;
+    void showPage(Page next)
+    {
+        if (page==Page::save && next!=Page::save) stopPreview();
+        page=next;
+        const bool inspecting=page==Page::inspect, preparing=page==Page::prepare, saving=page==Page::save;
+        inspectPage.setToggleState(inspecting,dontSendNotification);
+        preparePage.setToggleState(preparing,dontSendNotification);
+        savePage.setToggleState(saving,dontSendNotification);
+        for(Component* c:std::initializer_list<Component*>{&open,&library,&refresh,&stats}) c->setVisible(inspecting);
+        for(Component* c:std::initializer_list<Component*>{&view,&zoom,&wave}) c->setVisible(!saving);
+        for(Component* c:std::initializer_list<Component*>{&marker,&format,&wetType,&origin,&directEnd,&end,&fadeIn,
+             &fadeOut,&gain,&originLabel,&directLabel,&endLabel,&fadeInLabel,&fadeOutLabel,&gainLabel,&prepareButton})
+            c->setVisible(preparing);
+        for(auto& map:maps) map.setVisible(preparing);
+        for(Component* c:std::initializer_list<Component*>{&dry,&wet,&stop,&name,&category,&credit,&rights,&save})
+            c->setVisible(saving);
+        guide.setText(inspecting?"Choose a local impulse and inspect its waveform."
+            : preparing?"Confirm the channel layout and set the retained part of the impulse."
+                       :"Compare dry and wet, name the new space, then save and register it.",dontSendNotification);
+        resized();
+    }
     void setStatus(const String& s){status.setText(s,dontSendNotification);status.setTooltip(s);}
     tracktion::Edit* stoppedEdit()const
     {
@@ -379,12 +456,17 @@ private:
 WorkshopWindow::WorkshopWindow(Resolve resolve):DocumentWindow("Studio Impulse Response Workshop",colours::canvas,DocumentWindow::closeButton)
 {
     setUsingNativeTitleBar(true);
-    setContentOwned(new Editor(std::move(resolve)),true);
-    setResizable(true,false);setResizeLimits(790,660,1450,1100);centreWithSize(970,760);setVisible(true);
+    setContentOwned(new AcousticEditorViewport<Editor>(std::move(resolve)),true);
+    setResizable(true,false);
+    const auto* display=Desktop::getInstance().getDisplays().getPrimaryDisplay();
+    const auto area=display?display->userArea:Rectangle<int>(0,0,970,650);
+    setResizeLimits(juce::jmin(660,area.getWidth()),juce::jmin(420,area.getHeight()),1450,1100);
+    centreWithSize(juce::jmin(970,area.getWidth()),juce::jmin(620,area.getHeight()-30));
+    setVisible(true);
 }
 void WorkshopWindow::closeButtonPressed()
 {
-    if(auto* c=dynamic_cast<Editor*>(getContentComponent()))c->stopPreview();
+    if(auto* c=dynamic_cast<AcousticEditorViewport<Editor>*>(getContentComponent()))c->editor.stopPreview();
     setVisible(false);
 }
 void WorkshopWindow::appearanceChanged()

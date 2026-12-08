@@ -3,6 +3,7 @@
 
 #include <JuceHeader.h>
 #include "SpatialState.h"
+#include "AcousticSpaceBrowser.h"
 #include <functional>
 
 namespace studio::spatial
@@ -118,6 +119,8 @@ public:
     void resized() override;
    #if STUDIO_SPATIAL_TESTS
     void arrangeForInterfaceReview (Seating);
+    bool verifyAcousticComposerForReview();
+    void setAcousticPanelForReview(int panel);
     bool verifyMoveForInterfaceReview (tracktion::AudioTrack&);
     bool verifyInspectorForInterfaceReview (tracktion::AudioTrack&);
     bool verifyDropForInterfaceReview (tracktion::AudioTrack&, Position);
@@ -175,7 +178,22 @@ private:
     SpatialField directLevel { "Direct", -24, 6, .5, " dB" }, sourceWidth { "Width", 0, 2, .01, " x" },
                  sourceEarly { "Reflections", 0, 1, .01, " x" };
 
-    juce::ComboBox roomList, wall, floor, ceiling;
+    juce::ComboBox roomList, wall, floor, ceiling, spaceList;
+    juce::TextEditor spaceSearch;
+    juce::Label spaceIntro, spaceDescription, modeDescription;
+    SpaceArtwork modeledArtwork;
+    juce::TextButton composerView{"Composer"}, engineerView{"Engineer"}, designerView{"Designer"};
+    juce::TextButton setIRDelay{"Set pre-delay"}, libraryOptions{"Library options"};
+    SpatialField amount{"Reverb amount", 0, 100, 1, "%"},
+        musicalDecay{"Decay", .25, 3, .05, " x"}, warmth{"Warmth", -6, 12, .5, " dB"},
+        musicalDelay{"Pre-delay", 0, 100, 1, " ms"}, impulseDelay{"IR pre-delay", 0, 250, 1, " ms"};
+    enum class RoomView { composer, engineer, designer };
+    RoomView roomView = RoomView::composer;
+    juce::String lastSpaceListStamp, lastImpulseDelay;
+    void filterSpaces();
+    void showAcousticLibraryOptions(bool hybrid);
+    void setImpulseDelay();
+
     juce::TextButton algorithmicMode { "Algorithmic" }, convolutionMode { "Convolution" }, hybridMode { "Hybrid" };
     juce::Label geometryLabel;
     int lastAcousticLayout = -1;

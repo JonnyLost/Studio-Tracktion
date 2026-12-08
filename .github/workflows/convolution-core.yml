@@ -2,7 +2,7 @@ name: Studio convolution core checks
 on:
   workflow_dispatch:
   push:
-    branches: ['feature/studio-convolution-acoustics-*']
+    branches: ['feature/studio-convolution-acoustics-*', 'feature/studio-acoustics-interface-c91']
     paths: ['tools/convolution/**', '.github/workflows/convolution-core.yml']
 permissions:
   contents: read
