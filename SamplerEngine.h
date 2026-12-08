@@ -151,6 +151,7 @@ struct Bank
     std::array<std::uint16_t,128> switchChannels {};
     // Studio C-1 aliases (MIDI 0..11). Authoring pitches remain intact.
     std::array<std::array<int,12>,16> switchAliases {};
+    bool shareOmniLiveSwitches = false;
     std::vector<std::size_t> releaseGroupPositions;
     // Prepared off-thread. Only simple controller-gated sustained groups
     // are eligible for the explicit native live-layer policy.
@@ -171,7 +172,7 @@ public:
     void prepare (double rate) noexcept;
     void use (const Bank&) noexcept;
     void panic() noexcept;
-    void midi (int status, int data1, int data2) noexcept;
+    void midi (int status, int data1, int data2, bool sharedLive=false) noexcept;
     void preview (int source, int channel, int note, int velocity, int zone = -1, int first = -1, int end = -1) noexcept;
     void render (float* left, float* right, int frames, bool offline = false) noexcept;
     void publishMeters() noexcept;

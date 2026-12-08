@@ -60,6 +60,7 @@ void Bank::buildIndex()
     std::array<ZoneEvent,maxGroups> events{};
     groupPositions.fill(-1);
     switchChannels.fill(0);
+    shareOmniLiveSwitches=true;
     releaseGroupPositions.clear();
     liveLayerGroups.reset();
     for(auto& mask:liveLayerControllers)mask.reset();
@@ -76,6 +77,7 @@ void Bank::buildIndex()
         if(g.trigger==GroupTrigger::controller&&!g.releaseTrigger)liveLayerGroups.set(id);
         if(g.trigger==GroupTrigger::keyswitch)
         {
+            if(g.channel!=0)shareOmniLiveSwitches=false;
             const auto channels=g.channel?std::uint16_t(1u<<(g.channel-1)):std::uint16_t(0xffffu);
             const auto low=g.switchLow<0?g.key:g.switchLow;
             const auto high=g.switchHigh<0?std::max(g.key,g.keyHigh):g.switchHigh;
@@ -747,7 +749,7 @@ void Engine::preview (int source, int channel, int note, int velocity, int zone,
     }
 }
 
-void Engine::midi (int status, int data1, int data2) noexcept
+void Engine::midi (int status, int data1, int data2, bool sharedLive) noexcept
 {
     if (! bank || data1 < 0 || data1 > 127 || data2 < 0 || data2 > 127) return;
     const int channel = status & 15;
@@ -756,8 +758,16 @@ void Engine::midi (int status, int data1, int data2) noexcept
     {
         case 0x80: stop (0, channel, data1); break;
         case 0x90:
-            if (data2 != 0) start (0, channel, data1, data2);
-            else stop (0, channel, data1);
+            if(data2!=0){
+                // Only explicitly live input on an entirely omni-switch
+                // bank shares the latch. Musical notes, explicit channel
+                // maps, and all sequenced MIDI retain independent channels.
+                if(sharedLive&&bank->indexed&&bank->shareOmniLiveSwitches
+                    &&controlNote(channel,data1,true)){
+                    const int key=state.selectedKey;
+                    for(auto& c:channels)c.selectedKey=key;
+                }else start(0,channel,data1,data2);
+            }else stop(0,channel,data1);
             break;
         case 0xa0: state.polyPressure[static_cast<std::size_t>(data1)]=static_cast<unsigned char>(data2); break;
         case 0xd0: state.pressure = static_cast<float> (data1) / 127.0f; break;

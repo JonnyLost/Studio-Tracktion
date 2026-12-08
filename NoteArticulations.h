@@ -87,21 +87,21 @@ inline Result rebuild(te::MidiClip& clip,UndoManager* undo)
         else if(!designer::isNamedEvent(n->state)&&beat>=begin&&beat<end)onsets.try_emplace(beat,std::nullopt);
     }
     std::vector<Pulse> plan;
-    double previous=begin;
-    for(const auto& [beat,a]:onsets){
-        if(a){
-            const double lead=std::min(1.0/64.0,(beat-previous)*.5);
-            if(lead<1.0/480.0)
-                return Result::fail("Leave a small MIDI lead-in before the first assigned note and between articulation changes.");
-            const double at=beat-lead,length=lead*.5;
-            for(auto* n:manualSwitches){
-                const auto t=n->getStartBeat().inBeats(),stop=n->getEndBeat().inBeats();
-                if((t>=at&&t<=beat)||(n->getNoteNumber()==a->number&&stop>at&&t<at+length))
-                    return Result::fail("An existing MIDI keyswitch conflicts with this assigned note. Move it out of the lead-in.");
-            }
-            plan.push_back({at,length,*a});
+    for(auto it=onsets.begin();it!=onsets.end();++it){
+        const auto& [beat,a]=*it;
+        if(!a)continue;
+        // A native sampler executes a switch before musical note-ons
+        // at the same audio frame. No pre-roll or moved musical note.
+        const auto next=std::next(it);
+        const double boundary=next==onsets.end()?end:next->first;
+        const double length=std::min(1.0/64.0,boundary-beat);
+        if(length<=0)return Result::fail("Assigned note is outside this clip.");
+        for(auto* n:manualSwitches){
+            const auto t=n->getStartBeat().inBeats(),stop=n->getEndBeat().inBeats();
+            if((t==beat)||(n->getNoteNumber()==a->number&&stop>beat&&t<beat+length))
+                return Result::fail("An existing manual keyswitch conflicts with this assigned note.");
         }
-        previous=beat;
+        plan.push_back({beat,length,*a});
     }
     for(auto state:old)if(auto* note=seq.getNoteFor(state))seq.removeNote(*note,undo);
     for(const auto& p:plan){

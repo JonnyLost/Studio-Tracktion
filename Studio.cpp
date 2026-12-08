@@ -867,6 +867,7 @@ public:
         workspaceBody.addChildComponent (piano);
         piano.setVisible (false);
         piano.onMidiChanged = [this] { if (editor != nullptr) editor->repaint(); };
+        piano.onArticulationStatus=[this](const String& status){message.setText(status,dontSendNotification);};
         piano.performanceProfile=[this](te::MidiClip& clip){return performanceProfileFor(clip);};
         piano.canWritePerformance=[this]{return canEditRegions()&&edit&&!edit->getTransport().isPlaying()&&!edit->getTransport().isRecording()&&!chaseStarting&&!performanceWrite;};
         piano.onNoteDrawn = [this] (te::MidiClip& clip, te::BeatPosition beat, int pitch)
@@ -8565,9 +8566,13 @@ int StudioView::runInstrumentWorkspaceReview (const File& output)
         int switches=0;
         for(auto* n:test->getSequence().getNotes())
             if(studio::noteart::generated(n->state)){
-                ++switches;if(n->getNoteNumber()!=26||n->getStartBeat()>=note->getStartBeat())return fail("switch precedes note");
+                ++switches;if(n->getNoteNumber()!=26||n->getStartBeat()!=note->getStartBeat())return fail("switch shares note onset");
             }
         if(switches!=1||studio::noteart::label(note->state)!="Pizzicato")return fail("stored note articulation");
+        note->setStartAndLength(te::BeatPosition(),note->getLengthBeats(),nullptr);
+        if(studio::noteart::rebuild(*test,nullptr).failed())return fail("first-beat articulation needs no lead-in");
+        for(auto* n:test->getSequence().getNotes())
+            if(studio::noteart::generated(n->state)&&n->getStartBeat()!=te::BeatPosition())return fail("first-beat switch position");
         note->setStartAndLength(te::BeatPosition::fromBeats(.75),note->getLengthBeats(),nullptr);
         if(studio::noteart::rebuild(*test,nullptr).failed())return fail("move assigned note");
         for(auto* n:test->getSequence().getNotes())

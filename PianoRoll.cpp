@@ -21,7 +21,7 @@ StudioPianoRoll::StudioPianoRoll()
         addAndMakeVisible (c);
 
     noteArticulation.setTextWhenNothingSelected("Articulation...");
-    noteArticulation.setTooltip("Assign a verified native keyswitch to selected notes. Requires MIDI lead-in.");
+    noteArticulation.setTooltip("Assign a verified native keyswitch to selected notes.");
     noteArticulation.onChange=[this]{
         const auto id=noteArticulation.getSelectedId();
         if(id==1)applyNoteArticulation(std::nullopt);
@@ -366,7 +366,7 @@ bool StudioPianoRoll::finishArticulationEdit(UndoManager* undo)
     const auto result=studio::noteart::rebuild(*clip,undo);
     if(result.wasOk())return true;
     if(undo)undo->undoCurrentTransactionOnly();
-    AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon,"Note articulation",result.getErrorMessage());
+    if(onArticulationStatus)onArticulationStatus(result.getErrorMessage());
     return false;
 }
 

@@ -3081,26 +3081,56 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
     if (midi)
     {
         constexpr int maxEventsPerBlock = 4096;
-        int events = 0;
-        for (const auto& message : *midi)
-        {
-            if (++events > maxEventsPerBlock)
-            {
-                renderer.panic();
-                break;
+        int events=0;
+        const bool sharedLive=!context.isPlaying&&!context.isRendering;
+        const auto frameFor=[&](const auto& message){
+            const auto time=message.getTimeStamp();
+            return std::isfinite(time)?static_cast<int>(jlimit(0.0,double(size),time*rate+.5)):-1;
+        };
+        const auto valid=[](const auto& message){
+            const auto length=message.getRawDataSize();
+            const auto bytes=message.getRawData();
+            return length>=2&&length<=3&&bytes[0]>=0x80&&bytes[0]<0xf0;
+        };
+        const auto isSwitch=[&](const auto& message){
+            if(!valid(message)||!message.isNoteOn())return false;
+            const int ch=message.getChannel()-1,note=message.getNoteNumber();
+            return bank->indexed&&ch>=0&&ch<16&&
+                ((bank->switchChannels[static_cast<size_t>(note)]&(1u<<ch))!=0
+                ||(note<12&&bank->switchAliases[static_cast<size_t>(ch)][static_cast<size_t>(note)]>=0));
+        };
+        const auto deliver=[&](const auto& message){
+            if(!valid(message))return;
+            const auto bytes=message.getRawData();
+            renderer.midi(bytes[0],bytes[1]&127,message.getRawDataSize()==3?bytes[2]&127:0,sharedLive);
+        };
+        // Bounded two-pass processing within each audio frame. Apply
+        // ordinary note-offs/controllers in original order where possible,
+        // but defer musical note-ons until all same-frame switches are set.
+        // No allocations, locks, I/O or changes to host MIDI storage.
+        for(auto* first=midi->begin();first!=midi->end();){
+            const int frame=frameFor(*first);
+            if(frame<0){++first;if(++events>maxEventsPerBlock){renderer.panic();break;}continue;}
+            auto* last=first+1;
+            while(last!=midi->end()&&frameFor(*last)==frame&&events+(last-first)<maxEventsPerBlock)++last;
+            events+=int(last-first);
+            if(events>maxEventsPerBlock||(events==maxEventsPerBlock&&last!=midi->end())){renderer.panic();break;}
+            if(frame>offset){
+                renderer.render(left+offset,right?right+offset:nullptr,frame-offset,context.isRendering);
+                offset=frame;
             }
-            const auto bytes = message.getRawData();
-            const auto length = message.getRawDataSize();
-            if (length < 2 || length > 3 || bytes[0] < 0x80 || bytes[0] >= 0xf0) continue;
-            const auto time = message.getTimeStamp();
-            if (! std::isfinite (time)) continue;
-            const auto frame = static_cast<int> (jlimit (0.0, static_cast<double> (size), time * rate + 0.5));
-            if (frame > offset)
-            {
-                renderer.render (left + offset, right ? right + offset : nullptr, frame - offset, context.isRendering);
-                offset = frame;
+            bool hasSwitch=false;
+            for(auto* it=first;it!=last;++it)if(isSwitch(*it)){hasSwitch=true;break;}
+            if(!hasSwitch||sharedLive){
+                // Preserve original live event ordering.
+                for(auto* it=first;it!=last;++it)deliver(*it);
+            }else{
+                // A switch must precede any musical attack at this frame;
+                // earlier note-offs and CCs keep their relative ordering.
+                for(auto* it=first;it!=last;++it)if(!it->isNoteOn()||isSwitch(*it))deliver(*it);
+                for(auto* it=first;it!=last;++it)if(it->isNoteOn()&&!isSwitch(*it))deliver(*it);
             }
-            renderer.midi (bytes[0], bytes[1] & 127, length == 3 ? bytes[2] & 127 : 0);
+            first=last;
         }
     }
 

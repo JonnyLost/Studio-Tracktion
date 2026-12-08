@@ -61,6 +61,25 @@ int main()
     r.e.panic(); r.cc (20, 12); r.cc (64, 127); r.on(); r.render(); r.off();
     check (r.render() == .25f, "pedal delays release sample"); r.cc (64, 0); check (r.render() == .125f, "pedal lift fires release sample");
     r.e.panic(); r.on(); r.render(); r.cc (120, 0); check (r.render() == 0, "all sound off clears release history"); r.off(); check (r.render() == 0, "no release resurrection after panic");
+    // NL7.3.8: explicitly live omni switches share state across keyboards;
+    // sequenced switches and explicit channel maps remain independent.
+    {
+        Rig x;
+        for(int i=0;i<2;++i){
+            Group g;g.id=i;g.trigger=GroupTrigger::keyswitch;g.key=24+i;
+            Zone z;z.folder=i;z.low=48;z.high=84;z.sample=sample(float(i+1)*.125f);
+            x.b.groups.push_back(g);x.b.zones.push_back(z);
+        }
+        x.use();
+        x.e.midi(0x91,25,100,true);x.e.midi(0x81,25,0,true);x.render();
+        check(x.e.activeKeyswitch(1)==25&&x.e.activeKeyswitch(16)==25,"live omni key shared");
+        x.on(60,127,5);check(x.render()==.25f,"other keyboard channel sounds selected switch");x.off(60,5);x.render();
+        x.on(24,127,0);x.off(24,0);x.render();
+        check(x.e.activeKeyswitch(1)==24&&x.e.activeKeyswitch(6)==25,"sequenced state stays independent");
+        x.b.groups[1].channel=2;++x.b.switchRevision;x.use();
+        x.e.midi(0x91,25,100,true);x.render();
+        check(x.e.activeKeyswitch(2)==25&&x.e.activeKeyswitch(1)!=25,"explicit channel not shared");
+    }
     // NL7.3.6: standard C-1 aliases never overwrite authored notes.
     {
         Rig x;
