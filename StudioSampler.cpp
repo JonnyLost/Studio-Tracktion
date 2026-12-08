@@ -23,7 +23,27 @@ constexpr auto documentTag = "STUDIO_SAMPLER";
 constexpr int version = 14;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
-constexpr auto maxPresetBytes = 40 * 1024 * 1024; // Bounded expanded v10 modulation payload.
+constexpr auto legacyPresetBytes = 40 * 1024 * 1024;
+constexpr auto maxPresetBytes = 128 * 1024 * 1024; // Schema 14 allows up to 8,192 modulation-heavy regions.
+
+int presetByteLimit(const XmlElement& xml)
+{
+    return xml.getIntAttribute("version") == 14 ? maxPresetBytes : legacyPresetBytes;
+}
+
+bool writeBoundedPreset(const XmlElement& xml, const File& file)
+{
+    return xml.writeTo(file) && file.getSize() <= presetByteLimit(xml);
+}
+
+std::unique_ptr<XmlElement> parsePresetXml(const String& text)
+{
+    const auto size = text.getNumBytesAsUTF8();
+    if (size > maxPresetBytes || text.containsIgnoreCase("<!DOCTYPE")) return {};
+    auto xml = XmlDocument::parse(text);
+    if (xml && size > presetByteLimit(*xml)) return {};
+    return xml;
+}
 
 float bounded (const XmlElement& xml, const char* key, float fallback, float min, float max)
 {
@@ -728,8 +748,9 @@ void Plugin::valueTreePropertyChanged (ValueTree& tree, const Identifier& proper
 void Plugin::change (Instrument next, bool markDirty)
 {
     if (markDirty) next.dirty = true;
-    const auto xml = encode (next, projectDirectory(), true).toString (XmlElement::TextFormat().singleLine());
-    if (xml.getNumBytesAsUTF8() > maxPresetBytes) return;
+    const auto document = encode (next, projectDirectory(), true);
+    const auto xml = document.toString (XmlElement::TextFormat().singleLine());
+    if (xml.getNumBytesAsUTF8() > presetByteLimit(document)) return;
 
     const ScopedValueSetter<bool> transaction (writing, true);
     if (auto* undo = getUndoManager()) undo->beginNewTransaction ("Edit Studio Sampler");
@@ -2653,7 +2674,7 @@ Result Plugin::writeConvertedPreset (const Instrument& instrument, const File& f
     next.preset = file.getFileNameWithoutExtension().substring (0, 120);
     next.dirty = false;
     TemporaryFile temp (file);
-    if (! encode (next, file.getParentDirectory(), false).writeTo (temp.getFile())
+    if (! writeBoundedPreset(encode (next, file.getParentDirectory(), false), temp.getFile())
         || file.exists() || ! temp.overwriteTargetFileWithTemporary())
         return Result::fail ("Could not write converted native preset.");
     return Result::ok();
@@ -2666,7 +2687,7 @@ String instrumentDocument (const Instrument& model, const File& base)
 
 Result readInstrumentDocument (const String& text, const File& base, Instrument& model)
 {
-    auto xml = text.getNumBytesAsUTF8() <= maxPresetBytes && ! text.containsIgnoreCase ("<!DOCTYPE") ? XmlDocument::parse (text) : nullptr;
+    auto xml = parsePresetXml(text);
     return decode (xml.get(), base, model);
 }
 
@@ -2688,7 +2709,7 @@ Result writeImportedPreset (Instrument model, const File& file, std::atomic<bool
     model.preset = model.name;
     model.dirty = false;
     TemporaryFile temporary (file);
-    if (! encode (model, file.getParentDirectory(), false).writeTo (temporary.getFile()))
+    if (! writeBoundedPreset(encode (model, file.getParentDirectory(), false), temporary.getFile()))
         return Result::fail ("Could not write the imported Studio Sampler instrument.");
     if (cancelled.load()) return Result::fail ("Import cancelled.");
     return publishNewFile (temporary.getFile(), file);
@@ -2702,7 +2723,7 @@ Result Plugin::savePreset (const File& file)
     next.preset = file.getFileNameWithoutExtension().substring (0, 120);
     next.dirty = false;
     TemporaryFile temp (file);
-    if (! encode (next, file.getParentDirectory(), false).writeTo (temp.getFile())
+    if (! writeBoundedPreset(encode (next, file.getParentDirectory(), false), temp.getFile())
         || ! temp.overwriteTargetFileWithTemporary())
         return Result::fail ("Could not save the Studio Sampler preset.");
     change (std::move (next), false);

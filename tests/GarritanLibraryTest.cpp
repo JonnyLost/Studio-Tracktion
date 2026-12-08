@@ -383,14 +383,29 @@ int runLibraryTest()
             large.groups.push_back(group);
         }
         zone.folder=zone.mapping.folder=431;
+        if(count==6916)
+        {
+            auto& program=zone.mapping.sfz.mod;
+            zone.mapping.sfz.enabled=true;
+            program.active=true;
+            program.count=sampler::modRoutes;
+            for(int route=0;route<program.count;++route)
+            {
+                program.routes[route].target=sampler::modVolume;
+                program.routes[route].source=route;
+                program.routes[route].depth=0.25f;
+            }
+        }
         large.zones.assign(static_cast<std::size_t>(count),zone);
         sampler::Instrument reopenedLarge;
         const auto doc=sampler::instrumentDocument(large,{});
-        if(sampler::readInstrumentDocument(doc,{},reopenedLarge).failed()
+        if((count==6916 && doc.getNumBytesAsUTF8()<=40u*1024*1024)
+            || sampler::readInstrumentDocument(doc,{},reopenedLarge).failed()
             || reopenedLarge.zones.size()!=static_cast<std::size_t>(count)
             || reopenedLarge.groups.back().id!=431 || reopenedLarge.zones.back().folder!=431
             || reopenedLarge.zones.back().mapping.offsetController!=64
-            || reopenedLarge.zones.back().mapping.offsetDepth!=120)
+            || reopenedLarge.zones.back().mapping.offsetDepth!=120
+            || reopenedLarge.zones.back().mapping.sfz.mod.count!=zone.mapping.sfz.mod.count)
             return fail("NL7.3 expanded preset and CC offset roundtrip");
     }
     MemoryBlock originalAudio;
