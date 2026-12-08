@@ -46,6 +46,18 @@ struct Sample
         }
         return stream && cursor.read (*stream, frame, l, r, offline);
     }
+    bool readPair (int first, int next, StreamCache::Cursor& primary, StreamCache::Cursor& secondary,
+                   float& al, float& ar, float& bl, float& br, bool offline) const noexcept
+    {
+        if (stream && first >= 0 && next >= 0
+            && static_cast<std::size_t>(first) >= left.size()
+            && static_cast<std::size_t>(next) >= left.size())
+            return primary.readPair (*stream, first, next, secondary, al, ar, bl, br, offline);
+        // Includes the immutable preload and its boundary with streamed data.
+        const bool firstOK = readFrame (first, primary, al, ar, offline);
+        const bool nextOK = readFrame (next, secondary, bl, br, offline);
+        return firstOK && nextOK;
+    }
 };
 
 // Optional imported per-region parameters. Legacy Studio instruments keep

@@ -796,9 +796,7 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
                                  float& outL, float& outR)
                 {
                     float al = 0, ar = 0, bl = 0, br = 0;
-                    const bool firstOK = v.sample->readFrame (a, c1, al, ar, offline);
-                    const bool nextOK = v.sample->readFrame (b, c2, bl, br, offline);
-                    if (! firstOK || ! nextOK) return false;
+                    if (! v.sample->readPair (a, b, c1, c2, al, ar, bl, br, offline)) return false;
                     outL = std::lerp (al, bl, fraction);
                     outR = std::lerp (ar, br, fraction);
                     return true;

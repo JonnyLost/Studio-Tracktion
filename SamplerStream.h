@@ -67,6 +67,7 @@ public:
     unsigned misses() const noexcept { return missedBlocks.load (std::memory_order_relaxed); }
     unsigned errors() const noexcept { return readErrors.load (std::memory_order_relaxed); }
     unsigned offlineErrors() const noexcept { return failedOffline.load (std::memory_order_relaxed); }
+    unsigned requestDrops() const noexcept { return droppedRequests.load (std::memory_order_relaxed); }
     void recordMiss (bool offline) noexcept
     {
         missedBlocks.fetch_add (1, std::memory_order_relaxed);
@@ -112,6 +113,31 @@ public:
             l = slot->left[index];
             r = cache.twoChannels ? slot->right[index] : l;
             return true;
+        }
+
+        // Adjacent interpolation frames normally occupy one page. Keep a
+        // single reader pin for that case; use the second cursor only for
+        // page/loop boundaries. Both cursors belong to this render block.
+        bool readPair (StreamCache& cache, int first, int next, Cursor& other,
+                       float& al, float& ar, float& bl, float& br, bool offline) noexcept
+        {
+            if (first >= cache.preloadFrames && first < cache.frames
+                && next >= cache.preloadFrames && next < cache.frames
+                && (first >> cache.pageShift) == (next >> cache.pageShift))
+            {
+                const bool ready = read (cache, first, al, ar, offline);
+                // Keep the secondary pin until the primary has attempted
+                // to acquire the page, then free any stale boundary pin.
+                other.release();
+                if (! ready) return false;
+                const auto index = static_cast<std::size_t> (next & (cache.pageFrames - 1));
+                bl = slot->left[index];
+                br = cache.twoChannels ? slot->right[index] : bl;
+                return true;
+            }
+            const bool firstOK = read (cache, first, al, ar, offline);
+            const bool nextOK = other.read (cache, next, bl, br, offline);
+            return firstOK && nextOK;
         }
     private:
         void release() noexcept
@@ -172,9 +198,26 @@ private:
         if (! validPage (page)) return;
         for (const auto& slot : slots)
             if (slot.page.load (std::memory_order_acquire) == page) return;
-        auto& request = requests[static_cast<std::size_t> (page) % requests.size()];
-        if (request.exchange (page, std::memory_order_acq_rel) != page)
-            pendingWork.store (true, std::memory_order_release);
+        // A direct-mapped exchange could silently overwrite a different
+        // outstanding page (e.g. pages 2 and 34). Probe the fixed queue
+        // without replacing accepted work. Bounded lock-free producer path;
+        // a full queue drops the new request, which render may retry.
+        const auto start = static_cast<std::size_t> (page) % requests.size();
+        for (std::size_t i = 0; i < requests.size(); ++i)
+        {
+            auto& request = requests[(start + i) % requests.size()];
+            int expected = request.load (std::memory_order_relaxed);
+            if (expected == page) return;
+            if (expected != -1) continue;
+            if (request.compare_exchange_strong (expected, page, std::memory_order_acq_rel,
+                                                  std::memory_order_relaxed))
+            {
+                pendingWork.store (true, std::memory_order_release);
+                return;
+            }
+            if (expected == page) return;
+        }
+        droppedRequests.fetch_add (1, std::memory_order_relaxed);
     }
     bool fill (int page) noexcept
     {
@@ -230,6 +273,7 @@ private:
     std::array<Slot, streamCachePages> slots;
     std::array<std::atomic<int>, streamRequestSlots> requests;
     std::atomic<unsigned> clock { 1 }, missedBlocks { 0 }, readErrors { 0 }, failedOffline { 0 };
+    std::atomic<unsigned> droppedRequests { 0 };
     std::atomic<bool> pendingWork { false };
     std::mutex decodeMutex;
 };
