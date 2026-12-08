@@ -10,5 +10,8 @@ public:
     explicit WorkshopWindow(Resolve);
     void closeButtonPressed() override;
     void appearanceChanged();
+   #if STUDIO_SPATIAL_TESTS
+    bool showPageForReview(int index);
+   #endif
 };
 }

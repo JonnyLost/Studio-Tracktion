@@ -533,7 +533,7 @@ public:
             if (collapsedDockLinks && contextLinks()[2].destination != Workspace::closed)
                 showCommandMenu (dockMenu, { &workspaceLinks[0], &workspaceLinks[1], &workspaceLinks[2],
                                              &compactButton, &splitButton, &expandedButton, &closeWorkspace });
-            else if (workspaceLinks[0].isVisible() || collapsedDockLinks)
+            else if (collapsedDockLinks)
                 showCommandMenu (dockMenu, { &compactButton, &splitButton, &expandedButton, &closeWorkspace,
                                              &workspaceLinks[0], &workspaceLinks[1] });
             else
@@ -752,7 +752,7 @@ public:
         // The rail contains real composer destinations only. Stage subviews
         // live in its workspace header; diagnostics live under View.
         // Reserve the remaining rail space for actual future composing tools.
-        stageButton.setTooltip ("Orchestral Stage | Rooms, Virtual Microphones and Arrangement Reference");
+        stageButton.setTooltip ("Orchestral Stage | Acoustic Space, Microphones and Arrangement Reference");
         instrumentsButton.setTooltip ("Instrument browser | Open the selected instrument from its own editor");
         addAndMakeVisible (closeWorkspace);
         closeWorkspace.onClick = [this]
@@ -783,7 +783,10 @@ public:
                     setInspectorOpen (true);
                     return;
                 }
-                showWorkspace (contextLinks()[index].destination);
+                const auto destination = contextLinks()[index].destination;
+                if (dockMode == DockMode::compact && (destination == Workspace::rooms || destination == Workspace::microphones))
+                    setDockMode (DockMode::split);
+                showWorkspace (destination);
                 if (workspaceLinks[index].isVisible())
                     workspaceLinks[index].grabKeyboardFocus();
                 else
@@ -2842,8 +2845,8 @@ private:
         const auto links = contextLinks();
         const bool hasLinks = links[0].destination != Workspace::closed;
         const bool spatialLinks = links[2].destination != Workspace::closed;
-        const bool collapse = header.getWidth() < m.span (spatialLinks ? 810 : hasLinks ? 696 : 470);
-        collapsedDockLinks = hasLinks && collapse;
+        const bool collapse = header.getWidth() < m.span (spatialLinks ? 790 : hasLinks ? 696 : 470);
+        collapsedDockLinks = hasLinks && (spatialLinks ? header.getWidth() < m.span (498) : collapse);
         dockMenu.setVisible (panelHeight > 0 && collapse);
         for (const auto& item : dockItems())
             item.button->setVisible (panelHeight > 0 && ! collapse);
@@ -2861,7 +2864,7 @@ private:
         {
             auto& button = workspaceLinks[(size_t) i];
             const auto destination = links[(size_t) i].destination;
-            button.setVisible (panelHeight > 0 && destination != Workspace::closed && ! collapse);
+            button.setVisible (panelHeight > 0 && destination != Workspace::closed && ! collapsedDockLinks);
             if (button.isVisible())
                 button.setBounds (header.removeFromRight (m.span (destination == Workspace::rooms ? 122 : 96)).reduced (m.px (2), 0));
         }
@@ -7950,23 +7953,6 @@ int StudioView::runUnifiedStageReview (const File& output)
         return fail ("search, select and adjust a modeled acoustic space from Composer");
     if (output != File())
     {
-        for (const auto size : { Point<int>{1280,720}, Point<int>{1366,768}, Point<int>{1920,1080}, Point<int>{2240,1260} })
-        {
-            setSize (size.x, size.y);
-            const auto suffix = String(size.x) + "x" + String(size.y) + ".png";
-            spatialWorkspace.setAcousticPanelForReview (0);
-            if (!capture ("acoustic-space-composer-" + suffix)) return fail ("capture Composer");
-            spatialWorkspace.setAcousticPanelForReview (1);
-            if (!capture ("acoustic-space-engineer-" + suffix)) return fail ("capture Engineer");
-            spatialWorkspace.setAcousticPanelForReview (2);
-            if (!capture ("acoustic-space-designer-" + suffix)) return fail ("capture Designer");
-        }
-        applyAppearance (125, 130, false);
-        setSize (1366,768);
-        spatialWorkspace.setAcousticPanelForReview (0);
-        if (!capture ("acoustic-space-accessibility-1366x768.png")) return fail ("capture accessibility layout");
-        applyAppearance (100, 100, false);
-        setSize (1280,800);
         auto savePanel = [&] (Component& component, const String& name)
         {
             FileOutputStream png (output.getChildFile (name));
@@ -7991,13 +7977,54 @@ int StudioView::runUnifiedStageReview (const File& output)
         auto* effect = dynamic_cast<ConvolutionPlugin*> (plugin.get());
         if (!track || !effect) return fail ("prepare insert review track");
         track->pluginList.insertPlugin (plugin, 0, nullptr);
+        if (adoptPhysicalStage (*insertEdit).failed()
+            || setRoomSend (*track, true, {}, -12, Room()).failed())
+            return fail ("create the physical Stage review space");
+        spatialWorkspace.setEdit (insertEdit.get());
+        const ScopeGuard restoreProject { [&]
+        {
+            spatialWorkspace.setEdit (edit.get());
+            refresh (legacy);
+        } };
+        spatialWorkspace.refresh (te::getAudioTracks (*insertEdit), {track}, true, true);
+        if (!spatialWorkspace.verifyAcousticComposerForReview()) return fail ("adjust a physical Stage room");
+        for (const auto size : { Point<int>{1280,720}, Point<int>{1366,768}, Point<int>{1920,1080}, Point<int>{2240,1260} })
+        {
+            setSize (size.x, size.y);
+            const auto suffix = String(size.x) + "x" + String(size.y) + ".png";
+            spatialWorkspace.setAcousticPanelForReview (0);
+            if (!capture ("acoustic-space-composer-" + suffix)) return fail ("capture Composer");
+            spatialWorkspace.setAcousticPanelForReview (1);
+            if (!capture ("acoustic-space-engineer-" + suffix)) return fail ("capture Engineer");
+            spatialWorkspace.setAcousticPanelForReview (2);
+            if (!capture ("acoustic-space-designer-" + suffix)) return fail ("capture Designer");
+        }
+        applyAppearance (125, 130, false);
+        setSize (1366,768);
+        spatialWorkspace.setAcousticPanelForReview (0);
+        if (!capture ("acoustic-space-accessibility-1366x768.png")) return fail ("capture accessibility layout");
+        applyAppearance (100, 100, false);
+        setSize (1280,800);
+
+        if (setStageConvolution (*insertEdit, convolution::encode ({ {catalog.id, demoId}, *demo, true })).failed())
+            return fail ("load synthetic Hybrid space");
+        spatialWorkspace.refresh (te::getAudioTracks (*insertEdit), {track}, true, true);
+        spatialWorkspace.setAcousticPanelForReview (1);
+        if (!capture ("acoustic-space-hybrid-engineer.png")) return fail ("capture Hybrid controls");
+
         if (effect->select (convolution::encode ({ { catalog.id, demoId }, *demo })).failed())
             return fail ("load synthetic insert space");
         ConvolutionWindow insert ([effect] { return effect; });
         if (!savePanel (*insert.getContentComponent(), "convolution-insert.png")) return fail ("capture convolution insert");
         insert.setVisible (false);
         WorkshopWindow workshop ([&] { return insertEdit.get(); });
-        if (!savePanel (*workshop.getContentComponent(), "impulse-workshop.png")) return fail ("capture Workshop");
+        const std::array<const char*, 3> workshopCaptures {
+            "impulse-workshop-inspect.png", "impulse-workshop-prepare.png", "impulse-workshop-register.png"
+        };
+        for (int index = 0; index < (int) workshopCaptures.size(); ++index)
+            if (!workshop.showPageForReview (index) || !savePanel (*workshop.getContentComponent(), workshopCaptures[(size_t)index]))
+                return fail ("capture Workshop workflow");
+
     }
     spatialWorkspace.setAcousticPanelForReview (0);
     if (! saveToDisk()) return fail ("save updated project");
@@ -8857,7 +8884,7 @@ int StudioView::runInterfaceReview (const File& output)
         || contextLinks()[0].destination != Workspace::stage
         || contextLinks()[1].destination != Workspace::rooms
         || contextLinks()[2].destination != Workspace::microphones)
-        return fail ("Stage opens at its larger default and exposes Rooms and Microphones");
+        return fail ("Stage opens at its larger default and exposes Acoustic Space and Microphones");
     // Switching acoustic pages must preserve a custom split height and the
     // expanded view instead of resetting to the standard workspace dock.
     const int customStageHeight = jlimit (jmin (studio::appearance.px (minimumSplitHeight), splitLimit),
@@ -8899,7 +8926,7 @@ int StudioView::runInterfaceReview (const File& output)
     showWorkspace (Workspace::closed);
     // Command launcher routes to actual existing tools, with no project edits.
     runWorkflowCommand (studio::WorkflowCommand::rooms);
-    if (workspace != Workspace::rooms || ! spatialWorkspace.isVisible()) return fail ("command launcher Rooms");
+    if (workspace != Workspace::rooms || ! spatialWorkspace.isVisible()) return fail ("command launcher Acoustic Space");
     runWorkflowCommand (studio::WorkflowCommand::microphones);
     if (workspace != Workspace::microphones || ! spatialWorkspace.isVisible()) return fail ("command launcher Microphones");
     runWorkflowCommand (studio::WorkflowCommand::browser);

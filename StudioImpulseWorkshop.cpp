@@ -169,6 +169,26 @@ public:
         if(manager!=nullptr){manager->removeAudioCallback(&player);manager=nullptr;}
         player.setSource(nullptr);memorySource.reset();preview.setSize(0,0);
     }
+   #if STUDIO_SPATIAL_TESTS
+    bool showPageForReview(int index)
+    {
+        if (index == 0)
+        {
+            if (entries.empty()) return false;
+            const auto sourceEntry=entries.front();
+            load(lib::audioFile(sourceEntry.root,sourceEntry.preset),&sourceEntry);
+            if (original.samples.getNumSamples() == 0) return false;
+        }
+        if (index == 2)
+        {
+            wetType.setSelectedId(2,dontSendNotification);
+            prepareNow();
+            if (!validPrepared) return false;
+        }
+        showPage(index == 0 ? Page::inspect : index == 1 ? Page::prepare : Page::save);
+        return true;
+    }
+   #endif
     Point<int> minimumSize() const
     {
         return { appearance.span(590), appearance.px(113) + 9*appearance.control(29)
@@ -469,6 +489,14 @@ void WorkshopWindow::closeButtonPressed()
     if(auto* c=dynamic_cast<AcousticEditorViewport<Editor>*>(getContentComponent()))c->editor.stopPreview();
     setVisible(false);
 }
+#if STUDIO_SPATIAL_TESTS
+bool WorkshopWindow::showPageForReview(int index)
+{
+    if (auto* content=dynamic_cast<AcousticEditorViewport<Editor>*>(getContentComponent()))
+        return content->editor.showPageForReview(index);
+    return false;
+}
+#endif
 void WorkshopWindow::appearanceChanged()
 {
     setBackgroundColour(colours::canvas);

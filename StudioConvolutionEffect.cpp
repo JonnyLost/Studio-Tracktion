@@ -108,9 +108,9 @@ String ConvolutionPlugin::status() const
 {
     if(!hasSelection.load())return "No acoustic space - dry pass-through";
     if(loadState.load()==2)return "Impulse unavailable or invalid - dry pass-through";
-    if(loadState.load()==3||preparedRevision.load()!=selectionRevision.load())return "Selection changed — stop and reapply if needed";
+    if(loadState.load()==3||preparedRevision.load()!=selectionRevision.load())return "Preparing the selected space. Stop transport if loading stalls.";
     if(loadState.load()==1)return "Ready";
-    return "Selected — prepared at playback";
+    return "Space selected. Playback prepares the response.";
 }
 void ConvolutionPlugin::applyToBuffer(const te::PluginRenderContext& context)
 {
@@ -358,7 +358,8 @@ private:
         if(!gain.isMouseButtonDown()&&!gain.hasKeyboardFocus(true))gain.setValue(c.wetGain,dontSendNotification);
         if(!width.isMouseButtonDown()&&!width.hasKeyboardFocus(true))width.setValue(c.width*100,dontSendNotification);
         bypass.setButtonText(c.bypass?"Enable":"Bypass");bypass.setToggleState(c.bypass,dontSendNotification);
-        statusLabel.setText(notice.isEmpty()?p->status():notice,dontSendNotification);
+        statusLabel.setText(notice.isNotEmpty() ? notice
+            : stopped ? p->status() : p->status() + " / Stop transport to change space or pre-delay.",dontSendNotification);
         meters.update(p->levels());
     }
 };
