@@ -703,15 +703,16 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
         {
             const auto position = static_cast<int> (v.position);
             stream->requestFrame (position);
-            if (position <= v.sample->frameCount() - streamPageFrames - 1)
-                stream->requestFrame (position + streamPageFrames);
-            if (position <= v.sample->frameCount() - 2 * streamPageFrames - 1)
-                stream->requestFrame (position + 2 * streamPageFrames);
-            if (v.loop && v.loopEnd - position <= 2 * streamPageFrames)
+            const auto pageFrames=stream->framesPerPage();
+            if (position <= v.sample->frameCount() - pageFrames - 1)
+                stream->requestFrame (position + pageFrames);
+            if (position <= v.sample->frameCount() - 2 * pageFrames - 1)
+                stream->requestFrame (position + 2 * pageFrames);
+            if (v.loop && v.loopEnd - position <= 2 * pageFrames)
             {
                 stream->requestFrame (v.loopStart);
-                if (v.loopStart <= v.sample->frameCount() - streamPageFrames - 1)
-                    stream->requestFrame (v.loopStart + streamPageFrames);
+                if (v.loopStart <= v.sample->frameCount() - pageFrames - 1)
+                    stream->requestFrame (v.loopStart + pageFrames);
             }
         }
 

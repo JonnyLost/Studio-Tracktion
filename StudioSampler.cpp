@@ -499,7 +499,8 @@ private:
     std::vector<Entry> entries;
 };
 
-Result readSample (const File& file, std::size_t budget, std::shared_ptr<const Sample>& output, std::atomic<bool>* cancelled = nullptr)
+Result readSample (const File& file, std::size_t budget, std::shared_ptr<const Sample>& output, std::atomic<bool>* cancelled = nullptr,
+                   StreamLayout layout = StreamLayout::standard)
 {
     if (! file.existsAsFile()) return Result::fail ("Missing sample");
     const auto sizeBefore=file.getSize(), timeBefore=file.getLastModificationTime().toMilliseconds();
@@ -513,14 +514,17 @@ Result readSample (const File& file, std::size_t budget, std::shared_ptr<const S
     const auto floatFrameBytes = reader->numChannels * sizeof (float);
     const auto fullBytes = static_cast<std::uint64_t> (frames) * floatFrameBytes;
     const bool stereo = reader->numChannels == 2;
-    const bool streamed = frames > residentSampleFrames || fullBytes > std::min (budget, maxSampleBytes);
-    const auto preload = streamed ? std::min (frames, streamPreloadFrames) : frames;
+    const auto pageFrames=pageFramesFor(layout);
+    const auto preloadLimit=2*pageFrames;
+    const auto residentLimit=layout==StreamLayout::compact?preloadLimit:residentSampleFrames;
+    const bool streamed = frames > residentLimit || fullBytes > std::min (budget, maxSampleBytes);
+    const auto preload = streamed ? std::min (frames, preloadLimit) : frames;
     const auto memory = static_cast<std::size_t> (preload) * floatFrameBytes
-        + (streamed ? StreamCache::capacityBytes (stereo, frames) : 0);
-    if (streamed && frames <= streamPreloadFrames)
+        + (streamed ? StreamCache::capacityBytes (stereo, frames, layout) : 0);
+    if (streamed && frames <= preloadLimit)
         return Result::fail ("Sample exceeds Studio's resident/preload memory budget.");
 
-    const SharedSamplePool::Key key{file.getFullPathName().toStdString(),sizeBefore,timeBefore};
+    const SharedSamplePool::Key key{file.getFullPathName().toStdString(),sizeBefore,timeBefore,layout};
     String failure;
     const auto outcome=sharedSamples().acquire(key,budget,memory,output,[&]() -> std::shared_ptr<const Sample>
     {
@@ -561,10 +565,10 @@ Result readSample (const File& file, std::size_t budget, std::shared_ptr<const S
         const auto size = sample->sourceBytes, modified = sample->sourceTime;
         sample->stream = std::make_shared<StreamCache> (frames, stereo,
             [sharedPool, file, size, modified] (int first, int count, float* left, float* right)
-            { return sharedPool->read (file, size, modified, first, count, left, right); });
+            { return sharedPool->read (file, size, modified, first, count, left, right); },layout);
         if (! sample->stream->prime (preload))
             return reject ("Could not read the first streaming page.");
-        if (preload + streamPageFrames < frames && ! sample->stream->prime (preload + streamPageFrames))
+        if (preload + pageFrames < frames && ! sample->stream->prime (preload + pageFrames))
             return reject ("Could not read the second streaming page.");
         StreamWorker::instance().add (sample->stream);
     }
@@ -586,10 +590,11 @@ bool primeZone (const Zone& z)
     if (! validStartRange(z)) return false;
     if (! z.sample || ! z.sample->stream) return true;
     auto& stream = *z.sample->stream;
+    const auto pageFrames=stream.framesPerPage();
     const auto prime = [&] (int frame)
     {
         return stream.prime (frame)
-            && (frame > z.sample->frameCount() - streamPageFrames - 1 || stream.prime (frame + streamPageFrames));
+            && (frame > z.sample->frameCount() - pageFrames - 1 || stream.prime (frame + pageFrames));
     };
     return prime (z.start) && (! z.loop || (prime (z.loopStart)
         && stream.prime (std::max (z.loopStart, z.loopEnd - 1))));
@@ -636,6 +641,7 @@ bool currentSample (const SampleZone& z, const File& file, std::optional<SoundFo
 
 void prepareSamples (Instrument& next, const Instrument& current, std::atomic<bool>* cancelled = nullptr)
 {
+    const auto layout=next.zones.size()>previousZoneCapacity?StreamLayout::compact:StreamLayout::standard;
     for (auto& entry : next.zones)
     {
         if (cancelled && cancelled->load()) return;
@@ -651,7 +657,7 @@ void prepareSamples (Instrument& next, const Instrument& current, std::atomic<bo
         {
             const auto budget = maxBankBytes - sampleBytes (next);
             entry.problem = (entry.soundFont ? readEmbeddedSample (entry, budget, sample, cancelled)
-                                            : readSample (entry.file, budget, sample, cancelled)).getErrorMessage();
+                                            : readSample (entry.file, budget, sample, cancelled, layout)).getErrorMessage();
         }
 
         if (! sample) continue;
@@ -1451,7 +1457,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             z.sample = old->mapping.sample;
         else if (! entry.file.hasFileExtension ("wav;wave;aif;aiff;aifc;caf;flac"))
             entry.problem = "Unsupported sample encoding (WAV/AIFF or supported macOS CAF required)";
-        else if (auto result = readSample (entry.file, maxBankBytes - sampleBytes (converted), z.sample, cancelled); result.failed())
+        else if (auto result = readSample (entry.file, maxBankBytes - sampleBytes (converted), z.sample, cancelled,
+                 document.regions.size()>previousZoneCapacity?StreamLayout::compact:StreamLayout::standard); result.failed())
             entry.problem = result.getErrorMessage();
         if (aborted()) return Result::fail ("Import cancelled.");
         if (z.sample)

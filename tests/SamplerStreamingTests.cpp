@@ -17,12 +17,13 @@ float signal (int frame, int channel)
         + 0.16 * std::sin (frame * 0.027 + channel * 0.7));
 }
 
-std::shared_ptr<Sample> makeSample (bool streamed, bool stereo, std::atomic<unsigned>& decodes)
+std::shared_ptr<Sample> makeSample (bool streamed, bool stereo, std::atomic<unsigned>& decodes, StreamLayout layout = StreamLayout::standard)
 {
     auto sample = std::make_shared<Sample>();
     sample->rate = 48000;
     sample->totalFrames = length;
-    const int frames = streamed ? streamPreloadFrames : length;
+    const int page=pageFramesFor(layout);
+    const int frames = streamed ? 2*page : length;
     sample->left.resize (frames);
     if (stereo) sample->right.resize (frames);
     for (int i = 0; i < frames; ++i)
@@ -42,9 +43,9 @@ std::shared_ptr<Sample> makeSample (bool streamed, bool stereo, std::atomic<unsi
                     if (r) r[n] = signal (first + n, 1);
                 }
                 return true;
-            });
-        assert (sample->stream->prime (streamPreloadFrames));
-        assert (sample->stream->prime (streamPreloadFrames + streamPageFrames));
+            },layout);
+        assert (sample->stream->prime (2*page));
+        assert (sample->stream->prime (3*page));
     }
     return sample;
 }
@@ -66,16 +67,17 @@ Bank bankFor (const std::shared_ptr<Sample>& sample, bool loop, int start)
     b.buildIndex();
     return b;
 }
-void compare (bool stereo, bool loop, bool offline, int start, int note)
+void compare (bool stereo, bool loop, bool offline, int start, int note, StreamLayout layout = StreamLayout::standard)
 {
     std::atomic<unsigned> decodes { 0 };
     auto resident = makeSample (false, stereo, decodes);
-    auto streamed = makeSample (true, stereo, decodes);
+    auto streamed = makeSample (true, stereo, decodes, layout);
     assert (streamed->bytes() < resident->bytes());
     assert (streamed->frameCount() == resident->frameCount());
-    assert (streamed->left.size() == streamPreloadFrames);
+    const auto preload=2*pageFramesFor(layout);
+    assert (streamed->left.size() == static_cast<std::size_t>(preload));
     auto a = bankFor (resident, loop, start), b = bankFor (streamed, loop, start);
-    if (start >= streamPreloadFrames) assert (streamed->stream->prime (start));
+    if (start >= preload) assert (streamed->stream->prime (start));
     if (loop) assert (streamed->stream->prime (b.zones[0].loopStart));
     Engine reference, actual;
     reference.prepare (48000); actual.prepare (48000);
@@ -232,6 +234,8 @@ int main()
     compare (true, false, false, 0, 60);
     compare (false, true, false, 0, 64);
     compare (true, true, true, 6 * streamPageFrames + 177, 67);
+    compare (true, false, false, 0, 60, StreamLayout::compact);
+    compare (true, true, true, 6 * streamPageFrames + 177, 67, StreamLayout::compact);
     workerDiskTest();
     failureTest();
     std::puts ("Sampler disk streaming: resident equivalence, loops, offline, disk worker, pin safety and failure handling passed.");

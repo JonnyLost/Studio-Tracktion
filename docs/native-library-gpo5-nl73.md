@@ -76,6 +76,15 @@ hybrid experiment passed impulse comparison to 1e-6. It has no runtime path.
 
 ## G — Synthetic measurements and owner acceptance
 
+Expanded banks select a compact cache with 8,192 immutable preload frames
+and up to four 4,096-frame pages per stream. The shared cache key distinguishes
+the two layouts. Legacy banks retain the 32,768-frame preload and up to six
+16,384-frame pages. Engine lookahead follows each cache's page size. The
+Console's 1,302 stereo recordings fit within 244.125 MiB of PCM and cache
+capacity in the synthetic probe. The earlier layout exceeded the 256 MiB
+instrument budget. Compact pages trade memory for more frequent requests.
+Local Intel testing must measure actual underruns before adoption.
+
 [Linux callback benchmark](nl73/linux-synthetic-benchmarks.csv) covers 1, 4
 and 16 body buses, mono and stereo, at 44.1, 48 and 96 kHz with 64, 128 and
 256-frame blocks. Each configuration sampled 128 blocks on a Xeon host.
