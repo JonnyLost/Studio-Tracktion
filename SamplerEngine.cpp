@@ -102,12 +102,13 @@ bool Engine::audible (int id) const noexcept
     const auto* g = groupFor (id);
     return g ? ! g->mute && (! anySolo || g->solo) : ! anySolo;
 }
-bool Engine::groupMatches (const Group& g, int channel) const noexcept
+bool Engine::groupMatches (const Group& g, int channel, bool deferPianoPedals) const noexcept
 {
     if (g.channel && g.channel != channel + 1) return false;
     const auto& c = channels[static_cast<std::size_t> (channel)];
     for(int i=0;i<g.extraCcCount;++i){
         const auto& cc=g.extraCc[static_cast<std::size_t>(i)];
+        if(deferPianoPedals&&(cc.controller==64||cc.controller==67))continue;
         const auto value=c.cc[static_cast<std::size_t>(cc.controller)];
         if(value<cc.low||value>cc.high)return false;
     }
@@ -119,7 +120,26 @@ bool Engine::groupMatches (const Group& g, int channel) const noexcept
             if (first.trigger == GroupTrigger::keyswitch && (! first.channel || first.channel == channel + 1)) { key = first.key; break; }
         return key >= g.key && key <= std::max(g.key,g.keyHigh);
     }
-    return g.trigger != GroupTrigger::controller || (c.cc[static_cast<std::size_t> (g.controller)] >= g.ccLow && c.cc[static_cast<std::size_t> (g.controller)] <= g.ccHigh);
+    return g.trigger != GroupTrigger::controller
+        || (deferPianoPedals && (g.controller==64||g.controller==67))
+        || (c.cc[static_cast<std::size_t> (g.controller)] >= g.ccLow && c.cc[static_cast<std::size_t> (g.controller)] <= g.ccHigh);
+}
+
+bool Engine::pianoReleasePedalsMatch (const Group& g, int channel) const noexcept
+{
+    const auto& c=channels[static_cast<std::size_t>(channel)];
+    const auto match=[&](int cc,int low,int high)
+    {
+        if(cc!=64&&cc!=67)return true;
+        const auto value=c.cc[static_cast<std::size_t>(cc)];
+        return value>=low&&value<=high;
+    };
+    if(g.trigger==GroupTrigger::controller&&!match(g.controller,g.ccLow,g.ccHigh))return false;
+    for(int i=0;i<g.extraCcCount;++i){
+        const auto& cc=g.extraCc[static_cast<std::size_t>(i)];
+        if(!match(cc.controller,cc.low,cc.high))return false;
+    }
+    return true;
 }
 bool Engine::controlNote (int channel, int note, bool on) noexcept
 {
@@ -193,7 +213,12 @@ void Engine::prepare (double rate) noexcept
 void Engine::use (const Bank& next) noexcept
 {
     if (next.zones.size() > maxZones) { panic(); bank = nullptr; return; }
-    if (revision != next.sampleRevision)
+    // Changing the piano event policy invalidates held release snapshots.
+    // Treat an explicit policy edit like a bank replacement, while retaining
+    // the channel's actual MIDI controller state.
+    const bool pianoPolicyChanged = settings.pedalMode != next.settings.pedalMode
+        && (settings.pedalMode==PedalMode::piano || next.settings.pedalMode==PedalMode::piano);
+    if (revision != next.sampleRevision || pianoPolicyChanged)
     {
         for (auto& voice : voices) voice = {};
         for (auto& source : *held) for (auto& channel : source) channel.fill ({});
@@ -417,10 +442,15 @@ void Engine::start (int source, int channel, int note, int velocity) noexcept
         c.lastMusicalNote=note;
         c.polyPressure[static_cast<std::size_t>(note)]=0;
     }
-    // Retriggering a pitch releases the previous sustained strike on that source.
+    // Legacy retrigger behavior remains unchanged. In opt-in piano mode,
+    // released strikes can continue under the damper pedal. A duplicate
+    // note-on without an intervening note-off is still a replacement.
+    const bool pianoSustain=source==0&&settings.pedalMode==PedalMode::piano
+        &&channels[static_cast<std::size_t>(channel)].pedal;
     for (auto& voice : voices)
         if (voice.sample && voice.source == source && voice.channel == channel && voice.note == note && ! voice.oneShot)
         {
+            if(pianoSustain&&!voice.down)continue;
             voice.down = false;
             release (voice);
         }
@@ -429,7 +459,10 @@ void Engine::start (int source, int channel, int note, int velocity) noexcept
     strike = {}; strike.velocity = static_cast<unsigned char> (velocity);
     const auto enableRelease=[&](const Group& g)
     {
-        if (groupMatches(g,channel) && audible(g.id)) strike.mask.set(static_cast<std::size_t>(g.id));
+        // Latch non-pedal articulation conditions at strike time. In native
+        // piano mode only CC64 and CC67 are evaluated at the release event.
+        if (groupMatches(g,channel,source==0&&settings.pedalMode==PedalMode::piano)
+            && audible(g.id)) strike.mask.set(static_cast<std::size_t>(g.id));
     };
     if (bank->indexed)
         for (auto i:bank->releaseGroupPositions) enableRelease(bank->groups[i]);
@@ -455,7 +488,9 @@ void Engine::playZones (int source, int channel, int note, int velocity, bool re
             {
                 checked.set(id);
                 enabled.set(id, audible(z.folder)
-                    && (releasing ? mask.test(id) : groupMatches(*g, channel)));
+                    && (releasing ? (mask.test(id)
+                        && (source!=0||settings.pedalMode!=PedalMode::piano||pianoReleasePedalsMatch(*g,channel)))
+                        : groupMatches(*g, channel)));
             }
             return enabled.test(id);
         }
@@ -547,7 +582,9 @@ void Engine::stop (int source, int channel, int note) noexcept
 {
     if (controlNote (channel, note, false)) return;
     auto& strike = (*held)[static_cast<std::size_t> (source)][static_cast<std::size_t> (channel)][static_cast<std::size_t> (note)];
-    const bool sustain=source==0&&settings.pedalMode==PedalMode::sustain&&channels[static_cast<std::size_t>(channel)].pedal;
+    const bool sustain=source==0
+        &&(settings.pedalMode==PedalMode::sustain||settings.pedalMode==PedalMode::piano)
+        &&channels[static_cast<std::size_t>(channel)].pedal;
     releaseSamples (source, channel, note, true);
     if (sustain) strike.pending = strike.velocity!=0;
     else releaseSamples (source, channel, note);
@@ -626,7 +663,14 @@ void Engine::midi (int status, int data1, int data2) noexcept
                         release (voice);
                     }
                     if ((data1 == 64 || data1 == 121) && ! state.pedal && ! voice.down && ! voice.oneShot)
-                        release (voice);
+                    {
+                        // A currently held key keeps its damper lifted even
+                        // when the sustain pedal rises. Older strikes on that
+                        // pitch decay until the held key is released.
+                        const auto& strike=(*held)[0][static_cast<std::size_t>(channel)][static_cast<std::size_t>(voice.note)];
+                        if(settings.pedalMode!=PedalMode::piano||!strike.velocity||strike.keyReleased)
+                            release (voice);
+                    }
                 }
             break;
         }

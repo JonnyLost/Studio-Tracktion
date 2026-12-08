@@ -210,7 +210,7 @@ Editor::Editor (Plugin& p) : plugin (p)
     viewport.setViewedComponent (&body, false);
     viewport.setTitle ("Sampler controls");
     viewport.setScrollBarsShown (true, false);
-    for (Component* c : std::initializer_list<Component*> { &filename, &status, &meter, &samples, &mode,
+    for (Component* c : std::initializer_list<Component*> { &filename, &status, &meter, &samples, &mode, &pedalBehavior, &pedalBehaviorLabel,
              &loopEnabled, &display, &load, &locate, &remove, &envelope, &groupList, &groupName, &addGroup, &copyGroup, &deleteGroup, &moveGroup, &groupRows, &duplicate, &undo, &redo, &editMapping, &groupMute, &groupSolo, &releaseTrigger, &triggerMode, &triggerChannel, &triggerLabel, &channelLabel, &playView, &playSummary, &playHelp, &articulationLabel, &soundScope, &articulationChoice, &applyArticulation, &createInstrument, &findMissing })
         body.addAndMakeVisible (*c);
 
@@ -404,6 +404,22 @@ Editor::Editor (Plugin& p) : plugin (p)
     mode.setTitle ("Playback mode");
     mode.addItem ("Sustained", 1);
     mode.addItem ("One-shot", 2);
+    pedalBehaviorLabel.setText ("Pedal behavior", dontSendNotification);
+    pedalBehavior.setTitle ("Instrument pedal behavior");
+    pedalBehavior.setTooltip ("Piano mode preserves released strikes under CC64 and evaluates release-layer CC64/67 at release time. Changing into or out of Piano clears active notes. It is not an automatic Garritan translation.");
+    pedalBehavior.addItem ("Standard sustain", 1);
+    pedalBehavior.addItem ("Sustain disabled", 2);
+    pedalBehavior.addItem ("Orchestral legato", 3);
+    pedalBehavior.addItem ("Native piano", 4);
+    pedalBehavior.onChange = [this]
+    {
+        const auto id=pedalBehavior.getSelectedId();
+        if(updating||id<1||id>4)return;
+        auto settings=plugin.instrument().settings;
+        settings.pedalMode=static_cast<PedalMode>(id-1);
+        plugin.editSettings(settings);
+        refresh();
+    };
     loopEnabled.setTitle ("Enable sample loop");
     loopEnabled.setTooltip ("Sustained playback repeats the marked range while the note plays.");
     const auto setSetting = [this] (auto member, double factor = 1.0)
@@ -723,6 +739,7 @@ void Editor::refresh()
     value (gain, s.gainDb);
     value (tune, s.semitones);
     value (voices, s.polyphony);
+    pedalBehavior.setSelectedId (static_cast<int>(s.pedalMode)+1, dontSendNotification);
     value (bend, s.bendRange);
     value (fadeIn, z.fadeIn); value (fadeOut, z.fadeOut); value (loopFade, z.loopCrossfade);
     value (root, z.root);
@@ -800,6 +817,8 @@ void Editor::refresh()
     loopEnabled.setVisible (loop);
     envelope.setVisible (main);
     meter.setVisible (page == Page::advanced);
+    pedalBehavior.setVisible (page == Page::advanced);
+    pedalBehaviorLabel.setVisible (page == Page::advanced);
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
                      &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group })
     {
@@ -882,7 +901,7 @@ void Editor::refreshPerformance()
     articulationChoice.setEnabled (! playableArticulations.empty());
     articulationChoice.setTextWhenNothingSelected (playableArticulations.empty() ? "No mapped articulations" : "Choose an articulation");
     applyArticulation.setEnabled (articulationChoice.getSelectedId() > 0);
-    for (auto* c : std::initializer_list<Component*> { &display, &samples, &filename, &mode, &loopEnabled, &envelope, &load, &locate, &remove, &editMapping, &meter, &audition })
+    for (auto* c : std::initializer_list<Component*> { &display, &samples, &filename, &mode, &loopEnabled, &envelope, &load, &locate, &remove, &editMapping, &meter, &audition, &pedalBehavior, &pedalBehaviorLabel })
         c->setVisible (false);
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
                      &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group })
@@ -892,7 +911,7 @@ void Editor::refreshPerformance()
 void Editor::appearanceChanged()
 {
     name.setFont (FontOptions (20, Font::bold));
-    for (auto* label : { &preset, &filename, &status, &meter, &playSummary, &playHelp, &articulationLabel, &soundScope })
+    for (auto* label : { &preset, &filename, &status, &meter, &playSummary, &playHelp, &articulationLabel, &soundScope, &pedalBehaviorLabel })
         label->setFont (FontOptions (12));
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
                      &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group })
@@ -1075,7 +1094,7 @@ void Editor::resized()
         + (sampleName ? line : 0) + (hasWaveform ? waveform + gap : 0) + (hasStatus ? line + gap : 0)
         + (page == Page::basic ? dialHeight + gap + line * 2 : 0)
         + (page == Page::loops ? button + gap : 0)
-        + rows * (line + button + gap) + (page == Page::advanced ? line * 3 : 0);
+        + rows * (line + button + gap) + (page == Page::advanced ? line * 4 + button + gap : 0);
     body.setSize (width, jmax (viewport.getHeight(), height));
     auto content = body.getLocalBounds();
     if (page == Page::mapping || page == Page::groups)
@@ -1172,6 +1191,9 @@ void Editor::resized()
     else
     {
         placeGrid ({ &voices, &bend, &tune, &group, &cents }, gridColumns);
+        pedalBehaviorLabel.setBounds (content.removeFromTop (line));
+        pedalBehavior.setBounds (content.removeFromTop (button));
+        content.removeFromTop (gap);
         meter.setBounds (content.removeFromTop (line * 3));
     }
 }

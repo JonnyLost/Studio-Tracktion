@@ -20,7 +20,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 14;
+constexpr int version = 15;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 constexpr auto legacyPresetBytes = 40 * 1024 * 1024;
@@ -28,7 +28,7 @@ constexpr auto maxPresetBytes = 128 * 1024 * 1024; // Schema 14 allows up to 8,1
 
 int presetByteLimit(const XmlElement& xml)
 {
-    return xml.getIntAttribute("version") == 14 ? maxPresetBytes : legacyPresetBytes;
+    return xml.getIntAttribute("version") >= 14 ? maxPresetBytes : legacyPresetBytes;
 }
 
 bool writeBoundedPreset(const XmlElement& xml, const File& file)
@@ -66,7 +66,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         || std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){
             return e.mapping.offsetController>=0||e.folder>=previousGroupCapacity;
         });
-    xml.setAttribute ("version", nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    xml.setAttribute ("version", model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -224,7 +224,8 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
     s.polyphony = jlimit (1, maxVoices, xml->getIntAttribute ("voices", s.polyphony));
     if(xml->hasAttribute("pedalMode")){
         auto mode=sfz::integer(xml->getStringAttribute("pedalMode").toStdString());
-        if(xml->getIntAttribute("version")<7||!mode||*mode<0||*mode>2)
+        if(xml->getIntAttribute("version")<7||!mode||*mode<0||*mode>3
+            ||(*mode==3&&xml->getIntAttribute("version")<15))
             return Result::fail("Invalid native sampler pedal mode.");
         s.pedalMode=static_cast<PedalMode>(*mode);
     }

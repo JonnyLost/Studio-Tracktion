@@ -370,6 +370,24 @@ int runLibraryTest()
             ||sampler::Plugin::prepareSfz(offsetSource,{},offsetInstrument,report).wasOk())
             return fail("NL7.3 reject virtual offset mapping");
     }
+    // NL7.3.2: a persisted opt-in piano policy requires schema 15; old
+    // schema readers must not silently treat it as standard sustain.
+    {
+        sampler::Instrument piano;
+        sampler::SampleZone zone; zone.file=sample; piano.zones.push_back(zone);
+        piano.settings.pedalMode=sampler::PedalMode::piano;
+        const auto doc=sampler::instrumentDocument(piano,{});
+        auto xml=XmlDocument::parse(doc);
+        sampler::Instrument reopened;
+        if(!xml||xml->getIntAttribute("version")!=15
+            ||sampler::readInstrumentDocument(doc,{},reopened).failed()
+            ||reopened.settings.pedalMode!=sampler::PedalMode::piano)
+            return fail("NL7.3.2 piano pedal policy persistence");
+        xml->setAttribute("version",14);
+        sampler::Instrument invalid;
+        if(sampler::readInstrumentDocument(xml->toString(),{},invalid).wasOk())
+            return fail("NL7.3.2 reject piano policy in legacy schema");
+    }
     // Exercise expanded presets at both representative source region counts.
     for(const int count : {2223,6916})
     {

@@ -61,6 +61,44 @@ int main()
     r.e.panic(); r.cc (20, 12); r.cc (64, 127); r.on(); r.render(); r.off();
     check (r.render() == .25f, "pedal delays release sample"); r.cc (64, 0); check (r.render() == .125f, "pedal lift fires release sample");
     r.e.panic(); r.on(); r.render(); r.cc (120, 0); check (r.render() == 0, "all sound off clears release history"); r.off(); check (r.render() == 0, "no release resurrection after panic");
+    // NL7.3.2: explicit piano policy. The damper is per pitch, not per
+    // strike; ordinary release samples fire once for the latest strike.
+    {
+        Rig x;
+        x.b.settings.pedalMode=PedalMode::piano;
+        Zone a; a.low=a.high=a.root=60; a.sample=sample(.25f);
+        Group attack; attack.id=0;
+        Group key; key.id=1; key.releaseTrigger=key.releaseKey=true;
+        key.trigger=GroupTrigger::controller; key.controller=64; key.ccLow=64;
+        key.extraCcCount=1; key.extraCc[0]={67,64,127};
+        Zone k=a; k.folder=1; k.sample=sample(.125f); k.end=128;
+        Group damper; damper.id=2; damper.releaseTrigger=true;
+        damper.trigger=GroupTrigger::controller; damper.controller=20; damper.ccHigh=63;
+        damper.extraCcCount=1; damper.extraCc[0]={64,0,63};
+        Zone d=a; d.folder=2; d.sample=sample(.5f); d.end=128;
+        x.b.groups={attack,key,damper}; x.b.zones={a,k,d}; x.use();
+        x.on(); check(x.render()==.25f,"piano initial strike");
+        x.cc(64,127); x.cc(67,127); x.cc(20,127); x.off();
+        check(x.render()==.375f,"physical key release uses event-time sustain and soft pedal");
+        x.render(128);
+        check(x.render()==.25f,"piano sustained first strike");
+        x.cc(20,0); x.on(); check(x.render()==.5f,"repeated piano strikes overlap under sustain");
+        x.cc(64,0); check(x.render()==.5f,"held key keeps damper raised on pedal lift");
+        x.cc(20,127); x.off();
+        check(x.render()==.5f,"one damper release uses original non-pedal gate and current pedal");
+        x.render(128); x.off(); check(x.render()==0,"duplicate key off does not repeat damper sample");
+        x.e.panic(); x.use(); x.cc(64,127); x.on(); x.render(); x.off(); x.render();
+        x.on(); x.render(); x.off(); check(x.render()==.5f,"two released strikes sustain until pedal lift");
+        x.cc(64,0); check(x.render()==.5f,"one release for damped pitch after repeated strikes");
+        x.render(128); x.cc(64,0); check(x.render()==0,"duplicate pedal lift does not retrigger release");
+        x.e.panic(); x.use(); x.on(); x.render(); x.cc(64,127); x.off(); x.render();
+        x.cc(120,0); x.cc(64,0); check(x.render()==0,"piano all sound off clears held strikes");
+        // Policy is opt-in, and changing it clears prior event snapshots.
+        x.on(); x.render(); x.b.settings.pedalMode=PedalMode::sustain; x.use();
+        check(x.render()==0,"piano policy change clears sounding notes");
+        x.cc(64,127); x.on(); x.render(); x.off(); x.render();
+        x.on(); check(x.render()==.25f,"legacy sustain retains replacement retrigger");
+    }
     // NL3.1: range keyswitch AND two controller conditions, high group ids,
     // and separate release_key / pedal-delayed release events.
     {

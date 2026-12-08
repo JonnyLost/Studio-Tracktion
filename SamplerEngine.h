@@ -127,7 +127,8 @@ struct Group
 bool validGroup (const Group&) noexcept;
 float velocityWeight (const Zone&, int velocity) noexcept;
 
-enum class PedalMode { sustain=0, disabled=1, legato=2 };
+// Piano is an explicit native policy, not an ARIA virtual-controller mapping.
+enum class PedalMode { sustain=0, disabled=1, legato=2, piano=3 };
 struct Settings
 {
     float attack = 0.005f, decay = 0.12f, sustain = 1.0f, release = 0.12f;
@@ -232,7 +233,8 @@ private:
 
     const Group* groupFor (int id) const noexcept;
     bool audible (int id) const noexcept;
-    bool groupMatches (const Group&, int channel) const noexcept;
+    bool groupMatches (const Group&, int channel, bool deferPianoPedals = false) const noexcept;
+    bool pianoReleasePedalsMatch (const Group&, int channel) const noexcept;
     bool controlNote (int channel, int note, bool on) noexcept;
     void releaseSamples (int source, int channel, int note, bool keyOnly = false) noexcept;
     void playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato = false, float inheritedReleaseGain = -1, bool keyOnly = false) noexcept;
