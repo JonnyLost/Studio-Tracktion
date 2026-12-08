@@ -142,6 +142,9 @@ public:
     bool articulationActive(const studio::ArticulationMapping&,int previewChannel) const;
     std::array<juce::String,12> keyboardSwitchNames(int channel) const;
     std::vector<studio::ArticulationMapping> noteArticulations(int channel) const;
+    int authoredSwitchForInput(int channel,int note) const noexcept;
+    void clearNoteArticulationChase() noexcept;
+    void queueNoteArticulationChase(int channel,int note);
     bool noteActive (int note) const { return renderer.noteActive (note); }
     void preview (int source, int channel, int note, int velocity, int zone = -1, int first = -1, int end = -1);
     void previewRange (int zone, int first, int end);
@@ -226,6 +229,9 @@ private:
     std::array<Preview, queueSize> queue {};
     std::atomic<unsigned> writeIndex { 0 }, readIndex { 0 };
     std::atomic<bool> previewOverflow { false };
+    // One pending, revision-bound switch per MIDI channel. Published by
+    // the UI before Play and consumed after reset in a playing callback.
+    std::array<std::atomic<std::uint64_t>,16> noteArticulationChase {};
 };
 
 juce::String instrumentDocument (const Instrument&, const juce::File& base);

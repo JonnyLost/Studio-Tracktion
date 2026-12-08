@@ -1001,6 +1001,26 @@ std::array<String,12> Plugin::keyboardSwitchNames(int channel) const
     return result;
 }
 
+int Plugin::authoredSwitchForInput(int channel,int note) const noexcept
+{
+    if(!current||!current->indexed||channel<1||channel>16||note<0||note>127)return -1;
+    if(current->switchChannels[static_cast<std::size_t>(note)]&(1u<<(channel-1)))return note;
+    return note<12?current->switchAliases[static_cast<std::size_t>(channel-1)][static_cast<std::size_t>(note)]:-1;
+}
+
+void Plugin::clearNoteArticulationChase() noexcept
+{
+    for(auto& value:noteArticulationChase)value.store(0,std::memory_order_release);
+}
+
+void Plugin::queueNoteArticulationChase(int channel,int note)
+{
+    const int actual=authoredSwitchForInput(channel,note);
+    if(actual<0)return;
+    noteArticulationChase[static_cast<std::size_t>(channel-1)].store(
+        (switchRevision<<8)|std::uint64_t(actual+1),std::memory_order_release);
+}
+
 void Plugin::undoMapping (bool redo)
 {
     if (auto* undo = getUndoManager()) { if (redo) undo->redo(); else undo->undo(); }
@@ -3041,6 +3061,17 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
                 renderer.preview (event.source, event.channel, event.note, event.velocity, event.zone, event.first, event.end);
         }
     readIndex.store (read, std::memory_order_release);
+    if(context.isPlaying&&!context.isRendering)
+        for(int ch=0;ch<16;++ch){
+            const auto command=noteArticulationChase[static_cast<std::size_t>(ch)].exchange(0,std::memory_order_acq_rel);
+            if(command&&(command>>8)==bank->switchRevision){
+                const int note=int(command&255)-1;
+                if(note>=0&&note<=127){
+                    renderer.midi(0x90|ch,note,100);
+                    renderer.midi(0x80|ch,note,0);
+                }
+            }
+        }
 
     const auto start = context.bufferStartSample;
     const auto size = context.bufferNumSamples;

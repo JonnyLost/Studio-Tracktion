@@ -26,9 +26,16 @@ are rejected rather than removed. Existing draw/insert workflow remains.
 Studio's tag-copy helper preserves assignment metadata. Additional
 region-level copy/trim/merge/channel-change validation is required.
 
-Not complete: playback chase, exact clip-start notes, CC/compound and
-hosted per-note mappings, groove, looping, takes, MPE, arbitrary
-overlapping clips, full hosted Inspector synchronization and CC readback.
+Playback started through Studio's Play command restores the latest
+eligible generated or authored keyswitch on each channel. The pending
+revision-bound command is consumed after engine reset on the first
+playing callback, before ordinary MIDI processing. The sequence owns
+events at the exact start position. This is not continuous seek, loop,
+offline bounce or arbitrary external transport chase.
+
+Not complete: exact clip-start notes, CC/compound and hosted per-note
+mappings, groove, looping, takes, MPE, arbitrary overlapping clips,
+full hosted Inspector synchronization and CC readback.
 No claim of full Logic-equivalent articulation architecture.
 
 Tests: synthetic alias collision and actual original-pitch behavior,

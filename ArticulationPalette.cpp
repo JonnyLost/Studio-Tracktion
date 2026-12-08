@@ -151,7 +151,20 @@ void ArticulationPalette::refresh (te::AudioTrack* selectedTrack, te::MidiClip* 
     followedTrack = selectedTrack != nullptr ? selectedTrack->itemID : te::EditItemID();
     selectedClip = clip;
     ready = enabled;
+    const auto previousInstrument=loadedInstrument;
     syncTrack();
+    if(previousInstrument!=loadedInstrument)observedNativeSelection.clear();
+    if(auto* native=dynamic_cast<sampler::Plugin*>(nativeGroupInstrument())){
+        const int ch=(int)target()->state.getProperty("studioAtelierPreviewChannel",1);
+        String active;
+        for(const auto& mapping:mappings)
+            if(native->articulationActive(mapping,ch)){active=mapping.id;break;}
+        if(active!=observedNativeSelection){
+            observedNativeSelection=active;
+            if(active.isNotEmpty())selectedId=active;
+            updateState();
+        }
+    }
 }
 
 void ArticulationPalette::syncTrack()

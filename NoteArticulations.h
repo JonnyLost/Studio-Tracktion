@@ -11,7 +11,7 @@ namespace te=tracktion;
 inline bool generated(const ValueTree& s){return s.hasProperty("studioNoteSwitch");}
 inline String label(const ValueTree& s){return s["studioNoteArticulationName"].toString();}
 inline bool assigned(const ValueTree& s){return s.hasProperty("studioNoteArticulationId");}
-inline std::vector<ArticulationMapping> mappings(te::MidiClip& clip)
+inline sampler::Plugin* nativeSampler(te::MidiClip& clip)
 {
     auto* track=clip.getAudioTrack();if(!track)return {};
     sampler::Plugin* result=nullptr;
@@ -21,7 +21,12 @@ inline std::vector<ArticulationMapping> mappings(te::MidiClip& clip)
             if(result||!native)return {};
             result=native;
         }
-    return result?result->noteArticulations(clip.getMidiChannel().getChannelNumber()):std::vector<ArticulationMapping>{};
+    return result;
+}
+inline std::vector<ArticulationMapping> mappings(te::MidiClip& clip)
+{
+    if(auto* native=nativeSampler(clip))return native->noteArticulations(clip.getMidiChannel().getChannelNumber());
+    return {};
 }
 inline void assign(ValueTree state,const ArticulationMapping* a,UndoManager* undo)
 {
@@ -58,6 +63,10 @@ inline Result rebuild(te::MidiClip& clip,UndoManager* undo)
     const double begin=clip.getContentBeatAtTime(clip.getPosition().getStart()).inBeats();
     const double end=clip.getContentBeatAtTime(clip.getPosition().getEnd()).inBeats();
     std::set<int> switchPitches;
+    if(auto* native=nativeSampler(clip))
+        for(int pitch=0;pitch<128;++pitch)
+            if(native->authoredSwitchForInput(clip.getMidiChannel().getChannelNumber(),pitch)>=0)
+                switchPitches.insert(pitch);
     for(const auto& a:available)switchPitches.insert(a.number);
     std::map<double,std::optional<ArticulationMapping>> onsets;
     std::vector<te::MidiNote*> manualSwitches;

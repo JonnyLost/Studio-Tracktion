@@ -2469,6 +2469,10 @@ private:
     studio::KeyboardPerformanceValues observedInspectorValues;
     studio::KeyboardInputActivity keyboardInputActivity;
     std::optional<te::TimePosition> lastKeyboardPlaybackPosition;
+    te::EditItemID keyboardSwitchInstrument;
+    unsigned keyboardSwitchRevision=0;
+    int keyboardSwitchChannel=0;
+    std::array<String,12> keyboardSwitchLabels;
     te::EditItemID keyboardTarget;
     Viewport timeline;
     std::unique_ptr<FileChooser> chooser;
@@ -3301,8 +3305,16 @@ private:
         if (selected != nullptr)
         {
             const int channel = jlimit (1,16,(int) selected->state.getProperty ("studioAtelierPreviewChannel",1));
-            if(auto* native=dynamic_cast<studio::sampler::Plugin*>(studio::findInstrument(*selected)))
-                switchNames=native->keyboardSwitchNames(channel);
+            if(auto* native=dynamic_cast<studio::sampler::Plugin*>(studio::findInstrument(*selected))){
+                if(keyboardSwitchInstrument!=native->itemID||keyboardSwitchRevision!=native->changeCount()
+                    ||keyboardSwitchChannel!=channel){
+                    keyboardSwitchInstrument=native->itemID;
+                    keyboardSwitchRevision=native->changeCount();
+                    keyboardSwitchChannel=channel;
+                    keyboardSwitchLabels=native->keyboardSwitchNames(channel);
+                }
+                switchNames=keyboardSwitchLabels;
+            }else keyboardSwitchInstrument={};
             const auto saved = selected->state.getProperty ("studioAtelierCCState").toString();
             if (saved != displayedSharedCC || channel != displayedPreviewChannel)
             {
@@ -7325,7 +7337,45 @@ private:
         ++chaseGeneration;chaseStarting=false;
         for(auto& release:chaseReleases)release();
         chaseReleases.clear();
+        if(edit)for(auto* track:te::getAudioTracks(*edit))
+            if(auto* native=dynamic_cast<studio::sampler::Plugin*>(studio::findInstrument(*track)))
+                native->clearNoteArticulationChase();
     }
+    void chaseNoteArticulations()
+    {
+        if(!edit)return;
+        const auto position=edit->getTransport().getPosition();
+        for(auto* track:te::getAudioTracks(*edit)){
+            auto* native=dynamic_cast<studio::sampler::Plugin*>(studio::findInstrument(*track));
+            if(!native)continue;
+            native->clearNoteArticulationChase();
+            if(!native->isEnabled()||track->isFrozen(te::Track::anyFreeze))continue;
+            struct Prior{te::TimePosition time;int note;};
+            std::array<std::optional<Prior>,16> prior;
+            for(auto* item:track->getClips())
+                if(auto* clip=dynamic_cast<te::MidiClip*>(item);clip&&studio::designer::supportedPerformanceClip(*clip)
+                    &&clip->getPosition().getStart()<=position){
+                    const int channel=clip->getMidiChannel().getChannelNumber();
+                    if(channel<1||channel>16)continue;
+                    const auto maps=studio::noteart::mappings(*clip);
+                    for(auto* note:clip->getSequence().getNotes()){
+                        const int key=native->authoredSwitchForInput(channel,note->getNoteNumber());
+                        if(key<0)continue;
+                        if(studio::noteart::generated(note->state)){
+                            const auto* a=studio::noteart::resolve(note->state,maps);
+                            if(!a||a->number!=key)continue;
+                        }
+                        const auto time=clip->getTimeOfContentBeat(note->getStartBeat());
+                        if(time<clip->getPosition().getStart()||time>=clip->getPosition().getEnd()||time>=position)continue;
+                        auto& entry=prior[static_cast<std::size_t>(channel-1)];
+                        if(!entry||entry->time<=time)entry=Prior{time,key};
+                    }
+                }
+            for(int ch=0;ch<16;++ch)if(prior[static_cast<std::size_t>(ch)])
+                native->queueNoteArticulationChase(ch+1,prior[static_cast<std::size_t>(ch)]->note);
+        }
+    }
+
     void startWithPerformanceChase()
     {
         using namespace studio::designer;
@@ -7378,7 +7428,7 @@ private:
                     }
                 }
             }
-        if(chaseReleases.empty()){EngineHelpers::togglePlay(*edit);return;}
+        if(chaseReleases.empty()){chaseNoteArticulations();EngineHelpers::togglePlay(*edit);return;}
         chaseStarting=true;const auto revision=++chaseGeneration;
         Timer::callAfterDelay(100,[safe,generation,revision,pos]{
             if(safe==nullptr||safe->chaseGeneration!=revision)return;
@@ -7386,7 +7436,10 @@ private:
             if(safe->edit&&safe->projectGeneration==generation&&!safe->busy
                 &&!safe->edit->getTransport().isPlaying()&&!safe->edit->getTransport().isRecording()
                 &&safe->edit->getTransport().getPosition()==pos)
+            {
+                safe->chaseNoteArticulations();
                 EngineHelpers::togglePlay(*safe->edit);
+            }
         });
     }
 
@@ -8519,6 +8572,11 @@ int StudioView::runInstrumentWorkspaceReview (const File& output)
         if(studio::noteart::rebuild(*test,nullptr).failed())return fail("move assigned note");
         for(auto* n:test->getSequence().getNotes())
             if(studio::noteart::generated(n->state)&&n->getStartBeat().inBeats()<.7)return fail("switch follows note move");
+        auto* conflict=test->getSequence().addNote(62,note->getStartBeat(),note->getLengthBeats(),100,0,nullptr);
+        if(!conflict)return fail("create simultaneous conflict");
+        studio::noteart::assign(conflict->state,&maps[0],nullptr);
+        if(studio::noteart::rebuild(*test,nullptr).wasOk())return fail("reject simultaneous conflicting articulations");
+        test->getSequence().removeNote(*conflict,nullptr);
         studio::noteart::assign(note->state,nullptr,nullptr);
         if(studio::noteart::rebuild(*test,nullptr).failed()||test->getSequence().getNumNotes()!=1)return fail("clear generated switch");
         test->removeFromParent();
