@@ -353,6 +353,23 @@ int runLibraryTest()
             ||programs[0].macros.at("$layout")!="first"||programs[1].macros.at("$layout")!="override")
             return fail("NL7.3 ordered bank and override");
     }
+    {
+        const auto offsetSource=sandbox.getChildFile("Offset.sfz");
+        const auto region=String("<region> key=60 offset=16 offset_oncc64=128 sample=")
+            +sample.getRelativePathFrom(sandbox)+"\n";
+        sampler::Instrument offsetInstrument;
+        String report;
+        if(!offsetSource.replaceWithText("<control> set_cc64=32\n"+region)
+            ||sampler::Plugin::prepareSfz(offsetSource,{},offsetInstrument,report).failed()
+            ||offsetInstrument.zones.size()!=1
+            ||offsetInstrument.zones[0].mapping.offsetController!=64
+            ||offsetInstrument.zones[0].mapping.offsetDepth!=128
+            ||offsetInstrument.zones[0].mapping.offsetDefault!=32)
+            return fail("NL7.3 authored SFZ offset");
+        if(!offsetSource.replaceWithText(region.replace("offset_oncc64","offset_oncc260"))
+            ||sampler::Plugin::prepareSfz(offsetSource,{},offsetInstrument,report).wasOk())
+            return fail("NL7.3 reject virtual offset mapping");
+    }
     // Exercise expanded presets at both representative source region counts.
     for(const int count : {2223,6916})
     {

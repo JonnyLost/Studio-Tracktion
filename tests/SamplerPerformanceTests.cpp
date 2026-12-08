@@ -36,6 +36,12 @@ int main()
         Zone z;z.sample=sample;z.root=z.low=z.high=note;z.soft=layer*127/layers+1;z.hard=(layer+1)*127/layers;bank.zones.push_back(z);
     }
     assert(bank.zones.size()==maxZones);
+    {
+        auto oversized=bank;
+        oversized.zones.push_back(bank.zones.back());
+        try { oversized.buildIndex(); assert(false); }
+        catch(const std::length_error&) { assert(!oversized.indexed); }
+    }
     auto slow=bank;bank.buildIndex();assert(bank.indexed&&bank.eventZones[0][60].size()==layers);
     Engine indexed,reference;indexed.prepare(48000);reference.prepare(48000);
     constexpr int block=128;

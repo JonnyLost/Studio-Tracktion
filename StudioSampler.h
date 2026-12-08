@@ -110,14 +110,14 @@ public:
     struct SfzRecovery
     {
         bool allowPartial = false;
-        const studio::sfz::SourceSyntax* sourceSyntax = nullptr;
-        bool controllerOffsets = false;
         std::function<bool(const juce::File&)> permits;
         std::function<juce::Result(const juce::File&, juce::File&)> installSample;
         std::function<juce::File(const juce::File&)> resolveDefinition;
         std::map<std::string, std::string> installationMacros;
         bool fluteDynamicsFallback = false; // Explicitly scoped GPO4 bank approximation.
         std::function<juce::Result(studio::sfz::Document&)> reviewSourceRepair; // Local evidence only; no source mutation.
+        const studio::sfz::SourceSyntax* sourceSyntax = nullptr;
+        bool controllerOffsets = false;
     };
     static juce::Result prepareSfz (const juce::File&, const Instrument& cache, Instrument&, juce::String& report,
                                    std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr,
