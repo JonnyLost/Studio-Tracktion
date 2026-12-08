@@ -1,5 +1,36 @@
 # NL7.2 — GPO5 recovery inventory and exception review
 
+## Final local acceptance
+
+The owner accepted regular recovery on Intel macOS using converter baseline
+f40d1ae4ef81ecc7448f3eb6a8d62774a0189fb5, including report consolidation,
+preservation of existing WAVs, individual ARIA audition and approval for the
+three percussion exceptions, and final checksum verification. Independent
+report reconciliation confirms **15,858 of 15,858 verified**, zero failed,
+zero outside batch, **15,648 unique WAV hashes** and **210 duplicate paths by
+WAV content**. The four PCM-family totals are 3,580, 12,015, 3 and 260.
+Calculated WAV size from frame counts and canonical headers is 12,464,611,198
+bytes.
+
+All seven conversion/verification fingerprints match the supplied original
+JSON bytes. Every final row matches a paired verified receipt on source and
+destination paths and both digests, with no duplicate or conflicting paths.
+The consolidated conversion document referenced by the final verification
+report was not supplied. Its fingerprint could not be independently rehashed.
+The final verification rows were independently reproduced from the seven
+paired receipts. The reported hashes are local verification evidence from the
+Intel MacBook. No new checksum pass over the regular WAV files is needed.
+
+All **14,341 provisional Standard recording paths** match the recovered
+inventory with **zero missing or ambiguous paths**. The **1,517** recovered
+paths outside that provisional dependency set remain in scope for preservation.
+The six sampleless choir regions and four protected-format body assets are
+separate from the regular recording count. See the
+[body investigation and NL7.3 assignment](native-library-gpo5-nl73-handoff.md).
+
+The earlier sections below document the pre-acceptance state and workflows.
+They are retained for historical context.
+
 ## Verified handoff and dependency results
 
 The four NL7.1 verification reports have matching SHA-256 fingerprints for the supplied conversion JSONs. Every positive verification row agrees on source path, destination path and both hashes. Each conversion reported the same 15,858 source paths. The 15,855 positive rows represent documented verification performed on the owner's Mac. The WAV bytes were not part of the handoff. The converted PCM dimensions agree with the four confirmed 44.1 kHz little-endian layouts. Expected WAV bytes, including the converter's RIFF headers and padding, total 12,462,142,682.
