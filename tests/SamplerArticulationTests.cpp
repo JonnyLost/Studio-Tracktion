@@ -61,6 +61,28 @@ int main()
     r.e.panic(); r.cc (20, 12); r.cc (64, 127); r.on(); r.render(); r.off();
     check (r.render() == .25f, "pedal delays release sample"); r.cc (64, 0); check (r.render() == .125f, "pedal lift fires release sample");
     r.e.panic(); r.on(); r.render(); r.cc (120, 0); check (r.render() == 0, "all sound off clears release history"); r.off(); check (r.render() == 0, "no release resurrection after panic");
+    // NL7.3.6: standard C-1 aliases never overwrite authored notes.
+    {
+        Rig x;
+        for(int i=0;i<3;++i){
+            Group g;g.id=i;g.trigger=GroupTrigger::keyswitch;g.key=24+i;
+            if(i==2)g.channel=2;
+            Zone z;z.folder=i;z.low=48;z.high=84;z.sample=sample(float(i+1)*.125f);
+            x.b.groups.push_back(g);x.b.zones.push_back(z);
+        }
+        Zone low;low.low=low.high=0;low.root=0;low.sample=sample(.1f);
+        Group normal;normal.id=3;low.folder=3;
+        x.b.groups.push_back(normal);x.b.zones.push_back(low);x.use();
+        check(x.b.switchAliases[0][0]==-1&&x.b.switchAliases[0][1]==24
+            &&x.b.switchAliases[0][2]==25&&x.b.switchAliases[0][3]==-1
+            &&x.b.switchAliases[1][3]==26,"safe channel-specific low aliases");
+        x.on(0);check(x.render()==.1f,"low musical key is preserved");x.off(0);x.render();
+        x.on(2);check(x.render()==0&&x.e.activeKeyswitch(1)==25,"alias selects original switch silently");
+        x.off(2);x.on();check(x.render()==.25f,"aliased articulation plays");x.off();x.render();
+        x.on(3,127,1);x.off(3,1);x.on(60,127,1);
+        check(x.render()==.375f&&x.e.activeKeyswitch(2)==26,"channel-specific alias");
+        x.off(60,1);x.render();x.on(24);x.off(24);x.on();check(x.render()==.125f,"authored switch retained");
+    }
     // NL7.3.2: explicit piano policy. The damper is per pitch, not per
     // strike; ordinary release samples fire once for the latest strike.
     {

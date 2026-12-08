@@ -3294,11 +3294,14 @@ private:
             midiKeyboardWindow->panel.setSelectedInstrument (name);
 
         std::bitset<128> activity;
+        std::array<String,12> switchNames;
         studio::KeyboardPerformanceValues liveControls;
         studio::KeyboardPerformanceValues playbackControls;
         if (selected != nullptr)
         {
             const int channel = jlimit (1,16,(int) selected->state.getProperty ("studioAtelierPreviewChannel",1));
+            if(auto* native=dynamic_cast<studio::sampler::Plugin*>(studio::findInstrument(*selected)))
+                switchNames=native->keyboardSwitchNames(channel);
             const auto saved = selected->state.getProperty ("studioAtelierCCState").toString();
             if (saved != displayedSharedCC || channel != displayedPreviewChannel)
             {
@@ -3347,6 +3350,7 @@ private:
         if (inspectorOpen && nextId.isValid()) inspectorDrawer.reflectPerformance(nextId, observedInspectorValues);
         if (keyboardDocked)
         {
+            dockedKeyboard.displaySwitches(switchNames);
             dockedKeyboard.displayActivity (activity);
             dockedKeyboard.reflectPerformance (observedInspectorValues);
             dockedKeyboard.reflectPerformance (playbackControls);
@@ -3355,6 +3359,7 @@ private:
         else dockedKeyboard.clearActivity();
         if (midiKeyboardWindow != nullptr)
         {
+            midiKeyboardWindow->panel.displaySwitches(switchNames);
             midiKeyboardWindow->panel.displayActivity (activity);
             midiKeyboardWindow->panel.reflectPerformance (observedInspectorValues);
             midiKeyboardWindow->panel.reflectPerformance (playbackControls);

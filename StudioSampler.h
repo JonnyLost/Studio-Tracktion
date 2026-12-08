@@ -139,6 +139,9 @@ public:
     juce::String stateError() const { return restoreError; }
     bool sendArticulation (const studio::ArticulationMapping&);
     int activeKeyswitch (int channel) const { return renderer.activeKeyswitch (channel); }
+    bool articulationActive(const studio::ArticulationMapping&,int previewChannel) const;
+    std::array<juce::String,12> keyboardSwitchNames(int channel) const;
+    std::vector<studio::ArticulationMapping> noteArticulations(int channel) const;
     bool noteActive (int note) const { return renderer.noteActive (note); }
     void preview (int source, int channel, int note, int velocity, int zone = -1, int first = -1, int end = -1);
     void previewRange (int zone, int first, int end);

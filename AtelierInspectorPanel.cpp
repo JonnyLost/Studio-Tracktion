@@ -414,7 +414,7 @@ void AtelierInspectorPanel::refreshMappings()
             if(i>=mappings.size())continue;
             if(changed){b.setButtonText(mappings[i].name);b.setTooltip("Send this native articulation. All mapped articulations are available in the sampler Play view.");}
             const auto& a=mappings[i];
-            b.setToggleState(a.message==ArticulationMessage::keyswitch && native->activeKeyswitch(a.channel)==a.number,dontSendNotification);
+            b.setToggleState(native->articulationActive(a,(int)t->state.getProperty(channelProperty,1)),dontSendNotification);
             b.setEnabled(canSendMidi());
         }
         if(changed)resized();
@@ -458,7 +458,9 @@ void AtelierInspectorPanel::selectMapping (int index)
         || t->edit.getTransport().isRecording() || t->isFrozen (te::Track::anyFreeze)) return;
     if (auto* native=dynamic_cast<sampler::Plugin*>(p))
     {
-        if (canSendMidi()) native->sendArticulation(mappings[(size_t)index]);
+        if (canSendMidi()&&!native->sendArticulation(mappings[(size_t)index]))
+            AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon,"Articulation",
+                "The sampler could not accept this switch. Refresh the mapping and try again.");
         return;
     }
     const auto text = t->state.getProperty ("studioArticulationMappings").toString();

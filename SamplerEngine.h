@@ -149,6 +149,8 @@ struct Bank
     std::array<NoteIndex,3> eventZones;
     std::array<int,maxGroups> groupPositions {};
     std::array<std::uint16_t,128> switchChannels {};
+    // Studio C-1 aliases (MIDI 0..11). Authoring pitches remain intact.
+    std::array<std::array<int,12>,16> switchAliases {};
     std::vector<std::size_t> releaseGroupPositions;
     // Prepared off-thread. Only simple controller-gated sustained groups
     // are eligible for the explicit native live-layer policy.

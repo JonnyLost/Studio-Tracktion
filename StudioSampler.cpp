@@ -957,6 +957,50 @@ std::vector<studio::ArticulationMapping> Plugin::articulations() const
     return result;
 }
 
+bool Plugin::articulationActive(const studio::ArticulationMapping& mapping,int previewChannel) const
+{
+    if(mapping.message!=studio::ArticulationMessage::keyswitch)return false;
+    const auto g=std::find_if(model.groups.begin(),model.groups.end(),[&](const auto& entry){
+        return mapping.id=="sampler-group-"+String(entry.id);
+    });
+    if(g==model.groups.end())return false;
+    const auto channel=g->playback.channel?g->playback.channel:jlimit(1,16,previewChannel);
+    const int key=activeKeyswitch(channel);
+    return key>=g->playback.key&&key<=std::max(g->playback.key,g->playback.keyHigh);
+}
+
+std::vector<studio::ArticulationMapping> Plugin::noteArticulations(int channel) const
+{
+    auto result=articulations();
+    std::erase_if(result,[&](const auto& a){
+        if(a.message!=studio::ArticulationMessage::keyswitch)return true;
+        const auto g=std::find_if(model.groups.begin(),model.groups.end(),[&](const auto& entry){
+            return a.id=="sampler-group-"+String(entry.id);
+        });
+        return g==model.groups.end()||g->playback.mute
+            ||(g->playback.channel&&g->playback.channel!=channel)
+            ||std::none_of(model.zones.begin(),model.zones.end(),[&](const auto& z){
+                return z.folder==g->id&&z.mapping.sample&&z.problem.isEmpty();
+            });
+    });
+    for(auto& a:result)a.channel=channel;
+    return result;
+}
+
+std::array<String,12> Plugin::keyboardSwitchNames(int channel) const
+{
+    std::array<String,12> result;
+    if(!current||!current->indexed||channel<1||channel>16)return result;
+    const auto mappings=noteArticulations(channel);
+    for(int note=0;note<12;++note){
+        const int alias=current->switchAliases[static_cast<std::size_t>(channel-1)][static_cast<std::size_t>(note)];
+        const int key=alias>=0?alias:note;
+        for(const auto& a:mappings)
+            if(a.number==key){result[static_cast<std::size_t>(note)]=a.name;break;}
+    }
+    return result;
+}
+
 void Plugin::undoMapping (bool redo)
 {
     if (auto* undo = getUndoManager()) { if (redo) undo->redo(); else undo->undo(); }

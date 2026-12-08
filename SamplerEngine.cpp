@@ -105,6 +105,35 @@ void Bank::buildIndex()
         auto& notes=eventZones[static_cast<std::size_t>(event)];
         for(int note=z.low;note<=z.high;++note)notes[static_cast<std::size_t>(note)].push_back(static_cast<std::uint16_t>(i));
     }
+    // Assign an octave of alternate input keys only to unused pitches.
+    // Any mapped musical range (even missing media) and any authored
+    // keyswitch domain takes precedence. Never change an authored pitch.
+    std::bitset<12> musical;
+    GroupMask playableGroups;
+    for(const auto& z:zones){
+        if(z.folder>=0&&z.folder<maxGroups&&z.sample&&validMapping(z))
+            playableGroups.set(static_cast<std::size_t>(z.folder));
+        for(int note=std::max(0,z.low);note<=std::min(11,z.high);++note)
+            musical.set(static_cast<std::size_t>(note));
+    }
+    for(int ch=0;ch<16;++ch){
+        auto& aliases=switchAliases[static_cast<std::size_t>(ch)];
+        aliases.fill(-1);
+        std::bitset<128> assigned;
+        for(const auto& g:groups){
+            if(!validGroup(g)||g.trigger!=GroupTrigger::keyswitch||g.releaseTrigger||g.mute
+                ||g.extraCcCount||!playableGroups.test(static_cast<std::size_t>(g.id))
+                ||(g.channel&&g.channel!=ch+1)||assigned.test(static_cast<std::size_t>(g.key)))continue;
+            if(g.key<12){assigned.set(static_cast<std::size_t>(g.key));continue;}
+            for(int low=0;low<12;++low){
+                if(musical.test(static_cast<std::size_t>(low))||switchChannels[static_cast<std::size_t>(low)]
+                    ||aliases[static_cast<std::size_t>(low)]>=0)continue;
+                aliases[static_cast<std::size_t>(low)]=g.key;
+                assigned.set(static_cast<std::size_t>(g.key));
+                break;
+            }
+        }
+    }
     indexed=true;
 }
 const Group* Engine::groupFor (int id) const noexcept
@@ -211,8 +240,18 @@ bool Engine::controlNote (int channel, int note, bool on) noexcept
     if (bank->indexed)
     {
         const auto consumed=(bank->switchChannels[static_cast<std::size_t>(note)] & (1u<<channel)) != 0;
-        if (consumed && on) channels[static_cast<std::size_t>(channel)].selectedKey = note;
-        return consumed;
+        if(consumed){
+            if(on)channels[static_cast<std::size_t>(channel)].selectedKey=note;
+            return true;
+        }
+        if(note<12){
+            const int alias=bank->switchAliases[static_cast<std::size_t>(channel)][static_cast<std::size_t>(note)];
+            if(alias>=0){
+                if(on)channels[static_cast<std::size_t>(channel)].selectedKey=alias;
+                return true;
+            }
+        }
+        return false;
     }
     for (const auto& g : bank->groups)
         if (validGroup(g) && g.trigger == GroupTrigger::keyswitch && note >= (g.switchLow<0?g.key:g.switchLow) && note <= (g.switchHigh<0?std::max(g.key,g.keyHigh):g.switchHigh) && (! g.channel || g.channel == channel + 1))
