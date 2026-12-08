@@ -27,6 +27,7 @@ on:
       - feature/studio-native-library-gpo5-nl733
       - feature/studio-native-library-gpo5-nl734
       - feature/studio-native-library-gpo5-nl735
+      - feature/studio-native-library-gpo5-nl737
       - integration/studio-0.2-complete-stage-instruments
       - feature/studio-stage-designer-usability
       - integration/studio-unified
@@ -190,7 +191,7 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 55
     env:
-      STUDIO_CONFIG: ${{ (github.ref == 'refs/heads/feature/studio-native-library-gpo5-nl735' || github.head_ref == 'feature/studio-native-library-gpo5-nl735' || github.ref == 'refs/heads/feature/studio-native-library-gpo5-nl734' || github.head_ref == 'feature/studio-native-library-gpo5-nl734' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g1' || github.ref == 'refs/heads/feature/studio-native-library-gpo4-nl0' || github.head_ref == 'feature/studio-native-library-gpo4-nl0' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g112' || github.head_ref == 'feature/studio-garritan-library-recovery-g112' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g111' || github.head_ref == 'feature/studio-garritan-library-recovery-g111' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g110' || github.head_ref == 'feature/studio-garritan-library-recovery-g110' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g19' || github.head_ref == 'feature/studio-garritan-library-recovery-g19' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g18' || github.head_ref == 'feature/studio-garritan-library-recovery-g18' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g17' || github.head_ref == 'feature/studio-garritan-library-recovery-g17' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g16' || github.head_ref == 'feature/studio-garritan-library-recovery-g16' || github.ref == 'refs/heads/integration/studio-0.2-m44-consolidated' || (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability' || github.ref == 'refs/heads/integration/studio-unified')) && 'Release' || 'Debug' }}
+      STUDIO_CONFIG: ${{ (github.ref == 'refs/heads/feature/studio-native-library-gpo5-nl737' || github.head_ref == 'feature/studio-native-library-gpo5-nl737' || github.ref == 'refs/heads/feature/studio-native-library-gpo5-nl735' || github.head_ref == 'feature/studio-native-library-gpo5-nl735' || github.ref == 'refs/heads/feature/studio-native-library-gpo5-nl734' || github.head_ref == 'feature/studio-native-library-gpo5-nl734' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g1' || github.ref == 'refs/heads/feature/studio-native-library-gpo4-nl0' || github.head_ref == 'feature/studio-native-library-gpo4-nl0' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g112' || github.head_ref == 'feature/studio-garritan-library-recovery-g112' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g111' || github.head_ref == 'feature/studio-garritan-library-recovery-g111' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g110' || github.head_ref == 'feature/studio-garritan-library-recovery-g110' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g19' || github.head_ref == 'feature/studio-garritan-library-recovery-g19' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g18' || github.head_ref == 'feature/studio-garritan-library-recovery-g18' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g17' || github.head_ref == 'feature/studio-garritan-library-recovery-g17' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g16' || github.head_ref == 'feature/studio-garritan-library-recovery-g16' || github.ref == 'refs/heads/integration/studio-0.2-m44-consolidated' || (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability' || github.ref == 'refs/heads/integration/studio-unified')) && 'Release' || 'Debug' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -433,6 +434,8 @@ jobs:
             name=Studio-NL43-Intel
           elif [[ "$GITHUB_REF_NAME" == "feature/studio-native-library-gpo4-nl5" || "$GITHUB_HEAD_REF" == "feature/studio-native-library-gpo4-nl5" ]]; then
             name=Studio-NL5-Intel
+          elif [[ "$GITHUB_REF_NAME" == "feature/studio-native-library-gpo5-nl737" || "$GITHUB_HEAD_REF" == "feature/studio-native-library-gpo5-nl737" ]]; then
+            name=Studio-NL737-Intel
           elif [[ "$GITHUB_REF_NAME" == "feature/studio-native-library-gpo5-nl735" || "$GITHUB_HEAD_REF" == "feature/studio-native-library-gpo5-nl735" ]]; then
             name=Studio-NL735-Intel
           elif [[ "$GITHUB_REF_NAME" == "feature/studio-native-library-gpo5-nl734" || "$GITHUB_HEAD_REF" == "feature/studio-native-library-gpo5-nl734" ]]; then

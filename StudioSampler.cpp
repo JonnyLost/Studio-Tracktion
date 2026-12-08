@@ -661,12 +661,15 @@ bool currentSample (const SampleZone& z, const File& file, std::optional<SoundFo
         && z.mapping.sample->sourceTime == file.getLastModificationTime().toMilliseconds();
 }
 
-void prepareSamples (Instrument& next, const Instrument& current, std::atomic<bool>* cancelled = nullptr)
+void prepareSamples (Instrument& next, const Instrument& current, std::atomic<bool>* cancelled = nullptr,
+                     std::atomic<int>* regionsCompleted = nullptr)
 {
     const auto layout=next.zones.size()>previousZoneCapacity?StreamLayout::compact:StreamLayout::standard;
+    int processed=0;
     for (auto& entry : next.zones)
     {
         if (cancelled && cancelled->load()) return;
+        const ScopeGuard count{[&]{if(regionsCompleted)regionsCompleted->store(++processed);}};
         auto& sample = entry.mapping.sample;
         const auto reuse = [&] (const auto& zone) { return currentSample (zone, entry.file, entry.soundFont); };
         if (auto loaded = std::find_if (next.zones.begin(), next.zones.end(), reuse); loaded != next.zones.end())
@@ -694,6 +697,85 @@ void prepareSamples (Instrument& next, const Instrument& current, std::atomic<bo
         if (! primeZone (entry.mapping)) entry.problem = "Could not prime sample start or loop from disk.";
     }
 }
+}
+
+namespace
+{
+thread_local ProjectSamplePreparation* preparedProject=nullptr;
+}
+
+ScopedProjectSamplePreparation::ScopedProjectSamplePreparation(ProjectSamplePreparation* next)
+    : previous(preparedProject)
+{
+    preparedProject=next;
+}
+ScopedProjectSamplePreparation::~ScopedProjectSamplePreparation(){preparedProject=previous;}
+
+ProjectSamplePreparation::Progress ProjectSamplePreparation::progress() const
+{
+    const ScopedLock lock(progressLock);
+    return {total.load(),completed.load(),regions.load(),regionsCompleted.load(),currentName};
+}
+
+bool ProjectSamplePreparation::matchesProject(const File& file) const
+{
+    return source==file&&file.existsAsFile()&&file.getSize()==size
+        &&file.getLastModificationTime().toMilliseconds()==modified;
+}
+
+Result ProjectSamplePreparation::prepare(const File& project,const File& catalog,
+                                        std::atomic<bool>& cancelled)
+{
+    source=project;size=project.getSize();modified=project.getLastModificationTime().toMilliseconds();
+    if(cancelled.load())return Result::fail("Project loading cancelled.");
+    auto xml=XmlDocument::parse(project);
+    if(!xml||!xml->hasTagName("EDIT"))return Result::fail("Could not read this Studio project.");
+    std::vector<String> documents;
+    std::function<void(const XmlElement&)> visit=[&](const XmlElement& element){
+        if(cancelled.load())return;
+        if(element.hasTagName("PLUGIN")&&element.getStringAttribute("type")==Plugin::xmlTypeName){
+            auto raw=element.getStringAttribute("studioSamplerState");
+            if(raw.isNotEmpty())documents.push_back(std::move(raw));
+        }
+        for(auto* child:element.getChildIterator())visit(*child);
+    };
+    visit(*xml);
+    total.store(static_cast<int>(documents.size()));
+    entries.reserve(documents.size());
+    for(auto& raw:documents){
+        if(cancelled.load())return Result::fail("Project loading cancelled.");
+        Entry entry;entry.raw=std::move(raw);
+        auto result=readProjectInstrumentDocument(entry.raw,project.getParentDirectory(),entry.instrument,catalog);
+        entry.error=result.getErrorMessage();
+        if(result.failed())entry.instrument={};
+        {
+            const ScopedLock lock(progressLock);
+            currentName=entry.instrument.name;
+            regions.store(static_cast<int>(entry.instrument.zones.size()));
+            regionsCompleted.store(0);
+        }
+        prepareSamples(entry.instrument,{},&cancelled,&regionsCompleted);
+        if(cancelled.load())return Result::fail("Project loading cancelled.");
+        entries.push_back(std::move(entry));
+        {
+            const ScopedLock lock(progressLock);
+            completed.fetch_add(1);
+            regions.store(0);regionsCompleted.store(0);
+        }
+    }
+    if(!matchesProject(project))return Result::fail("Project changed during loading. Open it again.");
+    return Result::ok();
+}
+
+bool ProjectSamplePreparation::consume(const String& raw,const File& base,
+                                       Instrument& next,String& error)
+{
+    if(base!=source.getParentDirectory())return false;
+    const auto found=std::find_if(entries.begin(),entries.end(),[&](const auto& entry){return entry.raw==raw;});
+    if(found==entries.end())return false;
+    next=std::move(found->instrument);error=std::move(found->error);
+    entries.erase(found);
+    return true;
 }
 
 Plugin::Plugin (const te::PluginCreationInfo& info) : te::Plugin (info)
@@ -728,6 +810,11 @@ void Plugin::loadState()
 {
     Instrument next;
     const auto raw = state.getProperty (presetState).toString();
+    if(raw.isNotEmpty()&&preparedProject&&preparedProject->consume(raw,projectDirectory(),next,restoreError))
+    {
+        publish(std::move(next));
+        return;
+    }
     if (raw.isNotEmpty())
     {
         const auto result = readProjectInstrumentDocument(raw, projectDirectory(), next, library::directory().getChildFile("Catalog.xml"));

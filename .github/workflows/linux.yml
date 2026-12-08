@@ -27,6 +27,7 @@ on:
       - feature/studio-native-library-gpo5-nl733
       - feature/studio-native-library-gpo5-nl734
       - feature/studio-native-library-gpo5-nl735
+      - feature/studio-native-library-gpo5-nl737
       - integration/studio-0.2-complete-stage-instruments
       - feature/studio-stage-designer-usability
       - integration/studio-unified

@@ -1027,6 +1027,8 @@ public:
         piano.setClip (nullptr);
         timeline.setViewedComponent (nullptr);
         stopTimer();
+        if(projectLoadingWindow!=nullptr)projectLoadingWindow.deleteAndZero();
+        projectLoad.reset();
         if (bounceWindow != nullptr)
             bounceWindow.deleteAndZero();
         bounce.reset();
@@ -2509,6 +2511,21 @@ private:
         }
     };
     std::unique_ptr<ImportedPresetLoad> importedPresetLoad;
+
+    struct ProjectLoad
+    {
+        File file;
+        studio::sampler::ProjectSamplePreparation preparation;
+        std::atomic<bool> cancelled{false},done{false};
+        std::thread worker;
+        String error;
+        bool installing=false;
+        double started=Time::getMillisecondCounterHiRes();
+        ~ProjectLoad(){cancelled.store(true);if(worker.joinable())worker.join();}
+    };
+    std::unique_ptr<ProjectLoad> projectLoad;
+    Component::SafePointer<AlertWindow> projectLoadingWindow;
+    double projectLoadingProgress=-1;
 
     struct RegionClipboardItem
     {
@@ -4171,6 +4188,7 @@ private:
         completePendingPlugin();
         restoreDlsPrograms();
         completeImportedPreset();
+        updateProjectLoad();
         updateWavExport();
         filmWorkspace.tick();
         // AVKit is embedded as a native view. Track its screen bounds for tooltips.
@@ -4748,9 +4766,98 @@ private:
                     message.setText ("Choose a new project filename.", dontSendNotification);
                     return;
                 }
-                loadProject (file, create, templateId);
+                if(create)loadProject(file,true,templateId);
+                else startProjectLoad(file);
             });
         });
+    }
+
+    void startProjectLoad(const File& file)
+    {
+        if(busy||projectLoad)return;
+        busy=true;
+        // A pending import must not publish into the old project while
+        // the next project's samples are being prepared.
+        pendingPlugin.reset();
+        if(importedPresetLoad)importedPresetLoad->cancelled.store(true);
+        projectLoad=std::make_unique<ProjectLoad>();
+        projectLoad->file=file;
+        projectLoadingProgress=-1;
+        auto* window=new AlertWindow("Opening Studio project",
+            file.getFileNameWithoutExtension()+"\nReading project and instrument definitions...",
+            MessageBoxIconType::NoIcon,this);
+        projectLoadingWindow=window;
+        window->addProgressBarComponent(projectLoadingProgress);
+        window->addButton("Cancel",1,KeyPress(KeyPress::escapeKey));
+        const SafePointer<StudioView> safe(this);
+        window->enterModalState(true,ModalCallbackFunction::create([safe](int answer){
+            if(answer==1&&safe&&safe->projectLoad&&!safe->projectLoad->installing)
+                safe->projectLoad->cancelled.store(true);
+        }),true);
+        auto* job=projectLoad.get();
+        const auto catalog=File::getSpecialLocation(File::userMusicDirectory).getChildFile("Studio")
+            .getChildFile("Instrument Library").getChildFile("Catalog.xml");
+        job->worker=std::thread([job,catalog]{
+            try{job->error=job->preparation.prepare(job->file,catalog,job->cancelled).getErrorMessage();}
+            catch(const std::exception& e){job->error="Instrument preparation failed: "+String(e.what());}
+            catch(...){job->error="Instrument preparation failed.";}
+            job->done.store(true,std::memory_order_release);
+        });
+    }
+
+    void finishProjectLoad()
+    {
+        if(!projectLoad)return;
+        auto job=std::move(projectLoad);
+        if(job->cancelled.load()||job->error.isNotEmpty()||!job->preparation.matchesProject(job->file)){
+            if(projectLoadingWindow!=nullptr)projectLoadingWindow->exitModalState(0);
+            busy=false;
+            message.setText(job->cancelled.load()?"Project opening cancelled. Current project unchanged."
+                :job->error.isNotEmpty()?job->error:"Project changed during loading. Open it again.",dontSendNotification);
+            return;
+        }
+        // Installation is deliberately on the message thread. Tracktion
+        // owns the edit, plugins, device graph and UI. Sample preparation
+        // is already complete for exact matching native sampler states.
+        {
+            studio::sampler::ScopedProjectSamplePreparation prepared(&job->preparation);
+            loadProject(job->file,false);
+        }
+        if(projectLoadingWindow!=nullptr)projectLoadingWindow->exitModalState(0);
+        busy=false;
+    }
+
+    void updateProjectLoad()
+    {
+        if(!projectLoad||projectLoad->installing)return;
+        auto& job=*projectLoad;
+        const auto p=job.preparation.progress();
+        if(projectLoadingWindow!=nullptr){
+            const double fraction=p.regions>0?double(p.regionsCompleted)/p.regions:0.;
+            projectLoadingProgress=p.total>0?std::clamp((p.completed+fraction)/p.total,0.,1.):-1.;
+            String status=job.file.getFileNameWithoutExtension()+"\n";
+            if(job.cancelled.load())status+="Cancelling sample preparation...";
+            else if(p.total==0)status+="Reading project and instrument definitions...";
+            else if(p.completed<p.total){
+                status+="Preparing "+p.name+"\nInstrument "+String(p.completed+1)+" of "+String(p.total)
+                    +" | Regions "+String(p.regionsCompleted)+" / "+String(p.regions)
+                    +" | "+String(roundToInt(projectLoadingProgress*100))+"%";
+            }else status+="Native sample preparation complete.";
+            status+="\nElapsed "+String((Time::getMillisecondCounterHiRes()-job.started)/1000.,1)+" s";
+            projectLoadingWindow->setMessage(status);
+        }
+        if(!job.done.load(std::memory_order_acquire))return;
+        if(job.worker.joinable())job.worker.join();
+        job.installing=true;
+        if(projectLoadingWindow!=nullptr){
+            projectLoadingProgress=-1;
+            projectLoadingWindow->setMessage("Installing project and connecting audio engine...\nNative sample preparation complete. Final setup may pause briefly.");
+            if(auto* cancel=projectLoadingWindow->getButton("Cancel"))cancel->setEnabled(false);
+        }
+        // Allow the final phase to paint before entering Tracktion's
+        // synchronous construction; never pump nested event loops.
+        const SafePointer<StudioView> safe(this);
+        Timer::callAfterDelay(100,[safe]{if(safe)safe->finishProjectLoad();});
     }
 
     // Apply only to a newly created, not-yet-installed Edit. No plug-in

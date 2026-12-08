@@ -55,6 +55,49 @@ struct Instrument
     std::vector<InstrumentGroup> groups { {} };
 };
 
+// Pure project sample preparation. Worker owns entries until it publishes
+// completion; only the message thread consumes them after joining.
+class ProjectSamplePreparation
+{
+public:
+    struct Entry
+    {
+        juce::String raw, error;
+        Instrument instrument;
+    };
+    struct Progress
+    {
+        int total=0, completed=0, regions=0, regionsCompleted=0;
+        juce::String name;
+    };
+    juce::Result prepare(const juce::File& project, const juce::File& catalog,
+                         std::atomic<bool>& cancelled);
+    Progress progress() const;
+    bool matchesProject(const juce::File&) const;
+    bool consume(const juce::String& raw, const juce::File& base,
+                 Instrument&, juce::String& error);
+private:
+    juce::File source;
+    juce::int64 size=0, modified=0;
+    std::vector<Entry> entries;
+    mutable juce::CriticalSection progressLock;
+    juce::String currentName;
+    std::atomic<int> total{0}, completed{0}, regions{0}, regionsCompleted{0};
+};
+
+// Only active during synchronous message-thread Edit construction. The
+// worker never creates or edits Tracktion objects.
+class ScopedProjectSamplePreparation
+{
+public:
+    explicit ScopedProjectSamplePreparation(ProjectSamplePreparation*);
+    ~ScopedProjectSamplePreparation();
+    ScopedProjectSamplePreparation(const ScopedProjectSamplePreparation&)=delete;
+    ScopedProjectSamplePreparation& operator=(const ScopedProjectSamplePreparation&)=delete;
+private:
+    ProjectSamplePreparation* previous;
+};
+
 struct GuidedBuild
 {
     enum class Layout { pitched, percussion };
