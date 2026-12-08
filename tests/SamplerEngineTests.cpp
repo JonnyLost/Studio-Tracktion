@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../SamplerEngine.h"
+#include "../SamplerBodyExperiment.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -366,6 +367,39 @@ int main()
         h.bank.zones = { z }; h.use(); h.on();
         const auto audio = h.render (400);
         require (audio[50] > 0 && audio[250] == 0, "trim begins at selected frame and stops at exclusive end");
+    }
+    {
+        Harness h;
+        auto sample=tone(0.25f);
+        std::fill(sample->left.begin()+128,sample->left.end(),0.5f);
+        Zone zone;zone.sample=sample;zone.offsetController=64;zone.offsetDepth=128;
+        h.bank.zones={zone};h.bank.buildIndex();h.use();
+        h.cc(64,127);h.on();
+        require(h.render(16).back()>.26f,"controller selects a nonzero start position");
+        auto bad=zone;bad.offsetDepth=-1;
+        require(!validStartRange(bad),"negative reachable start is rejected");
+        bad=zone;bad.end=128;
+        require(!validStartRange(bad),"offset at the exclusive end is rejected");
+    }
+    {
+        using namespace experimental;
+        BodyKernel kernel(48000,{0.5f,0.25f,-0.125f});
+        BodyFilter body;
+        body.prepare(48000,32);
+        require(body.select(&kernel),"body kernel accepted");
+        std::array<float,BodyFilter::fadeFrames> warm{};
+        body.process(warm.data(),nullptr,warm.size());
+        std::array<float,5> left{1,0,0,0,0}, right{};
+        body.process(left.data(),right.data(),1);
+        body.process(left.data()+1,right.data()+1,4);
+        require(left==std::array<float,5>{.5f,.25f,-.125f,0,0}
+                && right==std::array<float,5>{},"body onset, tail and stereo isolation");
+        require(body.select(nullptr),"body bypass accepted");
+        warm.fill(1);
+        body.process(warm.data(),nullptr,warm.size());
+        float dry=1;
+        body.process(&dry,nullptr,1);
+        require(dry==1 && BodyFilter::latencyFrames==0,"body settles to dry without an added delay");
     }
     std::cout << "Sampler playback, expression, mapping and offline render passed.\n";
 }

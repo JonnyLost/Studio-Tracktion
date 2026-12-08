@@ -228,5 +228,24 @@ lfo07_wave=-1 lfo07_freq=.02 lfo07_eq1freq_oncc23=195000
     const auto dynamicFilter=translateModulation(d,staticFilter);
     if(dynamicFilter.legacyLowpassHz!=0||dynamicFilter.timbre.lowpass!=1||!dynamicFilter.consumed.count("cutoff_oncc1"))return 1;
     std::puts("NL3.3: timbre import, stage hint and v1/v2 codec passed.");
+    {
+        const Path entry="/safe/program.sfz";
+        const std::map<Path,std::string> files{
+            {entry,"#define $B Prefix\n#include \"nested/part.sfz\"\n"},
+            {"/safe/nested/part.sfz","#include \"nested/mapping.sfz\"\n"},
+            {"/safe/nested/mapping.sfz","<region> sample=$B_file.audio\n"}};
+        const Loader loader=[&](const Path& f)->std::optional<std::string>{
+            const auto found=files.find(f);
+            return found==files.end()?std::nullopt:std::optional<std::string>(found->second);
+        };
+        const Resolver resolver=[&](const Path& f){return files.count(f)?f:Path{};};
+        SourceSyntax syntax;
+        syntax.allowEntryRelativeFallback=true;
+        syntax.filenamePrefixes={"$B"};
+        const auto advanced=parser.parse(entry,loader,8192,true,resolver,{},syntax);
+        if(!advanced.error.empty()||advanced.regions.size()!=1
+            ||get(advanced.regions[0].ops,"sample")!="Prefix_file.audio")return 1;
+        if(parser.parse(entry,loader,8192,true,resolver).error.empty())return 1;
+    }
     std::puts ("SFZ parser: inheritance, includes, macros, spaces, MIDI notes, aliases and malformed input passed.");
 }

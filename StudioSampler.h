@@ -9,7 +9,7 @@
 #include <map>
 #include <string>
 
-namespace studio::sfz { struct Document; }
+namespace studio::sfz { struct Document; struct SourceSyntax; }
 
 namespace studio::sampler
 {
@@ -110,6 +110,8 @@ public:
     struct SfzRecovery
     {
         bool allowPartial = false;
+        const studio::sfz::SourceSyntax* sourceSyntax = nullptr;
+        bool controllerOffsets = false;
         std::function<bool(const juce::File&)> permits;
         std::function<juce::Result(const juce::File&, juce::File&)> installSample;
         std::function<juce::File(const juce::File&)> resolveDefinition;

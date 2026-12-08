@@ -14,7 +14,7 @@
 
 namespace studio::sampler
 {
-constexpr int maxVoices = 128, maxZones = 2048, maxGroups = 128;
+constexpr int maxVoices = 128, maxZones = 8192, maxGroups = 128;
 constexpr std::size_t maxSampleBytes = 64 * 1024 * 1024;
 constexpr std::size_t maxBankBytes = 256 * 1024 * 1024;
 
@@ -83,6 +83,7 @@ struct Zone
     int sequenceLength=0,sequencePosition=0; // Explicit positions can contain multiple simultaneous layers.
     int folder = 0, loopCrossfade = -1; // -1 preserves legacy 64-frame smoothing.
     int fadeIn = 0, fadeOut = 0; // Velocity steps inside the zone range.
+    int offsetController = -1, offsetDepth = 0, offsetDefault = 0; // Trigger-time linear MIDI CC, in frames.
     int chokeGroup=0, offBy=0; // Independent of articulation folder and sequence.
     float chokeSeconds=.01f; // Native timed linear fade; zero uses a one-frame cutoff.
     std::shared_ptr<const Sample> sample;
@@ -123,18 +124,22 @@ struct Settings
     PedalMode pedalMode = PedalMode::sustain;
 };
 
+enum class ZoneEvent { attack, release, keyRelease };
+
 struct Bank
 {
     Settings settings;
     std::vector<Zone> zones;
     std::vector<Group> groups;
     std::uint64_t sampleRevision = 0, switchRevision = 0;
-    std::array<std::vector<std::uint16_t>,128> noteZones;
+    using NoteIndex = std::array<std::vector<std::uint16_t>,128>;
+    std::array<NoteIndex,3> eventZones;
     bool indexed = false;
     void buildIndex(); // Writer thread only; immutable after publication.
 };
 
 bool validMapping (const Zone&) noexcept;
+bool validStartRange (const Zone&) noexcept;
 bool validLoop (const Zone&, int frames) noexcept;
 
 class Engine
@@ -186,7 +191,8 @@ private:
         float lastOutputL=0, lastOutputR=0, exitL=0, exitR=0;
         int exitFrames=0, exitTotal=0;
         bool orchestral=false, authoredLegato=false, sourceReleaseTrigger=false;
-        int chokeGroup=0, offBy=0;
+        int offsetController = -1, offsetDepth = 0, offsetDefault = 0; // Trigger-time linear MIDI CC, in frames.
+    int chokeGroup=0, offBy=0;
         float chokeSeconds=.01f;
         enum Stage { attack, hold, decay, sustain, release } stage = attack;
     };

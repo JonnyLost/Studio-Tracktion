@@ -36,7 +36,7 @@ int main()
         Zone z;z.sample=sample;z.root=z.low=z.high=note;z.soft=layer*127/layers+1;z.hard=(layer+1)*127/layers;bank.zones.push_back(z);
     }
     assert(bank.zones.size()==maxZones);
-    auto slow=bank;bank.buildIndex();assert(bank.indexed&&bank.noteZones[60].size()==layers);
+    auto slow=bank;bank.buildIndex();assert(bank.indexed&&bank.eventZones[0][60].size()==layers);
     Engine indexed,reference;indexed.prepare(48000);reference.prepare(48000);
     constexpr int block=128;
     std::array<float,block> il{},rl{};

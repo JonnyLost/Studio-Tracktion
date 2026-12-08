@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SamplerEngine.h"
+#include <stdexcept>
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -54,13 +55,19 @@ float velocityWeight (const Zone& z, int v) noexcept
 void Bank::buildIndex()
 {
     indexed=false;
-    for(auto& list:noteZones)list.clear();
-    if(zones.size()>maxZones)return;
+    for(auto& notes:eventZones)for(auto& list:notes)list.clear();
+    if(zones.size()>maxZones)throw std::length_error("Sampler bank exceeds region capacity.");
+    std::array<ZoneEvent,maxGroups> events{};
+    for(const auto& g:groups)
+        if(validGroup(g))events[static_cast<std::size_t>(g.id)]=!g.releaseTrigger?ZoneEvent::attack:
+            g.releaseKey?ZoneEvent::keyRelease:ZoneEvent::release;
     for(std::size_t i=0;i<zones.size();++i)
     {
         const auto& z=zones[i];
-        if(!validMapping(z)||!z.sample)continue;
-        for(int note=z.low;note<=z.high;++note)noteZones[static_cast<std::size_t>(note)].push_back(static_cast<std::uint16_t>(i));
+        if(!validMapping(z)||!z.sample||z.sample->frameCount()<2)continue;
+        const auto event=events[static_cast<std::size_t>(z.folder)];
+        auto& notes=eventZones[static_cast<std::size_t>(event)];
+        for(int note=z.low;note<=z.high;++note)notes[static_cast<std::size_t>(note)].push_back(static_cast<std::uint16_t>(i));
     }
     indexed=true;
 }
@@ -103,9 +110,22 @@ bool Engine::controlNote (int channel, int note, bool on) noexcept
     return false;
 }
 
+bool validStartRange (const Zone& zone) noexcept
+{
+    if (zone.offsetController < 0) return zone.offsetController == -1;
+    if (zone.offsetController > 127 || zone.offsetDefault < 0 || zone.offsetDefault > 127) return false;
+    const auto low = std::int64_t(zone.start) + std::min(0, zone.offsetDepth);
+    const auto high = std::int64_t(zone.start) + std::max(0, zone.offsetDepth);
+    if (low < 0 || high >= std::numeric_limits<int>::max()
+        || (zone.end && high >= zone.end) || (zone.loop && high >= zone.loopEnd)) return false;
+    if (! zone.sample) return true;
+    return high < zone.sample->frameCount()
+        && (! zone.sample->stream || std::uint64_t(high) < zone.sample->left.size());
+}
+
 bool validMapping (const Zone& z) noexcept
 {
-    return z.root >= 0 && z.root <= 127 && z.low >= 0 && z.low <= z.high && z.high <= 127
+    return validStartRange(z) && z.root >= 0 && z.root <= 127 && z.low >= 0 && z.low <= z.high && z.high <= 127
         && z.soft >= 1 && z.soft <= z.hard && z.hard <= 127 && z.group >= 0 && z.group <= maxGroups
         && ((z.sequenceLength==0&&z.sequencePosition==0)||(z.group>0&&z.sequenceLength>=2&&z.sequenceLength<=100&&z.sequencePosition>=1&&z.sequencePosition<=z.sequenceLength))
         && z.folder >= 0 && z.folder < maxGroups && z.loopCrossfade >= -1 && z.loopCrossfade <= 1000000
@@ -144,6 +164,7 @@ void Engine::prepare (double rate) noexcept
 
 void Engine::use (const Bank& next) noexcept
 {
+    if (next.zones.size() > maxZones) { panic(); bank = nullptr; return; }
     if (revision != next.sampleRevision)
     {
         for (auto& voice : voices) voice = {};
@@ -221,7 +242,7 @@ void Engine::release (Voice& voice) noexcept
 
 void Engine::trigger (const Zone& zone, int source, int channel, int note, int velocity, bool releasing, int firstOverride, int endOverride, bool direct, bool legato, float inheritedReleaseGain) noexcept
 {
-    if (! zone.sample || zone.sample->frameCount() < 2 || zone.start < 0 || zone.start >= zone.sample->frameCount()
+    if (! zone.sample || !validStartRange(zone) || zone.sample->frameCount() < 2 || zone.start < 0 || zone.start >= zone.sample->frameCount()
         || zone.end < 0 || (zone.end && (zone.end <= zone.start || zone.end > zone.sample->frameCount()))) return;
     // Source-group limits are independent of the native articulation folders,
     // sequence IDs and choke IDs. Apply a bounded short fade to the oldest
@@ -267,7 +288,15 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     *voice = {};
     voice->sample = zone.sample.get();
     const int frames = zone.sample->frameCount();
-    voice->position = std::clamp (zone.start, 0, frames - 1);
+    int startFrame = zone.start;
+    if (! direct && zone.offsetController >= 0)
+    {
+        const auto& state = channels[static_cast<std::size_t>(channel)];
+        const auto cc = static_cast<std::size_t>(zone.offsetController);
+        const int value = source == 0 && state.received.test(cc) ? state.cc[cc] : zone.offsetDefault;
+        startFrame += static_cast<int>(std::int64_t(zone.offsetDepth) * value / 127);
+    }
+    voice->position = startFrame;
     voice->end = zone.end > 0 ? std::clamp (zone.end, zone.start + 1, frames) : frames;
     voice->channel = channel;
     voice->note = note;
@@ -329,7 +358,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     // Manual legato is an attack approximation, not a sustain latch or
     // monophonic choke. Limit the offset to the actual playable range and
     // avoid skipping across a loop boundary; retain a short anti-click ramp.
-    if(legato && !voice->authoredLegato && !releasing && !voice->oneShot && voice->sfz.enabled){
+    if(legato && zone.offsetController < 0 && !voice->authoredLegato && !releasing && !voice->oneShot && voice->sfz.enabled){
         const auto limit=voice->loop?std::min(voice->end,voice->loopEnd):voice->end;
         const auto available=std::max(0,limit-static_cast<int>(voice->position)-2);
         const auto skip=std::min(available/4,int(std::clamp(zone.sample->rate*.020,0.0,15360.0)));
@@ -372,45 +401,64 @@ void Engine::start (int source, int channel, int note, int velocity) noexcept
 void Engine::playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato, float inheritedReleaseGain, bool keyOnly) noexcept
 {
     std::array<unsigned, maxGroups + 1> count {}, index {};
-    const auto matches = [=, this] (const Zone& z)
+    // Cache the articulation decision for each folder during this one event.
+    GroupMask checked, enabled;
+    const auto matches = [&](const Zone& z)
     {
-        const auto* g = groupFor (z.folder);
-        const bool enabled = g ? (releasing ? mask.test(static_cast<std::size_t>(g->id)) : groupMatches (*g, channel)) : true;
-        return enabled && audible (z.folder) && (g && g->releaseTrigger) == releasing && (!releasing || (g && g->releaseKey==keyOnly))
-            && z.sample && z.sample->frameCount() >= 2 && validMapping (z)
-            && note >= z.low && note <= z.high && velocity >= z.soft && velocity <= z.hard;
-    };
-
-    // Indexed banks visit only regions that span this key. One match
-    // evaluation per candidate, preserving original region/sequence order.
-    std::array<const Zone*,maxZones> eligible;
-    std::size_t used=0;
-    const auto consider=[&](const Zone& z)
-    {
-        if(used<eligible.size()&&matches(z))
+        if (velocity < z.soft || velocity > z.hard) return false;
+        const auto* g = groupFor(z.folder);
+        if (g)
         {
-            eligible[used++]=&z;
-            if(z.group!=0)++count[static_cast<std::size_t>(z.group)];
+            const auto id = static_cast<std::size_t>(g->id);
+            if (!checked.test(id))
+            {
+                checked.set(id);
+                enabled.set(id, audible(z.folder)
+                    && (releasing ? mask.test(id) : groupMatches(*g, channel)));
+            }
+            return enabled.test(id);
+        }
+        return !releasing && audible(z.folder);
+    };
+    const auto event = releasing ? (keyOnly ? ZoneEvent::keyRelease : ZoneEvent::release) : ZoneEvent::attack;
+    const auto visit = [&](const auto& action)
+    {
+        if (bank->indexed)
+        {
+            const auto& notes = bank->eventZones[static_cast<std::size_t>(event)];
+            for (auto i : notes[static_cast<std::size_t>(note)])
+                if (const auto& z = bank->zones[i]; matches(z)) action(z);
+        }
+        else
+        {
+            // Direct engine callers may pass a small mutable bank without an index.
+            for (const auto& z : bank->zones)
+            {
+                const auto* g = groupFor(z.folder);
+                if (z.sample && z.sample->frameCount() >= 2 && validMapping(z)
+                    && note >= z.low && note <= z.high && (g && g->releaseTrigger) == releasing
+                    && (!releasing || (g && g->releaseKey == keyOnly)) && matches(z)) action(z);
+            }
         }
     };
-    if(bank->indexed)
-        for(auto i:bank->noteZones[static_cast<std::size_t>(note)])consider(bank->zones[i]);
-    else
-        for(const auto& z:bank->zones)consider(z);
-    // Resolve the sequence selection first; choke only existing voices, not
-    // other layers of the same incoming strike. IDs are independent of folders.
-    std::size_t selected=0;
-    for(std::size_t i=0;i<used;++i)
+    bool hasChoke = false;
+    visit([&](const Zone& z)
     {
-        const auto& z=*eligible[i];
-        const auto group=static_cast<std::size_t>(z.group);
-        if(group==0||(z.sequenceLength>0?unsigned(z.sequencePosition-1)==roundRobin[group]%unsigned(z.sequenceLength):index[group]++==roundRobin[group]%count[group]))
-            eligible[selected++]=&z;
-    }
-    for(std::size_t i=0;i<selected;++i)
+        if (z.group) ++count[static_cast<std::size_t>(z.group)];
+        hasChoke |= z.chokeGroup > 0;
+    });
+    const auto selected = [&](const Zone& z)
     {
-        const auto id=eligible[i]->chokeGroup;
-        if(id<=0)continue;
+        const auto group = static_cast<std::size_t>(z.group);
+        return group == 0 || (z.sequenceLength > 0
+            ? unsigned(z.sequencePosition - 1) == roundRobin[group] % unsigned(z.sequenceLength)
+            : index[group]++ == roundRobin[group] % count[group]);
+    };
+    // Choke pre-existing voices before triggering any selected layer.
+    if (hasChoke) visit([&](const Zone& z)
+    {
+        if (!selected(z) || z.chokeGroup <= 0) return;
+        const auto id = z.chokeGroup;
         for(auto& v:voices){
             if(!v.sample||v.source!=source||v.channel!=channel||v.offBy!=id)continue;
             v.down=false;
@@ -422,9 +470,13 @@ void Engine::playZones (int source, int channel, int note, int velocity, bool re
             // Never prolong an existing release or restart its fade.
             v.releaseStep=alreadyReleasing?std::max(previousStep,chokeStep):chokeStep;
         }
-    }
-    for(std::size_t i=0;i<selected;++i)
-        trigger(*eligible[i],source,channel,note,velocity,releasing,-1,-1,false,legato,inheritedReleaseGain);
+    });
+    index.fill(0);
+    visit([&](const Zone& z)
+    {
+        if (selected(z))
+            trigger(z,source,channel,note,velocity,releasing,-1,-1,false,legato,inheritedReleaseGain);
+    });
 
     for (std::size_t group = 1; group < roundRobin.size(); ++group)
         if (count[group] != 0)

@@ -340,6 +340,36 @@ int runLibraryTest()
         if(nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,stopped).wasOk()||stopped.directory!=File())return fail("NL4 pre-cancellation");
         std::puts("NL4: Standard-only enumeration, case resolution, bank macros, SHA checks, strict/review separation, native preset reopen and cancellation passed.");
     }
+    {
+        const auto bank=sandbox.getChildFile("Synthetic ordered bank.xml");
+        if(!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Personal Orchestra 5">
+<Define name="$layout" value="first"/>
+<AriaProgram name="Standard/First"><AriaElement path="first.sfz"/></AriaProgram>
+<Define name="$layout" value="second"/>
+<AriaProgram name="Standard/Second"><AriaElement path="second.sfz"><Define name="$layout" value="override"/></AriaElement></AriaProgram>
+</AriaBank>)xml"))return fail("NL7.3 ordered bank fixture");
+        const auto programs=recovery::readBank(bank,true,recovery::BankProfile::gpo5Standard);
+        if(programs.size()!=2||programs[0].id!="Standard/First"||programs[1].id!="Standard/Second"
+            ||programs[0].macros.at("$layout")!="first"||programs[1].macros.at("$layout")!="override")
+            return fail("NL7.3 ordered bank and override");
+    }
+    // Exercise expanded presets at both representative source region counts.
+    for(const int count : {2223,6916})
+    {
+        sampler::Instrument large;
+        sampler::SampleZone zone;
+        zone.file=sample;
+        zone.mapping.offsetController=64;
+        zone.mapping.offsetDepth=120;
+        large.zones.assign(static_cast<std::size_t>(count),zone);
+        sampler::Instrument reopenedLarge;
+        const auto doc=sampler::instrumentDocument(large,{});
+        if(sampler::readInstrumentDocument(doc,{},reopenedLarge).failed()
+            || reopenedLarge.zones.size()!=static_cast<std::size_t>(count)
+            || reopenedLarge.zones.back().mapping.offsetController!=64
+            || reopenedLarge.zones.back().mapping.offsetDepth!=120)
+            return fail("NL7.3 expanded preset and CC offset roundtrip");
+    }
     MemoryBlock originalAudio;
     if (! sample.loadFileAsData (originalAudio)) return fail ("read synthetic PCM before discovery");
     const auto originalAudioTime = sample.getLastModificationTime();

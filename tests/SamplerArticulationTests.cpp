@@ -87,7 +87,7 @@ int main()
         x.e.panic(); x.b.groups.clear(); x.b.zones.assign(1189,a); 
         for(auto& z:x.b.zones){z.folder=0;z.low=z.high=61;}
         x.b.zones.back().low=x.b.zones.back().high=60;
-        ++x.b.sampleRevision; x.use(); check(x.b.indexed&&x.b.noteZones[60].size()==1,"large instrument builds complete index");
+        ++x.b.sampleRevision; x.use(); check(x.b.indexed&&x.b.eventZones[0][60].size()==1,"large instrument builds complete index");
         x.on(); check(x.render()==.25f,"region beyond old limit plays");
         x.e.panic();
         // Independent sequence id beyond old sixteen-group ceiling.

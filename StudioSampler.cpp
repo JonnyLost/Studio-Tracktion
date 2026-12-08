@@ -20,7 +20,8 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 13;
+constexpr int version = 14;
+constexpr int previousZoneCapacity = 2048;
 constexpr auto maxPresetBytes = 40 * 1024 * 1024; // Bounded expanded v10 modulation payload.
 
 float bounded (const XmlElement& xml, const char* key, float fallback, float min, float max)
@@ -39,7 +40,9 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     const bool timbre=model.sourceStageHint.has_value()||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.timbre.active()||hasTimbreMod(e.mapping.sfz.mod);});
     const bool nl41=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){const auto& z=e.mapping;return z.sfz.sourceBend||z.sfz.sourceGainDb!=0||z.sequenceLength>0||(z.loop&&z.loopStart<z.start);});
     const bool nl42=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){const auto& f=e.mapping.sfz;return f.sourcePolyGroup||f.sourcePolyphony||f.sourceNotePolyphony;});
-    xml.setAttribute ("version", nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool nl73=model.zones.size()>previousZoneCapacity
+        || std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.offsetController>=0;});
+    xml.setAttribute ("version", nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -96,6 +99,12 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         }
         const auto& z = entry.mapping;
         node.setAttribute ("folder", entry.folder);
+        if(z.offsetController>=0)
+        {
+            node.setAttribute("offsetController",z.offsetController);
+            node.setAttribute("offsetDepth",z.offsetDepth);
+            node.setAttribute("offsetDefault",z.offsetDefault);
+        }
         node.setAttribute ("start", z.start);
         node.setAttribute ("end", z.end);
         node.setAttribute ("root", z.root);
@@ -235,7 +244,8 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
             }
             continue;
         }
-        if (model.zones.size() >= maxZones) return Result::fail ("Too many sample zones.");
+        if (model.zones.size() >= (xml->getIntAttribute("version")>=14 ? maxZones : previousZoneCapacity))
+            return Result::fail ("Too many sample zones for this preset schema.");
         if (! child->hasTagName ("ZONE")) return Result::fail ("Invalid sample zone.");
         SampleZone entry;
         const auto absolute = child->getStringAttribute ("file");
@@ -385,6 +395,15 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
             f.fadeInHigh = child->getIntAttribute ("sfzFadeInHigh");
             f.fadeOutLow = child->getIntAttribute ("sfzFadeOutLow", 127);
             f.fadeOutHigh = child->getIntAttribute ("sfzFadeOutHigh", 127);
+        }
+        if(child->hasAttribute("offsetController")||child->hasAttribute("offsetDepth")||child->hasAttribute("offsetDefault"))
+        {
+            const auto cc=sfz::integer(child->getStringAttribute("offsetController").toStdString());
+            const auto depth=sfz::integer(child->getStringAttribute("offsetDepth").toStdString());
+            const auto initial=sfz::integer(child->getStringAttribute("offsetDefault").toStdString());
+            if(xml->getIntAttribute("version")<14||!cc||*cc<0||*cc>127||!depth||!initial||*initial<0||*initial>127)
+                return Result::fail("Invalid trigger-time sample offset.");
+            z.offsetController=*cc;z.offsetDepth=*depth;z.offsetDefault=*initial;
         }
         if (! validMapping (z) || z.loopStart < 0 || z.loopEnd < z.loopStart
             || (z.loop && ! validLoop (z, std::numeric_limits<int>::max())))
@@ -559,6 +578,7 @@ Result readSample (const File& file, std::size_t budget, std::shared_ptr<const S
 
 bool primeZone (const Zone& z)
 {
+    if (! validStartRange(z)) return false;
     if (! z.sample || ! z.sample->stream) return true;
     auto& stream = *z.sample->stream;
     const auto prime = [&] (int frame)
@@ -1057,7 +1077,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 ? sfz::Resolver([&](const sfz::Path& path) {
                     const auto file=recovery->resolveDefinition(pathToFile(path));
                     return file==File()?sfz::Path{}:sfz::path(file.getFullPathName().toStdString());
-                }) : sfz::Resolver{}, recovery ? recovery->installationMacros : sfz::MacroBindings{});
+                }) : sfz::Resolver{}, recovery ? recovery->installationMacros : sfz::MacroBindings{},
+            recovery && recovery->sourceSyntax ? *recovery->sourceSyntax : sfz::SourceSyntax{});
     }
     catch (const std::exception& e) { return Result::fail ("Cannot parse SFZ: " + String (e.what())); }
     if (aborted()) return Result::fail ("Import cancelled.");
@@ -1153,10 +1174,24 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         try{modulation=sfz::translateModulation(document,o);}
         catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
         for(const auto& message:modulation.warnings){warn(message);limitedHeader=true;}
+        const bool mapOffsets=!recovery||recovery->controllerOffsets;
+        int offsetController=-1, offsetDepth=0;
         std::set<int> controllers;
         bool unsupportedCondition = false;
         for (const auto& [key, value] : o)
         {
+            if(mapOffsets&&(key.starts_with("offset_oncc")||key.starts_with("offset_cc")))
+            {
+                const auto controller=sfz::integer(key.substr(key.starts_with("offset_oncc")?11:9));
+                const auto depth=sfz::integer(value);
+                if(!controller||*controller<0||*controller>127||!depth||offsetController>=0)
+                    return Result::fail(String(prefix+"Unsupported sample offset route. Expected one integer MIDI CC depth."));
+                offsetController=*controller;offsetDepth=*depth;
+                if(recovery)classifications[key]="trigger-time native sample offset";
+                continue;
+            }
+            if(mapOffsets&&(key.starts_with("offset_curvecc")||key.starts_with("offset_stepcc")||key.starts_with("offset_smoothcc")))
+                return Result::fail(String(prefix+"Unsupported sample offset curve, step or smoothing."));
             if(modulation.consumed.count(key)){
                 if(recovery)classifications[key]="native modulation mapping; event/curve semantics require playback validation";
                 continue;
@@ -1312,6 +1347,9 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         const auto curve = sfz::lower (get ("xf_velcurve", "power"));
         x.powerFade = curve != "gain";
         if (curve != "power" && curve != "gain") invalid = "xf_velcurve=" + curve;
+        z.offsetController=offsetController;
+        z.offsetDepth=offsetDepth;
+        if(offsetController>=0) z.offsetDefault=integer("set_cc"+std::to_string(offsetController),0,0,127);
         z.start = integer ("offset", 0, 0, std::numeric_limits<int>::max() - 2);
         if (has ("end")) z.end = integer ("end", 0, 0, std::numeric_limits<int>::max() - 2) + 1;
         const auto mode = sfz::lower (get ("loop_mode"));
@@ -1427,6 +1465,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                     warn (prefix + "loop crossfade limited by native loop length.");
             }
             else if (z.loopEnd == 0) z.loopEnd = frames;
+            if (!validStartRange(z))
+                return Result::fail(String(prefix+"Controller offset range exceeds sample, loop, or resident stream preload."));
             if (primeZone (z)) { ++playable; if (z.sample->stream) ++streamed; }
             else { entry.problem = "Could not preload streamed start or loop"; z.sample.reset(); }
         }
