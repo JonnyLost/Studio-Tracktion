@@ -8,6 +8,27 @@
 namespace studio
 {
 enum class DockMode { compact, split, expanded };
+// Logical component dimensions only; backing pixels belong to the OS peer.
+enum class WorkspaceProfile { automatic, compact, standard, expanded, highResolution };
+inline constexpr WorkspaceProfile workspaceProfile(int width,int height)
+{
+    if(width<1320||height<740)return WorkspaceProfile::compact;
+    if(width>=2300&&height>=1250)return WorkspaceProfile::highResolution;
+    if(width>=1700&&height>=900)return WorkspaceProfile::expanded;
+    return WorkspaceProfile::standard;
+}
+inline constexpr int recommendedInterfaceScale(int width,int height)
+{
+    switch(workspaceProfile(width,height))
+    {
+        case WorkspaceProfile::highResolution: return width>=3200&&height>=1800?125:110;
+        case WorkspaceProfile::expanded: return 110;
+        default:return 100;
+    }
+}
+struct SideAllocation { int library, inspector, arrangement; };
+struct KeyboardAllocation { int height, divider; };
+
 struct DockRoom { int panelHeight, splitLimit; };
 enum class Workspace { closed, instruments, channel, stage, articulations, piano, mix, midi, rooms, microphones, resources, instrumentEditor, orchestraSeating, filmScoring, count };
 
@@ -79,6 +100,38 @@ public:
 
     bool dropoutsFitHeader (int width) const { return resourcesFitHeader (width - span (resourceXRWidth)); }
 
+    // Preferences are logical points at 100%; allocation never overwrites them.
+    SideAllocation sideAllocation(int available, bool libraryOpen, bool inspectorOpen,
+                                  int libraryPreferred, int inspectorPreferred, bool hostedInspector,
+                                  WorkspaceProfile profile) const
+    {
+        available=std::max(0,available);
+        const int reserve=std::min(available,trackHeader()+scrollbar()+px(profile==WorkspaceProfile::compact?235:285));
+        const int budget=available-reserve;
+        int lib=libraryOpen?std::clamp(px(libraryPreferred),px(180),px(520)):0;
+        int ins=inspectorOpen?std::clamp(std::max(px(inspectorPreferred),span(hostedInspector?365:205)),px(205),std::max(px(205),span(510))):0;
+        if(profile==WorkspaceProfile::compact&&libraryOpen&&inspectorOpen)
+        {lib=std::min(lib,span(265));ins=std::min(ins,span(295));}
+        const int libMin=libraryOpen?std::min(lib,px(180)):0;
+        const int insMin=inspectorOpen?std::min(ins,px(205)):0;
+        int excess=std::max(0,lib+ins-budget);
+        const int reduceLib=std::min(excess,lib-libMin);lib-=reduceLib;excess-=reduceLib;
+        const int reduceIns=std::min(excess,ins-insMin);ins-=reduceIns;excess-=reduceIns;
+        // At extreme manual magnification there may not be room for both
+        // minimum-width panels. Keep a nonnegative shared allocation.
+        if(excess>0&&lib+ins>0)
+        {const int total=lib+ins;lib=budget*lib/total;ins=budget-lib;}
+        return {lib,ins,available-lib-ins};
+    }
+    KeyboardAllocation keyboardAllocation(int available,int preferred,WorkspaceProfile profile) const
+    {
+        const int divider=px(10);
+        const int minimumArrangement=control(29)+control(26)+control(18)+px(65);
+        const int maxHeight=std::max(0,available-minimumArrangement-divider);
+        const int target=profile==WorkspaceProfile::compact?std::min(preferred,160):preferred;
+        const int height=std::min(maxHeight,std::clamp(px(target),px(100),px(300)));
+        return {height,height>0?divider:0};
+    }
     int defaultWorkspaceHeight (int windowHeight) const { return std::max (0, windowHeight) * 37 / 100; }
 
     DockRoom dockRoom (int available, int preferred, DockMode mode) const

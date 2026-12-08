@@ -637,7 +637,11 @@ public:
         followSelectedMidi = prefs.getBoolValue ("studio.midiFollowSelection", true);
         inspectorOpen = prefs.getBoolValue ("studio.inspectorOpen", false);
         showRoomReturnTrack = prefs.getBoolValue ("studio.showRoomReturnTrack", false);
-        inspectorWidth = prefs.getIntValue ("studio.inspectorWidth", 375);
+        inspectorWidth = jlimit(205,510,prefs.getIntValue ("studio.inspectorWidth", 375));
+        libraryWidth = jlimit(180,520,prefs.getIntValue("studio.libraryWidth",320));
+        keyboardPreferredHeight = jlimit(100,300,prefs.getIntValue("studio.keyboardHeight",185));
+        autoInterfaceScale = prefs.getBoolValue("studio.autoInterfaceScale", !prefs.containsKey("studio.interfaceScale"));
+        workspaceProfileOverride = static_cast<studio::WorkspaceProfile>(jlimit(0,4,prefs.getIntValue("studio.workspaceProfile",0)));
         showTransportCycle = prefs.getBoolValue ("studio.transportCycle", true);
         showTransportClick = prefs.getBoolValue ("studio.transportClick", true);
         showTransportElapsed = prefs.getBoolValue ("studio.transportElapsed", true);
@@ -684,9 +688,7 @@ public:
         inspectorDrawer.onClose = [this] { setInspectorOpen (false); };
         inspectorDrawer.onWidthChanged = [this] (int width)
         {
-            inspectorWidth = jlimit (studio::appearance.span (205),
-                                     jmin (studio::appearance.span (510), jmax (studio::appearance.span (205), getWidth() - studio::appearance.span (220))),
-                                     width);
+            inspectorWidth = jlimit(205,510,roundToInt(width*100.0/studio::appearance.interfacePercent()));
             engine.getPropertyStorage().getPropertiesFile().setValue ("studio.inspectorWidth", inspectorWidth);
             resized();
         };
@@ -949,7 +951,12 @@ public:
         addChildComponent (workspaceSummary);
         addChildComponent (browser);
         browser.onClose = [this] { setLibraryOpen (false); };
-        browser.onWidthChanged = [this] (int width) { libraryWidth = jlimit (studio::appearance.px (220), studio::appearance.px (460), width); resized(); };
+        browser.onWidthChanged = [this] (int width)
+        {
+            libraryWidth=jlimit(180,520,roundToInt(width*100.0/studio::appearance.interfacePercent()));
+            engine.getPropertyStorage().getPropertiesFile().setValue("studio.libraryWidth",libraryWidth);
+            resized();
+        };
         workspaceBody.addChildComponent (channelInspector);
         workspaceBody.addChildComponent (mixer);
         configureInstrumentWorkflow();
@@ -1022,6 +1029,16 @@ public:
         };
         monitor.onToggleDock = [this] { toggleMonitorDock(); };
 
+        addChildComponent (keyboardDivider);
+        keyboardDivider.setTitle("Resize docked keyboard");
+        keyboardDivider.setDescription("Drag or press Up or Down to resize the keyboard.");
+        keyboardDivider.getSize=[this]{return keyboardDockSurround.getHeight();};
+        keyboardDivider.resizePane=[this](int height)
+        {
+            keyboardPreferredHeight=jlimit(100,300,roundToInt(height*100.0/studio::appearance.interfacePercent()));
+            engine.getPropertyStorage().getPropertiesFile().setValue("studio.keyboardHeight",keyboardPreferredHeight);
+            resized();
+        };
         addChildComponent (keyboardDockSurround);
         addChildComponent (dockedKeyboard);
         dockedKeyboard.setDocked (true);
@@ -1670,9 +1687,12 @@ public:
     {
         const auto& m = studio::appearance;
         auto area = getLocalBounds();
+        const auto profile = currentWorkspaceProfile();
+        scheduleAutomaticAppearance();
         const int projectHeight = m.control (31, 12);
+        const int effectiveTransport = profile==studio::WorkspaceProfile::compact && transportSize==1 ? 0 : transportSize;
         const int transportHeight = jmax (m.control (44, 12),
-            m.px (transportSize == 0 ? 47 : (transportSize == 2 ? 78 : 64)));
+            m.px (effectiveTransport == 0 ? 47 : (effectiveTransport == 2 ? 78 : 64)));
         topBar = area.removeFromTop (projectHeight + transportHeight + m.px (6));
         auto commands = topBar.withHeight (projectHeight).reduced (m.px (10), m.px (2));
        #if JUCE_MAC
@@ -1831,24 +1851,24 @@ public:
         // reduced width before any layout or ruler calculations.
         const bool performanceInspector = inspectorOpen && workflowTrack() != nullptr
             && dynamic_cast<te::ExternalPlugin*> (studio::findInstrument (*workflowTrack())) != nullptr;
-        const int minInspector = m.span (performanceInspector ? 365 : 205);
-        const int visibleInspectorWidth = jlimit (minInspector,
-            jmax (minInspector, jmin (m.span (510), area.getWidth() - m.span (265))),
-            jmax (inspectorWidth, minInspector));
-        const auto inspectorRegion = inspectorOpen ? area.removeFromRight (visibleInspectorWidth)
-                                                   : Rectangle<int>();
-        const int libraryRoom = jmax (0, area.getWidth() - m.span (240));
-        const auto libraryRegion = libraryOpen ? area.removeFromLeft (jmin (libraryRoom, libraryWidth)) : Rectangle<int>();
+        const auto sides=m.sideAllocation(area.getWidth(),libraryOpen,inspectorOpen,
+                                           libraryWidth,inspectorWidth,performanceInspector,profile);
+        const auto inspectorRegion=inspectorOpen?area.removeFromRight(sides.inspector):Rectangle<int>();
+        const auto libraryRegion=libraryOpen?area.removeFromLeft(sides.library):Rectangle<int>();
         browser.setBounds (libraryRegion);
         browser.setVisible (libraryOpen && ! libraryRegion.isEmpty());
         layoutPerformance (area);
-        layoutDock (area);
-        if (keyboardDocked)
+        const auto keyboardPlan=keyboardDocked?m.keyboardAllocation(area.getHeight(),keyboardPreferredHeight,profile)
+                                             :studio::KeyboardAllocation{0,0};
+        // Reserve the keyboard before the lower editor consumes the available height.
+        layoutDock (area,keyboardPlan.height+keyboardPlan.divider);
+        if (keyboardDocked && keyboardPlan.height>0)
         {
-            // A single low-profile dock: expand the actual keyboard for easier
-            // playing, with a continuous walnut piano casing behind it.
-            const int height = jlimit (m.px (160), m.px (202), area.getHeight() / 2);
+            const auto actual=m.keyboardAllocation(area.getHeight(),keyboardPreferredHeight,profile);
+            const int height=actual.height;
             const auto dockArea = area.removeFromBottom (height);
+            keyboardDivider.setBounds(area.removeFromBottom(actual.divider));
+            keyboardDivider.setVisible(actual.divider>0);
             const int width = jmin (dockArea.getWidth() - m.px (10), m.span (1340));
             const auto instrumentBounds = dockArea.withSizeKeepingCentre (
                 jmax (1, width), jmax (1, height - m.px (5)));
@@ -1857,13 +1877,17 @@ public:
                 -dockArea.getX(), -dockArea.getY()));
             keyboardDockSurround.setVisible (true);
             dockedKeyboard.setBounds (instrumentBounds);
-            dockedKeyboard.setVisible (true);
+            dockedKeyboard.setVisible (height>0);
             dockedKeyboard.toFront (false);
+            keyboardDivider.toFront(false);
         }
         else
         {
+            if(dockedKeyboard.isVisible())dockedKeyboard.releaseNotes();
             dockedKeyboard.setVisible (false);
             keyboardDockSurround.setVisible (false);
+            keyboardDivider.setVisible(false);
+            keyboardDivider.setBounds({});
         }
         arrangementTools = area.removeFromTop (m.control (29));
         auto tools = arrangementTools.reduced (m.px (5), m.px (2));
@@ -1916,8 +1940,8 @@ public:
         // The Inspector starts below the transport and runs beside the full
         // arrangement and lower workspace. Nothing is painted underneath it.
         inspectorDrawer.setBounds (inspectorRegion);
-        inspectorDrawer.setVisible (inspectorOpen);
-        if (inspectorOpen) inspectorDrawer.toFront (false);
+        inspectorDrawer.setVisible (inspectorOpen && !inspectorRegion.isEmpty());
+        if (inspectorDrawer.isVisible()) inspectorDrawer.toFront (false);
         environmentWelcome.setBounds (getLocalBounds());
         if (environmentWelcome.isVisible()) environmentWelcome.toFront (false);
         else environmentWelcome.layoutJournalInStudio (*this);
@@ -1965,6 +1989,91 @@ public:
         return menu;
     }
 
+    studio::WorkspaceProfile currentWorkspaceProfile() const
+    {
+        return workspaceProfileOverride==studio::WorkspaceProfile::automatic
+            ?studio::workspaceProfile(getWidth(),getHeight()):workspaceProfileOverride;
+    }
+    void enableAdaptiveAppearance()
+    {
+        adaptiveAppearanceActive=true;
+        scheduleAutomaticAppearance();
+    }
+    void scheduleAutomaticAppearance()
+    {
+        if(!adaptiveAppearanceActive||!autoInterfaceScale||appearanceUpdatePending||getWidth()<=0||getHeight()<=0)return;
+        if(studio::appearance.interfacePercent()==studio::recommendedInterfaceScale(getWidth(),getHeight()))return;
+        appearanceUpdatePending=true;
+        const SafePointer<StudioView> safe(this);
+        MessageManager::callAsync([safe]
+        {
+            if(!safe)return;
+            safe->appearanceUpdatePending=false;
+            if(!safe->autoInterfaceScale||ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown())return;
+            const auto target=studio::recommendedInterfaceScale(safe->getWidth(),safe->getHeight());
+            if(target!=studio::appearance.interfacePercent())
+                safe->applyAppearance(target,studio::appearance.textPercent(),false);
+        });
+    }
+    void chooseAutomaticScale()
+    {
+        autoInterfaceScale=true;
+        auto& prefs=engine.getPropertyStorage().getPropertiesFile();
+        prefs.setValue("studio.autoInterfaceScale",true);prefs.saveIfNeeded();
+        scheduleAutomaticAppearance();
+    }
+    void chooseTextSize(int percent)
+    {
+        engine.getPropertyStorage().getPropertiesFile().setValue("studio.textScale",percent);
+        engine.getPropertyStorage().getPropertiesFile().saveIfNeeded();
+        applyAppearance(studio::appearance.interfacePercent(),percent,false);
+    }
+    void chooseWorkspaceProfile(studio::WorkspaceProfile profile)
+    {
+        workspaceProfileOverride=profile;
+        auto& prefs=engine.getPropertyStorage().getPropertiesFile();
+        prefs.setValue("studio.workspaceProfile",(int)profile);prefs.saveIfNeeded();
+        resized();
+    }
+    PopupMenu interfaceScaleMenu()
+    {
+        PopupMenu menu;const SafePointer<StudioView> safe(this);
+        menu.addItem("Automatic",true,autoInterfaceScale,[safe]{if(safe)safe->chooseAutomaticScale();});
+        for(auto percent:studio::AppearanceMetrics::interfaceOptions)
+            menu.addItem(String(percent)+"%",true,!autoInterfaceScale&&studio::appearance.interfacePercent()==percent,
+                         [safe,percent]{if(safe)safe->applyAppearance(percent,studio::appearance.textPercent(),true);});
+        return menu;
+    }
+    PopupMenu workspaceProfileMenu()
+    {
+        PopupMenu menu;const SafePointer<StudioView> safe(this);
+        const char* labels[]={"Automatic","Compact","Standard","Expanded","High Resolution"};
+        for(int i=0;i<5;++i)
+            menu.addItem(labels[i],true,(int)workspaceProfileOverride==i,[safe,i]{if(safe)safe->chooseWorkspaceProfile(static_cast<studio::WorkspaceProfile>(i));});
+        return menu;
+    }
+    PopupMenu textSizeMenu()
+    {
+        PopupMenu menu;const SafePointer<StudioView> safe(this);
+        const char* labels[]={"Standard","Large","Extra Large"};
+        for(int i=0;i<3;++i)
+        {
+            const auto percent=studio::AppearanceMetrics::textOptions[(size_t)i];
+            menu.addItem(labels[i],true,studio::appearance.textPercent()==percent,[safe,percent]{if(safe)safe->chooseTextSize(percent);});
+        }
+        return menu;
+    }
+    void resetRecommendedAppearance()
+    {
+        inspectorWidth=375;libraryWidth=320;keyboardPreferredHeight=185;
+        auto& prefs=engine.getPropertyStorage().getPropertiesFile();
+        prefs.setValue("studio.inspectorWidth",inspectorWidth);
+        prefs.setValue("studio.libraryWidth",libraryWidth);
+        prefs.setValue("studio.keyboardHeight",keyboardPreferredHeight);
+        chooseWorkspaceProfile(studio::WorkspaceProfile::automatic);
+        chooseTextSize(100);
+        chooseAutomaticScale();
+    }
     void applyAppearance (int scale, int textSize, bool persist)
     {
         auto& m = studio::appearance;
@@ -1974,6 +2083,8 @@ public:
         if (persist)
         {
             auto& prefs = engine.getPropertyStorage().getPropertiesFile();
+            autoInterfaceScale=false;
+            prefs.setValue("studio.autoInterfaceScale",false);
             prefs.setValue ("studio.interfaceScale", m.interfacePercent());
             prefs.setValue ("studio.textScale", m.textPercent());
             prefs.saveIfNeeded();
@@ -2213,19 +2324,8 @@ public:
 
     void showViewOptions()
     {
-        PopupMenu scale, textSize;
         const auto& metrics = studio::appearance;
         auto safe = SafePointer<StudioView> (this);
-        for (auto percent : studio::AppearanceMetrics::interfaceOptions)
-            scale.addItem (String (percent) + "%", true, metrics.interfacePercent() == percent,
-                [safe, percent] { if (safe != nullptr) safe->applyAppearance (percent, studio::appearance.textPercent(), true); });
-        static constexpr const char* labels[] { "Standard", "Large", "Extra Large" };
-        for (size_t i = 0; i < studio::AppearanceMetrics::textOptions.size(); ++i)
-        {
-            const auto percent = studio::AppearanceMetrics::textOptions[i];
-            textSize.addItem (labels[i], true, metrics.textPercent() == percent,
-                [safe, percent] { if (safe != nullptr) safe->applyAppearance (studio::appearance.interfacePercent(), percent, true); });
-        }
         PopupMenu menu;
         menu.addItem ("Ostinato Engine...", edit!=nullptr, false, [safe]{if(safe!=nullptr)safe->showOstinato();});
         menu.addItem ("Composer's Desk...", [safe]
@@ -2279,8 +2379,9 @@ public:
         });
         menu.addSeparator();
         menu.addSubMenu ("Color Theme", themeMenu());
-        menu.addSubMenu ("Interface Scale", scale);
-        menu.addSubMenu ("Text Size", textSize);
+        menu.addSubMenu ("Interface Scale", interfaceScaleMenu());
+        menu.addSubMenu ("Text Size", textSizeMenu());
+        menu.addSubMenu ("Adaptive Workspace Profile",workspaceProfileMenu());
         menu.addSeparator();
         menu.addItem ("Increase Interface Scale", metrics.interfacePercent() < 175, false,
             [safe] { if (safe != nullptr) safe->applyAppearance (studio::appearance.adjacentInterfacePercent (1),
@@ -2288,7 +2389,7 @@ public:
         menu.addItem ("Decrease Interface Scale", metrics.interfacePercent() > 100, false,
             [safe] { if (safe != nullptr) safe->applyAppearance (studio::appearance.adjacentInterfacePercent (-1),
                                                                 studio::appearance.textPercent(), true); });
-        menu.addItem ("Reset Appearance", [safe] { if (safe != nullptr) safe->applyAppearance (100, 100, true); });
+        menu.addItem ("Reset to Recommended Appearance", [safe] { if (safe != nullptr) safe->resetRecommendedAppearance(); });
         menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&viewButton));
     }
 
@@ -2428,6 +2529,9 @@ public:
                 add (mTransportLarge, "Transport Size: Large", true, transportSize == 2);
                 menu.addSeparator();
                 menu.addSubMenu ("Color Theme", themeMenu());
+                menu.addSubMenu ("Interface Scale",interfaceScaleMenu());
+                menu.addSubMenu ("Text Size",textSizeMenu());
+                menu.addSubMenu ("Adaptive Workspace Profile",workspaceProfileMenu());
                 add (mScaleDown, "Decrease Interface Scale", studio::appearance.interfacePercent() > 100);
                 add (mScaleUp, "Increase Interface Scale", studio::appearance.interfacePercent() < 175);
                 add (mScaleReset, "Reset Appearance");
@@ -2620,7 +2724,7 @@ public:
             }
             case mScaleUp: applyAppearance (studio::appearance.adjacentInterfacePercent (1), studio::appearance.textPercent(), true); break;
             case mScaleDown: applyAppearance (studio::appearance.adjacentInterfacePercent (-1), studio::appearance.textPercent(), true); break;
-            case mScaleReset: applyAppearance (100, 100, true); break;
+            case mScaleReset: resetRecommendedAppearance(); break;
             case mCompact: setDockMode (DockMode::compact); break;
             case mSplit: setDockMode (DockMode::split); break;
             case mExpanded: setDockMode (DockMode::expanded); break;
@@ -2698,6 +2802,10 @@ private:
     bool inspectorOpen = false;
     bool libraryOpen = false;
     int libraryWidth = 320;
+    int keyboardPreferredHeight=185;
+    WorkspaceDivider keyboardDivider;
+    bool autoInterfaceScale=false,adaptiveAppearanceActive=false,appearanceUpdatePending=false;
+    studio::WorkspaceProfile workspaceProfileOverride=studio::WorkspaceProfile::automatic;
     te::EditItemID libraryTrack;
     String librarySound;
     bool showRoomReturnTrack = false; // Visual-only arrangement preference.
@@ -3101,6 +3209,12 @@ private:
                                  + m.control (34) + m.control (24);
             panelHeight = jmin (panelHeight, area.getHeight() - reserved);
         }
+        if(keyboardDocked)
+        {
+            const auto keyboard=m.keyboardAllocation(area.getHeight(),keyboardPreferredHeight,currentWorkspaceProfile());
+            const int reserve=m.control(29)+m.control(26)+m.control(18)+m.px(65)+keyboard.height+keyboard.divider;
+            panelHeight=jmin(panelHeight,area.getHeight()-reserve);
+        }
         const int usableHeight = m.control (28, 12) + m.line (11, 2) + m.line (12, 2) + m.px (33);
         performance.setVisible (visible && mode == studio::PerformanceMode::full && panelHeight >= usableHeight);
         if (performance.isVisible())
@@ -3113,10 +3227,10 @@ private:
             || (workspace == Workspace::instrumentEditor && ! instrumentWorkspace.isFloating());
     }
 
-    void layoutDock (Rectangle<int>& arrangement)
+    void layoutDock (Rectangle<int>& arrangement,int reservedKeyboard=0)
     {
         const auto& m = studio::appearance;
-        const int available = arrangement.getHeight();
+        const int available = jmax(0,arrangement.getHeight()-reservedKeyboard);
         const bool unifiedInstrumentHeader = workspace == Workspace::instrumentEditor
             && dockMode != DockMode::compact && ! instrumentWorkspace.isFloating()
             && instrumentWorkspace.getEditor() != nullptr;
@@ -8717,7 +8831,7 @@ private:
         };
         panel->restoreAppearance = [safe]
         {
-            if (safe != nullptr) safe->applyAppearance (100, 100, true);
+            if (safe != nullptr) safe->resetRecommendedAppearance();
         };
         options.content.setOwned (panel.release());
         options.content->setSize (jmin (getWidth() - 30, 510), 310);
@@ -10569,7 +10683,7 @@ class StudioApplication final : public JUCEApplication
         {
             setUsingNativeTitleBar (true);
             setResizable (true, false);
-            setResizeLimits (920, 500, 2600, 1800);
+            setResizeLimits (920, 500, 3840, 2160);
             setContentOwned (new StudioView (showWelcome), true);
             if (const auto* display = Desktop::getInstance().getDisplays().getPrimaryDisplay())
             {
@@ -10585,6 +10699,7 @@ class StudioApplication final : public JUCEApplication
             // Welcome nor project transitions resize it. The macOS green
             // button remains available to return to the normal window.
             setFullScreen (true);
+            static_cast<StudioView*>(getContentComponent())->enableAdaptiveAppearance();
         }
         void closeButtonPressed() override { JUCEApplication::getInstance()->systemRequestedQuit(); }
     };

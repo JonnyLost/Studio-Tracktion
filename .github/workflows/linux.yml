@@ -16,6 +16,7 @@ on:
       - integration/studio-unified-desk-g17
       - integration/studio-unified-u2
       - integration/studio-unified-u21
+      - feature/studio-adaptive-interface-c101
       - feature/studio-native-library-gpo4-nl0
       - feature/studio-native-library-gpo4-nl31
       - feature/studio-native-library-gpo4-nl32

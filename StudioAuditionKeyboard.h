@@ -504,7 +504,7 @@ public:
 
     void resized() override
     {
-        auto content = getLocalBounds().reduced (10, 7);
+        auto content = getLocalBounds().reduced (10, dockedMode && getHeight()<150 ? 3 : 7);
         if (! dockedMode)
         {
             auto top = content.removeFromTop (topEdge - 7);
@@ -526,14 +526,14 @@ public:
         const int fullWidth = content.getWidth();
         int leftW = juce::jlimit (90, 147, fullWidth / 7);
         int rightW = juce::jlimit (176, 254, fullWidth / 4);
-        if (fullWidth < 760) { leftW = 93; rightW = 176; }
+        if (fullWidth < 760) { leftW = juce::jmin(93,fullWidth/5); rightW = juce::jmin(176,fullWidth/3); }
         leftPlate = content.removeFromLeft (leftW);
         content.removeFromLeft (7);
         rightPlate = content.removeFromRight (rightW);
         content.removeFromRight (7);
         keyPlate = content;
 
-        auto left = leftPlate.reduced (8, 7);
+        auto left = leftPlate.reduced (juce::jmin(8,leftPlate.getWidth()/5), dockedMode && getHeight()<150 ? 2 : 7);
         const int wheelW = left.getWidth() / 2;
         bend.setBounds (left.removeFromLeft (wheelW).removeFromTop (
             juce::jmax (30, leftPlate.getHeight() - 33)));
@@ -549,7 +549,7 @@ public:
         brightness.setBounds (right.removeFromLeft (colW).reduced (2, 6).withTrimmedBottom (13));
         room.setBounds (right.reduced (2, 6).withTrimmedBottom (13));
 
-        keys.setBounds (keyPlate.reduced (8, 10));
+        keys.setBounds (keyPlate.reduced (juce::jmin(8,keyPlate.getWidth()/5), dockedMode && getHeight()<150 ? 3 : 10));
         keys.setKeyWidth (juce::jlimit (13.0f, 21.0f, keys.getWidth() / 33.0f));
     }
 
