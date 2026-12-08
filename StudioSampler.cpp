@@ -665,19 +665,32 @@ void prepareSamples (Instrument& next, const Instrument& current, std::atomic<bo
                      std::atomic<int>* regionsCompleted = nullptr)
 {
     const auto layout=next.zones.size()>previousZoneCapacity?StreamLayout::compact:StreamLayout::standard;
+    // Index candidates by file once instead of scanning every unrelated
+    // region for each sample. Keep the existing identity checks, ordering,
+    // memory accounting and per-region stream priming.
+    std::map<String,std::vector<const SampleZone*>> nextByFile,currentByFile;
+    for(const auto& entry:next.zones)nextByFile[entry.file.getFullPathName()].push_back(&entry);
+    for(const auto& entry:current.zones)currentByFile[entry.file.getFullPathName()].push_back(&entry);
     int processed=0;
     for (auto& entry : next.zones)
     {
         if (cancelled && cancelled->load()) return;
         const ScopeGuard count{[&]{if(regionsCompleted)regionsCompleted->store(++processed);}};
         auto& sample = entry.mapping.sample;
-        const auto reuse = [&] (const auto& zone) { return currentSample (zone, entry.file, entry.soundFont); };
-        if (auto loaded = std::find_if (next.zones.begin(), next.zones.end(), reuse); loaded != next.zones.end())
-            sample = loaded->mapping.sample;
-        else if (auto previous = std::find_if (current.zones.begin(), current.zones.end(), reuse);
-                 previous != current.zones.end() && previous->file.existsAsFile()
-                    && previous->mapping.sample->bytes() <= maxBankBytes - sampleBytes (next))
-            sample = previous->mapping.sample;
+        const auto key=entry.file.getFullPathName();
+        const auto find=[&](const auto& index)->const SampleZone*{
+            const auto candidates=index.find(key);
+            if(candidates==index.end())return nullptr;
+            for(const auto* zone:candidates->second)
+                if(currentSample(*zone,entry.file,entry.soundFont))return zone;
+            return nullptr;
+        };
+        if(auto* loaded=find(nextByFile))
+            sample=loaded->mapping.sample;
+        else if(auto* previous=find(currentByFile);
+                previous&&previous->file.existsAsFile()
+                    &&previous->mapping.sample->bytes()<=maxBankBytes-sampleBytes(next))
+            sample=previous->mapping.sample;
         else
         {
             const auto budget = maxBankBytes - sampleBytes (next);
@@ -728,23 +741,37 @@ Result ProjectSamplePreparation::prepare(const File& project,const File& catalog
 {
     source=project;size=project.getSize();modified=project.getLastModificationTime().toMilliseconds();
     if(cancelled.load())return Result::fail("Project loading cancelled.");
-    auto xml=XmlDocument::parse(project);
-    if(!xml||!xml->hasTagName("EDIT"))return Result::fail("Could not read this Studio project.");
-    std::vector<String> documents;
-    std::function<void(const XmlElement&)> visit=[&](const XmlElement& element){
+    document=XmlDocument::parse(project);
+    if(!document||!document->hasTagName("EDIT"))return Result::fail("Could not read this Studio project.");
+    struct Source{String raw,name;};
+    std::vector<Source> documents;
+    std::function<void(const XmlElement&,String)> visit=[&](const XmlElement& element,String name){
         if(cancelled.load())return;
-        if(element.hasTagName("PLUGIN")&&element.getStringAttribute("type")==Plugin::xmlTypeName){
+        if(element.hasTagName("TRACK")&&element.getStringAttribute("name").isNotEmpty())
+            name=element.getStringAttribute("name");
+        // Tracktion may normalize plugin type identifiers. This private
+        // state property is authoritative for identifying sampler data.
+        if(element.hasTagName("PLUGIN")&&element.hasAttribute("studioSamplerState")){
             auto raw=element.getStringAttribute("studioSamplerState");
-            if(raw.isNotEmpty())documents.push_back(std::move(raw));
+            if(raw.isNotEmpty())documents.push_back({std::move(raw),name.isNotEmpty()?name:String("Studio Sampler")});
         }
-        for(auto* child:element.getChildIterator())visit(*child);
+        for(auto* child:element.getChildIterator())visit(*child,name);
     };
-    visit(*xml);
-    total.store(static_cast<int>(documents.size()));
+    visit(*document,{});
+    {
+        const ScopedLock lock(progressLock);
+        total.store(static_cast<int>(documents.size()));
+        currentName=documents.empty()?String():documents.front().name;
+    }
     entries.reserve(documents.size());
-    for(auto& raw:documents){
+    for(auto& sourceState:documents){
         if(cancelled.load())return Result::fail("Project loading cancelled.");
-        Entry entry;entry.raw=std::move(raw);
+        {
+            const ScopedLock lock(progressLock);
+            currentName=sourceState.name;
+            regions.store(0);regionsCompleted.store(0);
+        }
+        Entry entry;entry.raw=std::move(sourceState.raw);
         auto result=readProjectInstrumentDocument(entry.raw,project.getParentDirectory(),entry.instrument,catalog);
         entry.error=result.getErrorMessage();
         if(result.failed())entry.instrument={};
@@ -775,6 +802,7 @@ bool ProjectSamplePreparation::consume(const String& raw,const File& base,
     if(found==entries.end())return false;
     next=std::move(found->instrument);error=std::move(found->error);
     entries.erase(found);
+    ++reused;
     return true;
 }
 

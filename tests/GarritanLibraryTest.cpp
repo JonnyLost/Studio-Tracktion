@@ -381,7 +381,7 @@ int runLibraryTest()
         auto* track=edit.createNewChildElement("TRACK");
         for(int i=0;i<2;++i){
             auto* plugin=track->createNewChildElement("PLUGIN");
-            plugin->setAttribute("type",sampler::Plugin::xmlTypeName);
+            plugin->setAttribute("type",i==0?String(sampler::Plugin::xmlTypeName):String(sampler::Plugin::xmlTypeName).toLowerCase());
             plugin->setAttribute("studioSamplerState",raw);
         }
         if(!project.replaceWithText(edit.toString()))return fail("NL7.3.7 write project");
@@ -390,7 +390,7 @@ int runLibraryTest()
         if(prepared.prepare(project,sandbox.getChildFile("missing-catalog.xml"),cancelled).failed())
             return fail("NL7.3.7 prepare project");
         const auto progress=prepared.progress();
-        if(progress.total!=2||progress.completed!=2||!prepared.matchesProject(project))
+        if(progress.total!=2||progress.completed!=2||!prepared.matchesProject(project)||!prepared.projectDocument())
             return fail("NL7.3.7 completed progress");
         sampler::Instrument a,b;String error;
         if(prepared.consume(raw,sandbox.getChildFile("wrong"),a,error)
@@ -399,7 +399,7 @@ int runLibraryTest()
             ||!prepared.consume(raw,sandbox,b,error)||error.isNotEmpty()
             ||prepared.consume(raw,sandbox,b,error)
             ||a.zones.size()!=1||b.zones.size()!=1||!a.zones[0].mapping.sample
-            ||a.zones[0].mapping.sample!=b.zones[0].mapping.sample)
+            ||a.zones[0].mapping.sample!=b.zones[0].mapping.sample||prepared.reusedCount()!=2)
             return fail("NL7.3.7 exact state reuse and shared PCM");
         if(!project.appendText(" "))return fail("NL7.3.7 modify project");
         if(prepared.matchesProject(project))return fail("NL7.3.7 reject changed project");

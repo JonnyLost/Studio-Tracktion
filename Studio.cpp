@@ -60,6 +60,18 @@ using namespace tracktion::literals;
 #include "Seating/SeatingWorkspace.h"
 #include "FilmScoringWorkspace.h"
 
+// Local lifecycle timings contain only stage names, counts and elapsed
+// times, not serialized plug-in data or sample paths.
+static void workflowTiming(const String& stage,double started)
+{
+    const auto folder=File::getSpecialLocation(File::userApplicationDataDirectory).getChildFile("Studio");
+    if(folder.createDirectory().failed())return;
+    const auto file=folder.getChildFile("workflow-timing.log");
+    if(file.getSize()>256*1024)file.deleteFile();
+    file.appendText(Time::getCurrentTime().toISO8601(true)+" | "+stage+" | "
+        +String(Time::getMillisecondCounterHiRes()-started,1)+" ms\n");
+}
+
 class StudioPluginWindows final : public ExtendedUIBehaviour
 {
 public:
@@ -924,7 +936,7 @@ public:
 
         newProject.onClick = [this] { chooseProject (true); };
         openProject.onClick = [this] { chooseProject (false); };
-        saveProject.onClick = [this] { save(); };
+        saveProject.onClick = [this] { saveWithFeedback(false); };
         saveAsProject.onClick = [this] { chooseSaveAs(); };
         audioSettings.onClick = [this] { showAudioSettings(); };
         plugins.onClick = [this] { showPlugins(); };
@@ -1012,6 +1024,7 @@ public:
 
     ~StudioView() override
     {
+        const auto shutdownStarted=Time::getMillisecondCounterHiRes();
         stopOstinato("Audition stopped.");
         if(ostinatoWindow)ostinatoWindow->setLookAndFeel(nullptr);
         ostinatoWindow.reset();
@@ -1030,6 +1043,7 @@ public:
         timeline.setViewedComponent (nullptr);
         stopTimer();
         if(projectLoadingWindow!=nullptr)projectLoadingWindow.deleteAndZero();
+        if(projectSavingWindow!=nullptr)projectSavingWindow.deleteAndZero();
         projectLoad.reset();
         if (bounceWindow != nullptr)
             bounceWindow.deleteAndZero();
@@ -1078,6 +1092,7 @@ public:
         railViewport.setViewedComponent (nullptr);
         LookAndFeel::setDefaultLookAndFeel (nullptr);
         setLookAndFeel (nullptr);
+        workflowTiming("Close: detach Studio views and workers",shutdownStarted);
     }
 
     void requestQuit()
@@ -1098,7 +1113,7 @@ public:
                 }));
             return;
         }
-        save ([] (bool ok) { if (ok) JUCEApplicationBase::quit(); });
+        saveWithFeedback(true);
     }
 
     void paint (Graphics& graphics) override
@@ -1396,7 +1411,7 @@ public:
             if (key.getModifiers().isShiftDown())
                 chooseSaveAs();
             else
-                save();
+                saveWithFeedback(false);
             return true;
         }
         return false;
@@ -2532,6 +2547,8 @@ private:
     std::unique_ptr<ProjectLoad> projectLoad;
     Component::SafePointer<AlertWindow> projectLoadingWindow;
     double projectLoadingProgress=-1;
+    Component::SafePointer<AlertWindow> projectSavingWindow;
+    double projectSavingProgress=-1;
 
     struct RegionClipboardItem
     {
@@ -4674,6 +4691,41 @@ private:
             });
     }
 
+    // Paint an honest indeterminate status before calling the pinned
+    // Tracktion save API. Plugin flushing and Edit destruction must stay
+    // on the message thread. This is feedback, not an async save claim.
+    void saveWithFeedback(bool quitAfter)
+    {
+        if(busy)return;
+        if(edit==nullptr){if(quitAfter)JUCEApplicationBase::quit();return;}
+        if(!canWriteProject())return;
+        busy=true;
+        projectSavingProgress=-1;
+        auto* window=new AlertWindow(quitAfter?"Saving and closing Studio":"Saving Studio project",
+            "Preparing to save the project...",MessageBoxIconType::NoIcon,this);
+        projectSavingWindow=window;
+        window->addProgressBarComponent(projectSavingProgress);
+        window->enterModalState(true,nullptr,true);
+        const SafePointer<StudioView> safe(this);
+        Timer::callAfterDelay(100,[safe,quitAfter]{
+            if(!safe)return;
+            safe->busy=false;
+            safe->save([safe,quitAfter](bool ok){
+                if(!safe)return;
+                if(ok&&quitAfter){
+                    safe->busy=true;
+                    if(safe->projectSavingWindow!=nullptr)
+                        safe->projectSavingWindow->setMessage("Project saved. Closing instruments and audio engine...");
+                    Timer::callAfterDelay(100,[safe]{if(safe)JUCEApplicationBase::quit();});
+                }else{
+                    if(safe->projectSavingWindow!=nullptr)safe->projectSavingWindow->exitModalState(0);
+                    if(!ok)AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon,
+                        "Project not saved","The project remains open. Try Save As to a new filename.");
+                }
+            });
+        });
+    }
+
     void save (std::function<void (bool)> after = {})
     {
         if (edit == nullptr)
@@ -4690,13 +4742,22 @@ private:
         if (edit->getTransport().isRecording())
             toggleRecordKeepingTake();
         busy = true;
+        const auto requested=Time::getMillisecondCounterHiRes();
         auto onFailure = [after] { if (after) after (false); };
         writeWhenRecordingFinished (edit.get(), 0,
-            [this, after = std::move (after)] () mutable
+            [this, requested, after = std::move (after)] () mutable
             {
-                te::EditFileOperations (*edit).save (true, true, false,
-                    [this, after = std::move (after)] (bool ok)
+                workflowTiming("Save: wait for recording finalisation",requested);
+                if(projectSavingWindow!=nullptr)
+                    projectSavingWindow->setMessage("Writing project and instrument states...");
+                const auto writingStarted=Time::getMillisecondCounterHiRes();
+                // Tracktion's warnOfFailure=true can report a user's
+                // "carry on anyway" as success; never treat failed save
+                // as permission to quit. Studio reports the error itself.
+                te::EditFileOperations (*edit).save (false, true, false,
+                    [this, writingStarted, after = std::move (after)] (bool ok)
                     {
+                        workflowTiming(ok?"Save: Tracktion flush/write/publish succeeded":"Save: Tracktion flush/write/publish failed",writingStarted);
                         busy = false;
                         message.setText (ok ? "Saved " + projectFile.getFileName()
                                             : "Project save failed. Try Save As with a new filename.",
@@ -4838,10 +4899,13 @@ private:
         // Installation is deliberately on the message thread. Tracktion
         // owns the edit, plugins, device graph and UI. Sample preparation
         // is already complete for exact matching native sampler states.
+        const auto installationStarted=Time::getMillisecondCounterHiRes();
         {
             studio::sampler::ScopedProjectSamplePreparation prepared(&job->preparation);
-            loadProject(job->file,false);
+            loadProject(job->file,false,std::nullopt,job->preparation.projectDocument());
         }
+        workflowTiming("Open: install edit, prepared="+String(job->preparation.progress().completed)
+            +", reused="+String(job->preparation.reusedCount()),installationStarted);
         if(projectLoadingWindow!=nullptr)projectLoadingWindow->exitModalState(0);
         busy=false;
     }
@@ -4858,19 +4922,23 @@ private:
             if(job.cancelled.load())status+="Cancelling sample preparation...";
             else if(p.total==0)status+="Reading project and instrument definitions...";
             else if(p.completed<p.total){
-                status+="Preparing "+p.name+"\nInstrument "+String(p.completed+1)+" of "+String(p.total)
-                    +" | Regions "+String(p.regionsCompleted)+" / "+String(p.regions)
-                    +" | "+String(roundToInt(projectLoadingProgress*100))+"%";
-            }else status+="Native sample preparation complete.";
+                status+=(p.regions>0?"Preparing ":"Reading definition for ")+p.name+"\nInstrument "+String(p.completed+1)+" of "+String(p.total);
+                if(p.regions>0)status+=" | Regions "+String(p.regionsCompleted)+" / "+String(p.regions);
+                status+=" | "+String(roundToInt(projectLoadingProgress*100))+"%";
+            }else status+="Native sample preparation complete: "+String(p.completed)+" / "+String(p.total)+" instruments.";
             status+="\nElapsed "+String((Time::getMillisecondCounterHiRes()-job.started)/1000.,1)+" s";
             projectLoadingWindow->setMessage(status);
         }
         if(!job.done.load(std::memory_order_acquire))return;
         if(job.worker.joinable())job.worker.join();
+        const auto finished=job.preparation.progress();
+        workflowTiming("Open: background preparation, discovered="+String(finished.total)
+            +", prepared="+String(finished.completed)+(job.error.isNotEmpty()?", failed":""),job.started);
         job.installing=true;
         if(projectLoadingWindow!=nullptr){
             projectLoadingProgress=-1;
-            projectLoadingWindow->setMessage("Installing project and connecting audio engine...\nNative sample preparation complete. Final setup may pause briefly.");
+            projectLoadingWindow->setMessage("Installing project and connecting audio engine...\n"
+                +String(finished.completed)+" native instrument(s) prepared. Final setup may pause briefly.");
             if(auto* cancel=projectLoadingWindow->getButton("Cancel"))cancel->setEnabled(false);
         }
         // Allow the final phase to paint before entering Tracktion's
@@ -4931,14 +4999,18 @@ private:
         return true;
     }
 
-    void loadProject (const File& file, bool create, std::optional<studio::environments::TemplateId> templateId = std::nullopt)
+    void loadProject (const File& file, bool create, std::optional<studio::environments::TemplateId> templateId = std::nullopt,
+                      const XmlElement* preparedXml=nullptr)
     {
         if(performanceWrite&&!performanceWrite->points.empty()){message.setText("Stop and commit or discard Performance Write before changing projects.",dontSendNotification);return;}
         std::vector<OriginalAriaState> pendingOriginalStates;
         bool backupAvailable = true;
         if (! create)
         {
-            auto xml = XmlDocument::parse (file);
+            // Reuse the worker's already parsed XML for ARIA recovery.
+            // Tracktion still performs its normal validated Edit load.
+            auto ownedXml=preparedXml?std::unique_ptr<XmlElement>{}:XmlDocument::parse(file);
+            const auto* xml=preparedXml?preparedXml:ownedXml.get();
             if (xml == nullptr || ! xml->hasTagName ("EDIT"))
             {
                 message.setText ("Could not read this Studio project.", dontSendNotification);
@@ -4956,11 +5028,13 @@ private:
 
         pendingPlugin.reset();
         if (importedPresetLoad) importedPresetLoad->cancelled.store (true);
+        const auto constructionStarted=Time::getMillisecondCounterHiRes();
         auto next = [&]
         {
             const ScopedValueSetter<bool> loading (busy, true);
             return create ? te::createEmptyEdit (engine, file) : te::loadEditFromFile (engine, file);
         }();
+        workflowTiming("Open: Tracktion edit construction",constructionStarted);
         if (next == nullptr)
             return;
         if (create && templateId && ! prepareEnvironment (*next, *templateId))
@@ -5027,7 +5101,10 @@ private:
         appliedDlsPrograms.clear();
         settlingDlsPrograms.clear();
         cycleAnchor.reset();
+        const auto replacementStarted=Time::getMillisecondCounterHiRes();
         edit = std::move (next);
+        workflowTiming("Open: replace old edit",replacementStarted);
+        const auto graphStarted=Time::getMillisecondCounterHiRes();
         music.setEdit (edit.get());
         studio::spatial::prepareRoomPlayback (*edit);
         channelInspector.setEdit (edit.get());
@@ -5068,6 +5145,7 @@ private:
         if (create && te::getAudioTracks (*edit).isEmpty())
             addTrack ("Instrument");
         edit->restartPlayback();
+        workflowTiming("Open: audio graph and device setup",graphStarted);
 
         editor = std::make_unique<EditComponent> (*edit, selection);
         auto& view = editor->getEditViewState();
@@ -9547,7 +9625,9 @@ public:
         MenuBarModel::setMacMainMenu (nullptr);
         appMenu.target = nullptr;
        #endif
+        const auto started=Time::getMillisecondCounterHiRes();
         window.reset();
+        workflowTiming("Close: full window, Edit and engine destruction",started);
     }
     void systemRequestedQuit() override
     {

@@ -74,12 +74,16 @@ public:
                          std::atomic<bool>& cancelled);
     Progress progress() const;
     bool matchesProject(const juce::File&) const;
+    const juce::XmlElement* projectDocument() const noexcept { return document.get(); }
+    int reusedCount() const noexcept { return reused; }
     bool consume(const juce::String& raw, const juce::File& base,
                  Instrument&, juce::String& error);
 private:
     juce::File source;
     juce::int64 size=0, modified=0;
     std::vector<Entry> entries;
+    std::unique_ptr<juce::XmlElement> document;
+    int reused=0;
     mutable juce::CriticalSection progressLock;
     juce::String currentName;
     std::atomic<int> total{0}, completed{0}, regions{0}, regionsCompleted{0};
