@@ -404,17 +404,18 @@ Editor::Editor (Plugin& p) : plugin (p)
     mode.setTitle ("Playback mode");
     mode.addItem ("Sustained", 1);
     mode.addItem ("One-shot", 2);
-    pedalBehaviorLabel.setText ("Pedal behavior", dontSendNotification);
+    pedalBehaviorLabel.setText ("Pedal / layer behavior", dontSendNotification);
     pedalBehavior.setTitle ("Instrument pedal behavior");
-    pedalBehavior.setTooltip ("Piano mode preserves released strikes under CC64 and evaluates release-layer CC64/67 at release time. Changing into or out of Piano clears active notes. It is not an automatic Garritan translation.");
+    pedalBehavior.setTooltip ("Native piano preserves strikes under sustain. Live controller layers switch simple sustained CC-gated groups on held keys; sustain is disabled and complex groups retain note-on selection. Changing either special mode clears active notes. Neither is an automatic Garritan translation.");
     pedalBehavior.addItem ("Standard sustain", 1);
     pedalBehavior.addItem ("Sustain disabled", 2);
     pedalBehavior.addItem ("Orchestral legato", 3);
     pedalBehavior.addItem ("Native piano", 4);
+    pedalBehavior.addItem ("Live controller layers", 5);
     pedalBehavior.onChange = [this]
     {
         const auto id=pedalBehavior.getSelectedId();
-        if(updating||id<1||id>4)return;
+        if(updating||id<1||id>5)return;
         auto settings=plugin.instrument().settings;
         settings.pedalMode=static_cast<PedalMode>(id-1);
         plugin.editSettings(settings);

@@ -388,6 +388,24 @@ int runLibraryTest()
         if(sampler::readInstrumentDocument(xml->toString(),{},invalid).wasOk())
             return fail("NL7.3.2 reject piano policy in legacy schema");
     }
+    // NL7.3.3: native live controller layers have their own persisted
+    // schema. Earlier preset versions must not silently reinterpret mode 4.
+    {
+        sampler::Instrument instrument;
+        sampler::SampleZone zone; zone.file=sample; instrument.zones.push_back(zone);
+        instrument.settings.pedalMode=sampler::PedalMode::liveLayers;
+        const auto doc=sampler::instrumentDocument(instrument,{});
+        auto xml=XmlDocument::parse(doc);
+        sampler::Instrument reopened;
+        if(!xml||xml->getIntAttribute("version")!=16
+            ||sampler::readInstrumentDocument(doc,{},reopened).failed()
+            ||reopened.settings.pedalMode!=sampler::PedalMode::liveLayers)
+            return fail("NL7.3.3 live layer policy persistence");
+        xml->setAttribute("version",15);
+        sampler::Instrument invalid;
+        if(sampler::readInstrumentDocument(xml->toString(),{},invalid).wasOk())
+            return fail("NL7.3.3 reject live layer policy in legacy schema");
+    }
     // Exercise expanded presets at both representative source region counts.
     for(const int count : {2223,6916})
     {

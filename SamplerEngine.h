@@ -128,7 +128,7 @@ bool validGroup (const Group&) noexcept;
 float velocityWeight (const Zone&, int velocity) noexcept;
 
 // Piano is an explicit native policy, not an ARIA virtual-controller mapping.
-enum class PedalMode { sustain=0, disabled=1, legato=2, piano=3 };
+enum class PedalMode { sustain=0, disabled=1, legato=2, piano=3, liveLayers=4 };
 struct Settings
 {
     float attack = 0.005f, decay = 0.12f, sustain = 1.0f, release = 0.12f;
@@ -150,6 +150,10 @@ struct Bank
     std::array<int,maxGroups> groupPositions {};
     std::array<std::uint16_t,128> switchChannels {};
     std::vector<std::size_t> releaseGroupPositions;
+    // Prepared off-thread. Only simple controller-gated sustained groups
+    // are eligible for the explicit native live-layer policy.
+    GroupMask liveLayerGroups;
+    std::array<GroupMask,120> liveLayerControllers {};
     bool hasSoloGroup = false;
     bool indexed = false;
     void buildIndex(); // Writer thread only; immutable after publication.
@@ -235,6 +239,8 @@ private:
     bool audible (int id) const noexcept;
     bool groupMatches (const Group&, int channel, bool deferPianoPedals = false) const noexcept;
     bool pianoReleasePedalsMatch (const Group&, int channel) const noexcept;
+    GroupMask matchingLiveLayers (int channel, const GroupMask&) const noexcept;
+    void updateLiveLayers (int channel, const GroupMask& before, const GroupMask& after) noexcept;
     bool controlNote (int channel, int note, bool on) noexcept;
     void releaseSamples (int source, int channel, int note, bool keyOnly = false) noexcept;
     void playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato = false, float inheritedReleaseGain = -1, bool keyOnly = false) noexcept;
@@ -242,6 +248,6 @@ private:
     void stop (int source, int channel, int note) noexcept;
     float modulationValue(const ModRoute&,const Voice&,const Channel&) const noexcept;
     void release (Voice&) noexcept;
-    void trigger (const Zone&, int source, int channel, int note, int velocity, bool releasing = false, int first = -1, int end = -1, bool direct = false, bool legato = false, float inheritedReleaseGain = -1) noexcept;
+    void trigger (const Zone&, int source, int channel, int note, int velocity, bool releasing = false, int first = -1, int end = -1, bool direct = false, bool legato = false, float inheritedReleaseGain = -1, bool liveLayerStart = false) noexcept;
 };
 }

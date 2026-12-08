@@ -99,6 +99,43 @@ int main()
         x.cc(64,127); x.on(); x.render(); x.off(); x.render();
         x.on(); check(x.render()==.25f,"legacy sustain retains replacement retrigger");
     }
+    // NL7.3.3: independent live stops, compound gates and channel isolation.
+    {
+        Rig x;
+        x.b.settings.pedalMode=PedalMode::liveLayers;
+        x.b.settings.release=.05f;
+        Group main; main.id=0;
+        Group stop; stop.id=1; stop.trigger=GroupTrigger::controller; stop.controller=20; stop.ccLow=64;
+        Group vowel=stop; vowel.id=2; vowel.controller=21; vowel.extraCcCount=1; vowel.extraCc[0]={22,64,127};
+        Group complex=stop; complex.id=3; complex.controller=23;
+        Zone a; a.low=a.high=a.root=60; a.sample=sample(.125f);
+        Zone b=a; b.folder=1; b.sample=sample(.25f);
+        Zone c=a; c.folder=2; c.sample=sample(.5f);
+        Zone d=a; d.folder=3; d.sample=sample(.0625f); d.oneShot=true;
+        x.b.groups={main,stop,vowel,complex}; x.b.zones={a,b,c,d}; x.use();
+        check(x.b.liveLayerGroups.test(1)&&x.b.liveLayerGroups.test(2)&&!x.b.liveLayerGroups.test(3),"only compatible whole groups can switch live");
+        allocations=0; guard=true;
+        x.on(); check(x.render(512)==.125f,"initial stop combination");
+        x.cc(20,127); check(x.render(512)==.375f,"new stop opens while held");
+        x.cc(20,127); check(x.render(512)==.375f,"duplicate controller does not retrigger");
+        x.cc(21,127); check(x.render(512)==.375f,"compound gate still closed");
+        x.cc(22,127); check(x.render(512)==.875f,"additional live layer opens after both conditions");
+        x.cc(23,127); check(x.render(512)==.875f,"one-shot group retains note-on policy");
+        x.cc(20,0); check(x.render(512)==.625f,"closing a stop preserves other layers");
+        x.cc(21,0,1); check(x.render(512)==.625f,"other MIDI channel cannot change held stops");
+        x.cc(121,0); check(x.render(512)==.125f,"controller reset closes live layers");
+        x.off(); x.render(2048); check(x.render(512)==0,"released keys do not reopen");
+        x.cc(20,127); check(x.render(512)==0,"controller cannot sound an unheld key");
+        x.on(); check(x.render(512)==.375f,"next strike selects current registration");
+        x.cc(120,0); check(x.render(512)==0,"all sound off clears live note state");
+        x.cc(20,0); x.cc(20,127); check(x.render(512)==0,"no live note resurrection");
+        guard=false;
+        check(allocations==0,"live controller layer changes allocate nothing on audio thread");
+        x.b.settings.pedalMode=PedalMode::sustain; x.use();
+        x.cc(20,0); x.on(); check(x.render(512)==.125f,"legacy note-on gate");
+        x.cc(20,127); check(x.render(512)==.125f,"legacy mode does not switch held layers");
+        x.e.panic();
+    }
     // NL3.1: range keyswitch AND two controller conditions, high group ids,
     // and separate release_key / pedal-delayed release events.
     {

@@ -61,6 +61,8 @@ void Bank::buildIndex()
     groupPositions.fill(-1);
     switchChannels.fill(0);
     releaseGroupPositions.clear();
+    liveLayerGroups.reset();
+    for(auto& mask:liveLayerControllers)mask.reset();
     hasSoloGroup=false;
     for(std::size_t i=0;i<groups.size();++i)
     {
@@ -71,6 +73,7 @@ void Bank::buildIndex()
         groupPositions[id]=static_cast<int>(i);
         hasSoloGroup|=g.solo;
         if(g.releaseTrigger)releaseGroupPositions.push_back(i);
+        if(g.trigger==GroupTrigger::controller&&!g.releaseTrigger)liveLayerGroups.set(id);
         if(g.trigger==GroupTrigger::keyswitch)
         {
             const auto channels=g.channel?std::uint16_t(1u<<(g.channel-1)):std::uint16_t(0xffffu);
@@ -78,6 +81,21 @@ void Bank::buildIndex()
             const auto high=g.switchHigh<0?std::max(g.key,g.keyHigh):g.switchHigh;
             for(int note=low;note<=high;++note)switchChannels[static_cast<std::size_t>(note)]|=channels;
         }
+    }
+    // Keep a whole folder on its original note-on policy if it contains
+    // any mapping that cannot safely be independently started/stopped.
+    for(const auto& z:zones){
+        if(z.folder<0||z.folder>=maxGroups)continue;
+        if(!validMapping(z)||!z.sample||z.sample->frameCount()<2||z.oneShot
+            ||z.group||z.chokeGroup||z.offBy||z.sfz.sourcePolyphony||z.sfz.sourceNotePolyphony)
+            liveLayerGroups.reset(static_cast<std::size_t>(z.folder));
+    }
+    for(const auto& g:groups){
+        if(!validGroup(g)||!liveLayerGroups.test(static_cast<std::size_t>(g.id)))continue;
+        const auto id=static_cast<std::size_t>(g.id);
+        liveLayerControllers[static_cast<std::size_t>(g.controller)].set(id);
+        for(int i=0;i<g.extraCcCount;++i)
+            liveLayerControllers[static_cast<std::size_t>(g.extraCc[static_cast<std::size_t>(i)].controller)].set(id);
     }
     for(std::size_t i=0;i<zones.size();++i)
     {
@@ -141,6 +159,53 @@ bool Engine::pianoReleasePedalsMatch (const Group& g, int channel) const noexcep
     }
     return true;
 }
+GroupMask Engine::matchingLiveLayers (int channel, const GroupMask& candidates) const noexcept
+{
+    GroupMask matches;
+    if(!bank->indexed||candidates.none())return matches;
+    for(const auto& g:bank->groups){
+        if(!validGroup(g)||g.trigger!=GroupTrigger::controller||g.releaseTrigger)continue;
+        const auto id=static_cast<std::size_t>(g.id);
+        if(candidates.test(id)&&audible(g.id)&&groupMatches(g,channel))matches.set(id);
+    }
+    return matches;
+}
+
+void Engine::updateLiveLayers (int channel, const GroupMask& before, const GroupMask& after) noexcept
+{
+    const auto disabled=before&~after;
+    const auto enabled=after&~before;
+    if(disabled.none()&&enabled.none())return;
+    if(disabled.any()){
+        for(auto& v:voices){
+            if(!v.sample||v.source!=0||v.channel!=channel||v.oneShot||!v.down
+                ||v.folder<0||v.folder>=maxGroups||!disabled.test(static_cast<std::size_t>(v.folder)))continue;
+            v.down=false;
+            release(v);
+            // At most a five-millisecond transition; never prolong a release.
+            v.releaseStep=std::max(v.releaseStep,float(v.level/std::max(1.0,outputRate*.005)));
+        }
+    }
+    if(enabled.none())return;
+    // Only real held MIDI notes can introduce new layers. The immutable
+    // attack index bounds the search to relevant pitches. Limit new voice
+    // starts per CC event to the current voice budget; under saturation
+    // later candidates are not queued or silently replayed.
+    int budget=settings.polyphony;
+    const auto& notes=bank->eventZones[static_cast<std::size_t>(ZoneEvent::attack)];
+    for(int note=0;note<128&&budget>0;++note){
+        const auto& strike=(*held)[0][static_cast<std::size_t>(channel)][static_cast<std::size_t>(note)];
+        if(!strike.velocity||strike.keyReleased)continue;
+        for(auto i:notes[static_cast<std::size_t>(note)]){
+            const auto& z=bank->zones[i];
+            if(!enabled.test(static_cast<std::size_t>(z.folder))
+                ||strike.velocity<z.soft||strike.velocity>z.hard)continue;
+            trigger(z,0,channel,note,strike.velocity,false,-1,-1,false,false,-1,true);
+            if(--budget==0)break;
+        }
+    }
+}
+
 bool Engine::controlNote (int channel, int note, bool on) noexcept
 {
     if (bank->indexed)
@@ -213,12 +278,12 @@ void Engine::prepare (double rate) noexcept
 void Engine::use (const Bank& next) noexcept
 {
     if (next.zones.size() > maxZones) { panic(); bank = nullptr; return; }
-    // Changing the piano event policy invalidates held release snapshots.
-    // Treat an explicit policy edit like a bank replacement, while retaining
-    // the channel's actual MIDI controller state.
-    const bool pianoPolicyChanged = settings.pedalMode != next.settings.pedalMode
-        && (settings.pedalMode==PedalMode::piano || next.settings.pedalMode==PedalMode::piano);
-    if (revision != next.sampleRevision || pianoPolicyChanged)
+    // Changing an opt-in event policy invalidates held release snapshots.
+    // Keep MIDI controller state, but clear old voices and held notes.
+    const auto special=[](PedalMode mode){return mode==PedalMode::piano||mode==PedalMode::liveLayers;};
+    const bool eventPolicyChanged=settings.pedalMode!=next.settings.pedalMode
+        &&(special(settings.pedalMode)||special(next.settings.pedalMode));
+    if (revision != next.sampleRevision || eventPolicyChanged)
     {
         for (auto& voice : voices) voice = {};
         for (auto& source : *held) for (auto& channel : source) channel.fill ({});
@@ -300,7 +365,7 @@ void Engine::release (Voice& voice) noexcept
     }
 }
 
-void Engine::trigger (const Zone& zone, int source, int channel, int note, int velocity, bool releasing, int firstOverride, int endOverride, bool direct, bool legato, float inheritedReleaseGain) noexcept
+void Engine::trigger (const Zone& zone, int source, int channel, int note, int velocity, bool releasing, int firstOverride, int endOverride, bool direct, bool legato, float inheritedReleaseGain, bool liveLayerStart) noexcept
 {
     if (! zone.sample || !validStartRange(zone) || zone.sample->frameCount() < 2 || zone.start < 0 || zone.start >= zone.sample->frameCount()
         || zone.end < 0 || (zone.end && (zone.end <= zone.start || zone.end > zone.sample->frameCount()))) return;
@@ -430,6 +495,12 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     }
     if (firstOverride >= 0 && endOverride > firstOverride && endOverride <= frames)
     { voice->position = firstOverride; voice->end = endOverride; voice->loop = false; voice->oneShot = true; }
+    if(liveLayerStart){
+        // Existing output transition ramp fades the newly opened layer
+        // in from silence without changing its programmed envelope.
+        voice->exitL=voice->exitR=0;
+        voice->exitTotal=voice->exitFrames=std::max(1,int(outputRate*.005));
+    }
     if (source != 0) voice->previewFrames = static_cast<int> (outputRate * 0.045);
 }
 
@@ -640,6 +711,13 @@ void Engine::midi (int status, int data1, int data2) noexcept
         case 0xe0: state.bend = (static_cast<float> (data1 | (data2 << 7)) - 8192) / 8192; break;
         case 0xb0:
         {
+            GroupMask liveCandidates, previousLayers;
+            if(settings.pedalMode==PedalMode::liveLayers&&bank->indexed){
+                if(data1==121)liveCandidates=bank->liveLayerGroups;
+                else if(data1<120&&state.cc[static_cast<std::size_t>(data1)]!=data2)
+                    liveCandidates=bank->liveLayerControllers[static_cast<std::size_t>(data1)];
+                if(liveCandidates.any())previousLayers=matchingLiveLayers(channel,liveCandidates);
+            }
             state.cc[static_cast<std::size_t> (data1)] = static_cast<unsigned char> (data2);
             state.received.set(static_cast<std::size_t>(data1));
             if (data1 == 1) { state.modulation = static_cast<float> (data2) / 127.0f; state.modulationReceived = true; }
@@ -672,6 +750,7 @@ void Engine::midi (int status, int data1, int data2) noexcept
                             release (voice);
                     }
                 }
+            if(liveCandidates.any())updateLiveLayers(channel,previousLayers,matchingLiveLayers(channel,liveCandidates));
             break;
         }
         default: break;
