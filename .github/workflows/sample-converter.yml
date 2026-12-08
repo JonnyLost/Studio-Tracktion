@@ -6,6 +6,7 @@ on:
       - feature/studio-sample-converter-nl1
       - feature/studio-native-library-gpo5-nl70
       - feature/studio-native-library-gpo5-nl72
+      - feature/studio-native-library-gpo5-nl73
 permissions:
   contents: read
 concurrency:

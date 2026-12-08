@@ -14,7 +14,7 @@
 
 namespace studio::sampler
 {
-constexpr int maxVoices = 128, maxZones = 8192, maxGroups = 128;
+constexpr int maxVoices = 128, maxZones = 8192, maxGroups = 512, maxSequences = 128;
 constexpr std::size_t maxSampleBytes = 64 * 1024 * 1024;
 constexpr std::size_t maxBankBytes = 256 * 1024 * 1024;
 
@@ -134,6 +134,10 @@ struct Bank
     std::uint64_t sampleRevision = 0, switchRevision = 0;
     using NoteIndex = std::array<std::vector<std::uint16_t>,128>;
     std::array<NoteIndex,3> eventZones;
+    std::array<int,maxGroups> groupPositions {};
+    std::array<std::uint16_t,128> switchChannels {};
+    std::vector<std::size_t> releaseGroupPositions;
+    bool hasSoloGroup = false;
     bool indexed = false;
     void buildIndex(); // Writer thread only; immutable after publication.
 };
@@ -191,17 +195,18 @@ private:
         float lastOutputL=0, lastOutputR=0, exitL=0, exitR=0;
         int exitFrames=0, exitTotal=0;
         bool orchestral=false, authoredLegato=false, sourceReleaseTrigger=false;
-        int offsetController = -1, offsetDepth = 0, offsetDefault = 0; // Trigger-time linear MIDI CC, in frames.
-    int chokeGroup=0, offBy=0;
+        int chokeGroup=0, offBy=0;
         float chokeSeconds=.01f;
         enum Stage { attack, hold, decay, sustain, release } stage = attack;
     };
 
     struct Held { GroupMask mask {}; unsigned char velocity = 0; bool pending = false, keyReleased = false; };
-    std::array<std::array<std::array<Held, 128>, 16>, 4> held {};
+    using HeldNotes = std::array<std::array<std::array<Held, 128>, 16>, 4>;
+    // Engine construction is off-thread. Large release masks stay off the callback stack.
+    std::unique_ptr<HeldNotes> held = std::make_unique<HeldNotes>();
     std::array<Channel, 16> channels {};
     std::array<Voice, maxVoices> voices {};
-    std::array<std::uint32_t, maxGroups + 1> roundRobin {};
+    std::array<std::uint32_t, maxSequences + 1> roundRobin {};
     std::array<std::atomic<std::uint64_t>, 2> notes {};
     std::array<std::atomic<int>, 16> keyMeters {};
     std::atomic<unsigned> active { 0 };

@@ -22,6 +22,7 @@ const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
 constexpr int version = 14;
 constexpr int previousZoneCapacity = 2048;
+constexpr int previousGroupCapacity = 128;
 constexpr auto maxPresetBytes = 40 * 1024 * 1024; // Bounded expanded v10 modulation payload.
 
 float bounded (const XmlElement& xml, const char* key, float fallback, float min, float max)
@@ -41,7 +42,10 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     const bool nl41=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){const auto& z=e.mapping;return z.sfz.sourceBend||z.sfz.sourceGainDb!=0||z.sequenceLength>0||(z.loop&&z.loopStart<z.start);});
     const bool nl42=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){const auto& f=e.mapping.sfz;return f.sourcePolyGroup||f.sourcePolyphony||f.sourceNotePolyphony;});
     const bool nl73=model.zones.size()>previousZoneCapacity
-        || std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.offsetController>=0;});
+        || std::any_of(model.groups.begin(),model.groups.end(),[](const auto& g){return g.id>=previousGroupCapacity;})
+        || std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){
+            return e.mapping.offsetController>=0||e.folder>=previousGroupCapacity;
+        });
     xml.setAttribute ("version", nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
@@ -204,13 +208,14 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
             return Result::fail("Invalid native sampler pedal mode.");
         s.pedalMode=static_cast<PedalMode>(*mode);
     }
+    const int groupCapacity=xml->getIntAttribute("version")>=14?maxGroups:previousGroupCapacity;
     if (xml->getChildByName ("GROUP")) model.groups.clear();
     for (auto* child : xml->getChildIterator())
     {
         if (child->hasTagName ("GROUP"))
         {
             const int id = child->getIntAttribute ("id", -1);
-            if (id < 0 || id >= maxGroups) return Result::fail ("Invalid instrument group.");
+            if (id < 0 || id >= groupCapacity) return Result::fail ("Invalid instrument group.");
             auto found = std::find_if (model.groups.begin(), model.groups.end(), [id] (auto& g) { return g.id == id; });
             if (found != model.groups.end()) return Result::fail ("Duplicate instrument group.");
             else
@@ -280,7 +285,7 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
         auto& z = entry.mapping;
         z.start = child->getIntAttribute ("start");
         z.end = child->getIntAttribute ("end");
-        if (entry.folder < 0 || entry.folder >= maxGroups || z.start < 0 || z.end < 0 || (z.end && z.end <= z.start))
+        if (entry.folder < 0 || entry.folder >= groupCapacity || z.start < 0 || z.end < 0 || (z.end && z.end <= z.start))
             return Result::fail ("Invalid sample boundaries or group.");
         z.root = child->getIntAttribute ("root", z.root);
         z.low = child->getIntAttribute ("low", z.low);
@@ -1014,7 +1019,7 @@ Result Plugin::prepareGuided (const GuidedBuild& options, const juce::Array<File
             if(indices.size()>1)
             {
                 if(!options.roundRobin)return fail("Multiple recordings share a root and velocity range at MIDI note "+String(root)+". Enable alternate takes or define layers.");
-                if(++rr>maxGroups)return fail("More than "+String(maxGroups)+" independent alternate-take groups. Use Build for a smaller instrument.");
+                if(++rr>maxSequences)return fail("More than "+String(maxSequences)+" independent alternate-take groups. Use Build for a smaller instrument.");
                 for(auto i:indices)proposed.zones[i].mapping.group=rr;
             }
         }
@@ -1411,7 +1416,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         if (existingGroup == groupIds.end())
         {
             if (converted.groups.size() >= maxGroups)
-                return Result::fail ("SFZ exceeds Studio's 128 articulation-group limit. No changes made.");
+                return Result::fail ("SFZ exceeds Studio's articulation-group limit. No changes made.");
             g.id = static_cast<int> (converted.groups.size());
             const auto label = get ("sw_label", get ("group_label"));
             String name (label);
@@ -1557,7 +1562,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             warnings.insert("Round-robin positions use different sample ranges with identical note/velocity coverage. Original regions and positions are retained; the remapped ranges share a native sequence counter.");
         }
     }
-    if (sequences.size() > maxGroups)
+    if (sequences.size() > maxSequences)
         return Result::fail ("SFZ exceeds Studio's 128 independent round-robin sequences.");
     // Preserve seq_position order regardless of the source text ordering.
     // The native counter is per sequence group (not a complete SFZ state machine).
@@ -1822,7 +1827,7 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         auto existing=groupIds.find(r.group);
         if(existing==groupIds.end())
         {
-            if(converted.groups.size()>=maxGroups) return Result::fail("EXS exceeds Studio's 128 group limit.");
+            if(converted.groups.size()>=maxGroups) return Result::fail("EXS exceeds Studio's articulation-group limit.");
             const int id=static_cast<int>(converted.groups.size());
             Group playback; playback.id=id; playback.mute=g.mute; playback.releaseTrigger=g.release;
             if(g.condition==1){playback.trigger=GroupTrigger::keyswitch;playback.key=g.key;playback.switchDefault=-1;}
@@ -1901,7 +1906,7 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         for(const auto& w:warnings)report+=String(w)+"\n";
         return Result::fail(report);
     }
-    if(sequences.size()>maxGroups)return Result::fail("EXS exceeds native 128 round-robin sequence limit.");
+    if(sequences.size()>maxSequences)return Result::fail("EXS exceeds native 128 round-robin sequence limit.");
     if(!sequences.empty())
     {
         std::vector<SampleZone> ordered;
@@ -2314,7 +2319,7 @@ Result Plugin::prepareXmlInstrument (const File& input, const Instrument& cache,
                 auto existing=groupIds.find(groupKey);
                 if(existing==groupIds.end())
                 {
-                    if(converted.groups.size()>=maxGroups)fail("Instrument exceeds Studio's 128 group limit.");
+                    if(converted.groups.size()>=maxGroups)fail("Instrument exceeds Studio's articulation-group limit.");
                     g.id=static_cast<int>(converted.groups.size());
                     auto label=group->getStringAttribute("name","Group "+String(groupIndex));
                     converted.groups.push_back({g.id,label.substring(0,120),g});groupIds.emplace(groupKey,g.id);e.folder=g.id;
@@ -2336,7 +2341,7 @@ Result Plugin::prepareXmlInstrument (const File& input, const Instrument& cache,
         }
         if(aborted())fail("Import cancelled.");
         if(!playable){std::string reason="No playable accessible recordings found.\n";for(const auto& w:warnings)reason+=w+"\n";fail(reason);}
-        if(sequences.size()>maxGroups)fail("Too many independent round-robin sequences.");
+        if(sequences.size()>maxSequences)fail("Too many independent round-robin sequences.");
         if(!sequences.empty())
         {
             std::vector<SampleZone> ordered;std::set<int> used;int rr=0;

@@ -6,8 +6,9 @@ Translation, registration and library assembly remain separately gated.
 
 ## A — Mapping capacity and event selection
 
-Native schema 14 stores up to 8,192 regions. Articulation and active voice
-capacity remain 128 each. The 256 MiB per-instrument and 768 MiB shared
+Native schema 14 stores up to 8,192 regions. Articulation capacity is 512 to accommodate the
+Console’s 432 authored group-condition signatures. Round robin and active
+voice capacity remain 128 each. The 256 MiB per-instrument and 768 MiB shared
 sample budgets remain. Older schemas retain their region limits and ordinary
 presets continue to use their previous schema where possible.
 
@@ -20,7 +21,8 @@ overlap within a note and event. Pathological overlap still needs profiling.
 
 Synthetic native presets at 2,223 and 6,916 regions test save/reopen. Engine
 fixtures cover 8,192-region indexed/unindexed parity, over-capacity rejection,
-voice saturation and coexistence across 32 engines.
+voice saturation and coexistence across 32 engines. The expanded release
+mask storage is allocated when the engine is constructed off-thread.
 
 ## B — Scoped SFZ source syntax
 
@@ -78,12 +80,12 @@ hybrid experiment passed impulse comparison to 1e-6. It has no runtime path.
 and 16 body buses, mono and stereo, at 44.1, 48 and 96 kHz with 64, 128 and
 256-frame blocks. Each configuration sampled 128 blocks on a Xeon host.
 At 48 kHz/128 frames across 16 stereo buses the direct experiment measured
-2.35/2.90/3.25 ms median/p99/max, compared with 0.55/0.89/0.98 ms for the
+2.76/3.68/5.25 ms median/p99/max, compared with 0.55/0.89/0.98 ms for the
 hybrid. The block budget is 2.67 ms before the rest of Studio. These
 experiments guide the routing decision pending target-machine measurements.
 
-A resident-audio 128-voice fixture measured 0.171/0.338/0.357 ms for 2,223
-regions and 0.230/0.563/0.597 ms for 6,916 at the same rate and block size.
+A resident-audio 128-voice fixture measured 0.201/2.152/4.829 ms for 2,223
+regions and 0.270/0.581/0.635 ms for 6,916 at the same rate and block size.
 Index vector capacity used about 5.5 and 22 KiB respectively. This is a
 synthetic stress workload outside the DAW. Existing streaming and shared
 pool tests remain regression guards. No owner Intel MacBook cold-load,

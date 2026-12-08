@@ -471,7 +471,7 @@ Editor::Editor (Plugin& p) : plugin (p)
     setup (hard, "Max velocity", 1, 127, 1, {}, editZone ([] (Zone& z, double n) { z.hard = jmax (z.soft, roundToInt (n)); }));
     setup (zoneGain, "Zone gain", -60, 12, 0.1, " dB", editZone ([] (Zone& z, double n) { z.gainDb = static_cast<float> (n); }));
     setup (cents, "Fine tune", -100, 100, 1, " ct", editZone ([] (Zone& z, double n) { z.cents = static_cast<float> (n); }));
-    setup (group, "Round-robin group", 0, maxGroups, 1, {}, editZone ([] (Zone& z, double n) { z.group = roundToInt (n); }));
+    setup (group, "Round-robin group", 0, maxSequences, 1, {}, editZone ([] (Zone& z, double n) { z.group = roundToInt (n); }));
     group.slider.setTooltip ("Zones in a nonzero group take turns when their key and velocity ranges overlap.");
     for(auto* c:{&root,&low,&high,&keySwitch})useMusicalNotes(c->slider);
     root.slider.setTooltip ("The key that plays this sample at its original pitch. Type a note name, such as C4, or MIDI number 60.");

@@ -421,7 +421,7 @@ void analyse (const File& root, Definition& definition, Progress& progress, cons
             if (gating.trigger == sampler::GroupTrigger::keyswitch && ! ops.contains ("sw_label"))
                 name = "Keyswitch " + String (gating.key);
             if (gating.trigger == sampler::GroupTrigger::controller) name = "CC " + String (controller);
-            if (gating.id >= sampler::maxGroups) { errors.addIfNotAlreadyThere ("Exceeds Studio's 16-group limit."); continue; }
+            if (gating.id >= sampler::maxGroups) { errors.addIfNotAlreadyThere ("Exceeds Studio's articulation-group limit."); continue; }
             model.groups.push_back ({ gating.id, name, gating });
             entry.folder = zone.folder = gating.id;
         }
@@ -447,7 +447,7 @@ void analyse (const File& root, Definition& definition, Progress& progress, cons
     int roundRobin = 0;
     for (auto& [key, parts] : sequences)
     {
-        if (static_cast<int> (parts.size()) != std::get<5> (key) || ++roundRobin > sampler::maxGroups)
+        if (static_cast<int> (parts.size()) != std::get<5> (key) || ++roundRobin > sampler::maxSequences)
         {
             errors.addIfNotAlreadyThere ("Incomplete sequence or too many round-robin sets.");
             continue;

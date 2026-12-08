@@ -378,11 +378,17 @@ int runLibraryTest()
         zone.file=sample;
         zone.mapping.offsetController=64;
         zone.mapping.offsetDepth=120;
+        for(int id=1;id<432;++id){
+            sampler::InstrumentGroup group;group.id=group.playback.id=id;
+            large.groups.push_back(group);
+        }
+        zone.folder=zone.mapping.folder=431;
         large.zones.assign(static_cast<std::size_t>(count),zone);
         sampler::Instrument reopenedLarge;
         const auto doc=sampler::instrumentDocument(large,{});
         if(sampler::readInstrumentDocument(doc,{},reopenedLarge).failed()
             || reopenedLarge.zones.size()!=static_cast<std::size_t>(count)
+            || reopenedLarge.groups.back().id!=431 || reopenedLarge.zones.back().folder!=431
             || reopenedLarge.zones.back().mapping.offsetController!=64
             || reopenedLarge.zones.back().mapping.offsetDepth!=120)
             return fail("NL7.3 expanded preset and CC offset roundtrip");

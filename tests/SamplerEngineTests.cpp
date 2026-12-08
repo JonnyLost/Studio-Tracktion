@@ -385,10 +385,10 @@ int main()
         Harness h;
         Group first;first.id=1;first.trigger=GroupTrigger::controller;first.controller=70;first.ccLow=1;
         first.extraCcCount=1;first.extraCc[0]={50,3,8};
-        auto second=first;second.id=2;second.controller=71;
+        auto second=first;second.id=431;second.controller=71;
         h.bank.groups={first,second};
         Zone a;a.folder=1;a.sample=tone(.125f);a.low=36;a.high=84;
-        auto b=a;b.folder=2;b.sample=tone(.25f);
+        auto b=a;b.folder=431;b.sample=tone(.25f);
         h.bank.zones={a,b};h.use();
         h.cc(50,4);h.cc(70,127);h.cc(71,127);h.on();
         require(std::abs(h.render(64).back()-.375f)<1.e-6f,"independent stops combine");
