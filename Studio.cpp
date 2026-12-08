@@ -8392,6 +8392,8 @@ int StudioView::runInstrumentWorkspaceReview (const File& output)
     if (! articulation.selectReviewMapping ("Pizzicato")) return fail ("native violin mappings follow selected track");
     period();
     if (sampler->activeKeyswitch (1) != 26) return fail ("strip must deliver the verified violin keyswitch to the audio engine");
+    if (sampler->activeKeyswitch (2) != 26 || sampler->activeKeyswitch (16) != 26)
+        return fail ("omni native UI articulation must reach other MIDI channels");
     articulation.writeForDrawnNote (*phrase, te::BeatPosition::fromBeats (.5), 60);
     phrase->getSequence().addNote (60, te::BeatPosition::fromBeats (.5), te::BeatDuration::fromBeats (.25), 100, 0, nullptr);
     bool hasSwitch = false;

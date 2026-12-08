@@ -82,13 +82,13 @@ int main()
         check(x.render()==.375f,"physical key release uses event-time sustain and soft pedal");
         x.render(128);
         check(x.render()==.25f,"piano sustained first strike");
-        x.cc(20,0); x.on(); check(x.render()==.5f,"repeated piano strikes overlap under sustain");
-        x.cc(64,0); check(x.render()==.5f,"held key keeps damper raised on pedal lift");
+        x.cc(20,0); x.on(); check(std::abs(x.render(512)-.375f)<1e-5f,"repeated piano strikes overlap with gradual damping");
+        x.cc(64,0); check(std::abs(x.render()-.375f)<1e-5f,"held key keeps damper raised on pedal lift");
         x.cc(20,127); x.off();
         check(x.render()==.5f,"one damper release uses original non-pedal gate and current pedal");
         x.render(128); x.off(); check(x.render()==0,"duplicate key off does not repeat damper sample");
         x.e.panic(); x.use(); x.cc(64,127); x.on(); x.render(); x.off(); x.render();
-        x.on(); x.render(); x.off(); check(x.render()==.5f,"two released strikes sustain until pedal lift");
+        x.on(); x.render(512); x.off(); check(std::abs(x.render()-.375f)<1e-5f,"two released strikes sustain until pedal lift");
         x.cc(64,0); check(x.render()==.5f,"one release for damped pitch after repeated strikes");
         x.render(128); x.cc(64,0); check(x.render()==0,"duplicate pedal lift does not retrigger release");
         x.e.panic(); x.use(); x.on(); x.render(); x.cc(64,127); x.off(); x.render();
@@ -98,6 +98,27 @@ int main()
         check(x.render()==0,"piano policy change clears sounding notes");
         x.cc(64,127); x.on(); x.render(); x.off(); x.render();
         x.on(); check(x.render()==.25f,"legacy sustain retains replacement retrigger");
+    }
+    // NL7.3.5: repeated piano attacks cannot build an unlimited stack
+    // of undamped copies. Preserve a different held pitch and legacy mode.
+    {
+        Rig x; x.b.settings.pedalMode=PedalMode::piano; x.b.settings.polyphony=64;
+        Zone a; a.low=a.high=a.root=60; a.sample=sample(.25f);
+        Zone b=a; b.low=b.high=b.root=62; b.sample=sample(.125f);
+        x.b.zones={a,b};x.use();
+        allocations=0;guard=true;
+        x.on(62);x.cc(64,127);
+        for(int strike=0;strike<50;++strike){
+            x.on(); const auto end=x.render(512);
+            check(end>=.375f&&end<.6251f,"repeated pitch settled amplitude bounded");
+            for(int i=0;i<512;++i)check(std::abs(x.audio[i])<.8751f,"restrike transition bounded");
+            x.off();x.render(64);
+            check(x.e.activeVoices()<=7,"old restrained strikes retire");
+        }
+        x.cc(64,0);check(x.render()==.125f,"other physically held pitch unaffected");
+        x.off(62);check(x.render()==0,"all notes release");
+        guard=false;
+        check(allocations==0,"restrike damping allocates nothing");
     }
     // NL7.3.3: independent live stops, compound gates and channel isolation.
     {

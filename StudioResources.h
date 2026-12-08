@@ -47,6 +47,7 @@ private:
         juce::String track, instrument, type, detail;
         std::optional<std::uint64_t> bytes;
         ResourceAttribution status = ResourceAttribution::unavailable;
+        std::optional<std::uint64_t> sampleBytes, cacheBytes, streamingBytes;
         bool operator== (const Row&) const = default;
     };
 

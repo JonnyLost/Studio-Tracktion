@@ -521,7 +521,21 @@ void Engine::start (int source, int channel, int note, int velocity) noexcept
     for (auto& voice : voices)
         if (voice.sample && voice.source == source && voice.channel == channel && voice.note == note && ! voice.oneShot)
         {
-            if(pianoSustain&&!voice.down)continue;
+            if(pianoSustain&&!voice.down)
+            {
+                // Earlier strikes of a vibrating string do not continue
+                // indefinitely at full independent amplitude. Native
+                // approximation: halve their remaining amplitude per
+                // restrike, smoothing over 5 ms. Very quiet old strikes
+                // retire instead of filling the entire voice pool.
+                if(voice.stage!=Voice::release){
+                    voice.pianoTarget*=.5f;
+                    if(voice.pianoTarget<.03125f)voice.pianoTarget=0;
+                    voice.pianoStep=(voice.pianoGain-voice.pianoTarget)
+                        /float(std::max(1.0,outputRate*.005));
+                }
+                continue;
+            }
             voice.down = false;
             release (voice);
         }
@@ -869,7 +883,10 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
                 case Voice::release: v.level = std::max (0.0f, v.level - v.releaseStep); break;
             }
 
-            if (v.position >= length || (v.stage == Voice::release && v.level <= 0))
+            if(v.pianoGain>v.pianoTarget)
+                v.pianoGain=std::max(v.pianoTarget,v.pianoGain-v.pianoStep);
+            if (v.position >= length || (v.stage == Voice::release && v.level <= 0)
+                || v.pianoGain<=0)
             {
                 v = {};
                 break;
@@ -914,7 +931,7 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
             }
             const auto endFade = v.loop ? 1.0 : std::min (1.0, (length - v.position) / (32 * advance));
             if(dynamicGain)v.controllerGain+=gainSlew*(targetGain-v.controllerGain);
-            const auto level = v.level * gain * v.controllerGain * modGain * static_cast<float> (endFade);
+            const auto level = v.level * gain * v.controllerGain * modGain * v.pianoGain * static_cast<float> (endFade);
             float l = 0, r = 0;
             if (! stream)
             {

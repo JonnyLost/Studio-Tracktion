@@ -127,7 +127,10 @@ StudioResources::StudioResources (tracktion::DeviceManager& manager)
     header.addColumn ("Track", 1, 128);
     header.addColumn ("Instrument", 2, 148);
     header.addColumn ("Type", 3, 98);
-    header.addColumn ("Memory", 4, 86);
+    header.addColumn ("RAM total", 4, 86);
+    header.addColumn ("Sample RAM", 7, 100);
+    header.addColumn ("Cache RAM", 8, 100);
+    header.addColumn ("Stream audio", 9, 110);
     header.addColumn ("Status", 5, 104);
     header.addColumn ("Diagnostics", 6, 188);
     header.setSortColumnId (1, true);
@@ -156,8 +159,10 @@ void StudioResources::appearanceChanged()
     table.setHeaderHeight (m.control (25));
     table.setRowHeight (m.line (13, 6));
     table.getViewport()->setScrollBarThickness (m.scrollbar());
-    constexpr int widths[] { 128, 148, 98, 86, 104, 188 };
-    for (int i = 0; i < 6; ++i) table.getHeader().setColumnWidth (i + 1, m.span (widths[i]));
+    // Keep the breakdown adjacent to the total; the table can scroll
+    // horizontally in smaller docks. IDs remain stable for sorting.
+    constexpr int widths[] { 128, 116, 76, 86, 84, 188, 100, 100, 110 };
+    for (int i = 0; i < 9; ++i) table.getHeader().setColumnWidth (i + 1, m.span (widths[i]));
     resized();
 }
 
@@ -231,6 +236,12 @@ void StudioResources::updateRows()
                     row.bytes = report.attribution == ResourceAttribution::unavailable ? std::nullopt : report.memoryBytes;
                     row.status = row.bytes ? report.attribution : ResourceAttribution::unavailable;
                     row.detail = report.detail;
+                    if (report.attribution != ResourceAttribution::unavailable)
+                    {
+                        row.sampleBytes=report.sampleBytes;
+                        row.cacheBytes=report.cacheBytes;
+                        row.streamingBytes=report.streamingBytes;
+                    }
                     if (report.sampleBytes) row.detail << " Samples " << memoryText (report.sampleBytes);
                     if (report.cacheBytes) row.detail << " Cache " << memoryText (report.cacheBytes);
                     if (report.streamingBytes) row.detail << " Streaming " << memoryText (report.streamingBytes);
@@ -271,6 +282,9 @@ String StudioResources::cellText (const Row& row, int column) const
         case 5: return row.status == ResourceAttribution::measured ? "Measured"
                          : row.status == ResourceAttribution::estimated ? "Estimated" : "Unavailable";
         case 6: return row.detail;
+        case 7: return row.sampleBytes ? memoryText(row.sampleBytes) : "-";
+        case 8: return row.cacheBytes ? memoryText(row.cacheBytes) : "-";
+        case 9: return row.streamingBytes ? memoryText(row.streamingBytes) : "-";
         default: return {};
     }
 }
@@ -280,21 +294,33 @@ void StudioResources::paintCell (Graphics& g, int row, int column, int w, int h,
     g.setColour (column >= 5 ? colours::secondary : colours::text);
     g.setFont (uiFont (13.0f));
     auto area = Rectangle<int> (w, h).reduced (appearance.px (4), 0);
-    g.drawFittedText (getCellTooltip (row, column), area, Justification::centredLeft, 1, 1.0f);
+    if(isPositiveAndBelow(row,(int)rows.size()))
+        g.drawFittedText (cellText(rows[(size_t)row],column), area, Justification::centredLeft, 1, 1.0f);
 }
 
 String StudioResources::getCellTooltip (int row, int column)
 {
-    return isPositiveAndBelow (row, (int) rows.size()) ? cellText (rows[(size_t) row], column) : String();
+    if(!isPositiveAndBelow(row,(int)rows.size()))return {};
+    auto value=cellText(rows[(size_t)row],column);
+    if(column==7)value<<" — Resident PCM, including streamed sample preloads.";
+    if(column==8)value<<" — Allocated streaming cache RAM.";
+    if(column==9)value<<" — Full decoded size of streamed recordings, including preloads; not additional RAM.";
+    return value;
 }
 
 void StudioResources::sortOrderChanged (int column, bool forwards)
 {
     std::stable_sort (rows.begin(), rows.end(), [&] (const Row& a, const Row& b)
     {
-        if (column == 4 && a.bytes.has_value() != b.bytes.has_value()) return a.bytes.has_value();
-        const int comparison = column == 4 && a.bytes && b.bytes ? (*a.bytes < *b.bytes ? -1 : *a.bytes > *b.bytes ? 1 : 0)
-            : cellText (a, column).compareNatural (cellText (b, column));
+        const auto numeric=[column](const Row& r){
+            switch(column){case 4:return r.bytes;case 7:return r.sampleBytes;case 8:return r.cacheBytes;default:return r.streamingBytes;}
+        };
+        int comparison=0;
+        if(column==4||column==7||column==8||column==9){
+            const auto x=numeric(a),y=numeric(b);
+            if(x.has_value()!=y.has_value())return x.has_value();
+            if(x&&y)comparison=*x<*y?-1:*x>*y?1:0;
+        }else comparison=cellText(a,column).compareNatural(cellText(b,column));
         return forwards ? comparison < 0 : comparison > 0;
     });
     table.repaint();

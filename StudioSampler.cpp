@@ -2821,14 +2821,27 @@ bool Plugin::sendArticulation (const studio::ArticulationMapping& mapping)
 {
     const auto verified = articulations();
     if (std::find (verified.begin(), verified.end(), mapping) == verified.end()) return false;
-    const auto write = writeIndex.load (std::memory_order_relaxed);
-    const unsigned needed = mapping.message == studio::ArticulationMessage::keyswitch ? 2 : 1;
-    if (write - readIndex.load (std::memory_order_acquire) + needed > queueSize) return false;
+    const auto group=std::find_if(model.groups.begin(),model.groups.end(),[&](const auto& g){
+        return mapping.id=="sampler-group-"+String(g.id);
+    });
+    if(group==model.groups.end())return false;
     const bool key = mapping.message == studio::ArticulationMessage::keyswitch;
-    queue[write % queueSize] = { 2, mapping.channel - 1, mapping.number, mapping.value, -1, sampleRevision, -1, -1,
-        (key ? 0x90 : 0xb0) | (mapping.channel - 1), switchRevision };
-    if (key) queue[(write + 1) % queueSize] = { 2, mapping.channel - 1, mapping.number, 0, -1, sampleRevision, -1, -1, 0x80 | (mapping.channel - 1), switchRevision };
-    writeIndex.store (write + needed, std::memory_order_release);
+    // A native omni keyswitch is a track-wide selection when clicked
+    // in the UI. Direct MIDI keyswitches still remain channel-specific.
+    // Do not broadcast explicit channel mappings or CC messages.
+    const bool omni=key&&group->playback.channel==0;
+    const int first=omni?0:mapping.channel-1;
+    const int last=omni?15:first;
+    const unsigned needed=unsigned(last-first+1)*(key?2u:1u);
+    const auto write=writeIndex.load(std::memory_order_relaxed);
+    if(write-readIndex.load(std::memory_order_acquire)+needed>queueSize)return false;
+    auto cursor=write;
+    for(int ch=first;ch<=last;++ch){
+        queue[cursor++%queueSize]={2,ch,mapping.number,mapping.value,-1,sampleRevision,-1,-1,
+            (key?0x90:0xb0)|ch,switchRevision};
+        if(key)queue[cursor++%queueSize]={2,ch,mapping.number,0,-1,sampleRevision,-1,-1,0x80|ch,switchRevision};
+    }
+    writeIndex.store(cursor,std::memory_order_release);
     return true;
 }
 

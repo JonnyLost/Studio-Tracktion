@@ -196,6 +196,9 @@ private:
         float velocityGain = 0, level = 0, releaseStep = 0;
         float streamGain = 1, lastLeft = 0, lastRight = 0;
         float controllerGain = 1;
+        // Native piano only: independent retrike damping, not the
+        // programmed envelope or the track volume.
+        float pianoGain = 1, pianoTarget = 1, pianoStep = 0;
         int strikeVelocity=0, keyDelta=0;
         std::array<float,modParamCount> modValues{};
         std::array<float,modRoutes> modCurrent{};
