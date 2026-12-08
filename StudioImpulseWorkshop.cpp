@@ -43,7 +43,9 @@ public:
         g.setColour(colours::well);g.fillRoundedRectangle(b.toFloat(),4);
         if(bins.empty()||endMs<=beginMs)
         {g.setColour(colours::secondary);g.drawFittedText("Open an original WAV or registered acoustic space.",b,Justification::centred,1);return;}
-        auto axis=b.removeFromBottom(24);auto graph=b.reduced(4,2);graph.removeFromLeft(38);
+        auto scaleCaption=b.removeFromBottom(appearance.line(11, 2));
+        auto axis=b.removeFromBottom(appearance.line(11, 2));
+        auto graph=b.reduced(4,2);graph.removeFromLeft(38);
         const auto x=[&](double ms){return float(graph.getX()+graph.getWidth()*std::clamp((ms-beginMs)/(endMs-beginMs),0.,1.));};
         if(!prepared)
         {
@@ -77,7 +79,7 @@ public:
             const auto ms=beginMs+(endMs-beginMs)*i/4.;
             const int xx=int(x(ms));g.drawFittedText(String(ms,1)+" ms",Rectangle<int>(xx-42,axis.getY(),84,axis.getHeight()).getIntersection(axis),Justification::centred,1);
         }
-        g.drawFittedText("Scale +/- "+String(peak,3),axis.removeFromLeft(110),Justification::centredLeft,1);
+        g.drawFittedText("Scale +/- "+String(peak,3),scaleCaption,Justification::centredLeft,1);
     }
     void mouseDown(const MouseEvent& e) override
     {
