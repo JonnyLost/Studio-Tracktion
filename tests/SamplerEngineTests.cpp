@@ -180,6 +180,27 @@ void mappingAndStealing()
     h.render (8);
     require (! h.engine.noteActive (60) && h.engine.noteActive (62) && h.engine.noteActive (63)
              && h.engine.activeVoices() == 2, "then steal oldest active voice");
+
+    h.engine.panic();
+    h.bank.settings.polyphony = 4;
+    h.use();
+    for (int note = 60; note < 64; ++note) h.on(note);
+    h.render(8);
+    require(h.engine.activeVoices()==4, "four occupied voice slots");
+    h.bank.settings.polyphony = 2;
+    h.use();
+    h.render(8);
+    require(h.engine.activeVoices()==2 && h.engine.noteActive(60) && h.engine.noteActive(61)
+            && !h.engine.noteActive(62) && !h.engine.noteActive(63),
+            "lowered polyphony removes occupied slots outside the limit");
+    h.bank.settings.polyphony = 4;
+    h.use();
+    h.render(8);
+    require(h.engine.activeVoices()==2 && !h.engine.noteActive(62) && !h.engine.noteActive(63),
+            "raising polyphony cannot resurrect cleared slots");
+    h.on(64);
+    h.render(8);
+    require(h.engine.activeVoices()==3 && h.engine.noteActive(64), "cleared slots can be reused");
 }
 
 void modulation()

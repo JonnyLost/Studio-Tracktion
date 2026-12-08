@@ -214,8 +214,11 @@ void Engine::use (const Bank& next) noexcept
     for (auto& voice : voices) if (voice.sample && controlNote (voice.channel, voice.note, false))
     { voice.down = false; release (voice); (*held)[static_cast<std::size_t> (voice.source)][static_cast<std::size_t> (voice.channel)][static_cast<std::size_t> (voice.note)] = {}; }
     for (auto& voice : voices) if (voice.sample && ! voice.muted && ! audible (voice.folder)) { voice.muted = true; release (voice); voice.releaseStep = voice.level / 32; }
+    // Inactive slots are already empty. Avoid repeatedly zeroing their
+    // large modulation/region state on every audio block.
     for (int i = settings.polyphony; i < maxVoices; ++i)
-        voices[static_cast<std::size_t> (i)] = {};
+        if (auto& voice = voices[static_cast<std::size_t> (i)]; voice.sample)
+            voice = {};
 }
 
 void Engine::panic() noexcept
@@ -641,33 +644,38 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
     // count multiple sample layers for the same pitch as separate notes.
     // Use the outgoing envelope level so fading notes gradually relinquish
     // their share. This is conservative gain compensation, not a limiter.
-    std::array<std::array<float,128>,16> noteWeights{};
+    std::array<float,16> overlapTarget{},overlapStart{};
+    overlapTarget.fill(1.f);
+    // Ordinary sustain and disabled pedal modes have no legato weights.
+    // Retain the return-to-unity ramp, but skip building and summing the
+    // 2,048-note table unless this bank actually uses legato compensation.
     if(settings.pedalMode==PedalMode::legato){
+        std::array<std::array<float,128>,16> noteWeights{};
         for(const auto& v:voices){
             if(!v.sample||v.source!=0||!v.orchestral||v.authoredLegato||v.muted||!channels[static_cast<std::size_t>(v.channel)].pedal)continue;
             auto& weight=noteWeights[static_cast<std::size_t>(v.channel)][static_cast<std::size_t>(v.note)];
             const float estimate=(v.stage==Voice::release||v.oneShot)?v.level:1.f;
             weight=std::max(weight,estimate);
         }
+        for(std::size_t ch=0;ch<channels.size();++ch){
+            float total=0;
+            for(float weight:noteWeights[ch])total+=weight;
+            overlapTarget[ch]=1.f/std::max(1.f,total);
+        }
     }
-    std::array<float,16> overlapTarget{},overlapStart{};
     const float overlapStep=1.f/float(std::max(1.0,.005*outputRate));
-    for(std::size_t ch=0;ch<channels.size();++ch){
-        float total=0;
-        for(float weight:noteWeights[ch])total+=weight;
-        overlapTarget[ch]=1.f/std::max(1.f,total);
+    for(std::size_t ch=0;ch<channels.size();++ch)
         overlapStart[ch]=channels[ch].overlapGain;
-    }
     const auto overlapAt=[&](std::size_t ch,int frame){
         const float start=overlapStart[ch],target=overlapTarget[ch];
         const float movement=overlapStep*float(frame+1);
         return start+std::clamp(target-start,-movement,movement);
     };
+    const Channel previewChannel;
     for (int voiceIndex=0;voiceIndex<settings.polyphony;++voiceIndex)
     {
         auto& v=voices[static_cast<std::size_t>(voiceIndex)];
         if (v.sample == nullptr) continue;
-        const Channel previewChannel;
         const auto& channel = v.source == 0 ? channels[static_cast<std::size_t> (v.channel)] : previewChannel;
         const double bendRange=v.sfz.enabled&&v.sfz.sourceBend?(channel.bend>=0?v.sfz.bendUpCents:-v.sfz.bendDownCents)*.01:settings.bendRange;
         const double step = v.baseStep * pitchRatio (settings.semitones + channel.bend * bendRange);
