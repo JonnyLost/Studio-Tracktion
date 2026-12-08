@@ -1692,8 +1692,9 @@ public:
         scheduleAutomaticAppearance();
         const int projectHeight = m.control (31, 12);
         const int effectiveTransport = profile==studio::WorkspaceProfile::compact && transportSize==1 ? 0 : transportSize;
-        const int transportHeight = jmax (m.control (44, 12),
-            m.px (effectiveTransport == 0 ? 47 : (effectiveTransport == 2 ? 78 : 64)));
+        const int transportHeight = std::max ({ m.control (44, 12),
+            m.px (effectiveTransport == 0 ? 47 : (effectiveTransport == 2 ? 78 : 64)),
+            m.interfacePercent()<100 ? m.transportRowHeight()+2*m.px(5) : 0 });
         topBar = area.removeFromTop (projectHeight + transportHeight + m.px (6));
         auto commands = topBar.withHeight (projectHeight).reduced (m.px (10), m.px (2));
        #if JUCE_MAC
@@ -2405,7 +2406,7 @@ public:
         menu.addItem ("Increase Interface Scale", metrics.interfacePercent() < 175, false,
             [safe] { if (safe != nullptr) safe->applyAppearance (studio::appearance.adjacentInterfacePercent (1),
                                                                 studio::appearance.textPercent(), true); });
-        menu.addItem ("Decrease Interface Scale", metrics.interfacePercent() > 100, false,
+        menu.addItem ("Decrease Interface Scale", metrics.interfacePercent() > studio::AppearanceMetrics::interfaceOptions.front(), false,
             [safe] { if (safe != nullptr) safe->applyAppearance (studio::appearance.adjacentInterfacePercent (-1),
                                                                 studio::appearance.textPercent(), true); });
         menu.addItem ("Reset to Recommended Appearance", [safe] { if (safe != nullptr) safe->resetRecommendedAppearance(); });
@@ -2552,7 +2553,7 @@ public:
                 menu.addSubMenu ("Text Size",textSizeMenu());
                 menu.addSubMenu ("Adaptive Workspace Profile",workspaceProfileMenu());
                 menu.addSubMenu ("Docked Keyboard Height",keyboardHeightMenu());
-                add (mScaleDown, "Decrease Interface Scale", studio::appearance.interfacePercent() > 100);
+                add (mScaleDown, "Decrease Interface Scale", studio::appearance.interfacePercent() > studio::AppearanceMetrics::interfaceOptions.front());
                 add (mScaleUp, "Increase Interface Scale", studio::appearance.interfacePercent() < 175);
                 add (mScaleReset, "Reset Appearance");
                 break;
@@ -10709,11 +10710,23 @@ int StudioView::runInterfaceReview (const File& output)
             if(!capture(filename.toRawUTF8()))return fail("C10.1 display matrix screenshot");
         }
     }
+    // Explicit small-scale captures using the reference Mac mini layout.
+    for(int scale:{50,75})for(int text:{100,130})
+    {
+        applyAppearance(scale,text,false);setSize(1366,768);resized();
+        if(!browser.isVisible()||!inspectorDrawer.isVisible()||!dockedKeyboard.isVisible()
+           ||timeline.getBounds().isEmpty()||timeline.getBounds().intersects(browser.getBounds())
+           ||timeline.getBounds().intersects(inspectorDrawer.getBounds())
+           ||timeline.getBounds().intersects(dockedKeyboard.getBounds()))
+            return fail("C10.1 compact magnification simultaneous panel geometry");
+        const auto filename=String("c101-1366x768-scale")+String(scale)+"-text"+String(text)+".png";
+        if(!capture(filename.toRawUTF8()))return fail("C10.1 compact magnification screenshot");
+    }
     hideAuditionKeyboard();setLibraryOpen(false);setInspectorOpen(false,false);
     workspaceProfileOverride=savedProfile;keyboardPreferredHeight=savedHeight;
     applyAppearance(100,100,false);
     setSize(1280,800);
-    std::puts ("Studio interface review passed at 45 size and appearance combinations plus C10.1 display matrix.");
+    std::puts ("Studio interface review passed at 63 size and appearance combinations plus C10.1 display matrix.");
     return 0;
 }
 

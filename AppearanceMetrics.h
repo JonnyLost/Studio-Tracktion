@@ -47,7 +47,7 @@ private:
 class AppearanceMetrics
 {
 public:
-    static constexpr std::array interfaceOptions { 100, 110, 125, 150, 175 };
+    static constexpr std::array interfaceOptions { 50, 75, 100, 110, 125, 150, 175 };
     static constexpr std::array textOptions { 100, 115, 130 };
 
     void set (int interfacePercent, int textPercent)
@@ -59,12 +59,16 @@ public:
     int interfacePercent() const { return scale; }
     int textPercent() const { return text; }
     int px (int points) const { return (points * scale + 50) / 100; }
-    int span (int points) const { return (points * scale * text + 5000) / 10000; }
-    float fontSize (float points) const { return points * (float) (scale * text) / 10000.0f; }
+    // Compact geometry can shrink further than the text. At 50%,
+    // retain the same readable text baseline as 75%; text choices still
+    // apply independently, and all established 100%+ sizes are unchanged.
+    int textBasePercent() const { return std::max(75, scale); }
+    int span (int points) const { return (points * textBasePercent() * text + 5000) / 10000; }
+    float fontSize (float points) const { return points * (float) (textBasePercent() * text) / 10000.0f; }
 
     int line (int fontPoints, int padding = 4) const
     {
-        return (fontPoints * scale * text * 12 + 99999) / 100000 + px (padding);
+        return (fontPoints * textBasePercent() * text * 12 + 99999) / 100000 + px (padding);
     }
 
     int control (int points = 26, int fontPoints = 13) const
@@ -108,12 +112,12 @@ public:
         available=std::max(0,available);
         const int reserve=std::min(available,trackHeader()+scrollbar()+px(profile==WorkspaceProfile::compact?235:285));
         const int budget=available-reserve;
-        int lib=libraryOpen?std::clamp(px(libraryPreferred),px(180),px(520)):0;
+        int lib=libraryOpen?std::clamp(px(libraryPreferred),std::min(span(180),px(520)),px(520)):0;
         int ins=inspectorOpen?std::clamp(std::max(px(inspectorPreferred),span(hostedInspector?365:205)),px(205),std::max(px(205),span(510))):0;
         if(profile==WorkspaceProfile::compact&&libraryOpen&&inspectorOpen)
         {lib=std::min(lib,span(265));ins=std::min(ins,span(295));}
-        const int libMin=libraryOpen?std::min(lib,px(180)):0;
-        const int insMin=inspectorOpen?std::min(ins,px(205)):0;
+        const int libMin=libraryOpen?std::min(lib,span(180)):0;
+        const int insMin=inspectorOpen?std::min(ins,span(205)):0;
         int excess=std::max(0,lib+ins-budget);
         const int reduceLib=std::min(excess,lib-libMin);lib-=reduceLib;excess-=reduceLib;
         const int reduceIns=std::min(excess,ins-insMin);ins-=reduceIns;excess-=reduceIns;
@@ -129,7 +133,10 @@ public:
         const int minimumArrangement=control(29)+control(26)+control(18)+px(65);
         const int maxHeight=std::max(0,available-minimumArrangement-divider);
         const int target=preferred==0?(profile==WorkspaceProfile::compact?150:185):preferred;
-        const int height=maxHeight<px(100)?0:std::min(maxHeight,std::clamp(px(target),px(100),px(300)));
+        // The keyboard's physical controls and captions need an absolute
+        // logical-point minimum; don't squash playable keys at miniature scale.
+        const int minimumHeight=std::max(110,px(100));
+        const int height=maxHeight<minimumHeight?0:std::min(maxHeight,std::clamp(px(target),minimumHeight,std::max(minimumHeight,px(300))));
         return {height,height>0?divider:0};
     }
     int defaultWorkspaceHeight (int windowHeight) const { return std::max (0, windowHeight) * 37 / 100; }

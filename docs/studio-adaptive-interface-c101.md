@@ -10,3 +10,7 @@ Known limitations: extreme manual magnification may still constrain panel conten
 ## Follow-up hardening
 
 Keyboard Auto uses a compact default but a deliberate height is respected. Native View and non-Mac view menu offer Automatic/Compact/Standard/Expanded height presets. Layout budget reserves keyboard and arrangement before the lower workspace in Split/Compact. Automatic scale retries after pointer gestures. Real JUCE interface review adds nominal display matrix captures at default and largest text, plus resize timing lines; measured results require successful CI. Linux runs the pure metrics tests, and convolution checks are enabled for this branch. Physical monitor/window/Retina and live MIDI tests remain outstanding.
+
+## Product-owner follow-up — compact magnification
+
+December 8: reference 1366x768 still preferred; 720p and 1080p acceptable from initial visual feedback. Added 50% and 75% manual interface choices; Auto continues to recommend 100% or above. The text baseline is floored at 75% before applying Standard/Large/Extra Large, and text-related layout metrics use that same baseline. Miniature keyboard retains a 110-point minimum for its controls; absolute sizes are not a promise that every component is halved. New scale choices are persisted by the existing manual setting. The all-scale review grows from 45 to 63 size/text combinations and adds four reference-screen screenshots at 50/75% and standard/extra-large text. Physical validation remains required.

@@ -151,7 +151,7 @@ int main()
         assert (metrics.adjacentInterfacePercent (-1) == choices[i == 0 ? 0 : i - 1]);
         assert (metrics.adjacentInterfacePercent (1) == choices[std::min (i + 1, choices.size() - 1)]);
         const auto iconAtStandardText = metrics.px (18);
-        assert (std::abs (metrics.fontSize (12.0f) - 12.0f * (float) ui / 100.0f) < 0.001f);
+        assert (std::abs (metrics.fontSize (12.0f) - 12.0f * (float) std::max(75,ui) / 100.0f) < 0.001f);
         for (int text : studio::AppearanceMetrics::textOptions)
         {
             metrics.set (ui, text);
@@ -232,5 +232,18 @@ int main()
     if(metrics.keyboardAllocation(600,0,WorkspaceProfile::compact).height!=150||
        metrics.keyboardAllocation(600,240,WorkspaceProfile::compact).height!=240||
        metrics.keyboardAllocation(600,0,WorkspaceProfile::standard).height!=185)return 1;
-    std::cout << "Appearance metrics and adaptive allocation matrix passed.\n";
+    metrics.set(50,130);
+    if(metrics.interfacePercent()!=50||metrics.px(100)!=50||
+       std::abs(metrics.fontSize(12.0f)-11.7f)>0.001f||
+       metrics.adjacentInterfacePercent(1)!=75||
+       metrics.keyboardAllocation(600,0,WorkspaceProfile::standard).height<110)return 1;
+    const auto miniature=metrics.sideAllocation(1200,true,true,320,375,false,WorkspaceProfile::standard);
+    metrics.set(75,130);
+    if(metrics.interfacePercent()!=75||metrics.px(100)!=75||
+       std::abs(metrics.fontSize(12.0f)-11.7f)>0.001f||
+       metrics.adjacentInterfacePercent(-1)!=50)return 1;
+    metrics.set(100,130);
+    const auto standard=metrics.sideAllocation(1200,true,true,320,375,false,WorkspaceProfile::standard);
+    if(miniature.arrangement<=standard.arrangement||studio::recommendedInterfaceScale(1366,768)!=100)return 1;
+    std::cout << "Appearance metrics and adaptive allocation matrix passed (21 scale/text combinations).\n";
 }
