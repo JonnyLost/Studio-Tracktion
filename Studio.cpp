@@ -7986,7 +7986,7 @@ int StudioView::runUnifiedStageReview (const File& output)
             spatialWorkspace.setEdit (edit.get());
             refresh (legacy);
         } };
-        spatialWorkspace.refresh (te::getAudioTracks (*insertEdit), {track}, true, true);
+        spatialWorkspace.refresh (te::getAudioTracks (*insertEdit), {track.get()}, true, true);
         if (!spatialWorkspace.verifyAcousticComposerForReview()) return fail ("adjust a physical Stage room");
         for (const auto size : { Point<int>{1280,720}, Point<int>{1366,768}, Point<int>{1920,1080}, Point<int>{2240,1260} })
         {
@@ -8008,7 +8008,7 @@ int StudioView::runUnifiedStageReview (const File& output)
 
         if (setStageConvolution (*insertEdit, convolution::encode ({ {catalog.id, demoId}, *demo, true })).failed())
             return fail ("load synthetic Hybrid space");
-        spatialWorkspace.refresh (te::getAudioTracks (*insertEdit), {track}, true, true);
+        spatialWorkspace.refresh (te::getAudioTracks (*insertEdit), {track.get()}, true, true);
         spatialWorkspace.setAcousticPanelForReview (1);
         if (!capture ("acoustic-space-hybrid-engineer.png")) return fail ("capture Hybrid controls");
 
