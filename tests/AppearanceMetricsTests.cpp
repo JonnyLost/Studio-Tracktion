@@ -228,5 +228,9 @@ int main()
                 const auto keyboard=metrics.keyboardAllocation(height,185,profile);
                 if(keyboard.height<0||keyboard.divider<0||keyboard.height+keyboard.divider>height)return 1;
             }
+    metrics.set(100,100);
+    if(metrics.keyboardAllocation(600,0,WorkspaceProfile::compact).height!=150||
+       metrics.keyboardAllocation(600,240,WorkspaceProfile::compact).height!=240||
+       metrics.keyboardAllocation(600,0,WorkspaceProfile::standard).height!=185)return 1;
     std::cout << "Appearance metrics and adaptive allocation matrix passed.\n";
 }

@@ -128,8 +128,8 @@ public:
         const int divider=px(10);
         const int minimumArrangement=control(29)+control(26)+control(18)+px(65);
         const int maxHeight=std::max(0,available-minimumArrangement-divider);
-        const int target=profile==WorkspaceProfile::compact?std::min(preferred,160):preferred;
-        const int height=std::min(maxHeight,std::clamp(px(target),px(100),px(300)));
+        const int target=preferred==0?(profile==WorkspaceProfile::compact?150:185):preferred;
+        const int height=maxHeight<px(100)?0:std::min(maxHeight,std::clamp(px(target),px(100),px(300)));
         return {height,height>0?divider:0};
     }
     int defaultWorkspaceHeight (int windowHeight) const { return std::max (0, windowHeight) * 37 / 100; }
