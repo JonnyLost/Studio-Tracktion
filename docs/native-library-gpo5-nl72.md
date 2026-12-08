@@ -24,7 +24,7 @@ Intel MacBook. No new checksum pass over the regular WAV files is needed.
 All **14,341 provisional Standard recording paths** match the recovered
 inventory with **zero missing or ambiguous paths**. The **1,517** recovered
 paths outside that provisional dependency set remain in scope for preservation.
-The six sampleless choir regions and four protected-format body assets are
+The six sampleless choir regions and four PWAV body assets are
 separate from the regular recording count. See the
 [body investigation and NL7.3 assignment](native-library-gpo5-nl73-handoff.md).
 
