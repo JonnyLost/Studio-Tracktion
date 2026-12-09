@@ -131,6 +131,7 @@ public:
     bool producesAudioWhenNoAudioInput()override{return K==Kind::delay||K==Kind::modulation||K==Kind::equalizer||K==Kind::limiter||K==Kind::saturation;}
     double getTailLength()const override {
         if constexpr(K==Kind::delay){
+            if(params[15]->getCurrentValue()>.5f)return 120.;
             const double t=params[9]->getCurrentValue()>.5f?6.:std::max(params[3]->getCurrentValue(),params[4]->getCurrentValue())*.001;
             const double fb=std::clamp(double(params[5]->getCurrentValue())*.01,0.,.95);
             return t*(fb>.001?std::ceil(std::log(.001)/std::log(fb))+1:1);
@@ -257,7 +258,7 @@ public:
             for(int i=0;i<=256;++i){
                 const float hz=20.f*std::pow(1000.f,i/256.f);
                 const auto z=std::polar(1.,-2*std::numbers::pi*hz/rate);double gain=1;
-                for(const auto& c:coefs)gain*=std::abs((c.b0+c.b1*z+c.b2*z*z)/(1.+c.a1*z+c.a2*z*z));
+                for(int j=0;j<4;++j){const auto& c=coefs[j];const auto magnitude=std::abs((c.b0+c.b1*z+c.b2*z*z)/(1.+c.a1*z+c.a2*z*z));const int type=int(v[6+j*4]);gain*=std::pow(magnitude,(type==4||type==5)?1+int(v[31+j]):1);}
                 const float y=yFor(float(20*std::log10(std::max(gain,1e-9))));
                 if(i==0)response.startNewSubPath(xFor(hz),y);else response.lineTo(xFor(hz),y);
             }
@@ -305,6 +306,7 @@ public:
                 preset.setSelectedId(0,dontSendNotification);
             };
             addAndMakeVisible(preset);
+            if constexpr(K!=Kind::analysis){compare.setTooltip("Store current A and B settings in this editor; click to compare");compare.onClick=[this]{auto now=plugin.values();if(!hasCompare){snapshot=now;hasCompare=true;compare.setButtonText("A stored");return;}auto next=snapshot;snapshot=now;apply(next);compare.setButtonText(compare.getButtonText()=="Recall B"?"Recall A":"Recall B");};addAndMakeVisible(compare);}
             resetButton.onClick=[this]{if constexpr(K==Kind::analysis)plugin.resetAnalysis.store(true);else apply(defaults(K));};addAndMakeVisible(resetButton);
             undoButton.onClick=[this]{plugin.edit.getUndoManager().undo();};addAndMakeVisible(undoButton);
             redoButton.onClick=[this]{plugin.edit.getUndoManager().redo();};addAndMakeVisible(redoButton);
@@ -354,8 +356,8 @@ public:
             const auto px=[](int n){return studio::appearance.px(n);};
             auto area=getLocalBounds().reduced(px(12));
             title.setBounds(area.removeFromTop(px(32)));
-            auto bar=area.removeFromTop(px(30));preset.setBounds(bar.removeFromLeft(px(235)));
-            resetButton.setBounds(bar.removeFromLeft(px(80)).reduced(px(2)));undoButton.setBounds(bar.removeFromLeft(px(65)).reduced(px(2)));redoButton.setBounds(bar.removeFromLeft(px(65)).reduced(px(2)));
+            auto bar=area.removeFromTop(px(30));preset.setBounds(bar.removeFromLeft(px(190)));
+            resetButton.setBounds(bar.removeFromLeft(px(80)).reduced(px(2)));undoButton.setBounds(bar.removeFromLeft(px(65)).reduced(px(2)));redoButton.setBounds(bar.removeFromLeft(px(65)).reduced(px(2)));compare.setBounds(bar.removeFromLeft(px(90)).reduced(px(2)));
             auto files=area.removeFromTop(px(30));saveButton.setBounds(files.removeFromLeft(px(112)).reduced(px(2)));loadButton.setBounds(files.removeFromLeft(px(112)).reduced(px(2)));presetStatus.setBounds(files);
             meterLabel.setBounds(area.removeFromTop(px(28)));
             if constexpr(supportsSidechain(K))sidechain.setBounds(area.removeFromTop(px(30)).reduced(px(2)));
@@ -385,15 +387,15 @@ public:
         }
         StringArray choices(std::size_t i)const{
             if(i==2)return {"Active","Bypassed"};
-            if constexpr(K==Kind::equalizer){if(i==6||i==10||i==14||i==18)return {"Off","Bell","Low shelf","High shelf","High-pass","Low-pass","Notch","Band-pass"};if(i==19)return {"Stereo","Mid","Side","Left","Right"};}
+            if constexpr(K==Kind::equalizer){if(i>=31&&i<=34)return {"12 dB/oct","24 dB/oct","36 dB/oct"};if(i==6||i==10||i==14||i==18)return {"Off","Bell","Low shelf","High shelf","High-pass","Low-pass","Notch","Band-pass"};if(i==19)return {"Stereo","Mid","Side","Left","Right"};}
             if constexpr(K==Kind::compressor){if(i==8)return {"Peak","RMS"};if(i==10)return {"Transparent","VCA-inspired","Optical-inspired","FET-inspired","Tube-inspired"};if(i==11||i==12)return {"Off","On"};}
-            if constexpr(K==Kind::multiband){if(i==22)return {"Shared","Per band"};if(i==23)return {"All","Low","Mid","High"};if(i>=24&&i<=26)return {"Active","Bypassed"};}
-            if constexpr(K==Kind::delay){if(i==9)return {"Milliseconds","Project tempo"};if(i==10||i==11)return {"1/16","Dotted 1/16","1/8 triplet","1/8","1/4","Dotted 1/4","1/2","1/4 triplet","1/2 triplet","Dotted 1/8"};if(i==13)return {"Single","Two taps"};if(i==14)return {"Clean","Gentle saturation","Strong saturation"};}
+            if constexpr(K==Kind::multiband){if(i==22)return {"Shared","Per band"};if(i==23)return {"All","Low","Mid","High"};if(i>=24&&i<=26)return {"Active","Bypassed"};if(i>=27&&i<=29)return {"Compression","Expansion"};}
+            if constexpr(K==Kind::delay){if(i==9)return {"Milliseconds","Project tempo"};if(i==10||i==11)return {"1/16","Dotted 1/16","1/8 triplet","1/8","1/4","Dotted 1/4","1/2","1/4 triplet","1/2 triplet","Dotted 1/8"};if(i==13)return {"Single","Two taps"};if(i==14)return {"Clean","Gentle saturation","Strong saturation"};if(i==15)return {"Off","Freeze"};}
             if constexpr(K==Kind::deesser){if(i==6)return {"Wideband","Split band"};if(i==7)return {"Off","Listen to detector"};}
             if constexpr(K==Kind::modulation){if(i==3)return {"Tremolo","Auto-pan","Chorus","Flanger","Vibrato","Phaser","Rotary speaker"};if(i==8)return {"Sine","Triangle","Rounded square"};if(i==9)return {"Hertz","Project tempo"};if(i==10)return {"1/16","Dotted 1/16","1/8 triplet","1/8","1/4","Dotted 1/4","1/2","1/4 triplet","1/2 triplet","Dotted 1/8"};}
             if constexpr(K==Kind::saturation){if(i==4)return {"Soft saturation","Asymmetric saturation","Hard clipping"};if(i==7)return {"1x (Eco)","2x (Standard)","4x (High)"};}
             if constexpr(K==Kind::limiter){if(i==6)return {"Sample peak","4x true-peak estimate"};if(i==7)return {"Manual","Adaptive"};}
-            if constexpr(K==Kind::stereo){if(i>=6&&i<=9)return {"Off","On"};}
+            if constexpr(K==Kind::stereo){if(i>=6&&i<=9)return {"Off","On"};if(i==10)return {"Stereo","Left to both","Right to both","Mid","Side"};}
             return {};
         }
         void presetFile(bool save){
@@ -452,7 +454,8 @@ public:
         const std::vector<FactoryPreset> factory=factoryPresets(K);
         TextButton saveButton{"Save preset"},loadButton{"Load preset"},sidechain{"Sidechain: Internal"};
         std::unique_ptr<FileChooser> chooser;std::unique_ptr<EqGraph> graph;
-        TextButton resetButton{"Reset"},undoButton{"Undo"},redoButton{"Redo"};
+        TextButton resetButton{"Reset"},undoButton{"Undo"},redoButton{"Redo"},compare{"Store A"};
+        Values snapshot{};bool hasCompare=false;
         Component content;Viewport viewport;
         std::array<Label,maxParams> labels;std::array<Slider,maxParams> sliders;std::array<ComboBox,maxParams> menus;
     };

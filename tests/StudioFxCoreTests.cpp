@@ -66,6 +66,10 @@ int main(){
         fill(.05f,.05f);std::fill(key.begin(),key.end(),0.f);c.prepare(sr,v);c.process(l.data(),r.data(),n,v,120,key.data(),key.data());
         check(std::abs(l.back()-.05f)<1e-5f,"silent external detector no compression");}
     {auto v=defaults(Kind::gate);std::vector<float> key(n,.5f);fill(.001f,.001f);Core c(Kind::gate);c.prepare(sr,v);c.process(l.data(),r.data(),n,v,120,key.data(),key.data());check(l.back()>.0009f,"external gate key");}
+    {auto v=defaults(Kind::compressor);v[3]=-24;v[4]=8;v[7]=0;v[15]=0;fill(.8f,.01f);run(Kind::compressor,v);check(l.back()<.2f&&std::abs(r.back()-.01f)<1e-5f,"independent stereo compression");}
+    {auto v=defaults(Kind::equalizer);v[3]=1000;v[6]=4;v[31]=2;for(int i=0;i<n;++i)l[i]=r[i]=.5f*std::sin(float(2*std::numbers::pi*100*i/sr));run(Kind::equalizer,v);float peak=0;for(int i=n/2;i<n;++i)peak=std::max(peak,std::abs(l[i]));check(peak<.00001f,"cascaded high-pass slope");}
+    {auto v=defaults(Kind::delay);v[0]=100;v[3]=v[4]=10;v[5]=80;fill(0,0);l[0]=.5f;Core c(Kind::delay);c.prepare(sr,v);c.process(l.data(),r.data(),512,v);v[15]=1;c.process(l.data()+512,r.data()+512,n-512,v);for(auto x:l)check(std::isfinite(x)&&std::abs(x)<=4.01f,"bounded delay freeze");}
+    {auto v=defaults(Kind::stereo);v[10]=1;fill(.3f,-.2f);run(Kind::stereo,v);check(std::abs(r.back()-.3f)<1e-6f,"left monitor");}
     for(int kind=0;kind<=int(Kind::analysis);++kind){
         auto k=static_cast<Kind>(kind);auto v=defaults(k);
         for(double rate:{44100.,48000.,96000.}){
