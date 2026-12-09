@@ -20,6 +20,7 @@ int main(){
     {auto v=defaults(Kind::delay);v[0]=100;v[3]=v[4]=10;v[5]=0;fill(0,0);l[0]=1;run(Kind::delay,v);check(std::abs(l[480]-1)<1e-5f&&std::abs(l[479])<1e-5f,"delay timing");}
     {auto v=defaults(Kind::multiband);v[6]=v[9]=v[12]=1;for(int i=0;i<n;++i)l[i]=r[i]=std::sin(float(i)*.17f);auto copy=l;run(Kind::multiband,v);for(int i=0;i<n;++i)check(std::abs(l[i]-copy[i])<2e-6f,"crossover reconstruction");}
     {auto v=defaults(Kind::equalizer);v[3]=1000;v[4]=6;v[5]=1;for(int i=0;i<n;++i)l[i]=r[i]=.1f*std::sin(float(2*std::numbers::pi*1000*i/sr));run(Kind::equalizer,v);float peak=0;for(int i=n/2;i<n;++i)peak=std::max(peak,std::abs(l[i]));check(std::abs(peak-.1f*dbGain(6))<.002f,"EQ bell response");}
+    {auto v=defaults(Kind::equalizer);v[3]=1000;v[6]=7;for(int i=0;i<n;++i)l[i]=r[i]=.1f*std::sin(float(2*std::numbers::pi*1000*i/sr));run(Kind::equalizer,v);float peak=0;for(int i=n/2;i<n;++i)peak=std::max(peak,std::abs(l[i]));check(std::abs(peak-.1f)<.002f,"band-pass center response");}
     for(int kind=0;kind<=int(Kind::multiband);++kind){
         auto k=static_cast<Kind>(kind);auto v=defaults(k);
         for(double rate:{44100.,48000.,96000.}){

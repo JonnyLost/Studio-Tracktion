@@ -49,10 +49,10 @@ inline std::vector<Parameter> parameters(Kind k)
     auto add=[&](std::initializer_list<Parameter> a){p.insert(p.end(),a);};
     switch(k){
         case Kind::equalizer:
-            add({{"f1","Band 1 frequency (Hz)",20,20000,100,1},{"g1","Band 1 gain (dB)",-18,18,0,.1f},{"q1","Band 1 Q",.2f,10,.707f,.01f},{"t1","Band 1 type (0-6)",0,6,1,1},
-                 {"f2","Band 2 frequency (Hz)",20,20000,400,1},{"g2","Band 2 gain (dB)",-18,18,0,.1f},{"q2","Band 2 Q",.2f,10,1,.01f},{"t2","Band 2 type (0-6)",0,6,1,1},
-                 {"f3","Band 3 frequency (Hz)",20,20000,2500,1},{"g3","Band 3 gain (dB)",-18,18,0,.1f},{"q3","Band 3 Q",.2f,10,1,.01f},{"t3","Band 3 type (0-6)",0,6,1,1},
-                 {"f4","Band 4 frequency (Hz)",20,20000,8000,1},{"g4","Band 4 gain (dB)",-18,18,0,.1f},{"q4","Band 4 Q",.2f,10,.707f,.01f},{"t4","Band 4 type (0-6)",0,6,1,1},
+            add({{"f1","Band 1 frequency (Hz)",20,20000,100,1},{"g1","Band 1 gain (dB)",-18,18,0,.1f},{"q1","Band 1 Q",.2f,10,.707f,.01f},{"t1","Band 1 type",0,7,1,1},
+                 {"f2","Band 2 frequency (Hz)",20,20000,400,1},{"g2","Band 2 gain (dB)",-18,18,0,.1f},{"q2","Band 2 Q",.2f,10,1,.01f},{"t2","Band 2 type",0,7,1,1},
+                 {"f3","Band 3 frequency (Hz)",20,20000,2500,1},{"g3","Band 3 gain (dB)",-18,18,0,.1f},{"q3","Band 3 Q",.2f,10,1,.01f},{"t3","Band 3 type",0,7,1,1},
+                 {"f4","Band 4 frequency (Hz)",20,20000,8000,1},{"g4","Band 4 gain (dB)",-18,18,0,.1f},{"q4","Band 4 Q",.2f,10,.707f,.01f},{"t4","Band 4 type",0,7,1,1},
                  {"channel","Channel (0 stereo / 1 mid / 2 side / 3 L / 4 R)",0,4,0,1}});break;
         case Kind::compressor:
             add({{"threshold","Threshold (dB)",-60,0,-18,.1f},{"ratio","Ratio",1,20,3,.1f},{"attack","Attack (ms)",.1f,200,15,.1f},{"release","Release (ms)",10,1500,120,1},{"knee","Knee (dB)",0,24,6,.1f},{"detector","Detector (0 peak / 1 RMS)",0,1,0,1},{"makeup","Makeup (dB)",-12,24,0,.1f}});break;
@@ -121,6 +121,7 @@ struct Biquad
             case 4:b0=(1+cs)*.5;b1=-(1+cs);b2=b0;a0=1+a;a1=-2*cs;a2=1-a;break;
             case 5:b0=(1-cs)*.5;b1=1-cs;b2=b0;a0=1+a;a1=-2*cs;a2=1-a;break;
             case 6:b0=1;b1=-2*cs;b2=1;a0=1+a;a1=-2*cs;a2=1-a;break;
+            case 7:b0=a;b1=0;b2=-a;a0=1+a;a1=-2*cs;a2=1-a;break;
             default:return {};
         }
         return {b0/a0,b1/a0,b2/a0,a1/a0,a2/a0};

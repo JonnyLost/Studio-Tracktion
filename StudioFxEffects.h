@@ -5,6 +5,8 @@
 #include "StudioUI.h"
 #include <atomic>
 #include <memory>
+#include <complex>
+#include <cstdlib>
 
 namespace studio::fx
 {
@@ -79,7 +81,7 @@ public:
     }
     int getNumOutputChannelsGivenInputs(int n)override{return std::clamp(n,1,2);}
     BusLayout getBusses()const override{return BusLayout::singleStereoInOut();}
-    void initialise(const te::PluginInitialisationInfo& info)override{dsp.prepare(info.sampleRate,values());}
+    void initialise(const te::PluginInitialisationInfo& info)override{dsp.prepare(info.sampleRate,values());analysisRate.store(info.sampleRate);spectrumCursor.store(0);for(auto& v:spectrum)v.store(0);}
     void deinitialise()override{dsp.release();}
     void reset()override{dsp.reset();}
     void applyToBuffer(const te::PluginRenderContext& c)override{
@@ -90,6 +92,13 @@ public:
             b->getNumChannels()>1?b->getWritePointer(1,c.bufferStartSample):nullptr,c.bufferNumSamples,values());
         meters[0].store(m.input,std::memory_order_relaxed);meters[1].store(m.output,std::memory_order_relaxed);
         meters[2].store(m.rms,std::memory_order_relaxed);meters[3].store(m.reduction,std::memory_order_relaxed);
+        if constexpr(K==Kind::equalizer){
+            auto p=spectrumCursor.load(std::memory_order_relaxed);
+            const auto* l=b->getReadPointer(0,c.bufferStartSample);
+            const auto* r=b->getNumChannels()>1?b->getReadPointer(1,c.bufferStartSample):l;
+            for(int i=0;i<c.bufferNumSamples;++i)spectrum[(p++)%spectrum.size()].store(.5f*(l[i]+r[i]),std::memory_order_relaxed);
+            spectrumCursor.store(p,std::memory_order_release);
+        }
     }
     void restorePluginStateFromValueTree(const ValueTree& v)override{
         for(std::size_t i=0;i<spec.size();++i){
@@ -102,6 +111,75 @@ public:
     Values values()const noexcept {
         Values v{};for(std::size_t i=0;i<spec.size();++i)v[i]=params[i]->getCurrentValue();return v;
     }
+    class EqGraph final:public Component
+    {
+    public:
+        explicit EqGraph(Effect& e):plugin(e){setTitle("Equalizer response and mid spectrum");setTooltip("Drag a band to change frequency and gain.");}
+        void update(){
+            if constexpr(K!=Kind::equalizer)return;
+            const auto end=plugin.spectrumCursor.load(std::memory_order_acquire);
+            if(end>=1024){
+                data.fill(0);
+                for(unsigned i=0;i<1024;++i)data[i]=plugin.spectrum[(end-1024+i)%plugin.spectrum.size()].load(std::memory_order_relaxed)*(.5f-.5f*std::cos(2.f*std::numbers::pi_v<float>*float(i)/1023));
+                if(plugin.spectrumCursor.load(std::memory_order_acquire)-end<plugin.spectrum.size()-1024){
+                    fft.performFrequencyOnlyForwardTransform(data.data());
+                    for(unsigned i=0;i<512;++i)bins[i]=gainDb(data[i]/256.f);
+                }
+            }
+            repaint();
+        }
+        void paint(Graphics& g)override{
+            auto r=plot();if(r.isEmpty())return;
+            g.setColour(studio::colours::well);g.fillRoundedRectangle(r,5);
+            g.setColour(studio::colours::divider);
+            for(float f:{20.f,50.f,100.f,200.f,500.f,1000.f,2000.f,5000.f,10000.f,20000.f})g.drawVerticalLine(roundToInt(xFor(f)),r.getY(),r.getBottom());
+            for(float db:{-18.f,-12.f,-6.f,0.f,6.f,12.f,18.f})g.drawHorizontalLine(roundToInt(yFor(db)),r.getX(),r.getRight());
+            const auto rate=std::max(8000.,plugin.analysisRate.load());
+            Path spectrumPath;bool started=false;
+            for(unsigned i=1;i<512;++i){
+                const float hz=float(rate*i/1024.);if(hz<20||hz>20000)continue;
+                const float y=r.getBottom()-r.getHeight()*std::clamp((bins[i]+90.f)/90.f,0.f,1.f);
+                if(!started){spectrumPath.startNewSubPath(xFor(hz),y);started=true;}else spectrumPath.lineTo(xFor(hz),y);
+            }
+            g.setColour(studio::colours::secondary.withAlpha(.55f));g.strokePath(spectrumPath,PathStrokeType(1.f));
+            auto v=plugin.values();std::array<Biquad::Coefs,4> coefs;
+            for(int i=0;i<4;++i){int t=3+i*4;coefs[i]=Biquad::make(int(v[t+3]),v[t],v[t+1],v[t+2],rate);}
+            Path response;
+            for(int i=0;i<=256;++i){
+                const float hz=20.f*std::pow(1000.f,i/256.f);
+                const auto z=std::polar(1.,-2*std::numbers::pi*hz/rate);double gain=1;
+                for(const auto& c:coefs)gain*=std::abs((c.b0+c.b1*z+c.b2*z*z)/(1.+c.a1*z+c.a2*z*z));
+                const float y=yFor(float(20*std::log10(std::max(gain,1e-9))));
+                if(i==0)response.startNewSubPath(xFor(hz),y);else response.lineTo(xFor(hz),y);
+            }
+            g.setColour(studio::colours::action);g.strokePath(response,PathStrokeType(2));
+            for(int i=0;i<4;++i){int t=3+i*4;auto p=point(v,t);g.setColour(studio::colours::action);g.fillEllipse(p.x-6,p.y-6,12,12);g.setColour(studio::colours::text);g.drawFittedText(String(i+1),Rectangle<int>(int(p.x)-8,int(p.y)-8,16,16),Justification::centred,1);}
+            g.setColour(studio::colours::secondary);g.drawFittedText("20 Hz                       200 Hz                      2 kHz                    20 kHz",getLocalBounds().removeFromBottom(18),Justification::centred,1);
+        }
+        void mouseDown(const MouseEvent& e)override{
+            auto v=plugin.values();float distance=22;selected=-1;
+            for(int i=0;i<4;++i){float d=e.position.getDistanceFrom(point(v,3+i*4));if(d<distance){distance=d;selected=i;}}
+            if(selected<0)return;
+            const int t=3+selected*4;plugin.params[t]->parameterChangeGestureBegin();plugin.params[t+1]->parameterChangeGestureBegin();
+        }
+        void mouseDrag(const MouseEvent& e)override{
+            if(selected<0)return;int t=3+selected*4;auto r=plot();
+            const float f=20.f*std::pow(1000.f,std::clamp((e.position.x-r.getX())/r.getWidth(),0.f,1.f));
+            plugin.params[t]->setParameter(f,sendNotification);
+            const int type=int(plugin.params[t+3]->getCurrentValue());if(type>=1&&type<=3)
+                plugin.params[t+1]->setParameter(std::clamp(18.f-36.f*(e.position.y-r.getY())/r.getHeight(),-18.f,18.f),sendNotification);
+            repaint();
+        }
+        void mouseUp(const MouseEvent&)override{
+            if(selected<0)return;int t=3+selected*4;plugin.params[t]->parameterChangeGestureEnd();plugin.params[t+1]->parameterChangeGestureEnd();selected=-1;
+        }
+    private:
+        Rectangle<float> plot()const{return getLocalBounds().withTrimmedBottom(18).reduced(3).toFloat();}
+        float xFor(float f)const{auto r=plot();return r.getX()+r.getWidth()*std::log10(std::clamp(f,20.f,20000.f)/20.f)/3.f;}
+        float yFor(float db)const{auto r=plot();return r.getY()+r.getHeight()*(18.f-std::clamp(db,-18.f,18.f))/36.f;}
+        Point<float> point(const Values& v,int t)const{return {xFor(v[t]),yFor(int(v[t+3])>=1&&int(v[t+3])<=3?v[t+1]:0.f)};}
+        Effect& plugin;int selected=-1;juce::dsp::FFT fft{10};std::array<float,2048> data{};std::array<float,512> bins{};
+    };
     class Editor final:public te::Plugin::EditorComponent,private Timer
     {
     public:
@@ -122,16 +200,28 @@ public:
             undoButton.onClick=[this]{plugin.edit.getUndoManager().undo();};addAndMakeVisible(undoButton);
             redoButton.onClick=[this]{plugin.edit.getUndoManager().redo();};addAndMakeVisible(redoButton);
             addAndMakeVisible(meterLabel);
+            saveButton.onClick=[this]{presetFile(true);};loadButton.onClick=[this]{presetFile(false);};
+            addAndMakeVisible(saveButton);addAndMakeVisible(loadButton);addAndMakeVisible(presetStatus);
+            if constexpr(K==Kind::equalizer){graph=std::make_unique<EqGraph>(plugin);addAndMakeVisible(*graph);}
             String help;
-            if constexpr(K==Kind::equalizer)help="Band type: 0 off, 1 bell, 2 low shelf, 3 high shelf, 4 high-pass, 5 low-pass, 6 notch.";
+            if constexpr(K==Kind::equalizer)help="Drag a band to adjust frequency and gain. Gray trace: mid spectrum.";
             if constexpr(K==Kind::limiter)help="Sample-peak limiter. True-peak and lookahead are not yet implemented.";
-            if constexpr(K==Kind::modulation)help="0 tremolo, 1 auto-pan, 2 chorus, 3 flanger, 4 vibrato, 5 phaser.";
-            if constexpr(K==Kind::saturation)help="0 soft, 1 asymmetric, 2 hard clip. Oversampling not yet implemented.";
+            if constexpr(K==Kind::modulation)help="Choose a modulation character. Controls depend on the selected effect.";
+            if constexpr(K==Kind::saturation)help="Harmonic character and tone. Oversampling not yet implemented.";
             if constexpr(K==Kind::multiband)help="Three complementary first-order bands; shared attack and release.";
             if constexpr(K==Kind::delay)help="Independent millisecond times; tempo sync is not yet implemented.";
             detail.setText(help,dontSendNotification);addAndMakeVisible(detail);
             for(std::size_t i=0;i<plugin.spec.size();++i){
                 const auto& s=plugin.spec[i];
+                auto caption=String(s.label);auto options=choices(i);
+                if(!options.isEmpty()){
+                    const int marker=caption.indexOf(" (");if(marker>=0)caption=caption.substring(0,marker);
+                    labels[i].setText(caption,dontSendNotification);labels[i].setTooltip(caption);
+                    for(int j=0;j<options.size();++j)menus[i].addItem(options[j],j+1);
+                    menus[i].setSelectedId(int(plugin.params[i]->getCurrentValue())+1,dontSendNotification);
+                    menus[i].setTitle(caption);menus[i].onChange=[this,i]{if(menus[i].getSelectedId()>0)plugin.params[i]->setParameter(float(menus[i].getSelectedId()-1),sendNotification);};
+                    content.addAndMakeVisible(labels[i]);content.addAndMakeVisible(menus[i]);continue;
+                }
                 labels[i].setText(s.label,dontSendNotification);labels[i].setTooltip(s.label);
                 sliders[i].setSliderStyle(Slider::LinearHorizontal);sliders[i].setTextBoxStyle(Slider::TextBoxRight,false,studio::appearance.px(76),studio::appearance.px(25));
                 sliders[i].setRange(s.low,s.high,s.step);sliders[i].setValue(plugin.params[i]->getCurrentValue(),dontSendNotification);
@@ -142,7 +232,7 @@ public:
                 content.addAndMakeVisible(labels[i]);content.addAndMakeVisible(sliders[i]);
             }
             viewport.setViewedComponent(&content,false);viewport.setScrollBarsShown(true,false);addAndMakeVisible(viewport);
-            setSize(studio::appearance.px(610),studio::appearance.px(510));startTimerHz(20);
+            setSize(studio::appearance.px(610),studio::appearance.px(560));startTimerHz(20);
         }
         ~Editor()override{stopTimer();viewport.setViewedComponent(nullptr,false);}
         bool allowWindowResizing()override{return false;}
@@ -154,32 +244,80 @@ public:
             title.setBounds(area.removeFromTop(px(32)));
             auto bar=area.removeFromTop(px(30));preset.setBounds(bar.removeFromLeft(px(235)));
             resetButton.setBounds(bar.removeFromLeft(px(80)).reduced(px(2)));undoButton.setBounds(bar.removeFromLeft(px(65)).reduced(px(2)));redoButton.setBounds(bar.removeFromLeft(px(65)).reduced(px(2)));
+            auto files=area.removeFromTop(px(30));saveButton.setBounds(files.removeFromLeft(px(112)).reduced(px(2)));loadButton.setBounds(files.removeFromLeft(px(112)).reduced(px(2)));presetStatus.setBounds(files);
             meterLabel.setBounds(area.removeFromTop(px(28)));
             if(detail.getText().isNotEmpty())detail.setBounds(area.removeFromTop(px(42)));
+            if(graph)graph->setBounds(area.removeFromTop(std::min(px(172),area.getHeight()/2)));
             viewport.setBounds(area);
             const int row=px(34),width=std::max(px(200),area.getWidth()-px(20));
             content.setSize(width,row*int(plugin.spec.size()));
             auto c=content.getLocalBounds();
             for(std::size_t i=0;i<plugin.spec.size();++i){
-                auto r=c.removeFromTop(row);labels[i].setBounds(r.removeFromLeft(width*46/100));sliders[i].setBounds(r.reduced(px(2)));
+                auto r=c.removeFromTop(row);labels[i].setBounds(r.removeFromLeft(width*46/100));sliders[i].setBounds(r.reduced(px(2)));menus[i].setBounds(r.reduced(px(2)));
             }
         }
     private:
+        StringArray choices(std::size_t i)const{
+            if(i==2)return {"Active","Bypassed"};
+            if constexpr(K==Kind::equalizer){if(i==6||i==10||i==14||i==18)return {"Off","Bell","Low shelf","High shelf","High-pass","Low-pass","Notch","Band-pass"};if(i==19)return {"Stereo","Mid","Side","Left","Right"};}
+            if constexpr(K==Kind::compressor){if(i==8)return {"Peak","RMS"};}
+            if constexpr(K==Kind::deesser){if(i==6)return {"Wideband","Split band"};if(i==7)return {"Off","Listen to detector"};}
+            if constexpr(K==Kind::modulation){if(i==3)return {"Tremolo","Auto-pan","Chorus","Flanger","Vibrato","Phaser"};}
+            if constexpr(K==Kind::saturation){if(i==4)return {"Soft saturation","Asymmetric saturation","Hard clipping"};}
+            if constexpr(K==Kind::stereo){if(i>=6&&i<=9)return {"Off","On"};}
+            return {};
+        }
+        void presetFile(bool save){
+            const auto initial=File::getSpecialLocation(File::userDocumentsDirectory).getChildFile(String(name(K))+".studiofxpreset");
+            chooser=std::make_unique<FileChooser>(save?"Save Studio effect preset":"Load Studio effect preset",initial,"*.studiofxpreset");
+            const auto flags=save?FileBrowserComponent::saveMode|FileBrowserComponent::canSelectFiles|FileBrowserComponent::warnAboutOverwriting:FileBrowserComponent::openMode|FileBrowserComponent::canSelectFiles;
+            const Component::SafePointer<Editor> safe(this);
+            chooser->launchAsync(flags,[safe,save](const FileChooser& fc){
+                if(!safe)return;auto f=fc.getResult();if(f==File())return;
+                if(save){
+                    if(!f.hasFileExtension("studiofxpreset"))f=f.withFileExtension("studiofxpreset");
+                    XmlElement xml("StudioFXPreset");xml.setAttribute("version",1);xml.setAttribute("processor",String(id(K)));
+                    auto v=safe->plugin.values();for(std::size_t i=0;i<safe->plugin.spec.size();++i)xml.setAttribute(safe->plugin.spec[i].id,double(v[i]));
+                    safe->presetStatus.setText(f.replaceWithText(xml.toString())?"Preset saved":"Could not save preset",dontSendNotification);
+                }else{
+                    if(f.getSize()>65536){safe->presetStatus.setText("Preset too large",dontSendNotification);return;}
+                    auto xml=XmlDocument::parse(f);
+                    if(!xml||!xml->hasTagName("StudioFXPreset")||xml->getIntAttribute("version")!=1||xml->getStringAttribute("processor")!=id(K)){
+                        safe->presetStatus.setText("Wrong processor or preset format",dontSendNotification);return;
+                    }
+                    auto v=defaults(K);
+                    for(std::size_t i=0;i<safe->plugin.spec.size();++i){
+                        const auto& spec=safe->plugin.spec[i];const auto value=xml->getStringAttribute(spec.id);const auto* str=value.toRawUTF8();char* end=nullptr;
+                        const auto number=std::strtod(str,&end);
+                        if(end==str||*end||!std::isfinite(number)||number<spec.low||number>spec.high){
+                            safe->presetStatus.setText("Invalid parameter; preset unchanged",dontSendNotification);return;
+                        }
+                        v[i]=float(number);
+                    }
+                    safe->apply(v);safe->presetStatus.setText(f.getFileNameWithoutExtension(),dontSendNotification);
+                }
+            });
+        }
         void apply(const Values& v){
             auto& undo=plugin.edit.getUndoManager();undo.beginNewTransaction("Effect preset");
             for(std::size_t i=0;i<plugin.spec.size();++i)plugin.params[i]->setParameter(v[i],sendNotification);
             undo.beginNewTransaction();
         }
         void timerCallback()override{
-            for(std::size_t i=0;i<plugin.spec.size();++i)if(!sliders[i].isMouseButtonDown())
-                sliders[i].setValue(plugin.params[i]->getCurrentValue(),dontSendNotification);
+            for(std::size_t i=0;i<plugin.spec.size();++i){
+                if(menus[i].getNumItems()>0){if(!menus[i].isPopupActive())menus[i].setSelectedId(int(plugin.params[i]->getCurrentValue())+1,dontSendNotification);}
+                else if(!sliders[i].isMouseButtonDown()&&!sliders[i].isMouseOverOrDragging())sliders[i].setValue(plugin.params[i]->getCurrentValue(),dontSendNotification);
+            }
+            if(graph)graph->update();
             const auto db=[this](int i){return String(gainDb(plugin.meters[i].load(std::memory_order_relaxed)),1)+" dB";};
             meterLabel.setText("In "+db(0)+"  |  Out "+db(1)+"  |  RMS "+db(2)+"  |  GR "+String(plugin.meters[3].load(std::memory_order_relaxed),1)+" dB",dontSendNotification);
         }
-        Effect& plugin;Label title,meterLabel,detail;ComboBox preset;
+        Effect& plugin;Label title,meterLabel,detail,presetStatus;ComboBox preset;
+        TextButton saveButton{"Save preset"},loadButton{"Load preset"};
+        std::unique_ptr<FileChooser> chooser;std::unique_ptr<EqGraph> graph;
         TextButton resetButton{"Reset"},undoButton{"Undo"},redoButton{"Redo"};
         Component content;Viewport viewport;
-        std::array<Label,maxParams> labels;std::array<Slider,maxParams> sliders;
+        std::array<Label,maxParams> labels;std::array<Slider,maxParams> sliders;std::array<ComboBox,maxParams> menus;
     };
     std::unique_ptr<te::Plugin::EditorComponent> createEditor()override{return std::make_unique<Editor>(*this);}
 private:
@@ -187,6 +325,8 @@ private:
     std::array<CachedValue<float>,maxParams> base;
     std::array<te::AutomatableParameter::Ptr,maxParams> params;
     std::array<std::atomic<float>,4> meters{};
+    std::array<std::atomic<float>,K==Kind::equalizer?4096:1> spectrum{};
+    std::atomic<unsigned> spectrumCursor{0};std::atomic<double> analysisRate{48000.};
 };
 inline void registerPlugins(te::Engine& engine){
     auto& pm=engine.getPluginManager();
