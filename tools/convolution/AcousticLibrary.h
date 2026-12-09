@@ -77,7 +77,7 @@ struct Preset
     double rate=0;
     RoomTransition::Settings room;
     Controls controls;
-    bool favorite=false;
+    bool favorite=false, preferHybrid=false;
     int revision=1;
 };
 struct Catalog
@@ -138,6 +138,7 @@ inline void encode(juce::XmlElement& x,const Preset& p)
     for(int i=0;i<4;++i)x.setAttribute("path"+String(i),p.room.mapping[size_t(i)]);
     x.setAttribute("preSeconds",double(p.room.preSeconds));x.setAttribute("mix",double(p.controls.mix));
     x.setAttribute("gain",double(p.controls.wetGain));x.setAttribute("width",double(p.controls.width));
+    if(p.preferHybrid)x.setAttribute("preferredEngine","hybrid");
     x.setAttribute("bypass",p.controls.bypass);x.setAttribute("favorite",p.favorite);x.setAttribute("revision",p.revision);
 }
 inline bool decode(const juce::XmlElement& x,Preset& p)
@@ -159,6 +160,9 @@ inline bool decode(const juce::XmlElement& x,Preset& p)
     p.room.preSeconds=float(x.getDoubleAttribute("preSeconds",-1));
     p.controls.mix=float(x.getDoubleAttribute("mix",-1));p.controls.wetGain=float(x.getDoubleAttribute("gain",-1));
     p.controls.width=float(x.getDoubleAttribute("width",-1));p.controls.bypass=x.getBoolAttribute("bypass");
+    auto preferred=x.getStringAttribute("preferredEngine","convolution");
+    if(preferred!="convolution"&&preferred!="hybrid")return false;
+    p.preferHybrid=preferred=="hybrid";
     p.favorite=x.getBoolAttribute("favorite");p.revision=x.getIntAttribute("revision",0);
     return validMetadata(p);
 }
@@ -218,13 +222,18 @@ inline const Preset* find(const Catalog& c,const String& id)
 {
     for(const auto& p:c.presets)if(p.id==id)return &p;return nullptr;
 }
+inline bool matches(const Preset& p, const String& query, const String& category,
+                    const String& collection, bool favorites)
+{
+    return (category.isEmpty()||category==p.category)&&(collection.isEmpty()||collection==collectionName(p.collection))&&
+           (!favorites||p.favorite)&&(query.isEmpty()||(p.name+" "+p.description+" "+p.category+" "+p.applications+" "+p.source).containsIgnoreCase(query));
+}
 inline std::vector<Preset> search(const Catalog& c,const String& query={},const String& category={},
                                  const String& collection={},bool favorites=false)
 {
     std::vector<Preset> result;
     for(const auto& p:c.presets)
-        if((category.isEmpty()||category==p.category)&&(collection.isEmpty()||collection==collectionName(p.collection))&&
-           (!favorites||p.favorite)&&(query.isEmpty()||(p.name+" "+p.description+" "+p.category+" "+p.applications+" "+p.source).containsIgnoreCase(query)))
+        if(matches(p,query,category,collection,favorites))
             result.push_back(p);
     std::sort(result.begin(),result.end(),[](const auto& a,const auto& b){
         const auto cmp=a.name.compareNatural(b.name);return cmp==0?a.id<b.id:cmp<0;
@@ -342,8 +351,18 @@ inline Availability availability(const File& root,const Preset& p,bool fullCheck
     if(fullCheck){Impulse ir;if(verifyAudio(f,p,ir).failed())return Availability::damaged;}
     return Availability::available;
 }
-// PNG storage only (signature and bounded IHDR dimensions); decoding/rendering
-// artwork is deliberately deferred to the UI with a proper image decoder.
+// Artwork is stored as PNG and decoded in the UI only after validation.
+inline Result validateArtworkHeader(const File& file)
+{
+    std::array<unsigned char,24> h{};
+    {auto s=file.createInputStream();if(!s||s->read(h.data(),int(h.size()))!=int(h.size()))return Result::fail("Invalid PNG header");}
+    constexpr std::array<unsigned char,8> sig{137,80,78,71,13,10,26,10};
+    auto be=[&](int i){return (uint32_t(h[size_t(i)])<<24)|(uint32_t(h[size_t(i+1)])<<16)|(uint32_t(h[size_t(i+2)])<<8)|uint32_t(h[size_t(i+3)]);};
+    if(!std::equal(sig.begin(),sig.end(),h.begin())||be(8)!=13||std::memcmp(h.data()+12,"IHDR",4)||
+       be(16)==0||be(20)==0||be(16)>4096||be(20)>4096||uint64_t(be(16))*be(20)>16000000)
+        return Result::fail("Unsupported PNG artwork header");
+    return Result::ok();
+}
 inline Result attachArtwork(const File& root,const String& id,const File& source,Catalog& dest)
 {
     Catalog c;if(auto r=read(root,c);r.failed())return r;
@@ -352,13 +371,7 @@ inline Result attachArtwork(const File& root,const String& id,const File& source
     if(auto r=artDir(root).createDirectory();r.failed())return r;
     juce::TemporaryFile temp(artDir(root).getChildFile("import.png"));
     if(auto r=stageCopy(source,artDir(root),maxArtwork,temp.getFile());r.failed())return r;
-    std::array<unsigned char,24> h{};
-    {auto s=temp.getFile().createInputStream();if(!s||s->read(h.data(),int(h.size()))!=int(h.size()))return Result::fail("Invalid PNG header");}
-    constexpr std::array<unsigned char,8> sig{137,80,78,71,13,10,26,10};
-    auto be=[&](int i){return (uint32_t(h[size_t(i)])<<24)|(uint32_t(h[size_t(i+1)])<<16)|(uint32_t(h[size_t(i+2)])<<8)|uint32_t(h[size_t(i+3)]);};
-    if(!std::equal(sig.begin(),sig.end(),h.begin())||be(8)!=13||std::memcmp(h.data()+12,"IHDR",4)||
-       be(16)==0||be(20)==0||be(16)>4096||be(20)>4096||uint64_t(be(16))*be(20)>16000000)
-        return Result::fail("Unsupported PNG artwork header");
+    if(auto r=validateArtworkHeader(temp.getFile());r.failed())return r;
     if(auto r=digest(temp.getFile(),maxArtwork,it->artworkHash);r.failed())return r;
     if(auto r=publishBlob(temp.getFile(),artworkFile(root,*it),it->artworkHash,maxArtwork);r.failed())return r;
     ++it->revision;if(auto r=save(root,c);r.failed())return r;

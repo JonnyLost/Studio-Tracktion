@@ -12,7 +12,7 @@ inline constexpr std::array activities {
     ActivityEntry { Activity::perform, "Perform", "Choose an instrument or play the selected instrument using its Inspector." },
     ActivityEntry { Activity::record, "Record", "Focus on the arrangement and input controls. Does not start recording." },
     ActivityEntry { Activity::design, "Design", "Open the selected native instrument editor, or browse instruments." },
-    ActivityEntry { Activity::mix, "Mix", "Open the Mixer; Stage and Rooms remain available." },
+    ActivityEntry { Activity::mix, "Mix", "Open the Mixer. Stage and Acoustic Space remain available." },
     ActivityEntry { Activity::score, "Score", "Open the picture and film scoring tools." }
 };
 

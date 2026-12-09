@@ -17,6 +17,10 @@ on:
       - integration/studio-unified-u2
       - integration/studio-unified-u21
       - integration/studio-unified-u22
+      - integration/studio-unified-u23
+      - feature/studio-acoustics-interface-c91
+      - feature/studio-unified-acoustics-c92
+      - feature/studio-native-effects-fx1
       - feature/studio-adaptive-interface-c101
       - feature/studio-native-library-gpo4-nl0
       - feature/studio-native-library-gpo4-nl31

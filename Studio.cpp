@@ -36,12 +36,15 @@ using namespace tracktion::literals;
 #include "MidiPerformanceFocus.h"
 #include "InstrumentBrowser.h"
 #include "StudioMixing.h"
+#include "StudioFxEffects.h"
 #include "StudioResources.h"
 #include "ArticulationPalette.h"
 #include "SpatialWorkspace.h"
 #include "SpatialRouting.h"
 #include "StudioSpatialEffect.h"
 #include "StudioReverbEffect.h"
+#include "StudioConvolutionEffect.h"
+#include "StudioImpulseWorkshop.h"
 #include "SpatialState.h"
 #include "StudioEnvironments.h"
 #include "StudioProjectPackage.h"
@@ -625,6 +628,7 @@ public:
         setLookAndFeel (&style);
         LookAndFeel::setDefaultLookAndFeel (&style);
         studio::spatial::registerPlugins (engine);
+        studio::fx::registerPlugins (engine);
         studio::sampler::registerPlugin (engine);
         studio::synth::registerPlugin (engine);
         studio::soundfont::registerPlugin (engine);
@@ -713,7 +717,10 @@ public:
         };
         dockMenu.onClick = [this]
         {
-            if (workspaceLinks[0].isVisible() || collapsedDockLinks)
+            if (collapsedDockLinks && contextLinks()[2].destination != Workspace::closed)
+                showCommandMenu (dockMenu, { &workspaceLinks[0], &workspaceLinks[1], &workspaceLinks[2],
+                                             &compactButton, &splitButton, &expandedButton, &closeWorkspace });
+            else if (collapsedDockLinks)
                 showCommandMenu (dockMenu, { &compactButton, &splitButton, &expandedButton, &closeWorkspace,
                                              &workspaceLinks[0], &workspaceLinks[1] });
             else
@@ -936,7 +943,7 @@ public:
         journalButton.setTooltip ("Open the Composer's Journal without leaving your project");
         deskButton.onClick = [this] { openComposerDesk(); };
         journalButton.onClick = [this] { openComposerJournal(); };
-        stageButton.setTooltip ("Orchestral Stage | Rooms, Virtual Microphones and Arrangement Reference");
+        stageButton.setTooltip ("Orchestral Stage | Acoustic Space, Microphones and Arrangement Reference");
         instrumentsButton.setTooltip ("Instrument browser | Open the selected instrument from its own editor");
         addAndMakeVisible (closeWorkspace);
         closeWorkspace.onClick = [this]
@@ -972,7 +979,10 @@ public:
                     setInspectorOpen (true);
                     return;
                 }
-                showWorkspace (contextLinks()[index].destination);
+                const auto destination = contextLinks()[index].destination;
+                if (dockMode == DockMode::compact && (destination == Workspace::rooms || destination == Workspace::microphones))
+                    setDockMode (DockMode::split);
+                showWorkspace (destination);
                 if (workspaceLinks[index].isVisible())
                     workspaceLinks[index].grabKeyboardFocus();
                 else
@@ -1150,6 +1160,7 @@ public:
         {
             spatialEffectWindow.reset();
             reverbWindow.reset();
+        convolutionWindow.reset();
         stopOstinato("Audition stopped.");
             if (edit == nullptr) return;
             if(chaseStarting){cancelPerformanceChase();return;}
@@ -1958,6 +1969,7 @@ public:
         if (midiKeyboardWindow) studio::retintStudioComponent(*midiKeyboardWindow, previous);
         if (spatialEffectWindow) { studio::retintStudioComponent (*spatialEffectWindow, previous); spatialEffectWindow->appearanceChanged(); }
         if (reverbWindow) { studio::retintStudioComponent (*reverbWindow, previous); reverbWindow->appearanceChanged(); }
+        if (convolutionWindow) { studio::retintStudioComponent (*convolutionWindow, previous); convolutionWindow->appearanceChanged(); }
         if (stageWindow) { studio::retintStudioComponent (*stageWindow, previous); stageWindow->appearanceChanged(); }
         if (monitorWindow) studio::retintStudioComponent(*monitorWindow, previous);
         if (articulationWindow) studio::retintStudioComponent(*articulationWindow, previous);
@@ -2121,6 +2133,7 @@ public:
         if (stageWindow) stageWindow->appearanceChanged();
         if (spatialEffectWindow) spatialEffectWindow->appearanceChanged();
         if (reverbWindow) reverbWindow->appearanceChanged();
+        if (convolutionWindow) convolutionWindow->appearanceChanged();
        #if JUCE_MAC
         seatingWorkspace.appearanceChanged();
        #endif
@@ -2493,7 +2506,7 @@ public:
                 add (mPiano, "Piano Roll  (Command-1)");
                 add (mOstinato, "Ostinato Engine...", project);
                 add (mStage, "Stage  (Command-3)");
-                add (mRooms, "Rooms");
+                add (mRooms, "Acoustic Space");
                 add (mVirtualMics, "Virtual Microphones");
                 add (mPicture, "Picture  (Command-4)");
                 add (mMixer, "Mixer  (Command-2)");
@@ -2797,7 +2810,7 @@ public:
         for (auto* button : commands)
         {
             const SafePointer<TextButton> safe (button);
-            menu.addItem (button->getButtonText(), button->isEnabled(), false, [safe]
+            menu.addItem (button->getButtonText(), button->isEnabled(), button->getToggleState(), [safe]
             {
                 if (safe != nullptr && safe->isEnabled() && safe->onClick) safe->onClick();
             });
@@ -2884,6 +2897,7 @@ private:
     std::unique_ptr<studio::AuditionKeyboardWindow> midiKeyboardWindow;
     std::unique_ptr<studio::spatial::SourceWindow> spatialEffectWindow;
     std::unique_ptr<studio::spatial::ReverbWindow> reverbWindow;
+    std::unique_ptr<studio::spatial::ConvolutionWindow> convolutionWindow;
     std::unique_ptr<studio::spatial::StageWindow> stageWindow;
     studio::designer::LearnInput designerLearnInput;
     std::unique_ptr<studio::designer::DesignerWindow> designerWindow;
@@ -2984,7 +2998,7 @@ private:
                        journalButton { "Journal", studio::RailIcon::journal };
     TextButton compactButton { "Compact" }, splitButton { "Split" },
                expandedButton { "Expanded" }, closeWorkspace { "Hide" };
-    std::array<TextButton, 2> workspaceLinks;
+    std::array<TextButton, 3> workspaceLinks;
     studio::TrackActions trackActions;
     studio::MidiPerformanceFocus midiFocus;
     bool followSelectedMidi = true;
@@ -3164,17 +3178,20 @@ private:
                   { DockMode::expanded, &expandedButton } }};
     }
 
-    std::array<WorkspaceEntry, 2> contextLinks() const
+    std::array<WorkspaceEntry, 3> contextLinks() const
     {
+        const WorkspaceEntry none { Workspace::closed, "" };
         switch (workspace)
         {
-            case Workspace::stage:       return {{ { Workspace::rooms, "Rooms" }, { Workspace::microphones, "Microphones" } }};
-            case Workspace::rooms:       return {{ { Workspace::stage, "Stage" }, { Workspace::microphones, "Microphones" } }};
-            case Workspace::microphones: return {{ { Workspace::stage, "Stage" }, { Workspace::rooms, "Rooms" } }};
-            case Workspace::instrumentEditor: return {{ { Workspace::instruments, "Browser" }, { Workspace::channel, "Inspector" } }};
-            case Workspace::orchestraSeating: return {{ { Workspace::stage, "Stage" }, { Workspace::rooms, "Rooms" } }};
-            case Workspace::channel:     return {{ { Workspace::instruments, "Instruments" }, { Workspace::stage, "Stage" } }};
-            default:                    return {{ { Workspace::closed, "" }, { Workspace::closed, "" } }};
+            case Workspace::stage:
+            case Workspace::rooms:
+            case Workspace::microphones:
+                return {{ { Workspace::stage, "Stage" }, { Workspace::rooms, "Acoustic Space" },
+                          { Workspace::microphones, "Microphones" } }};
+            case Workspace::instrumentEditor: return {{ { Workspace::instruments, "Browser" }, { Workspace::channel, "Inspector" }, none }};
+            case Workspace::orchestraSeating: return {{ { Workspace::stage, "Stage" }, { Workspace::rooms, "Acoustic Space" }, none }};
+            case Workspace::channel: return {{ { Workspace::instruments, "Instruments" }, { Workspace::stage, "Stage" }, none }};
+            default: return {{ none, none, none }};
         }
     }
 
@@ -3286,9 +3303,11 @@ private:
         workspaceDivider.setBounds (panelHeight > 0 ? arrangement.removeFromBottom (dividerHeight) : Rectangle<int>());
         auto body = workspacePanel;
         auto header = body.removeFromTop (headerHeight).reduced (m.px (9), m.px (3));
-        const bool hasLinks = contextLinks()[0].destination != Workspace::closed;
-        const bool collapse = header.getWidth() < m.span (hasLinks ? 676 : 470);
-        collapsedDockLinks = hasLinks && collapse;
+        const auto links = contextLinks();
+        const bool hasLinks = links[0].destination != Workspace::closed;
+        const bool spatialLinks = links[2].destination != Workspace::closed;
+        const bool collapse = header.getWidth() < m.span (spatialLinks ? 790 : hasLinks ? 696 : 470);
+        collapsedDockLinks = hasLinks && (spatialLinks ? header.getWidth() < m.span (498) : collapse);
         dockMenu.setVisible (panelHeight > 0 && collapse);
         for (const auto& item : dockItems())
             item.button->setVisible (panelHeight > 0 && ! collapse);
@@ -3302,11 +3321,13 @@ private:
             splitButton.setBounds (header.removeFromRight (m.span (48)).reduced (m.px (2), 0));
             compactButton.setBounds (header.removeFromRight (m.span (76)).reduced (m.px (2), 0));
         }
-        for (auto it = workspaceLinks.rbegin(); it != workspaceLinks.rend(); ++it)
+        for (int i = (int) workspaceLinks.size() - 1; i >= 0; --i)
         {
-            it->setVisible (panelHeight > 0 && hasLinks && ! collapse);
-            if (it->isVisible())
-                it->setBounds (header.removeFromRight (m.span (94)).reduced (m.px (2), 0));
+            auto& button = workspaceLinks[(size_t) i];
+            const auto destination = links[(size_t) i].destination;
+            button.setVisible (panelHeight > 0 && destination != Workspace::closed && ! collapsedDockLinks);
+            if (button.isVisible())
+                button.setBounds (header.removeFromRight (m.span (destination == Workspace::rooms ? 122 : 96)).reduced (m.px (2), 0));
         }
         if (unifiedInstrumentHeader)
         {
@@ -3565,7 +3586,7 @@ private:
             case Workspace::instruments:       name = "Instrument Browser"; break;
             case Workspace::instrumentEditor: name = "Instrument Editor"; break;
             case Workspace::stage:             name = "Orchestral Stage"; break;
-            case Workspace::rooms:             name = "Rooms"; break;
+            case Workspace::rooms:             name = "Acoustic Space"; break;
             case Workspace::microphones:       name = "Virtual Microphones"; break;
             case Workspace::orchestraSeating:  name = "Arrangement Reference"; break;
             case Workspace::midi:              name = "MIDI Monitor"; break;
@@ -3600,6 +3621,7 @@ private:
         {
             workspaceLinks[index].setVisible (links[index].destination != Workspace::closed);
             workspaceLinks[index].setButtonText (links[index].name);
+            workspaceLinks[index].setToggleState (links[index].destination == workspace, dontSendNotification);
         }
         closeWorkspace.setVisible (open);
         workspaceTitle.setVisible (open);
@@ -4247,6 +4269,65 @@ private:
             }), true);
     }
 
+    void showMasterEffects (Component& anchor)
+    {
+        if(edit==nullptr||busy)return;
+        PopupMenu menu;menu.addSectionHeader("Master Effects");
+        const auto generation=projectGeneration;
+        const SafePointer<StudioView> safe(this);
+        for(auto* p:edit->getMasterPluginList().getPlugins())
+        {
+            if(dynamic_cast<studio::spatial::ConvolutionPlugin*>(p)==nullptr
+                && dynamic_cast<studio::spatial::ReverbPlugin*>(p)==nullptr
+                && !studio::fx::isNative(p->getPluginType()))continue;
+            const auto id=p->itemID;
+            PopupMenu actions;
+            actions.addItem("Open editor",[safe,generation,id]
+            {
+                if(safe==nullptr||safe->edit==nullptr||safe->projectGeneration!=generation)return;
+                for(auto* current:safe->edit->getMasterPluginList().getPlugins())
+                    if(current->itemID==id){if(!safe->showSpatialEffect(*current))current->showWindowExplicitly();break;}
+            });
+            actions.addItem("Remove",canInsertPlugin()&&!edit->getTransport().isPlaying(),false,[safe,generation,id]
+            {
+                if(safe==nullptr||safe->edit==nullptr||safe->projectGeneration!=generation||!safe->canInsertPlugin()||
+                   safe->edit->getTransport().isPlaying())return;
+                for(auto* current:safe->edit->getMasterPluginList().getPlugins())
+                    if(current->itemID==id)
+                    {
+                        auto& undo=safe->edit->getUndoManager();undo.beginNewTransaction("Remove master effect");
+                        current->deleteFromParent();undo.beginNewTransaction();break;
+                    }
+            });
+            menu.addSubMenu(p->getName(),actions);
+        }
+        PopupMenu add;
+        for(const auto k:studio::fx::kinds) add.addItem(studio::fx::name(k),canInsertPlugin()&&!edit->getTransport().isPlaying(),false,[safe,generation,k]
+        {
+            if(safe==nullptr||safe->edit==nullptr||safe->projectGeneration!=generation||!safe->canInsertPlugin()||safe->edit->getTransport().isPlaying())return;
+            auto& ed=*safe->edit;auto p=ed.getPluginCache().createNewPlugin(studio::fx::id(k),{});if(!p)return;
+            auto& list=ed.getMasterPluginList();auto& undo=ed.getUndoManager();undo.beginNewTransaction("Add master effect");
+            const auto volume=ed.getMasterVolumePlugin();list.insertPlugin(p,volume?list.indexOf(volume.get()):-1,nullptr);undo.beginNewTransaction();
+            if(list.indexOf(p.get())>=0)p->showWindowExplicitly();
+        });
+        menu.addSubMenu("Add Native Effect",add);
+        menu.addItem("Add Studio Reverb",canInsertPlugin()&&!edit->getTransport().isPlaying(),false,[safe,generation]
+        {
+            if(safe==nullptr||safe->edit==nullptr||safe->projectGeneration!=generation||!safe->canInsertPlugin()||
+               safe->edit->getTransport().isPlaying())return;
+            auto& ed=*safe->edit;
+            auto p=ed.getPluginCache().createNewPlugin(studio::spatial::ReverbPlugin::xmlTypeName,{});
+            if(!p)return;
+            auto& list=ed.getMasterPluginList();auto& undo=ed.getUndoManager();
+            undo.beginNewTransaction("Add master reverb");
+            const auto volume=ed.getMasterVolumePlugin();
+            list.insertPlugin(p,volume?list.indexOf(volume.get()):-1,nullptr);
+            undo.beginNewTransaction();
+            if(list.indexOf(p.get())>=0)safe->showSpatialEffect(*p);
+        });
+        menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&anchor));
+    }
+
     void showGroupEffects (te::EditItemID id, Component& anchor)
     {
         if (edit == nullptr || busy) return;
@@ -4268,7 +4349,7 @@ private:
                 if (auto* folder = dynamic_cast<te::FolderTrack*> (
                     te::findTrackForID (*safe->edit, id)))
                     for (auto* current : folder->pluginList.getPlugins())
-                        if (current->itemID == pluginId) { current->showWindowExplicitly(); break; }
+                        if (current->itemID == pluginId) { if (!safe->showSpatialEffect(*current)) current->showWindowExplicitly(); break; }
             });
             actions.addItem ("Remove Effect", canInsertPlugin() && ! edit->getTransport().isPlaying(),
                 false, [safe = SafePointer<StudioView> (this), id, pluginId]
@@ -4292,9 +4373,18 @@ private:
             menu.addSubMenu (p->getName(), actions);
         }
         PopupMenu add;
-        for (const auto& effect : { std::pair { "EQ", te::EqualiserPlugin::xmlTypeName },
-                                     { "Compressor", te::CompressorPlugin::xmlTypeName },
-                                     { "Delay", te::DelayPlugin::xmlTypeName } })
+        for (const auto& effect : { std::pair { studio::fx::name(studio::fx::Kind::equalizer), studio::fx::id(studio::fx::Kind::equalizer) },
+                                     { studio::fx::name(studio::fx::Kind::compressor), studio::fx::id(studio::fx::Kind::compressor) },
+                                     { studio::fx::name(studio::fx::Kind::multiband), studio::fx::id(studio::fx::Kind::multiband) },
+                                     { studio::fx::name(studio::fx::Kind::limiter), studio::fx::id(studio::fx::Kind::limiter) },
+                                     { studio::fx::name(studio::fx::Kind::gate), studio::fx::id(studio::fx::Kind::gate) },
+                                     { studio::fx::name(studio::fx::Kind::deesser), studio::fx::id(studio::fx::Kind::deesser) },
+                                     { studio::fx::name(studio::fx::Kind::delay), studio::fx::id(studio::fx::Kind::delay) },
+                                     { studio::fx::name(studio::fx::Kind::modulation), studio::fx::id(studio::fx::Kind::modulation) },
+                                     { studio::fx::name(studio::fx::Kind::saturation), studio::fx::id(studio::fx::Kind::saturation) },
+                                     { studio::fx::name(studio::fx::Kind::stereo), studio::fx::id(studio::fx::Kind::stereo) },
+                                     { studio::fx::name(studio::fx::Kind::analysis), studio::fx::id(studio::fx::Kind::analysis) },
+                                     { "Studio Reverb", studio::spatial::ReverbPlugin::xmlTypeName } })
         {
             const String label (effect.first), kind (effect.second);
             add.addItem (label, canInsertPlugin() && ! edit->getTransport().isPlaying(), false,
@@ -4312,6 +4402,8 @@ private:
                     const int index = volume != nullptr ? folder->pluginList.indexOf (volume) : -1;
                     folder->pluginList.insertPlugin (effectPlugin, index, nullptr);
                     undo.beginNewTransaction();
+                    if(dynamic_cast<studio::spatial::ReverbPlugin*>(effectPlugin.get())!=nullptr)
+                        safe->showSpatialEffect(*effectPlugin);
                 });
         }
         menu.addSubMenu ("Add Group Effect", add);
@@ -5119,6 +5211,7 @@ private:
         if (importedPresetLoad) importedPresetLoad->cancelled.store (true);
         spatialEffectWindow.reset();
         reverbWindow.reset();
+        convolutionWindow.reset();
         stopOstinato("Audition stopped for project change.");
         cancelPerformanceChase();
         releaseUniversalNote();
@@ -6583,29 +6676,33 @@ private:
 
     bool showSpatialEffect (te::Plugin& plug)
     {
-        const bool isReverb = dynamic_cast<studio::spatial::ReverbPlugin*> (&plug) != nullptr;
+        using namespace studio::spatial;
+        const bool convolution = dynamic_cast<ConvolutionPlugin*>(&plug) != nullptr;
+        const bool reverb = dynamic_cast<ReverbPlugin*>(&plug) != nullptr;
         if (edit == nullptr || &plug.edit != edit.get()
-            || (! isReverb && dynamic_cast<studio::spatial::SourcePlugin*> (&plug) == nullptr)) return false;
-        auto* track = dynamic_cast<te::AudioTrack*> (plug.getOwnerTrack());
-        if (track == nullptr) return false;
-        const auto trackId = track->itemID, pluginId = plug.itemID;
-        const auto generation = projectGeneration;
-        auto resolve = [safe = SafePointer<StudioView> (this), generation, trackId, pluginId]() -> te::Plugin*
+            || (!convolution && !reverb && dynamic_cast<SourcePlugin*>(&plug) == nullptr)) return false;
+        const auto pluginId=plug.itemID;
+        const auto generation=projectGeneration;
+        const auto trackId=plug.getOwnerTrack()!=nullptr ? plug.getOwnerTrack()->itemID : te::EditItemID{};
+        const bool master=edit->getMasterPluginList().indexOf(&plug)>=0;
+        if (!master && !trackId.isValid()) return false;
+        auto resolve=[safe=SafePointer<StudioView>(this),generation,trackId,pluginId,master]() -> te::Plugin*
         {
-            if (safe == nullptr || safe->edit == nullptr || safe->projectGeneration != generation
-                || safe->busy || safe->ariaReviewPending || safe->edit->getTransport().isRecording()) return nullptr;
-            auto* target = safe->trackById (trackId);
-            if (target == nullptr || target->isFrozen (te::Track::anyFreeze)) return nullptr;
-            for (auto* p : target->pluginList.getPlugins())
-                if (p->itemID == pluginId) return p;
+            if (!safe || !safe->edit || safe->projectGeneration!=generation || safe->busy
+                || safe->ariaReviewPending || safe->edit->getTransport().isRecording()) return nullptr;
+            te::PluginList* list=nullptr;
+            if (master) list=&safe->edit->getMasterPluginList();
+            else if (auto* track=te::findTrackForID(*safe->edit,trackId); track && !track->isFrozen(te::Track::anyFreeze))
+            {
+                if (auto* audio=dynamic_cast<te::AudioTrack*>(track)) list=&audio->pluginList;
+                else if (auto* group=dynamic_cast<te::FolderTrack*>(track)) list=&group->pluginList;
+            }
+            if (list) for (auto* plugin:list->getPlugins()) if (plugin->itemID==pluginId) return plugin;
             return nullptr;
         };
-        if (isReverb)
-            reverbWindow = std::make_unique<studio::spatial::ReverbWindow> ([resolve]
-                { return dynamic_cast<studio::spatial::ReverbPlugin*> (resolve()); });
-        else
-            spatialEffectWindow = std::make_unique<studio::spatial::SourceWindow> ([resolve]
-                { return dynamic_cast<studio::spatial::SourcePlugin*> (resolve()); });
+        if (convolution) convolutionWindow=std::make_unique<ConvolutionWindow>([resolve]{return dynamic_cast<ConvolutionPlugin*>(resolve());});
+        else if (reverb) reverbWindow=std::make_unique<ReverbWindow>([resolve]{return dynamic_cast<ReverbPlugin*>(resolve());});
+        else spatialEffectWindow=std::make_unique<SourceWindow>([resolve]{return dynamic_cast<SourcePlugin*>(resolve());});
         return true;
     }
 
@@ -7226,6 +7323,19 @@ private:
         {
             showTrackMenu (id, kind, anchor);
         };
+        trackActions.openChannelEffect = [this](te::EditItemID id,const String& type)
+        {
+            if(!edit||busy)return;
+            auto* track=trackById(id);if(!track)return;
+            for(auto* p:track->pluginList.getPlugins())if(p->getPluginType()==type){p->showWindowExplicitly();return;}
+            if(!canInsertPlugin()||edit->getTransport().isPlaying()||track->isFrozen(te::Track::anyFreeze)){
+                pluginStatus("Stop playback and select an unfrozen track to insert an effect.");return;
+            }
+            auto p=edit->getPluginCache().createNewPlugin(type,{});
+            if(!p)return;
+            commitPlugin(p,id,false,false);
+            if(track->pluginList.indexOf(p.get())>=0)p->showWindowExplicitly();
+        };
         trackActions.editTrackColour = [this] (te::EditItemID id, Component& anchor)
         {
             if (edit == nullptr || busy || edit->getTransport().isRecording()) return;
@@ -7280,6 +7390,7 @@ private:
             }
             menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&anchor));
         };
+        trackActions.showMasterEffects = [this] (Component& anchor) { showMasterEffects (anchor); };
         trackActions.showGroupEffects = [this] (te::EditItemID id, Component& anchor)
         {
             showGroupEffects (id, anchor);
@@ -7649,9 +7760,13 @@ private:
         }
         else if (instrument && plugin->getName().containsIgnoreCase ("ARIA Player"))
             status << " Choose the patch in Channel > Open Instrument.";
+        if (studio::spatial::hasStageSource(*track) &&
+            (dynamic_cast<studio::spatial::SourcePlugin*>(plugin.get()) || dynamic_cast<studio::spatial::ReverbPlugin*>(plugin.get())))
+            status << " This insert adds processing to the shared Stage.";
         pluginStatus (status);
         if (dynamic_cast<studio::spatial::SourcePlugin*> (plugin.get()) != nullptr
-            || dynamic_cast<studio::spatial::ReverbPlugin*> (plugin.get()) != nullptr)
+            || dynamic_cast<studio::spatial::ReverbPlugin*> (plugin.get()) != nullptr
+            || dynamic_cast<studio::spatial::ConvolutionPlugin*> (plugin.get()) != nullptr)
             showSpatialEffect (*plugin);
         if (instrument && (! libraryOpen || workspace == Workspace::instrumentEditor || addNew)
             && workflowTrack() == track) showNativeInstrument (*plugin);
@@ -7862,20 +7977,28 @@ private:
         if (! any) menu.addItem (10, "No instruments or effects", false);
         PopupMenu effects;
         const std::pair<const char*, const char*> builtIns[] {
-            { "Equaliser", te::EqualiserPlugin::xmlTypeName },
-            { "Compressor", te::CompressorPlugin::xmlTypeName },
-            { "Delay", te::DelayPlugin::xmlTypeName },
+            { studio::fx::name(studio::fx::Kind::equalizer), studio::fx::id(studio::fx::Kind::equalizer) },
+            { studio::fx::name(studio::fx::Kind::compressor), studio::fx::id(studio::fx::Kind::compressor) },
+            { studio::fx::name(studio::fx::Kind::multiband), studio::fx::id(studio::fx::Kind::multiband) },
+            { studio::fx::name(studio::fx::Kind::limiter), studio::fx::id(studio::fx::Kind::limiter) },
+            { studio::fx::name(studio::fx::Kind::gate), studio::fx::id(studio::fx::Kind::gate) },
+            { studio::fx::name(studio::fx::Kind::deesser), studio::fx::id(studio::fx::Kind::deesser) },
+            { studio::fx::name(studio::fx::Kind::delay), studio::fx::id(studio::fx::Kind::delay) },
+            { studio::fx::name(studio::fx::Kind::modulation), studio::fx::id(studio::fx::Kind::modulation) },
+            { studio::fx::name(studio::fx::Kind::saturation), studio::fx::id(studio::fx::Kind::saturation) },
+            { studio::fx::name(studio::fx::Kind::stereo), studio::fx::id(studio::fx::Kind::stereo) },
+            { studio::fx::name(studio::fx::Kind::analysis), studio::fx::id(studio::fx::Kind::analysis) },
             { "Studio Spatial", studio::spatial::SourcePlugin::xmlTypeName },
             { "Studio Reverb", studio::spatial::ReverbPlugin::xmlTypeName }
         };
         for (const auto& [label, type] : builtIns)
             effects.addItem (label, String (type) != studio::spatial::SourcePlugin::xmlTypeName
-                                    || (! studio::spatial::isRoomReturn (track) && ! studio::spatial::hasStageSource (track)), false,
+                                    || !studio::spatial::isRoomReturn(track), false,
                 trackMenuAction (id, [type] (StudioView& studio, te::AudioTrack& target)
             {
                 if (! studio.canInsertPlugin()) return;
                 if (String (type) == studio::spatial::SourcePlugin::xmlTypeName
-                    && (studio::spatial::isRoomReturn (target) || studio::spatial::hasStageSource (target) || target.edit.getTransport().isPlaying()))
+                    && (studio::spatial::isRoomReturn (target) || target.edit.getTransport().isPlaying()))
                 {
                     studio.pluginStatus ("Stop playback and select a regular audio or instrument track.");
                     return;
@@ -9110,7 +9233,7 @@ int StudioView::runUnifiedStageReview (const File& output)
     timerCallback();
     refresh (legacy);
     if (output != File() && output.createDirectory().failed()) return fail ("create screenshot directory");
-    const auto capture = [&] (const char* name)
+    const auto capture = [&] (const String& name)
     {
         if (output == File()) return true;
         FileOutputStream file (output.getChildFile (name));
@@ -9127,6 +9250,94 @@ int StudioView::runUnifiedStageReview (const File& output)
             return fail ("present the same acoustic Stage in all three workspace modes");
     }
 
+    setDockMode (DockMode::expanded);
+    showWorkspace (Workspace::rooms);
+    refresh (legacy);
+    if (!spatialWorkspace.verifyAcousticComposerForReview())
+        return fail ("search, select and adjust a modeled acoustic space from Composer");
+    if (output != File())
+    {
+        auto savePanel = [&] (Component& component, const String& name)
+        {
+            FileOutputStream png (output.getChildFile (name));
+            return png.openedOk() && png.setPosition (0) && png.truncate().wasOk()
+                && PNGImageFormat().writeImageToStream (component.createComponentSnapshot (component.getLocalBounds()), png);
+        };
+        namespace lib = studio::acoustics::library;
+        const auto root = folder.getChildFile ("Acoustic fixture");
+        const ScopedValueSetter<File> useTestRegistry (convolution::testRegistryOverride, folder.getChildFile ("Acoustic registry.xml"));
+        lib::Catalog catalog;
+        lib::Registry registry;
+        String demoId;
+        if (lib::create (root, "Interface fixture", catalog).failed()
+            || convolution::makeDemo (root, catalog, demoId).failed()
+            || lib::registerRoot (convolution::testRegistryOverride, root, registry).failed())
+            return fail ("create synthetic acoustic browser fixture");
+        const auto* demo = lib::find (catalog, demoId);
+        auto insertEdit = te::createEmptyEdit (engine, folder.getChildFile ("Insert review.tracktionedit"));
+        if (!demo || !insertEdit) return fail ("create the separate insert project");
+        auto track = insertEdit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*insertEdit), nullptr);
+        auto plugin = insertEdit->getPluginCache().createNewPlugin (ReverbPlugin::xmlTypeName, {});
+        auto* effect = dynamic_cast<ReverbPlugin*> (plugin.get());
+        if (!track || !effect) return fail ("prepare insert review track");
+        track->pluginList.insertPlugin (plugin, 0, nullptr);
+        if (adoptPhysicalStage (*insertEdit).failed()
+            || setRoomSend (*track, true, {}, -12, Room()).failed())
+            return fail ("create the physical Stage review space");
+        spatialWorkspace.setEdit (insertEdit.get());
+        const ScopeGuard restoreProject { [&]
+        {
+            spatialWorkspace.setEdit (edit.get());
+            refresh (legacy);
+        } };
+        spatialWorkspace.refresh (te::getAudioTracks (*insertEdit), {track.get()}, true, true);
+        if (!spatialWorkspace.verifyAcousticComposerForReview()) return fail ("adjust a physical Stage room");
+        for (const auto size : { Point<int>{1280,720}, Point<int>{1366,768}, Point<int>{1920,1080}, Point<int>{2240,1260} })
+        {
+            setSize (size.x, size.y);
+            const auto suffix = String(size.x) + "x" + String(size.y) + ".png";
+            spatialWorkspace.setAcousticPanelForReview (0);
+            if (!capture ("acoustic-space-composer-" + suffix)) return fail ("capture Composer");
+            spatialWorkspace.setAcousticPanelForReview (1);
+            if (!capture ("acoustic-space-engineer-" + suffix)) return fail ("capture Engineer");
+            spatialWorkspace.setAcousticPanelForReview (2);
+            if (!capture ("acoustic-space-designer-" + suffix)) return fail ("capture Designer");
+        }
+        applyAppearance (125, 130, false);
+        setSize (1366,768);
+        spatialWorkspace.setAcousticPanelForReview (0);
+        if (!capture ("acoustic-space-accessibility-1366x768.png")) return fail ("capture accessibility layout");
+        applyAppearance (100, 100, false);
+        setSize (1280,800);
+
+        if (setStageConvolution (*insertEdit, convolution::encode ({ {catalog.id, demoId}, *demo, true })).failed())
+            return fail ("load synthetic Hybrid space");
+        spatialWorkspace.refresh (te::getAudioTracks (*insertEdit), {track.get()}, true, true);
+        spatialWorkspace.setAcousticPanelForReview (1);
+        if (!capture ("acoustic-space-hybrid-engineer.png")) return fail ("capture Hybrid controls");
+
+        const auto captureReverb = [&](const String& file)
+        {
+            ReverbWindow insert ([effect]{return effect;});
+            return savePanel(*insert.getContentComponent(),file);
+        };
+        if (!captureReverb("unified-reverb-algorithmic.png")) return fail("capture modeled insert");
+        if (effect->chooseSpace(convolution::encode({{catalog.id,demoId},*demo})).failed()
+            || !captureReverb("unified-reverb-convolution.png"))
+            return fail("capture recorded insert");
+        if (effect->chooseSpace(convolution::encode({{catalog.id,demoId},*demo,true})).failed()
+            || !captureReverb("unified-reverb-hybrid.png"))
+            return fail("capture hybrid insert");
+        WorkshopWindow workshop ([&] { return insertEdit.get(); });
+        const std::array<const char*, 3> workshopCaptures {
+            "impulse-workshop-inspect.png", "impulse-workshop-prepare.png", "impulse-workshop-register.png"
+        };
+        for (int index = 0; index < (int) workshopCaptures.size(); ++index)
+            if (!workshop.showPageForReview (index) || !savePanel (*workshop.getContentComponent(), workshopCaptures[(size_t)index]))
+                return fail ("capture Workshop workflow");
+
+    }
+    spatialWorkspace.setAcousticPanelForReview (0);
     if (! saveToDisk()) return fail ("save updated project");
     loadProject (fixture, false);
     legacy = trackById (legacyID);
@@ -9135,6 +9346,9 @@ int StudioView::runUnifiedStageReview (const File& output)
         || hasRoomSend (*unplaced) || studio::seating::read (edit->state) != archived || roomReturnTrack (*edit) == nullptr
         || ! waitForArrangementRows (te::getAudioTracks (*edit).size() - 1))
         return fail ("restore positions, acoustic send, hidden room return and unmodified reference");
+    const auto recalledRoom = edit->state.getChildWithName (sceneType).getChildWithName (roomType);
+    if (recalledRoom["name"].toString() != "Stone Cathedral" || std::abs (readRoom (recalledRoom).late - .38f) > .0001f)
+        return fail ("reopen Composer acoustic space and amount");
     mixer.refresh (te::getAudioTracks (*edit), legacy, true, true);
     if (! mixer.hasChannelForTrack (roomReturnTrack (*edit)->itemID))
         return fail ("reopened project keeps its Stage Reverb Mixer return");
@@ -10220,9 +10434,10 @@ int StudioView::runInterfaceReview (const File& output)
     const int expectedStageHeight = jmax (studio::appearance.defaultWorkspaceHeight (getHeight()), getHeight() * 55 / 100);
     if (dockMode != DockMode::split || workspaceHeight != expectedStageHeight
         || ! stageButton.getToggleState() || ! spatialWorkspace.isVisible()
-        || contextLinks()[0].destination != Workspace::rooms
-        || contextLinks()[1].destination != Workspace::microphones)
-        return fail ("Stage opens at its larger default and exposes Rooms and Microphones");
+        || contextLinks()[0].destination != Workspace::stage
+        || contextLinks()[1].destination != Workspace::rooms
+        || contextLinks()[2].destination != Workspace::microphones)
+        return fail ("Stage opens at its larger default and exposes Acoustic Space and Microphones");
     // Switching acoustic pages must preserve a custom split height and the
     // expanded view instead of resetting to the standard workspace dock.
     const int customStageHeight = jlimit (jmin (studio::appearance.px (minimumSplitHeight), splitLimit),
@@ -10264,7 +10479,7 @@ int StudioView::runInterfaceReview (const File& output)
     showWorkspace (Workspace::closed);
     // Command launcher routes to actual existing tools, with no project edits.
     runWorkflowCommand (studio::WorkflowCommand::rooms);
-    if (workspace != Workspace::rooms || ! spatialWorkspace.isVisible()) return fail ("command launcher Rooms");
+    if (workspace != Workspace::rooms || ! spatialWorkspace.isVisible()) return fail ("command launcher Acoustic Space");
     runWorkflowCommand (studio::WorkflowCommand::microphones);
     if (workspace != Workspace::microphones || ! spatialWorkspace.isVisible()) return fail ("command launcher Microphones");
     runWorkflowCommand (studio::WorkflowCommand::browser);
@@ -10731,7 +10946,7 @@ int StudioView::runInterfaceReview (const File& output)
 }
 
 namespace studio::instrumentimport { int runLibraryTest(); int runUniversalImportTest(); }
-namespace studio::spatial { int runSpatialRoutingTest(); }
+namespace studio::spatial { int runSpatialRoutingTest(); int runFxHostedTest(); }
 namespace studio { int runComposerTransportTest(); int runComposerMidiTest(); int runComposerBounceTest (const File&); }
 #endif
 
@@ -10866,6 +11081,10 @@ public:
             setApplicationReturnValue (studio::runComposerTransportTest());
             quit();
             return;
+        }
+        if (commandLine == "--studio-test-fx-hosted")
+        {
+            setApplicationReturnValue(studio::spatial::runFxHostedTest());quit();return;
         }
         if (commandLine == "--studio-test-spatial-routing")
         {
