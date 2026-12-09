@@ -186,14 +186,14 @@ public:
         if(source.isValid()&&getNumWires()==0)guessSidechainRouting();
         undo.beginNewTransaction();return true;
     }
-    void initialise(const te::PluginInitialisationInfo& info)override{if constexpr(K==Kind::delay||K==Kind::modulation)tempo=std::make_unique<te::tempo::Sequence>(edit.tempoSequence.getInternalSequence());dsp.prepare(info.sampleRate,values());analysisRate.store(info.sampleRate);spectrumCursor.store(0);for(auto& v:spectrum)v.store(0);}
+    void initialise(const te::PluginInitialisationInfo& info)override{if constexpr(K==Kind::delay||K==Kind::modulation)tempo=std::make_unique<te::tempo::Sequence>(edit.tempoSequence.getInternalSequence());dsp.prepare(info.sampleRate,values());analysisRate.store(info.sampleRate);spectrumCursor.store(0);for(auto& v:spectrum)v.store(0);phaseCursor.store(0);for(auto& v:phaseL)v.store(0);for(auto& v:phaseR)v.store(0);peakHold.store(0);clipHold.store(false);}
     void deinitialise()override{dsp.release();tempo.reset();}
     void reset()override{dsp.reset();}
     void applyToBuffer(const te::PluginRenderContext& c)override{
         auto* b=c.destBuffer;
         if(!b||b->getNumChannels()<1||c.bufferNumSamples<=0)return;
         ScopedNoDenormals noDenormals;
-        if constexpr(K==Kind::analysis)if(resetAnalysis.exchange(false))dsp.reset();
+        if constexpr(K==Kind::analysis||K==Kind::stereo)if(resetAnalysis.exchange(false)){dsp.reset();peakHold.store(0);clipHold.store(false);phaseCursor.store(0);spectrumCursor.store(0);}
         auto m=dsp.process(b->getWritePointer(0,c.bufferStartSample),
             b->getNumChannels()>1?b->getWritePointer(1,c.bufferStartSample):nullptr,c.bufferNumSamples,values(),tempo?tempo->getBpmAt(c.editTime.getStart()):120.,
             supportsSidechain(K)&&b->getNumChannels()>2?b->getReadPointer(2,c.bufferStartSample):nullptr,
@@ -202,7 +202,12 @@ public:
         meters[2].store(m.rms,std::memory_order_relaxed);meters[3].store(m.reduction,std::memory_order_relaxed);
         meters[4].store(m.correlation,std::memory_order_relaxed);meters[5].store(m.clipping?1.f:0.f,std::memory_order_relaxed);meters[6].store(m.truePeak,std::memory_order_relaxed);
         if constexpr(K==Kind::analysis){meters[7].store(m.loudness.momentary);meters[8].store(m.loudness.shortTerm);meters[9].store(m.loudness.integrated);meters[10].store(m.loudness.range);}
-        if constexpr(K==Kind::equalizer){
+        if constexpr(K==Kind::analysis||K==Kind::stereo){
+            peakHold.store(std::max(peakHold.load(),K==Kind::analysis?m.truePeak:m.output));if(m.clipping)clipHold.store(true);
+            auto p=phaseCursor.load(std::memory_order_relaxed);const auto* l=b->getReadPointer(0,c.bufferStartSample);const auto* r=b->getNumChannels()>1?b->getReadPointer(1,c.bufferStartSample):l;
+            for(int i=0;i<c.bufferNumSamples;++i){const auto j=(p++)%phaseL.size();phaseL[j].store(l[i],std::memory_order_relaxed);phaseR[j].store(r[i],std::memory_order_relaxed);}phaseCursor.store(p,std::memory_order_release);
+        }
+        if constexpr(K==Kind::equalizer||K==Kind::analysis){
             auto p=spectrumCursor.load(std::memory_order_relaxed);
             const auto* l=b->getReadPointer(0,c.bufferStartSample);
             const auto* r=b->getNumChannels()>1?b->getReadPointer(1,c.bufferStartSample):l;
@@ -224,9 +229,9 @@ public:
     class EqGraph final:public Component
     {
     public:
-        explicit EqGraph(Effect& e):plugin(e){setTitle("Equalizer response and mid spectrum");}
+        explicit EqGraph(Effect& e):plugin(e){setTitle(K==Kind::analysis?"Mid-channel spectrum":"Equalizer response and mid spectrum");bins.fill(-120);}
         void update(){
-            if constexpr(K!=Kind::equalizer)return;
+            if constexpr(K!=Kind::equalizer&&K!=Kind::analysis)return;
             const auto end=plugin.spectrumCursor.load(std::memory_order_acquire);
             if(end>=1024){
                 data.fill(0);
@@ -252,6 +257,7 @@ public:
                 if(!started){spectrumPath.startNewSubPath(xFor(hz),y);started=true;}else spectrumPath.lineTo(xFor(hz),y);
             }
             g.setColour(studio::colours::secondary.withAlpha(.55f));g.strokePath(spectrumPath,PathStrokeType(1.f));
+            if constexpr(K==Kind::equalizer){
             auto v=plugin.values();std::array<Biquad::Coefs,4> coefs;
             for(int i=0;i<4;++i){int t=3+i*4;coefs[i]=Biquad::make(int(v[t+3]),v[t],v[t+1],v[t+2],rate);}
             Path response;
@@ -264,9 +270,11 @@ public:
             }
             g.setColour(studio::colours::action);g.strokePath(response,PathStrokeType(2));
             for(int i=0;i<4;++i){int t=3+i*4;auto p=point(v,t);g.setColour(studio::colours::action);g.fillEllipse(p.x-6,p.y-6,12,12);g.setColour(studio::colours::text);g.drawFittedText(String(i+1),Rectangle<int>(int(p.x)-8,int(p.y)-8,16,16),Justification::centred,1);}
+            }
             g.setColour(studio::colours::secondary);g.drawFittedText("20 Hz                       200 Hz                      2 kHz                    20 kHz",getLocalBounds().removeFromBottom(18),Justification::centred,1);
         }
         void mouseDown(const MouseEvent& e)override{
+            if constexpr(K!=Kind::equalizer)return;
             auto v=plugin.values();float distance=22;selected=-1;
             for(int i=0;i<4;++i){float d=e.position.getDistanceFrom(point(v,3+i*4));if(d<distance){distance=d;selected=i;}}
             if(selected<0)return;
@@ -289,6 +297,30 @@ public:
         float yFor(float db)const{auto r=plot();return r.getY()+r.getHeight()*(18.f-std::clamp(db,-18.f,18.f))/36.f;}
         Point<float> point(const Values& v,int t)const{return {xFor(v[t]),yFor(int(v[t+3])>=1&&int(v[t+3])<=3?v[t+1]:0.f)};}
         Effect& plugin;int selected=-1;juce::dsp::FFT fft{10};std::array<float,2048> data{};std::array<float,512> bins{};
+    };
+    class StereoScope final:public Component
+    {
+    public:
+        explicit StereoScope(Effect& e):plugin(e){setTitle("Stereo mid-side phase scope");}
+        void paint(Graphics& g)override{
+            auto area=getLocalBounds().reduced(5).toFloat();
+            g.setColour(studio::colours::well);g.fillRoundedRectangle(area,5);
+            auto plot=area.withTrimmedBottom(18);const auto center=plot.getCentre();
+            const float radius=.46f*std::min(plot.getWidth(),plot.getHeight());
+            g.setColour(studio::colours::divider);g.drawEllipse(center.x-radius,center.y-radius,2*radius,2*radius,1);
+            g.drawHorizontalLine(roundToInt(center.y),center.x-radius,center.x+radius);g.drawVerticalLine(roundToInt(center.x),center.y-radius,center.y+radius);
+            const auto end=plugin.phaseCursor.load(std::memory_order_acquire);
+            const unsigned count=std::min(end,512u);
+            g.setColour(studio::colours::action.withAlpha(.5f));
+            for(unsigned i=0;i<count;++i){
+                const auto j=(end-count+i)%plugin.phaseL.size();
+                const float l=plugin.phaseL[j].load(std::memory_order_relaxed),r=plugin.phaseR[j].load(std::memory_order_relaxed);
+                const float mid=std::clamp((l+r)*.5f,-1.f,1.f),side=std::clamp((l-r)*.5f,-1.f,1.f);
+                g.fillEllipse(center.x+side*radius-1,center.y-mid*radius-1,2,2);
+            }
+            g.setColour(studio::colours::secondary);g.drawFittedText("Side horizontal / Mid vertical",getLocalBounds().removeFromBottom(18),Justification::centred,1);
+        }
+    private:Effect& plugin;
     };
     class Editor final:public te::Plugin::EditorComponent,private Timer
     {
@@ -313,8 +345,9 @@ public:
             addAndMakeVisible(meterLabel);
             saveButton.onClick=[this]{presetFile(true);};loadButton.onClick=[this]{presetFile(false);};
             addAndMakeVisible(saveButton);addAndMakeVisible(loadButton);addAndMakeVisible(presetStatus);
-            if constexpr(K==Kind::equalizer){graph=std::make_unique<EqGraph>(plugin);addAndMakeVisible(*graph);}
-            if constexpr(K==Kind::analysis){preset.setVisible(false);saveButton.setVisible(false);loadButton.setVisible(false);undoButton.setVisible(false);redoButton.setVisible(false);resetButton.setButtonText("Reset meter");analysisText.setFont(uiFont(18));analysisText.setJustificationType(Justification::topLeft);addAndMakeVisible(analysisText);}
+            if constexpr(K==Kind::equalizer||K==Kind::analysis){graph=std::make_unique<EqGraph>(plugin);addAndMakeVisible(*graph);}
+            if constexpr(K==Kind::analysis||K==Kind::stereo){scope=std::make_unique<StereoScope>(plugin);addAndMakeVisible(*scope);clearPeak.onClick=[this]{plugin.resetAnalysis.store(true);};clearPeak.setTooltip("Reset peak hold, clip latch and analysis history");addAndMakeVisible(clearPeak);}
+            if constexpr(K==Kind::analysis){preset.setVisible(false);saveButton.setVisible(false);loadButton.setVisible(false);undoButton.setVisible(false);redoButton.setVisible(false);resetButton.setVisible(false);analysisText.setFont(uiFont(14));analysisText.setJustificationType(Justification::topLeft);addAndMakeVisible(analysisText);}
             if constexpr(supportsSidechain(K)){sidechain.setButtonText("Sidechain: Internal");sidechain.onClick=[this]{showSidechains();};sidechain.setTooltip("Choose an external detector track while stopped");addAndMakeVisible(sidechain);}
             String help;
             if constexpr(K==Kind::equalizer)help="Drag a band to adjust frequency and gain. Gray trace: mid spectrum. Dynamic attenuation is not shown in the static response.";
@@ -362,7 +395,8 @@ public:
             meterLabel.setBounds(area.removeFromTop(px(28)));
             if constexpr(supportsSidechain(K))sidechain.setBounds(area.removeFromTop(px(30)).reduced(px(2)));
             if(detail.getText().isNotEmpty())detail.setBounds(area.removeFromTop(px(42)));
-            if constexpr(K==Kind::analysis){resetButton.setBounds(getLocalBounds().reduced(px(12)).removeFromTop(px(58)).removeFromRight(px(120)).withTrimmedTop(px(28)));analysisText.setBounds(area.reduced(px(8)));return;}
+            if constexpr(K==Kind::analysis){resetButton.setBounds({});clearPeak.setBounds(area.removeFromTop(px(28)).removeFromRight(px(130)));auto plots=area.removeFromTop(std::min(px(180),area.getHeight()/2));graph->setBounds(plots.removeFromLeft(plots.getWidth()*2/3).reduced(px(2)));scope->setBounds(plots.reduced(px(2)));analysisText.setBounds(area.reduced(px(4)));return;}
+            if constexpr(K==Kind::stereo){clearPeak.setBounds(area.removeFromTop(px(28)).removeFromRight(px(130)));scope->setBounds(area.removeFromTop(std::min(px(150),area.getHeight()/2)));}
             if(graph)graph->setBounds(area.removeFromTop(std::min(px(172),area.getHeight()/2)));
             viewport.setBounds(area);
             const int row=px(34),width=std::max(px(200),area.getWidth()-px(20));
@@ -444,16 +478,16 @@ public:
                 if(menus[i].getNumItems()>0){if(!menus[i].isPopupActive())menus[i].setSelectedId(int(plugin.params[i]->getCurrentValue())+1,dontSendNotification);}
                 else if(!sliders[i].isMouseButtonDown()&&!sliders[i].isMouseOverOrDragging())sliders[i].setValue(plugin.params[i]->getCurrentValue(),dontSendNotification);
             }
-            if(graph)graph->update();
+            if(graph)graph->update();if(scope)scope->repaint();
             const auto db=[this](int i){return String(gainDb(plugin.meters[i].load(std::memory_order_relaxed)),1)+" dB";};
-            const String peakText=(K==Kind::limiter||K==Kind::analysis)?" | TP est. "+db(6):String{};
-            if constexpr(K==Kind::analysis){auto lu=[this](int i){const auto v=plugin.meters[i].load();return v<=-119.f?String("--"):String(v,1);};analysisText.setText("Momentary   "+lu(7)+" LUFS\n\nShort-term   "+lu(8)+" LUFS\n\nIntegrated   "+lu(9)+" LUFS\n\nLoudness range   "+lu(10)+" LU\n\nTrue peak (block estimate)   "+db(6),dontSendNotification);}
+            const String peakText=(K==Kind::limiter||K==Kind::analysis)?" | TP est. "+db(6):K==Kind::stereo?" | Hold "+String(gainDb(plugin.peakHold.load()),1)+" dB"+(plugin.clipHold.load()?" CLIP":""):String{};
+            if constexpr(K==Kind::analysis){auto lu=[this](int i){const auto v=plugin.meters[i].load();return v<=-119.f?String("--"):String(v,1);};analysisText.setText("Momentary  "+lu(7)+" LUFS   |   Short-term  "+lu(8)+" LUFS\nIntegrated  "+lu(9)+" LUFS   |   Range  "+lu(10)+" LU\nTrue peak hold (est.)  "+String(gainDb(plugin.peakHold.load()),1)+" dBTP"+(plugin.clipHold.load()?"   |   CLIP":""),dontSendNotification);}
             meterLabel.setText("In "+db(0)+"  |  Out "+db(1)+"  |  RMS "+db(2)+"  |  GR "+String(plugin.meters[3].load(std::memory_order_relaxed),1)+" dB | Corr "+String(plugin.meters[4].load(std::memory_order_relaxed),2)+(plugin.meters[5].load(std::memory_order_relaxed)>.5f?" | CLIP":"")+peakText,dontSendNotification);
         }
         Effect& plugin;Label title,meterLabel,detail,presetStatus,analysisText;ComboBox preset;
         const std::vector<FactoryPreset> factory=factoryPresets(K);
         TextButton saveButton{"Save preset"},loadButton{"Load preset"},sidechain{"Sidechain: Internal"};
-        std::unique_ptr<FileChooser> chooser;std::unique_ptr<EqGraph> graph;
+        std::unique_ptr<FileChooser> chooser;std::unique_ptr<EqGraph> graph;std::unique_ptr<StereoScope> scope;TextButton clearPeak{"Reset meters"};
         TextButton resetButton{"Reset"},undoButton{"Undo"},redoButton{"Redo"},compare{"Store A"};
         Values snapshot{};bool hasCompare=false;
         Component content;Viewport viewport;
@@ -466,7 +500,9 @@ private:
     std::array<te::AutomatableParameter::Ptr,maxParams> params;
     std::array<std::atomic<float>,11> meters{};std::atomic<bool> resetAnalysis{false};
     std::unique_ptr<te::tempo::Sequence> tempo;
-    std::array<std::atomic<float>,K==Kind::equalizer?4096:1> spectrum{};
+    std::array<std::atomic<float>,(K==Kind::equalizer||K==Kind::analysis)?4096:1> spectrum{};
+    std::array<std::atomic<float>,(K==Kind::stereo||K==Kind::analysis)?4096:1> phaseL{},phaseR{};
+    std::atomic<unsigned> phaseCursor{0};std::atomic<float> peakHold{0};std::atomic<bool> clipHold{false};
     std::atomic<unsigned> spectrumCursor{0};std::atomic<double> analysisRate{48000.};
 };
 inline void registerPlugins(te::Engine& engine){

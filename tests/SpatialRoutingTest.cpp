@@ -1060,29 +1060,36 @@ Result verifyFxHosted()
         if(!limiter||!saturation||!set(*limiter,"bypass",1)||!set(*saturation,"bypass",1)||!set(*saturation,"quality",2))
             return Result::fail("FX1 latency fixture setup");
     }
+    auto silentKey=edit->insertNewAudioTrack(te::TrackInsertPoint::getEndOfTracks(*edit),nullptr);
+    if(!silentKey)return Result::fail("FX1 silent detector track");
+    const auto silentId=silentKey->itemID;
     {
         auto compressor=insert(*left,fx::Kind::compressor);
         auto* comp=dynamic_cast<fx::Effect<fx::Kind::compressor>*>(compressor.get());
         if(!comp||!set(*comp,"threshold",-55)||!set(*comp,"ratio",12)||!set(*comp,"attack",.1f)||!set(*comp,"knee",0))
             return Result::fail("FX1 sidechain fixture");
-        // The right track's audible polarity-inverted piano is the routed detector.
+        // Compare a silent external key with the active right-track key.
+        if(!comp->selectSidechain(silentId))return Result::fail("FX1 silent sidechain routing");
+        auto silent=device.capture(*edit);
+        if(energyDb(silent.output,0)>-75.f)return Result::fail("FX1 silent external key did not preserve the parallel null");
         if(!comp->selectSidechain(rightId)||comp->getNumWires()!=4)
             return Result::fail("FX1 sidechain wiring");
         auto triggered=device.capture(*edit);
         if(energyDb(triggered.output,0)<-45.f)return Result::fail("FX1 sidechain did not alter main path");
-        if(!comp->selectSidechain({}))return Result::fail("FX1 sidechain disconnect");
-        comp->deleteFromParent();
+        if(!comp->selectSidechain(silentId))return Result::fail("FX1 restore silent key");
     }
     const auto aligned=device.capture(*edit);
     if(energyDb(aligned.output,0)>-75.f||energyDb(aligned.output,1)>-75.f)
         return Result::fail("FX1 hosted plug-in delay compensation did not align bypass paths: "+juce::String(energyDb(aligned.output,0),2)+" dBFS");
     if(!te::EditFileOperations(*edit).writeToFile(temporary.getFile(),false))return Result::fail("FX1 save");
-    left=nullptr;right=nullptr;
+    left=nullptr;right=nullptr;silentKey=nullptr;
     edit.reset();edit=te::loadEditFromFile(engine,temporary.getFile());
     if(!edit)return Result::fail("FX1 reopen");
     auto* l=te::findAudioTrackForID(*edit,leftId);auto* r=te::findAudioTrackForID(*edit,rightId);
     if(!l||!r)return Result::fail("FX1 track identity");
-    bool lim=false,sat=false;
+    bool lim=false,sat=false,sidechain=false;
+    for(auto* p:l->pluginList.getPlugins())if(p->getPluginType()==fx::id(fx::Kind::compressor))sidechain=p->getSidechainSourceID()==silentId&&p->getNumWires()==4;
+    if(!sidechain)return Result::fail("FX1 persisted sidechain source and channel wires");
     for(auto* p:l->pluginList.getPlugins())if(p->getPluginType()==fx::id(fx::Kind::limiter))
         for(auto* a:p->getAutomatableParameters())if(a->paramID=="bypass"&&a->getCurrentValue()>.5f)lim=true;
     for(auto* p:r->pluginList.getPlugins())if(p->getPluginType()==fx::id(fx::Kind::saturation))
