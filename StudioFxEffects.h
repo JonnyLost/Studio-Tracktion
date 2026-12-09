@@ -114,7 +114,7 @@ public:
     class EqGraph final:public Component
     {
     public:
-        explicit EqGraph(Effect& e):plugin(e){setTitle("Equalizer response and mid spectrum");setTooltip("Drag a band to change frequency and gain.");}
+        explicit EqGraph(Effect& e):plugin(e){setTitle("Equalizer response and mid spectrum");}
         void update(){
             if constexpr(K!=Kind::equalizer)return;
             const auto end=plugin.spectrumCursor.load(std::memory_order_acquire);
