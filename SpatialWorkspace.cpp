@@ -382,12 +382,12 @@ SpatialWorkspace::SpatialWorkspace()
     sourceOptions.onClick = [this] { showSourceOptions(); };
     atlasButton.onClick = [this] { showAtlas(); };
     roomOptions.onClick = [this] { showRoomOptions(); };
-    acousticSpaces.onClick = [this] { showAcousticSpaces(); };
+    acousticSpaces.onClick = [this] { showSpaceSelector(); };
     algorithmicMode.onClick = [this] { chooseAcousticMode (0); };
     convolutionMode.onClick = [this] { chooseAcousticMode (1); };
     hybridMode.onClick = [this] { chooseAcousticMode (2); };
     geometryLabel.setText ("Stage geometry and shared return", dontSendNotification);
-    acousticSpaces.setTooltip ("Browse recorded spaces for the shared Stage return.");
+    acousticSpaces.setTooltip ("Select a modeled, convolution or hybrid space directly; library tools remain available.");
     roomCheck.setTitle ("Audition Stage reverb");
 
     monitorMics.onClick = [this]
@@ -1210,6 +1210,53 @@ void SpatialWorkspace::chooseAcousticMode (int mode)
     finish();
 }
 
+void SpatialWorkspace::showSpaceSelector()
+{
+    if(!editable||!edit||!isPhysicalScene(scene()))return;
+    PopupMenu menu, modeled, recorded, hybridMenu;
+    const SafePointer<SpatialWorkspace> safe(this);
+    auto* project=edit;
+    const auto applyModeled=[safe,project](Room room,String name){
+        if(!safe||safe->edit!=project||!safe->editable)return;
+        if(convolution::selected(safe->scene())){
+            const auto status=setStageConvolution(*project,{});
+            if(status.failed()){safe->setStatus(status.getErrorMessage());return;}
+        }
+        safe->apply(room,name);
+    };
+    for(const auto& p:factoryRooms)
+        modeled.addItem(p.name,[applyModeled,p]{applyModeled(p.room,p.name);});
+    for(const auto& item:library()){
+        const auto room=readRoom(item);const auto name=nameOf(item);
+        modeled.addItem(name+" (user)",[applyModeled,room,name]{applyModeled(room,name);});
+    }
+    convolution::lib::Registry registry;
+    const auto status=convolution::lib::readRegistry(convolution::registryLocation(),registry);
+    convolution::Selection active;
+    convolution::decode(scene()[convolution::selectionProperty].toString(),active);
+    if(status.wasOk()){
+        for(const auto& item:convolution::lib::browse(registry,{},{},{},false)){
+            const bool isHybrid=acoustic::preferredMode(item.preset)==acoustic::Mode::hybrid;
+            auto action=[safe,project,item,isHybrid,active]{
+                if(!safe||safe->edit!=project||!safe->editable)return;
+                convolution::Selection selection{item.ref,item.preset};
+                selection.hybrid=isHybrid;selection.splitMs=active.splitMs;
+                const auto result=setStageConvolution(*project,convolution::encode(selection));
+                safe->setStatus(result.getErrorMessage());safe->finish();
+            };
+            auto& target=isHybrid?hybridMenu:recorded;
+            target.addItem(item.preset.name,true,item.ref.libraryId==active.ref.libraryId&&item.ref.presetId==active.ref.presetId,action);
+        }
+    }
+    menu.addSubMenu("Algorithmic spaces",modeled);
+    menu.addSubMenu("Convolution spaces",recorded,recorded.getNumItems()>0);
+    menu.addSubMenu("Hybrid spaces",hybridMenu,hybridMenu.getNumItems()>0);
+    if(status.failed())menu.addItem(1,"Recorded library unavailable",false);
+    menu.addSeparator();
+    menu.addItem("Browse spaces / Library / IR Workshop...",[safe,project]{if(safe&&safe->edit==project)safe->showAcousticSpaces();});
+    menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&acousticSpaces));
+}
+
 void SpatialWorkspace::showAcousticSpaces (std::optional<bool> hybridOverride)
 {
     const bool useHybrid=hybridOverride.value_or(convolution::hybridMode(scene()));
@@ -1931,7 +1978,7 @@ void SpatialWorkspace::syncRooms()
     roomOptions.setEnabled (canIR && ! irMode);
     roomOptions.setButtonText ("Width, tone and quality");
     acousticSpaces.setEnabled (canIR);
-    acousticSpaces.setButtonText ("Acoustic Spaces Library");
+    acousticSpaces.setButtonText ("Select Acoustic Space...");
     applyRoom.setButtonText (irMode ? "Apply geometry / level" : "Apply Room");
     preDelay.setEnabled (! irMode);
     early.setEnabled (! irMode || hybridActive);

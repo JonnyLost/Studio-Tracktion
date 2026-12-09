@@ -6,6 +6,7 @@ on:
     branches:
       - feature/studio-native-library-gpo5-nl734
       - integration/studio-unified-u24
+      - integration/studio-unified-u241
 
 permissions:
   contents: read

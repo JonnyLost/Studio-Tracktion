@@ -1068,6 +1068,13 @@ Result verifyFxHosted()
         auto* comp=dynamic_cast<fx::Effect<fx::Kind::compressor>*>(compressor.get());
         if(!comp||!set(*comp,"threshold",-55)||!set(*comp,"ratio",12)||!set(*comp,"attack",.1f)||!set(*comp,"knee",0))
             return Result::fail("FX1 sidechain fixture");
+        // With no assigned external source, main input must drive compression.
+        auto internal=device.capture(*edit);
+        if(energyDb(internal.output,0)<-45.f)return Result::fail("U2.4.1 compressor internal detector did not alter main path");
+        if(!set(*comp,"bypass",1))return Result::fail("U2.4.1 compressor bypass setup");
+        auto bypassed=device.capture(*edit);
+        if(energyDb(bypassed.output,0)>-75.f)return Result::fail("U2.4.1 compressor bypass did not preserve reference");
+        if(!set(*comp,"bypass",0))return Result::fail("U2.4.1 compressor re-enable");
         // Compare a silent external key with the active right-track key.
         if(!comp->selectSidechain(silentId))return Result::fail("FX1 silent sidechain routing");
         auto silent=device.capture(*edit);

@@ -5,6 +5,7 @@ on:
       - feature/studio-native-effects-fx1
       - integration/studio-unified-u23
       - integration/studio-unified-u24
+      - integration/studio-unified-u241
   workflow_dispatch:
 jobs:
   core:

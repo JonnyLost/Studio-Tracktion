@@ -582,6 +582,9 @@ InspectorDrawer::InspectorDrawer (TrackActions& actions)
     atelierScroll.setVisible (false);
     addAndMakeVisible (details);
     addAndMakeVisible (quickFx);
+    addAndMakeVisible (recordInput);
+    recordInput.setTooltip ("Select MIDI or audio recording input, arm and monitor the selected track");
+    recordInput.onClick = [this] { if (selectedTrackId.isValid() && this->actions.showMenu) this->actions.showMenu (selectedTrackId, TrackMenu::recordingInput, recordInput); };
     addChildComponent (instrumentSurface);
     instrumentSurface.setTooltip ("Switch between instrument controls and full channel settings.");
     instrumentSurface.onClick = [this]
@@ -657,6 +660,7 @@ void InspectorDrawer::refresh (te::AudioTrack* track, bool ready, bool canRoute,
     }
     else atelier->suspend();
     quickFx.setEnabled (track != nullptr && canRoute);
+    recordInput.setEnabled (track != nullptr && canRoute);
     // Avoid encoded separators that can render as stray characters with
     // some Intel macOS font/fallback combinations.
     title.setText (track != nullptr ? track->getName() + " Inspector" : "Inspector", dontSendNotification);
@@ -701,7 +705,9 @@ void InspectorDrawer::resized()
     auto header = area.removeFromTop (m.control (32));
     close.setBounds (header.removeFromRight (m.span (60)).reduced (m.px (2), 0));
     title.setBounds (header);
-    area.removeFromTop (m.px (5));
+    area.removeFromTop (m.px (3));
+    recordInput.setBounds (area.removeFromTop (m.control (27,11)).reduced (m.px (2),0));
+    area.removeFromTop (m.px (4));
     instrumentSurface.setVisible (atelierEligible);
     if (atelierEligible)
     {

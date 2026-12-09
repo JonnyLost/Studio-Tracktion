@@ -8,6 +8,7 @@ on:
       - feature/studio-native-library-gpo5-nl72
       - feature/studio-native-library-gpo5-nl73
       - integration/studio-unified-u24
+      - integration/studio-unified-u241
 permissions:
   contents: read
 concurrency:

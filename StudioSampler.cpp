@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StudioSampler.h"
+#include <set>
 #include "StudioLibraryLocation.h"
 #include "SamplerMapping.h"
 #include "SamplerSharedPool.h"
@@ -805,9 +806,9 @@ Result ProjectSamplePreparation::prepare(const File& project,const File& catalog
 bool ProjectSamplePreparation::consume(const String& raw,const File& base,
                                        Instrument& next,String& error)
 {
-    if(base!=source.getParentDirectory())return false;
+    if(base!=source.getParentDirectory()){++directoryMisses;return false;}
     const auto found=std::find_if(entries.begin(),entries.end(),[&](const auto& entry){return entry.raw==raw;});
-    if(found==entries.end())return false;
+    if(found==entries.end()){++stateMisses;return false;}
     next=std::move(found->instrument);error=std::move(found->error);
     entries.erase(found);
     ++reused;
@@ -1008,6 +1009,8 @@ bool Plugin::articulationActive(const studio::ArticulationMapping& mapping,int p
 std::vector<studio::ArticulationMapping> Plugin::noteArticulations(int channel) const
 {
     auto result=articulations();
+    std::set<int> playableGroups;
+    for(const auto& z:model.zones)if(z.mapping.sample&&z.problem.isEmpty())playableGroups.insert(z.folder);
     std::erase_if(result,[&](const auto& a){
         if(a.message!=studio::ArticulationMessage::keyswitch)return true;
         const auto g=std::find_if(model.groups.begin(),model.groups.end(),[&](const auto& entry){
@@ -1015,9 +1018,7 @@ std::vector<studio::ArticulationMapping> Plugin::noteArticulations(int channel) 
         });
         return g==model.groups.end()||g->playback.mute
             ||(g->playback.channel&&g->playback.channel!=channel)
-            ||std::none_of(model.zones.begin(),model.zones.end(),[&](const auto& z){
-                return z.folder==g->id&&z.mapping.sample&&z.problem.isEmpty();
-            });
+            ||!playableGroups.count(g->id);
     });
     for(auto& a:result)a.channel=channel;
     return result;
