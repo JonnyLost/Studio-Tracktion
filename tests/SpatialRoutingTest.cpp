@@ -1060,6 +1060,19 @@ Result verifyFxHosted()
         if(!limiter||!saturation||!set(*limiter,"bypass",1)||!set(*saturation,"bypass",1)||!set(*saturation,"quality",2))
             return Result::fail("FX1 latency fixture setup");
     }
+    {
+        auto compressor=insert(*left,fx::Kind::compressor);
+        auto* comp=dynamic_cast<fx::Effect<fx::Kind::compressor>*>(compressor.get());
+        if(!comp||!set(*comp,"threshold",-55)||!set(*comp,"ratio",12)||!set(*comp,"attack",.1f)||!set(*comp,"knee",0))
+            return Result::fail("FX1 sidechain fixture");
+        // The right track's audible polarity-inverted piano is the routed detector.
+        if(!comp->selectSidechain(rightId)||comp->getNumWires()!=4)
+            return Result::fail("FX1 sidechain wiring");
+        auto triggered=device.capture(*edit);
+        if(energyDb(triggered.output,0)<-45.f)return Result::fail("FX1 sidechain did not alter main path");
+        if(!comp->selectSidechain({}))return Result::fail("FX1 sidechain disconnect");
+        comp->deleteFromParent();
+    }
     const auto aligned=device.capture(*edit);
     if(energyDb(aligned.output,0)>-75.f||energyDb(aligned.output,1)>-75.f)
         return Result::fail("FX1 hosted plug-in delay compensation did not align bypass paths: "+juce::String(energyDb(aligned.output,0),2)+" dBFS");

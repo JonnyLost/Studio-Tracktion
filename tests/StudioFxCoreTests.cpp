@@ -60,6 +60,12 @@ int main(){
     }
     {auto v=defaults(Kind::analysis);for(int i=0;i<n;++i){l[i]=.1f*std::sin(i*.11f);r[i]=-.2f*std::sin(i*.12f);}auto copy=l;run(Kind::analysis,v);check(l==copy,"analysis transparent pass-through");}
     {auto v=defaults(Kind::modulation);v[0]=100;v[3]=6;v[4]=5;fill(.1f,.1f);run(Kind::modulation,v);float variation=0;for(int i=n/2;i<n;++i)variation=std::max(variation,std::abs(l[i]-r[i]));check(variation>.001f,"rotary stereo amplitude motion");}
+    {auto v=defaults(Kind::compressor);v[3]=-24;v[4]=8;v[7]=0;std::vector<float> key(n,.8f);
+        fill(.05f,.05f);Core c(Kind::compressor);c.prepare(sr,v);auto m=c.process(l.data(),r.data(),n,v,120,key.data(),key.data());
+        check(l.back()<.02f&&m.reduction>8,"external compressor detector");
+        fill(.05f,.05f);std::fill(key.begin(),key.end(),0.f);c.prepare(sr,v);c.process(l.data(),r.data(),n,v,120,key.data(),key.data());
+        check(std::abs(l.back()-.05f)<1e-5f,"silent external detector no compression");}
+    {auto v=defaults(Kind::gate);std::vector<float> key(n,.5f);fill(.001f,.001f);Core c(Kind::gate);c.prepare(sr,v);c.process(l.data(),r.data(),n,v,120,key.data(),key.data());check(l.back()>.0009f,"external gate key");}
     for(int kind=0;kind<=int(Kind::analysis);++kind){
         auto k=static_cast<Kind>(kind);auto v=defaults(k);
         for(double rate:{44100.,48000.,96000.}){

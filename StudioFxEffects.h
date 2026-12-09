@@ -144,7 +144,47 @@ public:
         return 0.;
     }
     int getNumOutputChannelsGivenInputs(int n)override{return std::clamp(n,1,2);}
-    BusLayout getBusses()const override{return BusLayout::singleStereoInOut();}
+    bool canBeAddedToFolderTrack()override{return true;}
+    bool canSidechain()override{return supportsSidechain(K)&&!isInRack();}
+    BusLayout getBusses()const override{
+        auto b=BusLayout::singleStereoInOut();
+        if constexpr(supportsSidechain(K))b.inputs.push_back(te::ChannelConfiguration::stereo());
+        return b;
+    }
+    void getChannelNames(StringArray* ins,StringArray* outs)override{
+        te::Plugin::getChannelNames(ins,outs);
+        if constexpr(supportsSidechain(K))if(ins){ins->add("Sidechain L");ins->add("Sidechain R");}
+    }
+    // Restrict to regular audio tracks; reject obvious dependency cycles.
+    bool eligibleSource(te::AudioTrack& source){
+        if constexpr(!supportsSidechain(K))return false;
+        auto* owner=dynamic_cast<te::AudioTrack*>(getOwnerTrack());
+        if(!owner||owner==&source||source.getOutput().getDestinationTrack()!=nullptr||owner->getOutput().getDestinationTrack()!=nullptr)return false;
+        // A track already consuming a sidechain is excluded as a source; this
+        // conservative policy avoids nested/cyclic sidechain graphs.
+        for(auto* p:source.pluginList.getPlugins())if(p->getSidechainSourceID().isValid())return false;
+        // Neither track may be the source of a dependency back into itself.
+        for(auto* p:owner->pluginList.getPlugins())if(p!=this&&p->getSidechainSourceID().isValid())return false;
+        for(auto* t:te::getAudioTracks(edit))if(t==&source)for(auto* p:t->pluginList.getPlugins())if(p->getSidechainSourceID()==owner->itemID)return false;
+        // If this owner feeds another sidechain, adding a new incoming edge
+        // would form an unsupported nested topology.
+        for(auto* t:te::getAudioTracks(edit))for(auto* p:t->pluginList.getPlugins())if(p!=this&&p->getSidechainSourceID()==owner->itemID)return false;
+        return true;
+    }
+    bool selectSidechain(te::EditItemID source){
+        if constexpr(!supportsSidechain(K))return false;
+        if(edit.getTransport().isPlaying()||edit.getTransport().isRecording())return false;
+        auto* owner=dynamic_cast<te::AudioTrack*>(getOwnerTrack());
+        if(!owner||owner->isFrozen(te::Track::anyFreeze))return false;
+        if(source.isValid()){
+            auto* t=te::findAudioTrackForID(edit,source);
+            if(!t||!eligibleSource(*t))return false;
+        }
+        auto& undo=edit.getUndoManager();undo.beginNewTransaction("Change sidechain source");
+        setSidechainSourceID(source);
+        if(source.isValid()&&getNumWires()==0)guessSidechainRouting();
+        undo.beginNewTransaction();return true;
+    }
     void initialise(const te::PluginInitialisationInfo& info)override{if constexpr(K==Kind::delay||K==Kind::modulation)tempo=std::make_unique<te::tempo::Sequence>(edit.tempoSequence.getInternalSequence());dsp.prepare(info.sampleRate,values());analysisRate.store(info.sampleRate);spectrumCursor.store(0);for(auto& v:spectrum)v.store(0);}
     void deinitialise()override{dsp.release();tempo.reset();}
     void reset()override{dsp.reset();}
@@ -154,7 +194,9 @@ public:
         ScopedNoDenormals noDenormals;
         if constexpr(K==Kind::analysis)if(resetAnalysis.exchange(false))dsp.reset();
         auto m=dsp.process(b->getWritePointer(0,c.bufferStartSample),
-            b->getNumChannels()>1?b->getWritePointer(1,c.bufferStartSample):nullptr,c.bufferNumSamples,values(),tempo?tempo->getBpmAt(c.editTime.getStart()):120.);
+            b->getNumChannels()>1?b->getWritePointer(1,c.bufferStartSample):nullptr,c.bufferNumSamples,values(),tempo?tempo->getBpmAt(c.editTime.getStart()):120.,
+            supportsSidechain(K)&&b->getNumChannels()>2?b->getReadPointer(2,c.bufferStartSample):nullptr,
+            supportsSidechain(K)&&b->getNumChannels()>3?b->getReadPointer(3,c.bufferStartSample):nullptr);
         meters[0].store(m.input,std::memory_order_relaxed);meters[1].store(m.output,std::memory_order_relaxed);
         meters[2].store(m.rms,std::memory_order_relaxed);meters[3].store(m.reduction,std::memory_order_relaxed);
         meters[4].store(m.correlation,std::memory_order_relaxed);meters[5].store(m.clipping?1.f:0.f,std::memory_order_relaxed);meters[6].store(m.truePeak,std::memory_order_relaxed);
@@ -271,6 +313,7 @@ public:
             addAndMakeVisible(saveButton);addAndMakeVisible(loadButton);addAndMakeVisible(presetStatus);
             if constexpr(K==Kind::equalizer){graph=std::make_unique<EqGraph>(plugin);addAndMakeVisible(*graph);}
             if constexpr(K==Kind::analysis){preset.setVisible(false);saveButton.setVisible(false);loadButton.setVisible(false);undoButton.setVisible(false);redoButton.setVisible(false);resetButton.setButtonText("Reset meter");analysisText.setFont(uiFont(18));analysisText.setJustificationType(Justification::topLeft);addAndMakeVisible(analysisText);}
+            if constexpr(supportsSidechain(K)){sidechain.setButtonText("Sidechain: Internal");sidechain.onClick=[this]{showSidechains();};sidechain.setTooltip("Choose an external detector track while stopped");addAndMakeVisible(sidechain);}
             String help;
             if constexpr(K==Kind::equalizer)help="Drag a band to adjust frequency and gain. Gray trace: mid spectrum. Dynamic attenuation is not shown in the static response.";
             if constexpr(K==Kind::limiter)help="Fixed 5 ms + detector lookahead. Four-phase estimated true peak with safety margin; not certified.";
@@ -315,6 +358,7 @@ public:
             resetButton.setBounds(bar.removeFromLeft(px(80)).reduced(px(2)));undoButton.setBounds(bar.removeFromLeft(px(65)).reduced(px(2)));redoButton.setBounds(bar.removeFromLeft(px(65)).reduced(px(2)));
             auto files=area.removeFromTop(px(30));saveButton.setBounds(files.removeFromLeft(px(112)).reduced(px(2)));loadButton.setBounds(files.removeFromLeft(px(112)).reduced(px(2)));presetStatus.setBounds(files);
             meterLabel.setBounds(area.removeFromTop(px(28)));
+            if constexpr(supportsSidechain(K))sidechain.setBounds(area.removeFromTop(px(30)).reduced(px(2)));
             if(detail.getText().isNotEmpty())detail.setBounds(area.removeFromTop(px(42)));
             if constexpr(K==Kind::analysis){resetButton.setBounds(getLocalBounds().reduced(px(12)).removeFromTop(px(58)).removeFromRight(px(120)).withTrimmedTop(px(28)));analysisText.setBounds(area.reduced(px(8)));return;}
             if(graph)graph->setBounds(area.removeFromTop(std::min(px(172),area.getHeight()/2)));
@@ -327,6 +371,18 @@ public:
             }
         }
     private:
+        void showSidechains(){
+            if constexpr(!supportsSidechain(K))return;
+            PopupMenu menu;const auto current=plugin.getSidechainSourceID();
+            const auto safe=Component::SafePointer<Editor>(this);
+            menu.addItem("Internal detector",true,!current.isValid(),[safe]{if(safe)safe->plugin.selectSidechain({});});
+            for(auto* t:te::getAudioTracks(plugin.edit)){
+                const auto id=t->itemID;
+                if(!plugin.eligibleSource(*t))continue;
+                menu.addItem(t->getName(),true,id==current,[safe,id]{if(safe)safe->plugin.selectSidechain(id);});
+            }
+            menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&sidechain));
+        }
         StringArray choices(std::size_t i)const{
             if(i==2)return {"Active","Bypassed"};
             if constexpr(K==Kind::equalizer){if(i==6||i==10||i==14||i==18)return {"Off","Bell","Low shelf","High shelf","High-pass","Low-pass","Notch","Band-pass"};if(i==19)return {"Stereo","Mid","Side","Left","Right"};}
@@ -377,6 +433,11 @@ public:
             undo.beginNewTransaction();
         }
         void timerCallback()override{
+            if constexpr(supportsSidechain(K)){
+                const auto source=plugin.getSidechainSourceName();
+                sidechain.setButtonText("Sidechain: "+(source.isEmpty()?String("Internal"):source));
+                sidechain.setEnabled(dynamic_cast<te::AudioTrack*>(plugin.getOwnerTrack())!=nullptr&&!plugin.edit.getTransport().isPlaying()&&!plugin.edit.getTransport().isRecording());
+            }
             for(std::size_t i=0;i<plugin.spec.size();++i){
                 if(menus[i].getNumItems()>0){if(!menus[i].isPopupActive())menus[i].setSelectedId(int(plugin.params[i]->getCurrentValue())+1,dontSendNotification);}
                 else if(!sliders[i].isMouseButtonDown()&&!sliders[i].isMouseOverOrDragging())sliders[i].setValue(plugin.params[i]->getCurrentValue(),dontSendNotification);
@@ -389,7 +450,7 @@ public:
         }
         Effect& plugin;Label title,meterLabel,detail,presetStatus,analysisText;ComboBox preset;
         const std::vector<FactoryPreset> factory=factoryPresets(K);
-        TextButton saveButton{"Save preset"},loadButton{"Load preset"};
+        TextButton saveButton{"Save preset"},loadButton{"Load preset"},sidechain{"Sidechain: Internal"};
         std::unique_ptr<FileChooser> chooser;std::unique_ptr<EqGraph> graph;
         TextButton resetButton{"Reset"},undoButton{"Undo"},redoButton{"Redo"};
         Component content;Viewport viewport;

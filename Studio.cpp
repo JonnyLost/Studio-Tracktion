@@ -6110,6 +6110,19 @@ private:
         {
             showTrackMenu (id, kind, anchor);
         };
+        trackActions.openChannelEffect = [this](te::EditItemID id,const String& type)
+        {
+            if(!edit||busy)return;
+            auto* track=trackById(id);if(!track)return;
+            for(auto* p:track->pluginList.getPlugins())if(p->getPluginType()==type){p->showWindowExplicitly();return;}
+            if(!canInsertPlugin()||edit->getTransport().isPlaying()||track->isFrozen(te::Track::anyFreeze)){
+                pluginStatus("Stop playback and select an unfrozen track to insert an effect.");return;
+            }
+            auto p=edit->getPluginCache().createNewPlugin(type,{});
+            if(!p)return;
+            commitPlugin(p,id,false,false);
+            if(track->pluginList.indexOf(p.get())>=0)p->showWindowExplicitly();
+        };
         trackActions.editTrackColour = [this] (te::EditItemID id, Component& anchor)
         {
             if (edit == nullptr || busy || edit->getTransport().isRecording()) return;

@@ -17,6 +17,7 @@ struct TrackActions
     std::function<bool()> canChangeMix;
     std::function<void(tracktion::EditItemID)> selectTrack;
     std::function<void(tracktion::EditItemID, TrackMenu, juce::Component&)> showMenu;
+    std::function<void(tracktion::EditItemID, const juce::String&)> openChannelEffect;
     std::function<void(tracktion::EditItemID, juce::Component&)> showGroupEffects;
     std::function<void(juce::Component&)> showMasterEffects;
     std::function<void(tracktion::EditItemID)> openInstrument, openOriginalInstrument;

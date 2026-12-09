@@ -15,6 +15,7 @@ namespace studio::fx
 enum class Kind { equalizer, compressor, gate, deesser, delay, modulation, saturation, stereo, limiter, multiband, analysis };
 struct Parameter { const char* id; const char* label; float low, high, initial, step; };
 inline constexpr std::size_t maxParams=40;
+inline constexpr bool supportsSidechain(Kind k){return k==Kind::compressor||k==Kind::gate||k==Kind::deesser||k==Kind::equalizer;}
 using Values=std::array<float,maxParams>;
 inline const char* name(Kind k)
 {
@@ -103,6 +104,7 @@ inline std::vector<Parameter> parameters(Kind k)
                 {"lowBypass","Low bypass",0,1,0,1},{"midBypass","Mid bypass",0,1,0,1},{"highBypass","High bypass",0,1,0,1}});break;
         case Kind::analysis:break;
     }
+    if(supportsSidechain(k))p.push_back({"sideGain","Sidechain gain (dB)",-24,24,0,.1f});
     return p;
 }
 inline float dbGain(float db) noexcept {return std::pow(10.f,db*.05f);}
@@ -181,7 +183,7 @@ public:
         for(std::size_t i=0;i<spec.size();++i)v[i]=std::isfinite(v[i])?std::clamp(v[i],spec[i].low,spec[i].high):spec[i].initial;
         return v;
     }
-    Meter process(float* l,float* r,int n,Values values,double bpm=120.) noexcept
+    Meter process(float* l,float* r,int n,Values values,double bpm=120.,const float* sideL=nullptr,const float* sideR=nullptr) noexcept
     {
         if(!ready||!l||n<=0)return {};
         values=bounded(values);
@@ -200,6 +202,8 @@ public:
             const float p=std::max(std::abs(a),std::abs(b));m.input=std::max(m.input,p);
             float x=a,y=b,red=0,dryL=a,dryR=b;
             const auto& s=smooth;
+            const float sc=sideL&&supportsSidechain(k)?dbGain(s[spec.size()-1]):1.f;
+            const float keyL=sideL?clean(sideL[i])*sc:a,keyR=sideL?(sideR?clean(sideR[i])*sc:keyL):b;
             switch(k){
                 case Kind::equalizer:{
                     // Coefficients are refreshed every 16 samples from smoothed controls.
@@ -214,8 +218,8 @@ public:
                         bands[0][j].c=c;bands[1][j].c=c;
                     }
                     const int channel=int(values[19]);
-                    const float detectL=channel==1?(a+b)*.5f:channel==2?(a-b)*.5f:channel==4?b:a;
-                    const float detectR=channel==0?b:detectL;
+                    const float detectL=sideL?keyL:channel==1?(a+b)*.5f:channel==2?(a-b)*.5f:channel==4?b:a;
+                    const float detectR=sideL?keyR:channel==0?b:detectL;
                     for(int j=0;j<4;++j){
                         const int t=3+j*4,type=int(values[t+3]);float target=0;
                         if(type>=1&&type<=3&&s[20+2*j]>.001f){
@@ -233,8 +237,8 @@ public:
                     }else {if(channel!=4||!r)x=filter(0,a);if(channel!=3)y=filter(1,b);}
                     break;}
                 case Kind::compressor:{
-                    float da=a,db=b;
-                    if(s[13]>.5f){low[0]+=detectorHp*(a-low[0]);low[1]+=detectorHp*(b-low[1]);da-=low[0];db-=low[1];}
+                    float da=keyL,db=keyR;
+                    if(s[13]>.5f){low[0]+=detectorHp*(da-low[0]);low[1]+=detectorHp*(db-low[1]);da-=low[0];db-=low[1];}
                     env+=detCoeff*(.5f*(da*da+db*db)-env);env=std::max(0.f,env);
                     const int character=int(values[10]);
                     const float level=(values[8]>=.5f||character==2)?std::sqrt(env):std::max(std::abs(da),std::abs(db));
@@ -247,7 +251,7 @@ public:
                     const float makeup=values[11]>=.5f?std::min(12.f,-.5f*s[3]*(1.f-1.f/s[4])):0.f;
                     const float g=gain*dbGain(s[9]+makeup);x=a*g;y=b*g;break;}
                 case Kind::gate:{
-                    const float level=gainDb(p);
+                    const float level=gainDb(std::max(std::abs(keyL),std::abs(keyR)));
                     if(level>=s[3]){gateOpen=true;hold=int(s[6]*sr*.001);}
                     else if(level<s[3]-s[9]){if(hold>0)--hold;else gateOpen=false;}
                     const float target=gateOpen?1.f:dbGain(std::clamp((level-s[3])*(s[4]-1),-s[8],0.f));
@@ -256,9 +260,11 @@ public:
                     const float c=lpCoeff(s[3],sr);
                     low[0]+=c*(a-low[0]);low[1]+=c*(b-low[1]);
                     const float h0=a-low[0],h1=b-low[1];
-                    const float target=dbGain(-std::clamp(gainDb(std::max(std::abs(h0),std::abs(h1)))-s[4],0.f,s[5]));
+                    float detect0=h0,detect1=h1;
+                    if(sideL){high[0]+=c*(keyL-high[0]);high[1]+=c*(keyR-high[1]);detect0=keyL-high[0];detect1=keyR-high[1];}
+                    const float target=dbGain(-std::clamp(gainDb(std::max(std::abs(detect0),std::abs(detect1)))-s[4],0.f,s[5]));
                     gain=follow(gain,target,attack,releaseTime);red=-gainDb(gain);
-                    if(values[7]>=.5f){x=h0;y=h1;}else if(values[6]>=.5f){x=low[0]+gain*h0;y=low[1]+gain*h1;}else{x=a*gain;y=b*gain;}break;}
+                    if(values[7]>=.5f){x=detect0;y=detect1;}else if(values[6]>=.5f){x=low[0]+gain*h0;y=low[1]+gain*h1;}else{x=a*gain;y=b*gain;}break;}
                 case Kind::delay:{
                     const float target0=values[9]>.5f?noteMs(int(values[10]),bpm):s[3],target1=values[9]>.5f?noteMs(int(values[11]),bpm):s[4];
                     if(delayMs[0]<=0){delayMs={target0,target1};}
