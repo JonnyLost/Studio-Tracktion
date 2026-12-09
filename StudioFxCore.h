@@ -55,14 +55,18 @@ inline std::vector<Parameter> parameters(Kind k)
                  {"f4","Band 4 frequency (Hz)",20,20000,8000,1},{"g4","Band 4 gain (dB)",-18,18,0,.1f},{"q4","Band 4 Q",.2f,10,.707f,.01f},{"t4","Band 4 type",0,7,1,1},
                  {"channel","Channel (0 stereo / 1 mid / 2 side / 3 L / 4 R)",0,4,0,1}});break;
         case Kind::compressor:
-            add({{"threshold","Threshold (dB)",-60,0,-18,.1f},{"ratio","Ratio",1,20,3,.1f},{"attack","Attack (ms)",.1f,200,15,.1f},{"release","Release (ms)",10,1500,120,1},{"knee","Knee (dB)",0,24,6,.1f},{"detector","Detector (0 peak / 1 RMS)",0,1,0,1},{"makeup","Makeup (dB)",-12,24,0,.1f}});break;
+            add({{"threshold","Threshold (dB)",-60,0,-18,.1f},{"ratio","Ratio",1,20,3,.1f},{"attack","Attack (ms)",.1f,200,15,.1f},{"release","Release (ms)",10,1500,120,1},{"knee","Knee (dB)",0,24,6,.1f},{"detector","Detector (0 peak / 1 RMS)",0,1,0,1},{"makeup","Makeup (dB)",-12,24,0,.1f},
+                 {"character","Response character",0,4,0,1},{"autoMakeup","Automatic makeup",0,1,0,1},{"autoRelease","Adaptive release",0,1,0,1},
+                 {"detHP","Detector high-pass (Hz)",0,500,0,1}});break;
         case Kind::gate:
             add({{"threshold","Threshold (dB)",-90,0,-48,.1f},{"ratio","Expansion ratio",1,20,8,.1f},{"attack","Attack (ms)",.1f,100,2,.1f},{"hold","Hold (ms)",0,500,40,1},{"release","Release (ms)",5,1500,150,1},{"range","Range (dB)",0,90,60,.1f},{"hysteresis","Hysteresis (dB)",0,12,3,.1f}});break;
         case Kind::deesser:
             add({{"frequency","Detection frequency (Hz)",2000,12000,6500,1},{"threshold","Threshold (dB)",-60,0,-28,.1f},{"range","Maximum reduction (dB)",0,24,8,.1f},{"split","Mode (0 wide / 1 split)",0,1,1,1},{"audition","Detection audition (0/1)",0,1,0,1}});break;
         case Kind::delay:
             p[0].initial=25;
-            add({{"left","Left time (ms)",1,2000,250,1},{"right","Right time (ms)",1,2000,375,1},{"feedback","Feedback (%)",0,95,30,.1f},{"cross","Cross-feedback (%)",0,100,0,.1f},{"lowpass","Feedback low-pass (Hz)",200,20000,8000,1},{"highpass","Feedback high-pass (Hz)",20,2000,80,1}});break;
+            add({{"left","Left time (ms)",1,2000,250,1},{"right","Right time (ms)",1,2000,375,1},{"feedback","Feedback (%)",0,95,30,.1f},{"cross","Cross-feedback (%)",0,100,0,.1f},{"lowpass","Feedback low-pass (Hz)",200,20000,8000,1},{"highpass","Feedback high-pass (Hz)",20,2000,80,1},
+                 {"sync","Timing",0,1,0,1},{"leftDivision","Left note division",0,8,4,1},{"rightDivision","Right note division",0,8,5,1},
+                 {"duck","Ducking (dB)",0,24,0,.1f},{"taps","Tap pattern",0,1,0,1},{"character","Feedback character",0,2,0,1}});break;
         case Kind::modulation:
             p[0].initial=35;
             add({{"mode","Mode (0 tremolo / 1 pan / 2 chorus / 3 flange / 4 vibrato / 5 phaser)",0,5,2,1},{"rate","Rate (Hz)",.05f,15,.6f,.01f},{"depth","Depth (%)",0,100,45,.1f},{"phase","Stereo phase (degrees)",0,180,90,1},{"feedback","Feedback (%)",-85,85,15,.1f}});break;
@@ -96,7 +100,12 @@ inline float compressionDb(float level,float threshold,float ratio,float knee) n
     if(x>=knee*.5f)return slope*x;
     const float t=x+knee*.5f;return slope*t*t/(2*knee);
 }
-struct Meter {float input=0,output=0,rms=0,reduction=0;};
+inline float noteBeats(int division) noexcept {
+    constexpr std::array<float,9> beats{.25f,.375f,1.f/3,.5f,1.f,1.5f,2.f,2.f/3,4.f/3};
+    return beats[std::size_t(std::clamp(division,0,8))];
+}
+inline float noteMs(int division,double bpm) noexcept {return noteBeats(division)*60000.f/float(std::clamp(std::isfinite(bpm)?bpm:120.,20.,400.));}
+struct Meter {float input=0,output=0,rms=0,reduction=0,correlation=0;bool clipping=false;};
 struct Biquad
 {
     struct Coefs {double b0=1,b1=0,b2=0,a1=0,a2=0;};
@@ -133,19 +142,19 @@ public:
     explicit Core(Kind kind): k(kind),spec(parameters(kind)) {}
     void prepare(double rate,const Values& v) {
         sr=std::isfinite(rate)?std::clamp(rate,8000.,384000.):48000.;
-        if(k==Kind::delay||k==Kind::modulation)for(auto& b:line)b.assign(std::size_t(std::ceil(sr*(k==Kind::delay?2.01:.06)))+8,0);
+        if(k==Kind::delay||k==Kind::modulation)for(auto& b:line)b.assign(std::size_t(std::ceil(sr*(k==Kind::delay?6.01:.06)))+8,0);
         reset();smooth=bounded(v);ready=true;
     }
     void release(){for(auto& b:line){std::vector<float> empty;b.swap(empty);}ready=false;}
     void reset() noexcept {
         for(auto& b:line)std::fill(b.begin(),b.end(),0.f);
-        pos=0;eqTick=0;phase=0;env=0;gain=1;gateOpen=true;hold=0;low={};high={};last={};dc={};ap={};bands={};bandGain={1,1,1};meter={};
+        pos=0;eqTick=0;phase=0;env=0;gain=1;gateOpen=true;hold=0;low={};high={};last={};dc={};ap={};bands={};bandGain={1,1,1};delayMs={};meter={};
     }
     Values bounded(Values v)const noexcept {
         for(std::size_t i=0;i<spec.size();++i)v[i]=std::isfinite(v[i])?std::clamp(v[i],spec[i].low,spec[i].high):spec[i].initial;
         return v;
     }
-    Meter process(float* l,float* r,int n,Values values) noexcept
+    Meter process(float* l,float* r,int n,Values values,double bpm=120.) noexcept
     {
         if(!ready||!l||n<=0)return {};
         values=bounded(values);
@@ -153,7 +162,8 @@ public:
         const float attack=coeff(k==Kind::gate?values[5]:k==Kind::compressor?values[5]:k==Kind::multiband?values[14]:2,sr);
         const float releaseTime=coeff(k==Kind::gate?values[7]:k==Kind::compressor?values[6]:k==Kind::limiter?values[5]:k==Kind::multiband?values[15]:75,sr);
         const float detCoeff=1.f-coeff(10,sr);
-        Meter m; double squares=0;
+        Meter m; double squares=0,crossEnergy=0,leftEnergy=0,rightEnergy=0;
+        const float detectorHp=lpCoeff(std::max(10.f,values[13]),sr),duckAttack=coeff(8,sr),duckRelease=coeff(180,sr);
         for(int i=0;i<n;++i){
             for(std::size_t j=0;j<spec.size();++j) smooth[j]=clean(smooth[j]+smoothRate*(values[j]-smooth[j]));
             const float a=clean(l[i]),b=r?clean(r[i]):a;
@@ -175,11 +185,19 @@ public:
                     }else {if(channel!=4||!r)x=filter(0,a);if(channel!=3)y=filter(1,b);}
                     break;}
                 case Kind::compressor:{
-                    env+=detCoeff*(.5f*(a*a+b*b)-env);env=std::max(0.f,env);
-                    const float level=values[8]>=.5f?std::sqrt(env):p;
-                    const float target=dbGain(compressionDb(gainDb(level),s[3],s[4],s[7]));
-                    gain=follow(gain,target,attack,releaseTime);red=-gainDb(gain);
-                    const float g=gain*dbGain(s[9]);x=a*g;y=b*g;break;}
+                    float da=a,db=b;
+                    if(s[13]>.5f){low[0]+=detectorHp*(a-low[0]);low[1]+=detectorHp*(b-low[1]);da-=low[0];db-=low[1];}
+                    env+=detCoeff*(.5f*(da*da+db*db)-env);env=std::max(0.f,env);
+                    const int character=int(values[10]);
+                    const float level=(values[8]>=.5f||character==2)?std::sqrt(env):std::max(std::abs(da),std::abs(db));
+                    constexpr std::array<float,5> attackScale{1,.65f,2.4f,.2f,1.7f},releaseScale{1,.7f,2.8f,.45f,1.5f},kneeAdd{0,0,6,0,4};
+                    const float target=dbGain(compressionDb(gainDb(level),s[3],s[4],s[7]+kneeAdd[character]));
+                    const float aCoeff=character==0?attack:std::pow(attack,1.f/attackScale[character]);
+                    const float program=values[12]>=.5f?1.f+std::clamp(-gainDb(gain)/18.f,0.f,2.f):1.f;
+                    const float rCoeff=std::pow(releaseTime,1.f/(releaseScale[character]*program));
+                    gain=follow(gain,target,aCoeff,rCoeff);red=-gainDb(gain);
+                    const float makeup=values[11]>=.5f?std::min(12.f,-.5f*s[3]*(1.f-1.f/s[4])):0.f;
+                    const float g=gain*dbGain(s[9]+makeup);x=a*g;y=b*g;break;}
                 case Kind::gate:{
                     const float level=gainDb(p);
                     if(level>=s[3]){gateOpen=true;hold=int(s[6]*sr*.001);}
@@ -194,13 +212,25 @@ public:
                     gain=follow(gain,target,attack,releaseTime);red=-gainDb(gain);
                     if(values[7]>=.5f){x=h0;y=h1;}else if(values[6]>=.5f){x=low[0]+gain*h0;y=low[1]+gain*h1;}else{x=a*gain;y=b*gain;}break;}
                 case Kind::delay:{
-                    const float d0=read(0,s[3]*float(sr*.001)),d1=read(1,s[4]*float(sr*.001));
+                    const float target0=values[9]>.5f?noteMs(int(values[10]),bpm):s[3],target1=values[9]>.5f?noteMs(int(values[11]),bpm):s[4];
+                    if(delayMs[0]<=0){delayMs={target0,target1};}
+                    else{delayMs[0]+=smoothRate*(target0-delayMs[0]);delayMs[1]+=smoothRate*(target1-delayMs[1]);}
+                    const float samples0=delayMs[0]*float(sr*.001),samples1=delayMs[1]*float(sr*.001);
+                    const float d0=read(0,samples0),d1=read(1,samples1);
                     const float cross=s[6]*.01f,fb=s[5]*.01f;
                     const float in0=(1-cross)*d0+cross*d1,in1=(1-cross)*d1+cross*d0;
                     const float lp=lpCoeff(s[7],sr),hp=lpCoeff(s[8],sr);
                     const float inputs[2]{in0,in1};
-                    for(int c=0;c<2;++c){low[c]+=lp*(inputs[c]-low[c]);high[c]+=hp*(low[c]-high[c]);line[c][pos]=clean((c?b:a)+fb*(low[c]-high[c]));}
-                    x=d0;y=d1;advance();break;}
+                    for(int c=0;c<2;++c){
+                        low[c]+=lp*(inputs[c]-low[c]);high[c]+=hp*(low[c]-high[c]);float feedback=low[c]-high[c];
+                        if(values[14]>=1.5f)feedback=std::tanh(feedback*1.5f)/1.5f;
+                        else if(values[14]>=.5f)feedback=std::tanh(feedback*.9f)/.9f;
+                        line[c][pos]=clean((c?b:a)+fb*feedback);
+                    }
+                    env=follow(env,p,duckRelease,duckAttack);
+                    const float duck=dbGain(-s[12]*std::clamp(env/.35f,0.f,1.f));
+                    x=(values[13]>.5f?.65f*d0+.35f*read(0,samples0*.5f):d0)*duck;
+                    y=(values[13]>.5f?.65f*d1+.35f*read(1,samples1*.5f):d1)*duck;advance();break;}
                 case Kind::modulation:{
                     const int mode=int(values[3]);const float dep=s[5]*.01f;
                     const float lfo0=std::sin(float(phase)),lfo1=std::sin(float(phase)+s[6]*std::numbers::pi_v<float>/180);
@@ -260,8 +290,9 @@ public:
             l[i]=o0;if(r)r[i]=o1;
             m.output=std::max(m.output,r?std::max(std::abs(o0),std::abs(o1)):std::abs(o0));
             squares+=r?.5*(double(o0)*o0+double(o1)*o1):double(o0)*o0;m.reduction=std::max(m.reduction,red);
+            crossEnergy+=double(o0)*o1;leftEnergy+=double(o0)*o0;rightEnergy+=double(o1)*o1;m.clipping=m.clipping||std::abs(o0)>=1.f||(r&&std::abs(o1)>=1.f);
         }
-        m.rms=float(std::sqrt(squares/n));return m;
+        m.rms=float(std::sqrt(squares/n));const double denom=std::sqrt(leftEnergy*rightEnergy);m.correlation=denom>1e-20?float(std::clamp(crossEnergy/denom,-1.,1.)):0.f;return m;
     }
 private:
     static float follow(float current,float target,float down,float up) noexcept {const float c=target<current?down:up;return clean(target+c*(current-target));}
@@ -274,7 +305,7 @@ private:
     Kind k;std::vector<Parameter> spec;Values smooth{};double sr=48000,phase=0;
     std::array<std::vector<float>,2> line;std::size_t pos=0;unsigned eqTick=0;
     bool ready=false,gateOpen=true;int hold=0;float env=0,gain=1;Meter meter{};
-    std::array<float,2> low{},high{},last{},dc{};std::array<std::array<float,4>,2> ap{};
+    std::array<float,2> low{},high{},last{},dc{},delayMs{};std::array<std::array<float,4>,2> ap{};
     std::array<std::array<Biquad,4>,2> bands{};std::array<float,3> bandGain{1,1,1};
 };
 inline Values defaults(Kind k){Values v{};const auto p=parameters(k);for(std::size_t i=0;i<p.size();++i)v[i]=p[i].initial;return v;}

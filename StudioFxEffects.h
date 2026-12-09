@@ -73,7 +73,7 @@ public:
     bool producesAudioWhenNoAudioInput()override{return K==Kind::delay||K==Kind::modulation||K==Kind::equalizer;}
     double getTailLength()const override {
         if constexpr(K==Kind::delay){
-            const double t=std::max(params[3]->getCurrentValue(),params[4]->getCurrentValue())*.001;
+            const double t=params[9]->getCurrentValue()>.5f?6.:std::max(params[3]->getCurrentValue(),params[4]->getCurrentValue())*.001;
             const double fb=std::clamp(double(params[5]->getCurrentValue())*.01,0.,.95);
             return t*(fb>.001?std::ceil(std::log(.001)/std::log(fb))+1:1);
         }
@@ -81,17 +81,18 @@ public:
     }
     int getNumOutputChannelsGivenInputs(int n)override{return std::clamp(n,1,2);}
     BusLayout getBusses()const override{return BusLayout::singleStereoInOut();}
-    void initialise(const te::PluginInitialisationInfo& info)override{dsp.prepare(info.sampleRate,values());analysisRate.store(info.sampleRate);spectrumCursor.store(0);for(auto& v:spectrum)v.store(0);}
-    void deinitialise()override{dsp.release();}
+    void initialise(const te::PluginInitialisationInfo& info)override{if constexpr(K==Kind::delay)tempo=std::make_unique<te::tempo::Sequence>(edit.tempoSequence.getInternalSequence());dsp.prepare(info.sampleRate,values());analysisRate.store(info.sampleRate);spectrumCursor.store(0);for(auto& v:spectrum)v.store(0);}
+    void deinitialise()override{dsp.release();tempo.reset();}
     void reset()override{dsp.reset();}
     void applyToBuffer(const te::PluginRenderContext& c)override{
         auto* b=c.destBuffer;
         if(!b||b->getNumChannels()<1||c.bufferNumSamples<=0)return;
         ScopedNoDenormals noDenormals;
         auto m=dsp.process(b->getWritePointer(0,c.bufferStartSample),
-            b->getNumChannels()>1?b->getWritePointer(1,c.bufferStartSample):nullptr,c.bufferNumSamples,values());
+            b->getNumChannels()>1?b->getWritePointer(1,c.bufferStartSample):nullptr,c.bufferNumSamples,values(),tempo?tempo->getBpmAt(c.editTime.getStart()):120.);
         meters[0].store(m.input,std::memory_order_relaxed);meters[1].store(m.output,std::memory_order_relaxed);
         meters[2].store(m.rms,std::memory_order_relaxed);meters[3].store(m.reduction,std::memory_order_relaxed);
+        meters[4].store(m.correlation,std::memory_order_relaxed);meters[5].store(m.clipping?1.f:0.f,std::memory_order_relaxed);
         if constexpr(K==Kind::equalizer){
             auto p=spectrumCursor.load(std::memory_order_relaxed);
             const auto* l=b->getReadPointer(0,c.bufferStartSample);
@@ -209,7 +210,7 @@ public:
             if constexpr(K==Kind::modulation)help="Choose a modulation character. Controls depend on the selected effect.";
             if constexpr(K==Kind::saturation)help="Harmonic character and tone. Oversampling not yet implemented.";
             if constexpr(K==Kind::multiband)help="Three complementary first-order bands; shared attack and release.";
-            if constexpr(K==Kind::delay)help="Independent millisecond times; tempo sync is not yet implemented.";
+            if constexpr(K==Kind::delay)help="Milliseconds or project tempo; two-tap, ducking and feedback character options.";
             detail.setText(help,dontSendNotification);addAndMakeVisible(detail);
             for(std::size_t i=0;i<plugin.spec.size();++i){
                 const auto& s=plugin.spec[i];
@@ -260,7 +261,8 @@ public:
         StringArray choices(std::size_t i)const{
             if(i==2)return {"Active","Bypassed"};
             if constexpr(K==Kind::equalizer){if(i==6||i==10||i==14||i==18)return {"Off","Bell","Low shelf","High shelf","High-pass","Low-pass","Notch","Band-pass"};if(i==19)return {"Stereo","Mid","Side","Left","Right"};}
-            if constexpr(K==Kind::compressor){if(i==8)return {"Peak","RMS"};}
+            if constexpr(K==Kind::compressor){if(i==8)return {"Peak","RMS"};if(i==10)return {"Transparent","VCA-inspired","Optical-inspired","FET-inspired","Tube-inspired"};if(i==11||i==12)return {"Off","On"};}
+            if constexpr(K==Kind::delay){if(i==9)return {"Milliseconds","Project tempo"};if(i==10||i==11)return {"1/16","Dotted 1/16","1/8 triplet","1/8","1/4","Dotted 1/4","1/2","1/4 triplet","1/2 triplet"};if(i==13)return {"Single","Two taps"};if(i==14)return {"Clean","Gentle saturation","Strong saturation"};}
             if constexpr(K==Kind::deesser){if(i==6)return {"Wideband","Split band"};if(i==7)return {"Off","Listen to detector"};}
             if constexpr(K==Kind::modulation){if(i==3)return {"Tremolo","Auto-pan","Chorus","Flanger","Vibrato","Phaser"};}
             if constexpr(K==Kind::saturation){if(i==4)return {"Soft saturation","Asymmetric saturation","Hard clipping"};}
@@ -287,7 +289,7 @@ public:
                     }
                     auto v=defaults(K);
                     for(std::size_t i=0;i<safe->plugin.spec.size();++i){
-                        const auto& spec=safe->plugin.spec[i];const auto value=xml->getStringAttribute(spec.id);const auto* str=value.toRawUTF8();char* end=nullptr;
+                        const auto& spec=safe->plugin.spec[i];if(!xml->hasAttribute(spec.id))continue;const auto value=xml->getStringAttribute(spec.id);const auto* str=value.toRawUTF8();char* end=nullptr;
                         const auto number=std::strtod(str,&end);
                         if(end==str||*end||!std::isfinite(number)||number<spec.low||number>spec.high){
                             safe->presetStatus.setText("Invalid parameter; preset unchanged",dontSendNotification);return;
@@ -310,7 +312,7 @@ public:
             }
             if(graph)graph->update();
             const auto db=[this](int i){return String(gainDb(plugin.meters[i].load(std::memory_order_relaxed)),1)+" dB";};
-            meterLabel.setText("In "+db(0)+"  |  Out "+db(1)+"  |  RMS "+db(2)+"  |  GR "+String(plugin.meters[3].load(std::memory_order_relaxed),1)+" dB",dontSendNotification);
+            meterLabel.setText("In "+db(0)+"  |  Out "+db(1)+"  |  RMS "+db(2)+"  |  GR "+String(plugin.meters[3].load(std::memory_order_relaxed),1)+" dB | Corr "+String(plugin.meters[4].load(std::memory_order_relaxed),2)+(plugin.meters[5].load(std::memory_order_relaxed)>.5f?" | CLIP":""),dontSendNotification);
         }
         Effect& plugin;Label title,meterLabel,detail,presetStatus;ComboBox preset;
         TextButton saveButton{"Save preset"},loadButton{"Load preset"};
@@ -324,7 +326,8 @@ private:
     std::vector<Parameter> spec;Core dsp;
     std::array<CachedValue<float>,maxParams> base;
     std::array<te::AutomatableParameter::Ptr,maxParams> params;
-    std::array<std::atomic<float>,4> meters{};
+    std::array<std::atomic<float>,6> meters{};
+    std::unique_ptr<te::tempo::Sequence> tempo;
     std::array<std::atomic<float>,K==Kind::equalizer?4096:1> spectrum{};
     std::atomic<unsigned> spectrumCursor{0};std::atomic<double> analysisRate{48000.};
 };

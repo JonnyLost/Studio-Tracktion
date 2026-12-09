@@ -21,6 +21,8 @@ int main(){
     {auto v=defaults(Kind::multiband);v[6]=v[9]=v[12]=1;for(int i=0;i<n;++i)l[i]=r[i]=std::sin(float(i)*.17f);auto copy=l;run(Kind::multiband,v);for(int i=0;i<n;++i)check(std::abs(l[i]-copy[i])<2e-6f,"crossover reconstruction");}
     {auto v=defaults(Kind::equalizer);v[3]=1000;v[4]=6;v[5]=1;for(int i=0;i<n;++i)l[i]=r[i]=.1f*std::sin(float(2*std::numbers::pi*1000*i/sr));run(Kind::equalizer,v);float peak=0;for(int i=n/2;i<n;++i)peak=std::max(peak,std::abs(l[i]));check(std::abs(peak-.1f*dbGain(6))<.002f,"EQ bell response");}
     {auto v=defaults(Kind::equalizer);v[3]=1000;v[6]=7;for(int i=0;i<n;++i)l[i]=r[i]=.1f*std::sin(float(2*std::numbers::pi*1000*i/sr));run(Kind::equalizer,v);float peak=0;for(int i=n/2;i<n;++i)peak=std::max(peak,std::abs(l[i]));check(std::abs(peak-.1f)<.002f,"band-pass center response");}
+    {auto v=defaults(Kind::delay);v[0]=100;v[5]=0;v[9]=1;v[10]=v[11]=3;fill(0,0);l[0]=1;Core c(Kind::delay);c.prepare(sr,v);c.process(l.data(),r.data(),n,v,120);check(std::abs(l[12000]-1)<1e-5f&&std::abs(l[11999])<1e-5f,"tempo eighth-note delay");}
+    {auto v=defaults(Kind::stereo);fill(.5f,-.5f);auto m=run(Kind::stereo,v);check(m.correlation<-.999f,"phase correlation");}
     for(int kind=0;kind<=int(Kind::multiband);++kind){
         auto k=static_cast<Kind>(kind);auto v=defaults(k);
         for(double rate:{44100.,48000.,96000.}){
