@@ -10,7 +10,7 @@
 
 namespace studio
 {
-enum class TrackMenu { audioInput, midiInput, inserts, output };
+enum class TrackMenu { audioInput, midiInput, inserts, output, recordingInput };
 
 struct TrackActions
 {
@@ -124,7 +124,7 @@ private:
     std::unique_ptr<AtelierInspectorPanel> atelier;
     juce::Viewport scroll, atelierScroll;
     juce::Label title;
-    juce::TextButton close { "Close" }, details { "Track Settings" }, quickFx { "FX..." }, instrumentSurface { "Track Settings" };
+    juce::TextButton close { "Close" }, details { "Track Settings" }, quickFx { "FX..." }, recordInput { "Input..." }, instrumentSurface { "Track Settings" };
     tracktion::EditItemID selectedTrackId;
     bool detailsOpen = false, atelierMode = false, atelierEligible = false, preferTrackSettings = false;
 };

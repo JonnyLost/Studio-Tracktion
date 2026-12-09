@@ -970,6 +970,9 @@ public:
         // Personal navigation is separate from production workspaces.
         railContent.addAndMakeVisible (deskButton);
         railContent.addAndMakeVisible (journalButton);
+        railContent.addAndMakeVisible (ostinatoButton);
+        ostinatoButton.setTooltip ("Open Ostinato Engine");
+        ostinatoButton.onClick = [this] { showOstinato(); };
         deskButton.setTooltip ("Return to the Composer's Desk without closing your project");
         journalButton.setTooltip ("Open the Composer's Journal without leaving your project");
         deskButton.onClick = [this] { openComposerDesk(); };
@@ -1409,7 +1412,7 @@ public:
                 }));
             return;
         }
-        confirmProjectTransition ([] (bool ok) { if (ok) JUCEApplicationBase::quit(); });
+        confirmProjectTransition ([safe=SafePointer<StudioView>(this)] (bool ok) { if(ok&&safe){safe->message.setText("Closing instruments and audio engine...",dontSendNotification);safe->busy=true;Timer::callAfterDelay(100,[safe]{if(safe)JUCEApplicationBase::quit();});} });
     }
 
     void paint (Graphics& graphics) override
@@ -1886,7 +1889,7 @@ public:
         railViewport.setBounds (railBounds);
         const int tileHeight = m.px (50) + m.line (11, 1) - m.px (14);
         railContent.setSize (railViewport.getMaximumVisibleWidth(),
-                             tileHeight * ((int) railItems().size() + 2) + m.px (8));
+                             tileHeight * ((int) railItems().size() + 3) + m.px (8));
         // Reserve the scrollbar only when the complete rail needs it.
         if (railContent.getHeight() > railBounds.getHeight())
             railContent.setSize (jmax (1, railBounds.getWidth() - railViewport.getScrollBarThickness()), railContent.getHeight());
@@ -1894,6 +1897,7 @@ public:
         deskButton.setBounds (destinations.removeFromTop (tileHeight).reduced (0, m.px (1)));
         for (const auto& item : railItems())
             item.button->setBounds (destinations.removeFromTop (tileHeight).reduced (0, m.px (1)));
+        ostinatoButton.setBounds (destinations.removeFromTop (tileHeight).reduced (0, m.px (1)));
         journalButton.setBounds (destinations.removeFromTop (tileHeight).reduced (0, m.px (1)));
 
         // The right Inspector owns an actual column, never an overlay. Both
@@ -3053,7 +3057,8 @@ private:
                        stageButton { "Stage", studio::RailIcon::stage },
                        mixButton { "Mixer", studio::RailIcon::mixer },
                        deskButton { "Desk", studio::RailIcon::desk },
-                       journalButton { "Journal", studio::RailIcon::journal };
+                       journalButton { "Journal", studio::RailIcon::journal },
+                       ostinatoButton { "Ostinato", studio::RailIcon::piano };
     TextButton compactButton { "Compact" }, splitButton { "Split" },
                expandedButton { "Expanded" }, closeWorkspace { "Hide" };
     std::array<TextButton, 3> workspaceLinks;
@@ -6025,7 +6030,10 @@ private:
                 // Opaque hosted state may change without setting the engine
                 // dirty flag. Protect the prior disk bytes before every native
                 // save; identical history entries are deduplicated.
-                if (edit->isSaveInhibited() || ! preservePreviousSave())
+                const auto protectionStarted=Time::getMillisecondCounterHiRes();
+                const bool protectedSave=!edit->isSaveInhibited()&&preservePreviousSave();
+                workflowTiming("Save detail: protect previous native version",protectionStarted);
+                if (!protectedSave)
                 {
                     busy = false;
                     if (after) after (false);
@@ -6047,8 +6055,10 @@ private:
                         busy = false;
                         if (ok)
                         {
+                            const auto cleanupStarted=Time::getMillisecondCounterHiRes();
                             clearRecoveryAfterSave();
                             environmentWelcome.rememberProject (projectDocument);
+                            workflowTiming("Save detail: recovery cleanup and recent document",cleanupStarted);
                         }
                         message.setText (ok ? "Saved " + projectDocument.getFileName()
                                             : "Project save failed. Try Save As with a new filename.",
@@ -6402,6 +6412,7 @@ private:
             || ! projectPackage::nonemptyFile (projectPath (snapshot)))) return;
         std::vector<OriginalAriaState> pendingOriginalStates;
         bool backupAvailable = true;
+        const auto protectionStarted=Time::getMillisecondCounterHiRes();
         std::unique_ptr<XmlElement> ownedXml;
         const XmlElement* xml=nullptr;
         if (! create)
@@ -6427,6 +6438,7 @@ private:
 
         pendingPlugin.reset();
         if (importedPresetLoad) importedPresetLoad->cancelled.store (true);
+        workflowTiming("Open detail: package and ARIA preservation checks",protectionStarted);
         const auto constructionStarted=Time::getMillisecondCounterHiRes();
         auto next = [&]
         {
@@ -6467,7 +6479,9 @@ private:
             return;
         }
 
+        const auto detachStarted=Time::getMillisecondCounterHiRes();
         detachProject (document);
+        workflowTiming("Open detail: detach old project and views",detachStarted);
         const auto replacementStarted=Time::getMillisecondCounterHiRes();
         edit = std::move (next);
         lastSuccessfulSave=File();
@@ -8082,12 +8096,25 @@ private:
             populateInsertMenu (menu, *track);
         else if (kind == studio::TrackMenu::output)
             populateOutputMenu (menu, *track);
+        else if (kind == studio::TrackMenu::recordingInput)
+        {
+            PopupMenu midi, audio;
+            populateInputMenu(midi,*track,true,true);
+            populateInputMenu(audio,*track,false,true);
+            menu.addSubMenu("MIDI keyboard",midi);
+            menu.addSubMenu("Audio device / channels",audio);
+            menu.addSeparator();
+            const SafePointer<StudioView> safe(this);
+            menu.addItem("Enable Audio Input / Device Settings...",!edit->getTransport().isPlaying(),false,[safe]{if(safe)safe->enableAudioInput();});
+            menu.addItem("Arm / disarm recording",true,EngineHelpers::isTrackArmed(*track),trackMenuAction(id,[](StudioView& v,te::AudioTrack& t){if(v.trackActions.toggleArm)v.trackActions.toggleArm(t.itemID);}));
+            menu.addItem("Toggle input monitoring",true,false,trackMenuAction(id,[](StudioView& v,te::AudioTrack& t){if(v.trackActions.toggleMonitoring)v.trackActions.toggleMonitoring(t.itemID);}));
+        }
         else
             populateInputMenu (menu, *track, kind == studio::TrackMenu::midiInput);
         menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&anchor));
     }
 
-    void populateInputMenu (PopupMenu& menu, te::AudioTrack& track, bool midi)
+    void populateInputMenu (PopupMenu& menu, te::AudioTrack& track, bool midi, bool selectRecordingKind=false)
     {
         const auto type = midi ? te::InputDevice::physicalMidiDevice : te::InputDevice::waveDevice;
         const auto id = track.itemID;
@@ -8105,7 +8132,7 @@ private:
             const auto label = assigned ? "Disconnect " + name
                 : ! targets.isEmpty() ? "Move " + name + " to this track" : "Assign " + name;
             menu.addItem (label, true, assigned, trackMenuAction (id,
-                [deviceId, type, assigned, midi] (StudioView& studio, te::AudioTrack& target)
+                [deviceId, type, assigned, midi, selectRecordingKind] (StudioView& studio, te::AudioTrack& target)
                 {
                     for (auto* in : target.edit.getAllInputDevices())
                     {
@@ -8122,7 +8149,9 @@ private:
                         }
                         else if (auto result = in->setTarget (target.itemID, true, &undo, 0))
                         {
-                            if (midi) in->setRecordingEnabled (target.itemID, true);
+                            if (midi || selectRecordingKind) in->setRecordingEnabled (target.itemID, true);
+                            if(selectRecordingKind)for(auto* other:target.edit.getAllInputDevices())
+                                if(other!=in&&other->getTargets().contains(target.itemID))other->setRecordingEnabled(target.itemID,false);
                         }
                         else
                             studio.pluginStatus (result.error());
@@ -10211,6 +10240,11 @@ int StudioView::runInstrumentWorkspaceReview (const File& output)
     hornSampler->commitImport (hornModel);
     edit->dispatchPendingUpdatesSynchronously(); edit->getTransport().ensureContextAllocated (true);
     auto* violinTrack = dynamic_cast<te::AudioTrack*> (sampler->getOwnerTrack());
+    auto articulationFx=edit->getPluginCache().createNewPlugin(studio::fx::id(studio::fx::Kind::compressor),{});
+    if(!articulationFx||studio::isInstrumentPlugin(*articulationFx))return fail("U2.4.1 native effect must not be classified as instrument");
+    violinTrack->pluginList.insertPlugin(articulationFx,violinTrack->pluginList.indexOf(violinTrack->getVolumePlugin()),nullptr);
+    edit->dispatchPendingUpdatesSynchronously(); edit->getTransport().ensureContextAllocated(true);
+    if(studio::findInstrument(*violinTrack)!=sampler)return fail("U2.4.1 instrument discovery with native effect");
     auto phrase = violinTrack->insertMIDIClip ("Violin articulations", { 0_tp, 2_tp }, nullptr);
     if (! phrase) return fail ("create violin phrase");
     const auto phraseId = phrase->itemID;
@@ -10221,7 +10255,9 @@ int StudioView::runInstrumentWorkspaceReview (const File& output)
         test->setMidiChannel(te::MidiChannel(1));
         auto* note=test->getSequence().addNote(60,te::BeatPosition::fromBeats(.5),te::BeatDuration::fromBeats(.25),100,0,nullptr);
         const auto maps=studio::noteart::mappings(*test);
-        if(!note||maps.size()!=3)return fail("per-note native mappings");
+        if(!note||maps.size()!=3)return fail("per-note native mappings with FX1 insert");
+        const auto aliases=sampler->keyboardSwitchNames(1);
+        if(aliases[0]!="Sustain"||aliases[1]!="Staccato"||aliases[2]!="Pizzicato")return fail("U2.4.1 C-1 native articulation aliases with FX1 insert");
         studio::noteart::assign(note->state,&maps[2],nullptr);
         if(studio::noteart::rebuild(*test,nullptr).failed())return fail("compile per-note switch");
         int switches=0;
@@ -10778,7 +10814,8 @@ int StudioView::runInterfaceReview (const File& output)
     // A compact composer rail must expose only distinct destinations.
     // Stage sub-pages, instrument detail, and diagnostics remain reachable
     // through their owning workspace or View, never a duplicate More menu.
-    if (railContent.getNumChildComponents() != (int) railItems().size() + 2
+    if (railContent.getNumChildComponents() != (int) railItems().size() + 3
+        || ostinatoButton.getBounds().isEmpty()
         || deskButton.getBounds().isEmpty() || journalButton.getBounds().isEmpty())
         return fail ("composer navigation destinations missing or redundant");
     // Desk and journal actions must keep the current edit and workspace alive.

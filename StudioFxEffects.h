@@ -125,6 +125,8 @@ public:
     String getVendor()override{return "Studio";}
     String getPluginType()override{return xmlTypeName;}
     String getSelectableDescription()override{return getName();}
+    bool isSynth() override {return false;}
+    bool takesMidiInput() override {return false;}
     bool canBeAddedToRack()override{return false;}
     bool canBeAddedToClip()override{return false;}
     bool noTail()override{return false;}
@@ -182,11 +184,12 @@ public:
             if(!t||!eligibleSource(*t))return false;
         }
         auto& undo=edit.getUndoManager();undo.beginNewTransaction("Change sidechain source");
+        externalKeyActive.store(source.isValid(),std::memory_order_release);
         setSidechainSourceID(source);
         if(source.isValid()&&getNumWires()==0)guessSidechainRouting();
         undo.beginNewTransaction();return true;
     }
-    void initialise(const te::PluginInitialisationInfo& info)override{if constexpr(K==Kind::delay||K==Kind::modulation)tempo=std::make_unique<te::tempo::Sequence>(edit.tempoSequence.getInternalSequence());dsp.prepare(info.sampleRate,values());analysisRate.store(info.sampleRate);spectrumCursor.store(0);for(auto& v:spectrum)v.store(0);phaseCursor.store(0);for(auto& v:phaseL)v.store(0);for(auto& v:phaseR)v.store(0);peakHold.store(0);clipHold.store(false);}
+    void initialise(const te::PluginInitialisationInfo& info)override{if constexpr(supportsSidechain(K))externalKeyActive.store(getSidechainSourceID().isValid(),std::memory_order_release);if constexpr(K==Kind::delay||K==Kind::modulation)tempo=std::make_unique<te::tempo::Sequence>(edit.tempoSequence.getInternalSequence());dsp.prepare(info.sampleRate,values());analysisRate.store(info.sampleRate);spectrumCursor.store(0);for(auto& v:spectrum)v.store(0);phaseCursor.store(0);for(auto& v:phaseL)v.store(0);for(auto& v:phaseR)v.store(0);peakHold.store(0);clipHold.store(false);}
     void deinitialise()override{dsp.release();tempo.reset();}
     void reset()override{dsp.reset();}
     void applyToBuffer(const te::PluginRenderContext& c)override{
@@ -194,10 +197,11 @@ public:
         if(!b||b->getNumChannels()<1||c.bufferNumSamples<=0)return;
         ScopedNoDenormals noDenormals;
         if constexpr(K==Kind::analysis||K==Kind::stereo)if(resetAnalysis.exchange(false)){dsp.reset();peakHold.store(0);clipHold.store(false);phaseCursor.store(0);spectrumCursor.store(0);}
+        const bool useExternalKey=supportsSidechain(K)&&externalKeyActive.load(std::memory_order_acquire);
         auto m=dsp.process(b->getWritePointer(0,c.bufferStartSample),
             b->getNumChannels()>1?b->getWritePointer(1,c.bufferStartSample):nullptr,c.bufferNumSamples,values(),tempo?tempo->getBpmAt(c.editTime.getStart()):120.,
-            supportsSidechain(K)&&b->getNumChannels()>2?b->getReadPointer(2,c.bufferStartSample):nullptr,
-            supportsSidechain(K)&&b->getNumChannels()>3?b->getReadPointer(3,c.bufferStartSample):nullptr);
+            useExternalKey&&b->getNumChannels()>2?b->getReadPointer(2,c.bufferStartSample):nullptr,
+            useExternalKey&&b->getNumChannels()>3?b->getReadPointer(3,c.bufferStartSample):nullptr);
         meters[0].store(m.input,std::memory_order_relaxed);meters[1].store(m.output,std::memory_order_relaxed);
         meters[2].store(m.rms,std::memory_order_relaxed);meters[3].store(m.reduction,std::memory_order_relaxed);
         meters[4].store(m.correlation,std::memory_order_relaxed);meters[5].store(m.clipping?1.f:0.f,std::memory_order_relaxed);meters[6].store(m.truePeak,std::memory_order_relaxed);
@@ -223,6 +227,7 @@ public:
             params[i]->updateFromAttachedValue();
         }
     }
+    float gainReductionDb() const noexcept {return meters[3].load(std::memory_order_relaxed);}
     Values values()const noexcept {
         Values v{};for(std::size_t i=0;i<spec.size();++i)v[i]=params[i]->getCurrentValue();return v;
     }
@@ -498,6 +503,7 @@ private:
     std::vector<Parameter> spec;Core dsp;
     std::array<CachedValue<float>,maxParams> base;
     std::array<te::AutomatableParameter::Ptr,maxParams> params;
+    std::atomic<bool> externalKeyActive{false};
     std::array<std::atomic<float>,11> meters{};std::atomic<bool> resetAnalysis{false};
     std::unique_ptr<te::tempo::Sequence> tempo;
     std::array<std::atomic<float>,(K==Kind::equalizer||K==Kind::analysis)?4096:1> spectrum{};

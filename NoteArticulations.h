@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "StudioSampler.h"
+#include "StudioMixing.h"
 #include "InstrumentPerformanceSequence.h"
 #include <map>
 #include <set>
@@ -16,7 +17,7 @@ inline sampler::Plugin* nativeSampler(te::MidiClip& clip)
     auto* track=clip.getAudioTrack();if(!track)return {};
     sampler::Plugin* result=nullptr;
     for(auto* p:track->pluginList)
-        if(p->isSynth()){
+        if(studio::isInstrumentPlugin(*p)){
             auto* native=dynamic_cast<sampler::Plugin*>(p);
             if(result||!native)return {};
             result=native;

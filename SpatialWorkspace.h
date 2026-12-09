@@ -247,6 +247,7 @@ private:
     void editSourceField (float stage::Source::*, float);
     void showRoomOptions();
     void showAcousticSpaces (std::optional<bool> hybridOverride = {});
+    void showSpaceSelector();
     void chooseAcousticMode (int mode);
     void showAtlas();
     void manageLayout (bool recall);
