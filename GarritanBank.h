@@ -14,7 +14,9 @@ struct BankProgram
     int priority=0; // Standard preferred to Notation.
     juce::String id,gui; // Exact source program identity for NL4.
 };
-inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStandard=false)
+enum class BankProfile { legacy, gpo5Standard };
+inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStandard=false,
+                                         BankProfile profile=BankProfile::legacy)
 {
     if(!file.existsAsFile()||file.isSymbolicLink()||file.getSize()<=0||file.getSize()>2*1024*1024)
         throw std::runtime_error("Unreadable or oversized Garritan bank.");
@@ -48,27 +50,33 @@ inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStand
     auto xml=juce::XmlDocument::parse(juce::String::fromUTF8(escaped.data(),int(escaped.size())));
     if(!xml||!xml->hasTagName("AriaBank")||!xml->getStringAttribute("vendor").equalsIgnoreCase("Garritan"))
         throw std::runtime_error("Not a readable Garritan AriaBank.");
-    if(strictStandard&&!xml->getStringAttribute("product").equalsIgnoreCase("Personal Orchestra 4"))
-        throw std::runtime_error("NL4 requires original Personal Orchestra 4 Standard bank metadata.");
-    auto collect=[](const juce::XmlElement& e,sfz::MacroBindings macros){
-        for(auto* child:e.getChildIterator())if(child->hasTagName("Define")){
-            auto key=child->getStringAttribute("name").toStdString();
-            auto value=child->getStringAttribute("value").toStdString();
-            if(key.size()<2||key.size()>128||key.front()!='$'||!std::all_of(key.begin()+1,key.end(),sfz::ident)
-               ||value.size()>8192||macros.size()>=1024)throw std::runtime_error("Invalid bank macro.");
-            macros[key]=std::move(value);
-        }
+    const bool ordered=profile==BankProfile::gpo5Standard;
+    if((strictStandard||ordered)&&!xml->getStringAttribute("product").equalsIgnoreCase(
+        ordered?"Personal Orchestra 5":"Personal Orchestra 4"))
+        throw std::runtime_error("Bank product does not match the selected Standard profile.");
+    strictStandard|=ordered;
+    auto define=[](const juce::XmlElement& child,sfz::MacroBindings& macros){
+        auto key=child.getStringAttribute("name").toStdString();
+        auto value=child.getStringAttribute("value").toStdString();
+        if(key.size()<2||key.size()>128||key.front()!='$'||!std::all_of(key.begin()+1,key.end(),sfz::ident)
+           ||value.size()>8192||(!macros.count(key)&&macros.size()>=1024))throw std::runtime_error("Invalid bank macro.");
+        macros[key]=std::move(value);
+    };
+    auto collect=[&](const juce::XmlElement& e,sfz::MacroBindings macros){
+        for(auto* child:e.getChildIterator())if(child->hasTagName("Define"))define(*child,macros);
         return macros;
     };
-    const auto globals=collect(*xml,{});
+    auto globals=ordered?sfz::MacroBindings{}:collect(*xml,{});
     std::vector<BankProgram> programs;
     std::set<juce::String> ids;
-    for(auto* program:xml->getChildIterator())if(program->hasTagName("AriaProgram")){
+    for(auto* program:xml->getChildIterator()){
+        if(ordered&&program->hasTagName("Define"))define(*program,globals);
+        if(!program->hasTagName("AriaProgram"))continue;
         auto name=program->getStringAttribute("name");
         auto category=program->getStringAttribute("category");
         const int priority=name.startsWithIgnoreCase("Standard/")?2:name.startsWithIgnoreCase("Notation/")?1:0;
         if(strictStandard&&priority!=2)throw std::runtime_error("Non-Standard program in selected Standard bank.");
-        const auto id=program->getStringAttribute("id");
+        const auto id=ordered?name:program->getStringAttribute("id");
         if(strictStandard&&(id.isEmpty()||!ids.insert(id).second))throw std::runtime_error("Missing or duplicate Standard program ID.");
         const auto inherited=collect(*program,globals);
         int elements=0;

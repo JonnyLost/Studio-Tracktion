@@ -151,7 +151,20 @@ void ArticulationPalette::refresh (te::AudioTrack* selectedTrack, te::MidiClip* 
     followedTrack = selectedTrack != nullptr ? selectedTrack->itemID : te::EditItemID();
     selectedClip = clip;
     ready = enabled;
+    const auto previousInstrument=loadedInstrument;
     syncTrack();
+    if(previousInstrument!=loadedInstrument)observedNativeSelection.clear();
+    if(auto* native=dynamic_cast<sampler::Plugin*>(nativeGroupInstrument())){
+        const int ch=(int)target()->state.getProperty("studioAtelierPreviewChannel",1);
+        String active;
+        for(const auto& mapping:mappings)
+            if(native->articulationActive(mapping,ch)){active=mapping.id;break;}
+        if(active!=observedNativeSelection){
+            observedNativeSelection=active;
+            if(active.isNotEmpty())selectedId=active;
+            updateState();
+        }
+    }
 }
 
 void ArticulationPalette::syncTrack()
@@ -283,7 +296,13 @@ void ArticulationPalette::updateState()
     for (size_t i = 0; i < pads.size(); ++i)
     {
         pads[i]->setEnabled (ready && edit != nullptr && ! edit->getTransport().isRecording());
-        pads[i]->setToggleState (mappings[i].id == selectedId, dontSendNotification);
+        bool active=mappings[i].id==selectedId;
+        if(auto* native=dynamic_cast<sampler::Plugin*>(nativeGroupInstrument());native
+            &&mappings[i].message==ArticulationMessage::keyswitch){
+            const auto ch=(int)target()->state.getProperty("studioAtelierPreviewChannel",1);
+            active=native->articulationActive(mappings[i],ch);
+        }
+        pads[i]->setToggleState (active, dontSendNotification);
     }
     if (panelOpen)
         return;
@@ -405,7 +424,7 @@ void ArticulationPalette::selectMapping (size_t index)
     t->state.setProperty (property, root->toString (XmlElement::TextFormat().singleLine()), &history);
     history.beginNewTransaction();
     syncTrack();
-    if (nativeSampler) auditionMapping (chosen);
+    if (!clear) auditionMapping (chosen);
 }
 
 void ArticulationPalette::auditionMapping (const ArticulationMapping& mapping)
@@ -760,7 +779,13 @@ void ArticulationStrip::refresh()
         pad.setButtonText (entry.name);
         pad.setTooltip ((palette.nativeSampler ? "Select and send " : "Toggle ") + entry.name + " for composition on MIDI channel " + String (entry.channel));
         pad.setEnabled (palette.ready && palette.edit != nullptr && ! palette.edit->getTransport().isRecording());
-        pad.setToggleState (entry.id == palette.selectedId, dontSendNotification);
+        bool active=entry.id==palette.selectedId;
+        if(auto* native=dynamic_cast<sampler::Plugin*>(palette.nativeGroupInstrument());native
+            &&entry.message==ArticulationMessage::keyswitch){
+            const auto ch=(int)palette.target()->state.getProperty("studioAtelierPreviewChannel",1);
+            active=native->articulationActive(entry,ch);
+        }
+        pad.setToggleState(active,dontSendNotification);
     }
     if (needsLayout) resized();
 }

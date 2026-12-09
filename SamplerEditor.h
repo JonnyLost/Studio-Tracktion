@@ -152,7 +152,8 @@ private:
     juce::MidiKeyboardState keys;
     Keyboard keyboard { *this, keys };
     juce::Label name, preset, filename, status, meter;
-    juce::ComboBox samples, mode, groupList, triggerMode, triggerChannel;
+    juce::ComboBox samples, mode, groupList, triggerMode, triggerChannel, pedalBehavior;
+    juce::Label pedalBehaviorLabel;
     juce::Label triggerLabel, channelLabel;
     juce::ToggleButton groupMute { "Mute" }, groupSolo { "Solo" }, releaseTrigger { "On note release" };
     juce::TextButton editMapping { "Edit Mapping" }, cancelImport { "Cancel import" }, playView { "Play view" };

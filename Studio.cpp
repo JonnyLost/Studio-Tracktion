@@ -39,6 +39,7 @@ using namespace tracktion::literals;
 #include "StudioFxEffects.h"
 #include "StudioResources.h"
 #include "ArticulationPalette.h"
+#include "NoteArticulations.h"
 #include "SpatialWorkspace.h"
 #include "SpatialRouting.h"
 #include "StudioSpatialEffect.h"
@@ -69,6 +70,36 @@ extern "C" void studioNoteRecentDocument (const char* path, bool directory);
 #include "StudioKeyboardActivity.h"
 #include "Seating/SeatingWorkspace.h"
 #include "FilmScoringWorkspace.h"
+
+// Local lifecycle timings contain only stage names, counts and elapsed
+// times, not serialized plug-in data or sample paths.
+static void workflowDuration(const String& stage,double elapsed)
+{
+    const auto folder=File::getSpecialLocation(File::userApplicationDataDirectory).getChildFile("Studio");
+    if(folder.createDirectory().failed())return;
+    const auto file=folder.getChildFile("workflow-timing.log");
+    if(file.getSize()>256*1024)file.deleteFile();
+    file.appendText(Time::getCurrentTime().toISO8601(true)+" | "+stage+" | "
+        +String(elapsed,1)+" ms\n");
+}
+static void workflowTiming(const String& stage,double started)
+{
+    workflowDuration(stage,Time::getMillisecondCounterHiRes()-started);
+}
+#if STUDIO_LIFECYCLE_PROBES
+namespace tracktion::inline engine
+{
+using StudioLifecycleCallback=void(*)(const juce::String&,double);
+StudioLifecycleCallback setStudioLifecycleCallback(StudioLifecycleCallback);
+}
+struct StudioLifecycleScope
+{
+    tracktion::engine::StudioLifecycleCallback previous=tracktion::engine::setStudioLifecycleCallback(&workflowTiming);
+    ~StudioLifecycleScope(){tracktion::engine::setStudioLifecycleCallback(previous);}
+};
+#else
+struct StudioLifecycleScope {};
+#endif
 
 namespace
 {
@@ -1080,6 +1111,7 @@ public:
         workspaceBody.addChildComponent (piano);
         piano.setVisible (false);
         piano.onMidiChanged = [this] { if (editor != nullptr) editor->repaint(); };
+        piano.onArticulationStatus=[this](const String& status){message.setText(status,dontSendNotification);};
         piano.performanceProfile=[this](te::MidiClip& clip){return performanceProfileFor(clip);};
         piano.canWritePerformance=[this]{return canEditRegions()&&edit&&!edit->getTransport().isPlaying()&&!edit->getTransport().isRecording()&&!chaseStarting&&!performanceWrite;};
         piano.onNoteDrawn = [this] (te::MidiClip& clip, te::BeatPosition beat, int pitch)
@@ -1136,7 +1168,7 @@ public:
 
         newProject.onClick = [this] { chooseProject (true); };
         openProject.onClick = [this] { chooseProject (false); };
-        saveProject.onClick = [this] { save(); };
+        saveProject.onClick = [this] { saveWithFeedback(false); };
         saveAsProject.onClick = [this] { chooseSaveAs(); };
         audioSettings.onClick = [this] { showAudioSettings(); };
         plugins.onClick = [this] { showPlugins(); };
@@ -1227,6 +1259,7 @@ public:
 
     ~StudioView() override
     {
+        const auto shutdownStarted=Time::getMillisecondCounterHiRes();
         stopOstinato("Audition stopped.");
         if(ostinatoWindow)ostinatoWindow->setLookAndFeel(nullptr);
         ostinatoWindow.reset();
@@ -1244,6 +1277,9 @@ public:
         piano.setClip (nullptr);
         timeline.setViewedComponent (nullptr);
         stopTimer();
+        if(projectLoadingWindow!=nullptr)projectLoadingWindow.deleteAndZero();
+        if(projectSavingWindow!=nullptr)projectSavingWindow.deleteAndZero();
+        projectLoad.reset();
         if (bounceWindow != nullptr)
             bounceWindow.deleteAndZero();
         bounce.reset();
@@ -1291,6 +1327,7 @@ public:
         railViewport.setViewedComponent (nullptr);
         LookAndFeel::setDefaultLookAndFeel (nullptr);
         setLookAndFeel (nullptr);
+        workflowTiming("Close: detach Studio views and workers",shutdownStarted);
     }
 
     void setWelcomeWindowHandler (std::function<void(bool)> handler)
@@ -1689,7 +1726,7 @@ public:
             if (key.getModifiers().isShiftDown())
                 chooseSaveAs();
             else
-                save();
+                saveWithFeedback(false);
             return true;
         }
         return false;
@@ -2912,6 +2949,10 @@ private:
     studio::KeyboardPerformanceValues observedInspectorValues;
     studio::KeyboardInputActivity keyboardInputActivity;
     std::optional<te::TimePosition> lastKeyboardPlaybackPosition;
+    te::EditItemID keyboardSwitchInstrument;
+    unsigned keyboardSwitchRevision=0;
+    int keyboardSwitchChannel=0;
+    std::array<String,12> keyboardSwitchLabels;
     te::EditItemID keyboardTarget;
     Viewport timeline;
     std::unique_ptr<FileChooser> chooser;
@@ -2961,6 +3002,23 @@ private:
         }
     };
     std::unique_ptr<ImportedPresetLoad> importedPresetLoad;
+
+    struct ProjectLoad
+    {
+        File file, document;
+        studio::sampler::ProjectSamplePreparation preparation;
+        std::atomic<bool> cancelled{false},done{false};
+        std::thread worker;
+        String error;
+        bool installing=false;
+        double started=Time::getMillisecondCounterHiRes();
+        ~ProjectLoad(){cancelled.store(true);if(worker.joinable())worker.join();}
+    };
+    std::unique_ptr<ProjectLoad> projectLoad;
+    Component::SafePointer<AlertWindow> projectLoadingWindow;
+    double projectLoadingProgress=-1;
+    Component::SafePointer<AlertWindow> projectSavingWindow;
+    File lastSuccessfulSave;
 
     struct RegionClipboardItem
     {
@@ -3758,11 +3816,22 @@ private:
             midiKeyboardWindow->panel.setSelectedInstrument (name);
 
         studio::KeyboardActivitySnapshot activity;
+        std::array<String,12> switchNames;
         studio::KeyboardPerformanceValues liveControls;
         studio::KeyboardPerformanceValues playbackControls;
         if (selected != nullptr)
         {
             const int channel = jlimit (1,16,(int) selected->state.getProperty ("studioAtelierPreviewChannel",1));
+            if(auto* native=dynamic_cast<studio::sampler::Plugin*>(studio::findInstrument(*selected))){
+                if(keyboardSwitchInstrument!=native->itemID||keyboardSwitchRevision!=native->changeCount()
+                    ||keyboardSwitchChannel!=channel){
+                    keyboardSwitchInstrument=native->itemID;
+                    keyboardSwitchRevision=native->changeCount();
+                    keyboardSwitchChannel=channel;
+                    keyboardSwitchLabels=native->keyboardSwitchNames(channel);
+                }
+                switchNames=keyboardSwitchLabels;
+            }else keyboardSwitchInstrument={};
             const auto saved = selected->state.getProperty ("studioAtelierCCState").toString();
             if (saved != displayedSharedCC || channel != displayedPreviewChannel)
             {
@@ -3811,6 +3880,7 @@ private:
         if (inspectorOpen && nextId.isValid()) inspectorDrawer.reflectPerformance(nextId, observedInspectorValues);
         if (keyboardDocked)
         {
+            dockedKeyboard.displaySwitches(switchNames);
             dockedKeyboard.displayActivity (activity);
             dockedKeyboard.reflectPerformance (observedInspectorValues);
             dockedKeyboard.reflectPerformance (playbackControls);
@@ -3819,6 +3889,7 @@ private:
         else dockedKeyboard.clearActivity();
         if (midiKeyboardWindow != nullptr)
         {
+            midiKeyboardWindow->panel.displaySwitches(switchNames);
             midiKeyboardWindow->panel.displayActivity (activity);
             midiKeyboardWindow->panel.reflectPerformance (observedInspectorValues);
             midiKeyboardWindow->panel.reflectPerformance (playbackControls);
@@ -4725,6 +4796,7 @@ private:
         completePendingPlugin();
         restoreDlsPrograms();
         completeImportedPreset();
+        updateProjectLoad();
         updateWavExport();
         filmWorkspace.tick();
         // AVKit is embedded as a native view. Track its screen bounds for tooltips.
@@ -5207,6 +5279,7 @@ private:
 
     void detachProject (const File& document)
     {
+        lastSuccessfulSave=File();
         pendingPlugin.reset();
         if (importedPresetLoad) importedPresetLoad->cancelled.store (true);
         spatialEffectWindow.reset();
@@ -5774,7 +5847,7 @@ private:
         // until flush. Preserve the normal save path for apparently clean edits.
         if (! edit->hasChangedSinceSaved() && ! recoveryInMemory && ! ariaReviewPending)
         {
-            save (std::move (after));
+            saveWithFeedback(false,std::move(after),true);
             return;
         }
         const SafePointer<StudioView> safe (this);
@@ -5788,7 +5861,7 @@ private:
             {
                 if (safe == nullptr || safe->projectGeneration != generation) return;
                 safe->recoveryPromptActive = false;
-                if (result == 1) safe->save (after);
+                if (result == 1) safe->saveWithFeedback(false,after);
                 else if (result == 2) after (true);
                 else after (false);
             }));
@@ -5811,14 +5884,8 @@ private:
         if (saved && generation == projectGeneration && ! busy
             && (! edit || (! edit->getTransport().isRecording() && ! edit->getTransport().isRecordingStopping())))
         {
-            loadProject (file, false);
-            if (edit && projectDocument == file)
-            {
-                environmentWelcome.dismiss();
-                return;
-            }
-            AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Open Studio project",
-                "Studio could not open " + file.getFullPathName() + ". The current project has been retained.");
+            startProjectLoad(file);
+            return;
         }
         else
             message.setText ("Open cancelled; current project retained.", dontSendNotification);
@@ -5844,8 +5911,7 @@ private:
             else internalEdit = File();
         }
         else if (packageEditRoot (file) != File()) internalEdit = File();
-        auto xml = internalEdit.existsAsFile() ? XmlDocument::parse (internalEdit) : nullptr;
-        if (! xml || ! xml->hasTagName ("EDIT"))
+        if (! internalEdit.existsAsFile())
         {
             AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Open Studio project",
                 "Cannot read the selected project. Select an intact .studio package or legacy edit:\n" + file.getFullPathName());
@@ -5867,7 +5933,62 @@ private:
         });
     }
 
-    void save (std::function<void (bool)> after = {})
+    // Paint an honest indeterminate status before calling the pinned
+    // Tracktion save API. Plugin flushing and Edit destruction must stay
+    // on the message thread. This is feedback, not an async save claim.
+    void saveWithFeedback(bool quitAfter, std::function<void(bool)> after = {}, bool allowUnchangedSkip=false)
+    {
+        if(busy||!canWriteProject()){if(after)after(false);return;}
+        if(edit==nullptr){if(after)after(true);if(quitAfter)JUCEApplicationBase::quit();return;}
+        busy=true;
+        auto* window=new AlertWindow(quitAfter?"Saving and closing Studio":"Saving Studio project",
+            "Checking and saving project state...",MessageBoxIconType::NoIcon,this);
+        projectSavingWindow=window;
+        // No invented percentage: Tracktion's save is synchronous and
+        // does not expose determinate progress.
+        window->enterModalState(true,nullptr,true);
+        const SafePointer<StudioView> safe(this);
+        Timer::callAfterDelay(100,[safe,quitAfter,after,allowUnchangedSkip]{
+            if(!safe)return;
+            safe->busy=false;
+            safe->save([safe,quitAfter,after](bool ok){
+                if(!safe)return;
+                if(ok&&quitAfter){
+                    safe->busy=true;
+                    if(safe->projectSavingWindow!=nullptr)
+                        safe->projectSavingWindow->setMessage("Project saved. Closing instruments and audio engine...");
+                    Timer::callAfterDelay(100,[safe]{if(safe)JUCEApplicationBase::quit();});
+                }else{
+                    if(safe->projectSavingWindow!=nullptr)safe->projectSavingWindow->exitModalState(0);
+                    if(!ok)AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon,
+                        "Project not saved","The project remains open. Try Save As to a new filename.");
+                }
+                if(after)after(ok);
+            },allowUnchangedSkip||quitAfter);
+        });
+    }
+
+    bool unchangedSavedProject()
+    {
+        if(!edit||recoveryInMemory||ariaReviewPending||lastSuccessfulSave!=projectFile||!projectFile.existsAsFile()
+            ||edit->hasChangedSinceSaved()||edit->isSaveInhibited()
+            ||edit->getTransport().isPlaying()||edit->getTransport().isRecording())return false;
+        const auto started=Time::getMillisecondCounterHiRes();
+        // An apparently clean Edit can still contain unsaved hosted AU
+        // parameters. Flush and compare ALL serialized state to disk.
+        // If anything differs, use the ordinary Tracktion save.
+        StudioLifecycleScope probe;
+        edit->getParameterControlMappings().saveToEdit();
+        edit->flushState();
+        auto disk=XmlDocument::parse(projectFile);
+        auto current=edit->state.createXml();
+        const bool same=disk&&current&&disk->isEquivalentTo(current.get(),true);
+        workflowTiming(same?"Save: exact persisted state unchanged; skipped redundant write"
+                           :"Save: persisted state differs; full write required",started);
+        return same;
+    }
+
+    void save (std::function<void (bool)> after = {},bool allowUnchangedSkip=false)
     {
         if (edit == nullptr)
         {
@@ -5883,9 +6004,10 @@ private:
         if (edit->getTransport().isRecording())
             toggleRecordKeepingTake();
         busy = true;
+        const auto requested=Time::getMillisecondCounterHiRes();
         auto onFailure = [after] { if (after) after (false); };
         writeWhenRecordingFinished (edit.get(), 0,
-            [this, after = std::move (after)] () mutable
+            [this, requested, allowUnchangedSkip, after = std::move (after)] () mutable
             {
                 if (! checkPackageAvailable())
                 {
@@ -5893,6 +6015,13 @@ private:
                     if (after) after (false);
                     return;
                 }
+                workflowTiming("Save: wait for recording finalisation",requested);
+                if(allowUnchangedSkip&&!edit->isSaveInhibited()&&unchangedSavedProject()){
+                    busy=false;
+                    if(after)MessageManager::callAsync([after]{after(true);});
+                    return;
+                }
+                if(projectSavingWindow!=nullptr)projectSavingWindow->setMessage("Writing project and instrument states...");
                 // Opaque hosted state may change without setting the engine
                 // dirty flag. Protect the prior disk bytes before every native
                 // save; identical history entries are deduplicated.
@@ -5904,9 +6033,17 @@ private:
                 }
                 // A save failure must never authorize changing documents via
                 // Tracktion's optional "Carry on anyway" confirmation.
-                te::EditFileOperations (*edit).save (false, true, false,
-                    [this, after = std::move (after)] (bool ok)
+                const auto writingStarted=Time::getMillisecondCounterHiRes();
+                StudioLifecycleScope probe;
+                const auto snapshotStarted=Time::getMillisecondCounterHiRes();
+                te::EditFileOperations operations(*edit);
+                workflowTiming("Save detail: construct EditFileOperations/snapshot",snapshotStarted);
+                operations.save (false, true, false,
+                    [this, writingStarted, after = std::move (after)] (bool ok)
                     {
+                        if(ok)lastSuccessfulSave=projectFile;
+                        else lastSuccessfulSave=File();
+                        workflowTiming(ok?"Save: Tracktion flush/write/publish succeeded":"Save: Tracktion flush/write/publish failed",writingStarted);
                         busy = false;
                         if (ok)
                         {
@@ -6025,9 +6162,134 @@ private:
                     message.setText ("Choose a new project filename.", dontSendNotification);
                     return;
                 }
-                loadProject (file, create, templateId);
+                if(create)loadProject(file,true,templateId);
+                else startProjectLoad(file);
             });
         });
+    }
+
+    void startProjectLoad(const File& document)
+    {
+        if(busy||projectLoad)return;
+        File file=document;
+        if(document.hasFileExtension("studio")){
+            const auto inspected=projectPackage::inspect(projectPath(document));
+            if(inspected)file=File(String::fromUTF8(inspected.edit.string().c_str()));else file=File();
+        }else if(packageEditRoot(file)!=File()||!file.hasFileExtension("tracktionedit"))file=File();
+        if(document.isAChildOf(studio::templates::directory())||!file.existsAsFile()){
+            message.setText("Cannot open the selected Studio project.",dontSendNotification);
+            AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon,"Open Studio project","Choose an intact .studio package or legacy edit.");
+            if(!edit){directDocumentRequested=false;showStartupWelcome();}
+            return;
+        }
+        busy=true;
+        // A pending import must not publish into the old project while
+        // the next project's samples are being prepared.
+        pendingPlugin.reset();
+        if(importedPresetLoad)importedPresetLoad->cancelled.store(true);
+        projectLoad=std::make_unique<ProjectLoad>();
+        projectLoad->file=file;
+        projectLoad->document=document;
+        projectLoadingProgress=-1;
+        auto* window=new AlertWindow("Opening Studio project",
+            document.getFileNameWithoutExtension()+"\nReading project and instrument definitions...",
+            MessageBoxIconType::NoIcon,this);
+        projectLoadingWindow=window;
+        window->addProgressBarComponent(projectLoadingProgress);
+        window->addButton("Cancel",1,KeyPress(KeyPress::escapeKey));
+        const SafePointer<StudioView> safe(this);
+        window->enterModalState(true,ModalCallbackFunction::create([safe](int answer){
+            if(answer==1&&safe&&safe->projectLoad&&!safe->projectLoad->installing)
+                safe->projectLoad->cancelled.store(true);
+        }),true);
+        auto* job=projectLoad.get();
+        const auto catalog=File::getSpecialLocation(File::userMusicDirectory).getChildFile("Studio")
+            .getChildFile("Instrument Library").getChildFile("Catalog.xml");
+        job->worker=std::thread([job,catalog]{
+            try{job->error=job->preparation.prepare(job->file,catalog,job->cancelled).getErrorMessage();}
+            catch(const std::exception& e){job->error="Instrument preparation failed: "+String(e.what());}
+            catch(...){job->error="Instrument preparation failed.";}
+            job->done.store(true,std::memory_order_release);
+        });
+    }
+
+    void finishProjectLoad()
+    {
+        if(!projectLoad)return;
+        auto job=std::move(projectLoad);
+        bool sameDocument=true;
+        if(job->document.hasFileExtension("studio")){
+            const auto inspected=projectPackage::inspect(projectPath(job->document));
+            sameDocument=inspected&&File(String::fromUTF8(inspected.edit.string().c_str()))==job->file;
+        }
+        if(job->cancelled.load()||job->error.isNotEmpty()||!sameDocument||!job->preparation.matchesProject(job->file)){
+            if(projectLoadingWindow!=nullptr)projectLoadingWindow->exitModalState(0);
+            busy=false;
+            message.setText(job->cancelled.load()?"Project opening cancelled. Current project unchanged."
+                :job->error.isNotEmpty()?job->error:"Project changed during loading. Open it again.",dontSendNotification);
+            if(!edit){directDocumentRequested=false;showStartupWelcome();}
+            return;
+        }
+        // Installation is deliberately on the message thread. Tracktion
+        // owns the edit, plugins, device graph and UI. Sample preparation
+        // is already complete for exact matching native sampler states.
+        const auto installationStarted=Time::getMillisecondCounterHiRes();
+        const auto oldGeneration=projectGeneration;
+        if(projectLoadingWindow!=nullptr)projectLoadingWindow->exitModalState(0);
+        {
+            studio::sampler::ScopedProjectSamplePreparation prepared(&job->preparation);
+            loadProject(job->document,false,std::nullopt,File(),true,job->preparation.projectDocument());
+        }
+        workflowTiming("Open: install edit, prepared="+String(job->preparation.progress().completed)
+            +", reused="+String(job->preparation.reusedCount()),installationStarted);
+        busy=false;
+        if(edit&&projectGeneration!=oldGeneration&&projectDocument==job->document)environmentWelcome.dismiss();
+        else{
+            message.setText("Project could not be opened. Current project retained.",dontSendNotification);
+            if(!edit){directDocumentRequested=false;showStartupWelcome();}
+        }
+    }
+
+    void updateProjectLoad()
+    {
+        if(!projectLoad||projectLoad->installing)return;
+        auto& job=*projectLoad;
+        const auto p=job.preparation.progress();
+        if(projectLoadingWindow!=nullptr){
+            const double fraction=p.regions>0?double(p.regionsCompleted)/p.regions:0.;
+            projectLoadingProgress=p.total>0?std::clamp((p.completed+fraction)/p.total,0.,1.):-1.;
+            String status=job.file.getFileNameWithoutExtension()+"\n";
+            if(job.cancelled.load())status+="Cancelling sample preparation...";
+            else if(p.total==0)status+="Reading project and instrument definitions...";
+            else if(p.completed<p.total){
+                status+=(p.regions>0?"Preparing ":"Reading definition for ")+p.name+"\nInstrument "+String(p.completed+1)+" of "+String(p.total);
+                if(p.regions>0)status+=" | Regions "+String(p.regionsCompleted)+" / "+String(p.regions);
+                status+=" | "+String(roundToInt(projectLoadingProgress*100))+"%";
+            }else status+="Native sample preparation complete: "+String(p.completed)+" / "+String(p.total)+" instruments.";
+            status+="\nElapsed "+String((Time::getMillisecondCounterHiRes()-job.started)/1000.,1)+" s";
+            projectLoadingWindow->setMessage(status);
+        }
+        if(!job.done.load(std::memory_order_acquire))return;
+        if(job.worker.joinable())job.worker.join();
+        const auto finished=job.preparation.progress();
+        const auto measured=job.preparation.timings();
+        workflowDuration("Open detail: project XML parse",measured.xmlMs);
+        workflowDuration("Open detail: sampler state discovery",measured.discoveryMs);
+        workflowDuration("Open detail: native definitions decode",measured.definitionMs);
+        workflowDuration("Open detail: native sample/cache preparation",measured.samplesMs);
+        workflowTiming("Open: background preparation, discovered="+String(finished.total)
+            +", prepared="+String(finished.completed)+(job.error.isNotEmpty()?", failed":""),job.started);
+        job.installing=true;
+        if(projectLoadingWindow!=nullptr){
+            projectLoadingProgress=-1;
+            projectLoadingWindow->setMessage("Installing project and connecting audio engine...\n"
+                +String(finished.completed)+" native instrument(s) prepared. Final setup may pause briefly.");
+            if(auto* cancel=projectLoadingWindow->getButton("Cancel"))cancel->setEnabled(false);
+        }
+        // Allow the final phase to paint before entering Tracktion's
+        // synchronous construction; never pump nested event loops.
+        const SafePointer<StudioView> safe(this);
+        Timer::callAfterDelay(100,[safe]{if(safe)safe->finishProjectLoad();});
     }
 
     // Apply only to a newly created, not-yet-installed Edit. No plug-in
@@ -6083,7 +6345,7 @@ private:
     }
 
     void loadProject (const File& document, bool create, std::optional<studio::environments::TemplateId> templateId = std::nullopt,
-                      const File& snapshot = File(), bool promptRecovery = true)
+                      const File& snapshot = File(), bool promptRecovery = true, const XmlElement* preparedXml=nullptr)
     {
         if(performanceWrite&&!performanceWrite->points.empty()){message.setText("Stop and commit or discard Performance Write before changing projects.",dontSendNotification);return;}
         if (document.isAChildOf (studio::templates::directory()))
@@ -6140,9 +6402,12 @@ private:
             || ! projectPackage::nonemptyFile (projectPath (snapshot)))) return;
         std::vector<OriginalAriaState> pendingOriginalStates;
         bool backupAvailable = true;
+        std::unique_ptr<XmlElement> ownedXml;
+        const XmlElement* xml=nullptr;
         if (! create)
         {
-            auto xml = XmlDocument::parse (recovering ? snapshot : file);
+            if(!recovering&&preparedXml)xml=preparedXml;
+            else{ownedXml=XmlDocument::parse(recovering?snapshot:file);xml=ownedXml.get();}
             if (xml == nullptr || ! xml->hasTagName ("EDIT"))
             {
                 message.setText ("Could not read this Studio project.", dontSendNotification);
@@ -6162,6 +6427,7 @@ private:
 
         pendingPlugin.reset();
         if (importedPresetLoad) importedPresetLoad->cancelled.store (true);
+        const auto constructionStarted=Time::getMillisecondCounterHiRes();
         auto next = [&]
         {
             const ScopedValueSetter<bool> loading (busy, true);
@@ -6173,8 +6439,26 @@ private:
                 return te::Edit::createEdit (te::Edit::Options { engine, state, id, te::Edit::forEditing,
                     nullptr, te::Edit::getDefaultNumUndoLevels(), [file] { return file; }, {} });
             }
-            return create ? te::createEmptyEdit (engine, file) : te::loadEditFromFile (engine, file);
+            if(create)return te::createEmptyEdit(engine,file);
+            // Mirror the pinned Tracktion loadEditFromFile/createEdit path,
+            // including legacy normalization, fresh project ID and the
+            // original file retriever. Avoid parsing the same large XML twice.
+            const auto stateStarted=Time::getMillisecondCounterHiRes();
+            XmlElement normalized(*xml);
+            te::updateLegacyEdit(normalized);
+            auto state=ValueTree::fromXml(normalized);
+            if(!state.hasType(te::IDs::EDIT))return std::unique_ptr<te::Edit>{};
+            state.setProperty(te::IDs::projectID,te::ProjectItemRef(te::ProjectItemID{}).toString(),nullptr);
+            auto id=te::ProjectItemID::fromProperty(state,te::IDs::projectID);
+            if(!id.isValid())id=te::ProjectItemID::createNewID(te::ProjectID{});
+            workflowTiming("Open detail: legacy normalization and ValueTree",stateStarted);
+            const auto editStarted=Time::getMillisecondCounterHiRes();
+            auto loaded=te::Edit::createEdit(te::Edit::Options{engine,state,id,te::Edit::forEditing,nullptr,
+                te::Edit::getDefaultNumUndoLevels(),[file]{return file;},{}});
+            workflowTiming("Open detail: Edit graph and plugin construction",editStarted);
+            return loaded;
         }();
+        workflowTiming("Open: Tracktion edit construction",constructionStarted);
         if (next == nullptr)
             return;
         if (create && templateId && ! prepareEnvironment (*next, *templateId))
@@ -6184,7 +6468,11 @@ private:
         }
 
         detachProject (document);
+        const auto replacementStarted=Time::getMillisecondCounterHiRes();
         edit = std::move (next);
+        lastSuccessfulSave=File();
+        workflowTiming("Open: replace old edit",replacementStarted);
+        const auto graphStarted=Time::getMillisecondCounterHiRes();
         music.setEdit (edit.get());
         studio::spatial::prepareRoomPlayback (*edit);
         channelInspector.setEdit (edit.get());
@@ -6232,6 +6520,7 @@ private:
         if (create && te::getAudioTracks (*edit).isEmpty())
             addTrack ("Instrument");
         edit->restartPlayback();
+        workflowTiming("Open: audio graph and device setup",graphStarted);
 
         editor = std::make_unique<EditComponent> (*edit, selection);
         auto& view = editor->getEditViewState();
@@ -8548,7 +8837,45 @@ private:
         ++chaseGeneration;chaseStarting=false;
         for(auto& release:chaseReleases)release();
         chaseReleases.clear();
+        if(edit)for(auto* track:te::getAudioTracks(*edit))
+            if(auto* native=dynamic_cast<studio::sampler::Plugin*>(studio::findInstrument(*track)))
+                native->clearNoteArticulationChase();
     }
+    void chaseNoteArticulations()
+    {
+        if(!edit)return;
+        const auto position=edit->getTransport().getPosition();
+        for(auto* track:te::getAudioTracks(*edit)){
+            auto* native=dynamic_cast<studio::sampler::Plugin*>(studio::findInstrument(*track));
+            if(!native)continue;
+            native->clearNoteArticulationChase();
+            if(!native->isEnabled()||track->isFrozen(te::Track::anyFreeze))continue;
+            struct Prior{te::TimePosition time;int note;};
+            std::array<std::optional<Prior>,16> prior;
+            for(auto* item:track->getClips())
+                if(auto* clip=dynamic_cast<te::MidiClip*>(item);clip&&studio::designer::supportedPerformanceClip(*clip)
+                    &&clip->getPosition().getStart()<=position){
+                    const int channel=clip->getMidiChannel().getChannelNumber();
+                    if(channel<1||channel>16)continue;
+                    const auto maps=studio::noteart::mappings(*clip);
+                    for(auto* note:clip->getSequence().getNotes()){
+                        const int key=native->authoredSwitchForInput(channel,note->getNoteNumber());
+                        if(key<0)continue;
+                        if(studio::noteart::generated(note->state)){
+                            const auto* a=studio::noteart::resolve(note->state,maps);
+                            if(!a||a->number!=key)continue;
+                        }
+                        const auto time=clip->getTimeOfContentBeat(note->getStartBeat());
+                        if(time<clip->getPosition().getStart()||time>=clip->getPosition().getEnd()||time>=position)continue;
+                        auto& entry=prior[static_cast<std::size_t>(channel-1)];
+                        if(!entry||entry->time<=time)entry=Prior{time,key};
+                    }
+                }
+            for(int ch=0;ch<16;++ch)if(prior[static_cast<std::size_t>(ch)])
+                native->queueNoteArticulationChase(ch+1,prior[static_cast<std::size_t>(ch)]->note);
+        }
+    }
+
     void startWithPerformanceChase()
     {
         using namespace studio::designer;
@@ -8601,7 +8928,7 @@ private:
                     }
                 }
             }
-        if(chaseReleases.empty()){EngineHelpers::togglePlay(*edit);return;}
+        if(chaseReleases.empty()){chaseNoteArticulations();EngineHelpers::togglePlay(*edit);return;}
         chaseStarting=true;const auto revision=++chaseGeneration;
         Timer::callAfterDelay(100,[safe,generation,revision,pos]{
             if(safe==nullptr||safe->chaseGeneration!=revision)return;
@@ -8609,7 +8936,10 @@ private:
             if(safe->edit&&safe->projectGeneration==generation&&!safe->busy
                 &&!safe->edit->getTransport().isPlaying()&&!safe->edit->getTransport().isRecording()
                 &&safe->edit->getTransport().getPosition()==pos)
+            {
+                safe->chaseNoteArticulations();
                 EngineHelpers::togglePlay(*safe->edit);
+            }
         });
     }
 
@@ -9885,11 +10215,45 @@ int StudioView::runInstrumentWorkspaceReview (const File& output)
     if (! phrase) return fail ("create violin phrase");
     const auto phraseId = phrase->itemID;
     phrase->setMidiChannel (te::MidiChannel (1));
+    {
+        auto test=violinTrack->insertMIDIClip("Note articulation fixture",{3_tp,5_tp},nullptr);
+        if(!test)return fail("create per-note articulation fixture");
+        test->setMidiChannel(te::MidiChannel(1));
+        auto* note=test->getSequence().addNote(60,te::BeatPosition::fromBeats(.5),te::BeatDuration::fromBeats(.25),100,0,nullptr);
+        const auto maps=studio::noteart::mappings(*test);
+        if(!note||maps.size()!=3)return fail("per-note native mappings");
+        studio::noteart::assign(note->state,&maps[2],nullptr);
+        if(studio::noteart::rebuild(*test,nullptr).failed())return fail("compile per-note switch");
+        int switches=0;
+        for(auto* n:test->getSequence().getNotes())
+            if(studio::noteart::generated(n->state)){
+                ++switches;if(n->getNoteNumber()!=26||n->getStartBeat()!=note->getStartBeat())return fail("switch shares note onset");
+            }
+        if(switches!=1||studio::noteart::label(note->state)!="Pizzicato")return fail("stored note articulation");
+        note->setStartAndLength(te::BeatPosition(),note->getLengthBeats(),nullptr);
+        if(studio::noteart::rebuild(*test,nullptr).failed())return fail("first-beat articulation needs no lead-in");
+        for(auto* n:test->getSequence().getNotes())
+            if(studio::noteart::generated(n->state)&&n->getStartBeat()!=te::BeatPosition())return fail("first-beat switch position");
+        note->setStartAndLength(te::BeatPosition::fromBeats(.75),note->getLengthBeats(),nullptr);
+        if(studio::noteart::rebuild(*test,nullptr).failed())return fail("move assigned note");
+        for(auto* n:test->getSequence().getNotes())
+            if(studio::noteart::generated(n->state)&&n->getStartBeat().inBeats()<.7)return fail("switch follows note move");
+        auto* conflict=test->getSequence().addNote(62,note->getStartBeat(),note->getLengthBeats(),100,0,nullptr);
+        if(!conflict)return fail("create simultaneous conflict");
+        studio::noteart::assign(conflict->state,&maps[0],nullptr);
+        if(studio::noteart::rebuild(*test,nullptr).wasOk())return fail("reject simultaneous conflicting articulations");
+        test->getSequence().removeNote(*conflict,nullptr);
+        studio::noteart::assign(note->state,nullptr,nullptr);
+        if(studio::noteart::rebuild(*test,nullptr).failed()||test->getSequence().getNumNotes()!=1)return fail("clear generated switch");
+        test->removeFromParent();
+    }
     showWorkspace (Workspace::closed); selection.selectOnly (violinTrack);
     articulation.refresh (violinTrack, phrase.get(), true);
     if (! articulation.selectReviewMapping ("Pizzicato")) return fail ("native violin mappings follow selected track");
     period();
     if (sampler->activeKeyswitch (1) != 26) return fail ("strip must deliver the verified violin keyswitch to the audio engine");
+    if (sampler->activeKeyswitch (2) != 26 || sampler->activeKeyswitch (16) != 26)
+        return fail ("omni native UI articulation must reach other MIDI channels");
     articulation.writeForDrawnNote (*phrase, te::BeatPosition::fromBeats (.5), 60);
     phrase->getSequence().addNote (60, te::BeatPosition::fromBeats (.5), te::BeatDuration::fromBeats (.25), 100, 0, nullptr);
     bool hasSwitch = false;
@@ -9970,7 +10334,20 @@ int StudioView::runInstrumentWorkspaceReview (const File& output)
     applyAppearance (100, 100, false);
     if (! te::EditFileOperations (*edit).writeToFile (session, false)) return fail ("save native instruments");
     const auto generation = projectGeneration;
-    loadProject (session, false);
+    {
+        // Exercise the same prepared-XML Edit construction path as the
+        // interactive open, not just the legacy synchronous fixture load.
+        studio::sampler::ProjectSamplePreparation prepared;
+        std::atomic<bool> cancelled{false};
+        if(prepared.prepare(session,folder.getChildFile("unused-catalog.xml"),cancelled).failed()
+            ||!prepared.matchesProject(session)||prepared.progress().total<2)
+            return fail("prepare saved native instrument project");
+        const auto counts=prepared.progress();
+        studio::sampler::ScopedProjectSamplePreparation reuse(&prepared);
+        loadProject(session,false,std::nullopt,File(),true,prepared.projectDocument());
+        if(prepared.reusedCount()!=counts.total)
+            return fail("prepared project must reuse every native sampler state");
+    }
     auto* restored = dynamic_cast<studio::sampler::Plugin*> (instrumentWorkspace.getPlugin());
     if (projectGeneration != generation + 1 || restored == nullptr || restored->itemID != samplerID
         || restored->instrument().zones.size() != 3 || restored->instrument().groups.size() != 3
@@ -11175,7 +11552,9 @@ public:
         MenuBarModel::setMacMainMenu (nullptr);
         appMenu.target = nullptr;
        #endif
+        const auto started=Time::getMillisecondCounterHiRes();
         window.reset();
+        workflowTiming("Close: full window, Edit and engine destruction",started);
     }
     void systemRequestedQuit() override
     {

@@ -61,6 +61,143 @@ int main()
     r.e.panic(); r.cc (20, 12); r.cc (64, 127); r.on(); r.render(); r.off();
     check (r.render() == .25f, "pedal delays release sample"); r.cc (64, 0); check (r.render() == .125f, "pedal lift fires release sample");
     r.e.panic(); r.on(); r.render(); r.cc (120, 0); check (r.render() == 0, "all sound off clears release history"); r.off(); check (r.render() == 0, "no release resurrection after panic");
+    // NL7.3.8: explicitly live omni switches share state across keyboards;
+    // sequenced switches and explicit channel maps remain independent.
+    {
+        Rig x;
+        for(int i=0;i<2;++i){
+            Group g;g.id=i;g.trigger=GroupTrigger::keyswitch;g.key=24+i;
+            Zone z;z.folder=i;z.low=48;z.high=84;z.sample=sample(float(i+1)*.125f);
+            x.b.groups.push_back(g);x.b.zones.push_back(z);
+        }
+        x.use();
+        x.e.midi(0x91,25,100,true);x.e.midi(0x81,25,0,true);x.render();
+        check(x.e.activeKeyswitch(1)==25&&x.e.activeKeyswitch(16)==25,"live omni key shared");
+        x.on(60,127,5);check(x.render()==.25f,"other keyboard channel sounds selected switch");x.off(60,5);x.render();
+        x.on(24,127,0);x.off(24,0);x.render();
+        check(x.e.activeKeyswitch(1)==24&&x.e.activeKeyswitch(6)==25,"sequenced state stays independent");
+        x.b.groups[1].channel=2;++x.b.switchRevision;x.use();
+        x.e.midi(0x91,25,100,true);x.render();
+        check(x.e.activeKeyswitch(2)==25&&x.e.activeKeyswitch(1)!=25,"explicit channel not shared");
+    }
+    // NL7.3.6: standard C-1 aliases never overwrite authored notes.
+    {
+        Rig x;
+        for(int i=0;i<3;++i){
+            Group g;g.id=i;g.trigger=GroupTrigger::keyswitch;g.key=24+i;
+            if(i==2)g.channel=2;
+            Zone z;z.folder=i;z.low=48;z.high=84;z.sample=sample(float(i+1)*.125f);
+            x.b.groups.push_back(g);x.b.zones.push_back(z);
+        }
+        Zone low;low.low=low.high=0;low.root=0;low.sample=sample(.1f);
+        Group normal;normal.id=3;low.folder=3;
+        x.b.groups.push_back(normal);x.b.zones.push_back(low);x.use();
+        check(x.b.switchAliases[0][0]==-1&&x.b.switchAliases[0][1]==24
+            &&x.b.switchAliases[0][2]==25&&x.b.switchAliases[0][3]==-1
+            &&x.b.switchAliases[1][3]==26,"safe channel-specific low aliases");
+        x.on(0);check(x.render()==.1f,"low musical key is preserved");x.off(0);x.render();
+        x.on(2);check(x.render()==0&&x.e.activeKeyswitch(1)==25,"alias selects original switch silently");
+        x.off(2);x.on();check(x.render()==.25f,"aliased articulation plays");x.off();x.render();
+        x.on(3,127,1);x.off(3,1);x.on(60,127,1);
+        check(x.render()==.375f&&x.e.activeKeyswitch(2)==26,"channel-specific alias");
+        x.off(60,1);x.render();x.on(24);x.off(24);x.on();check(x.render()==.125f,"authored switch retained");
+    }
+    // NL7.3.2: explicit piano policy. The damper is per pitch, not per
+    // strike; ordinary release samples fire once for the latest strike.
+    {
+        Rig x;
+        x.b.settings.pedalMode=PedalMode::piano;
+        Zone a; a.low=a.high=a.root=60; a.sample=sample(.25f);
+        Group attack; attack.id=0;
+        Group key; key.id=1; key.releaseTrigger=key.releaseKey=true;
+        key.trigger=GroupTrigger::controller; key.controller=64; key.ccLow=64;
+        key.extraCcCount=1; key.extraCc[0]={67,64,127};
+        Zone k=a; k.folder=1; k.sample=sample(.125f); k.end=128;
+        Group damper; damper.id=2; damper.releaseTrigger=true;
+        damper.trigger=GroupTrigger::controller; damper.controller=20; damper.ccHigh=63;
+        damper.extraCcCount=1; damper.extraCc[0]={64,0,63};
+        Zone d=a; d.folder=2; d.sample=sample(.5f); d.end=128;
+        x.b.groups={attack,key,damper}; x.b.zones={a,k,d}; x.use();
+        x.on(); check(x.render()==.25f,"piano initial strike");
+        x.cc(64,127); x.cc(67,127); x.cc(20,127); x.off();
+        check(x.render()==.375f,"physical key release uses event-time sustain and soft pedal");
+        x.render(128);
+        check(x.render()==.25f,"piano sustained first strike");
+        x.cc(20,0); x.on(); check(std::abs(x.render(512)-.375f)<1e-5f,"repeated piano strikes overlap with gradual damping");
+        x.cc(64,0); check(std::abs(x.render()-.375f)<1e-5f,"held key keeps damper raised on pedal lift");
+        x.cc(20,127); x.off();
+        check(x.render()==.5f,"one damper release uses original non-pedal gate and current pedal");
+        x.render(128); x.off(); check(x.render()==0,"duplicate key off does not repeat damper sample");
+        x.e.panic(); x.use(); x.cc(64,127); x.on(); x.render(); x.off(); x.render();
+        x.on(); x.render(512); x.off(); check(std::abs(x.render()-.375f)<1e-5f,"two released strikes sustain until pedal lift");
+        x.cc(64,0); check(x.render()==.5f,"one release for damped pitch after repeated strikes");
+        x.render(128); x.cc(64,0); check(x.render()==0,"duplicate pedal lift does not retrigger release");
+        x.e.panic(); x.use(); x.on(); x.render(); x.cc(64,127); x.off(); x.render();
+        x.cc(120,0); x.cc(64,0); check(x.render()==0,"piano all sound off clears held strikes");
+        // Policy is opt-in, and changing it clears prior event snapshots.
+        x.on(); x.render(); x.b.settings.pedalMode=PedalMode::sustain; x.use();
+        check(x.render()==0,"piano policy change clears sounding notes");
+        x.cc(64,127); x.on(); x.render(); x.off(); x.render();
+        x.on(); check(x.render()==.25f,"legacy sustain retains replacement retrigger");
+    }
+    // NL7.3.5: repeated piano attacks cannot build an unlimited stack
+    // of undamped copies. Preserve a different held pitch and legacy mode.
+    {
+        Rig x; x.b.settings.pedalMode=PedalMode::piano; x.b.settings.polyphony=64;
+        Zone a; a.low=a.high=a.root=60; a.sample=sample(.25f);
+        Zone b=a; b.low=b.high=b.root=62; b.sample=sample(.125f);
+        x.b.zones={a,b};x.use();
+        allocations=0;guard=true;
+        x.on(62);x.cc(64,127);
+        for(int strike=0;strike<50;++strike){
+            x.on(); const auto end=x.render(512);
+            check(end>=.375f&&end<.6251f,"repeated pitch settled amplitude bounded");
+            for(int i=0;i<512;++i)check(std::abs(x.audio[i])<.8751f,"restrike transition bounded");
+            x.off();x.render(64);
+            check(x.e.activeVoices()<=7,"old restrained strikes retire");
+        }
+        x.cc(64,0);check(x.render()==.125f,"other physically held pitch unaffected");
+        x.off(62);check(x.render()==0,"all notes release");
+        guard=false;
+        check(allocations==0,"restrike damping allocates nothing");
+    }
+    // NL7.3.3: independent live stops, compound gates and channel isolation.
+    {
+        Rig x;
+        x.b.settings.pedalMode=PedalMode::liveLayers;
+        x.b.settings.release=.05f;
+        Group main; main.id=0;
+        Group stop; stop.id=1; stop.trigger=GroupTrigger::controller; stop.controller=20; stop.ccLow=64;
+        Group vowel=stop; vowel.id=2; vowel.controller=21; vowel.extraCcCount=1; vowel.extraCc[0]={22,64,127};
+        Group complex=stop; complex.id=3; complex.controller=23;
+        Zone a; a.low=a.high=a.root=60; a.sample=sample(.125f);
+        Zone b=a; b.folder=1; b.sample=sample(.25f);
+        Zone c=a; c.folder=2; c.sample=sample(.5f);
+        Zone d=a; d.folder=3; d.sample=sample(.0625f); d.oneShot=true;
+        x.b.groups={main,stop,vowel,complex}; x.b.zones={a,b,c,d}; x.use();
+        check(x.b.liveLayerGroups.test(1)&&x.b.liveLayerGroups.test(2)&&!x.b.liveLayerGroups.test(3),"only compatible whole groups can switch live");
+        allocations=0; guard=true;
+        x.on(); check(x.render(512)==.125f,"initial stop combination");
+        x.cc(20,127); check(x.render(512)==.375f,"new stop opens while held");
+        x.cc(20,127); check(x.render(512)==.375f,"duplicate controller does not retrigger");
+        x.cc(21,127); check(x.render(512)==.375f,"compound gate still closed");
+        x.cc(22,127); check(x.render(512)==.875f,"additional live layer opens after both conditions");
+        x.cc(23,127); check(x.render(512)==.875f,"one-shot group retains note-on policy");
+        x.cc(20,0); check(x.render(512)==.625f,"closing a stop preserves other layers");
+        x.cc(21,0,1); check(x.render(512)==.625f,"other MIDI channel cannot change held stops");
+        x.cc(121,0); check(x.render(512)==.125f,"controller reset closes live layers");
+        x.off(); x.render(2048); check(x.render(512)==0,"released keys do not reopen");
+        x.cc(20,127); check(x.render(512)==0,"controller cannot sound an unheld key");
+        x.on(); check(x.render(512)==.375f,"next strike selects current registration");
+        x.cc(120,0); check(x.render(512)==0,"all sound off clears live note state");
+        x.cc(20,0); x.cc(20,127); check(x.render(512)==0,"no live note resurrection");
+        guard=false;
+        check(allocations==0,"live controller layer changes allocate nothing on audio thread");
+        x.b.settings.pedalMode=PedalMode::sustain; x.use();
+        x.cc(20,0); x.on(); check(x.render(512)==.125f,"legacy note-on gate");
+        x.cc(20,127); check(x.render(512)==.125f,"legacy mode does not switch held layers");
+        x.e.panic();
+    }
     // NL3.1: range keyswitch AND two controller conditions, high group ids,
     // and separate release_key / pedal-delayed release events.
     {
@@ -87,7 +224,7 @@ int main()
         x.e.panic(); x.b.groups.clear(); x.b.zones.assign(1189,a); 
         for(auto& z:x.b.zones){z.folder=0;z.low=z.high=61;}
         x.b.zones.back().low=x.b.zones.back().high=60;
-        ++x.b.sampleRevision; x.use(); check(x.b.indexed&&x.b.noteZones[60].size()==1,"large instrument builds complete index");
+        ++x.b.sampleRevision; x.use(); check(x.b.indexed&&x.b.eventZones[0][60].size()==1,"large instrument builds complete index");
         x.on(); check(x.render()==.25f,"region beyond old limit plays");
         x.e.panic();
         // Independent sequence id beyond old sixteen-group ceiling.

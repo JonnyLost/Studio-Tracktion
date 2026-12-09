@@ -4,6 +4,7 @@ on:
     branches:
       - feature/studio-native-effects-fx1
       - integration/studio-unified-u23
+      - integration/studio-unified-u24
   workflow_dispatch:
 jobs:
   core:

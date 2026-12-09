@@ -20,8 +20,30 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 13;
-constexpr auto maxPresetBytes = 40 * 1024 * 1024; // Bounded expanded v10 modulation payload.
+constexpr int version = 16;
+constexpr int previousZoneCapacity = 2048;
+constexpr int previousGroupCapacity = 128;
+constexpr auto legacyPresetBytes = 40 * 1024 * 1024;
+constexpr auto maxPresetBytes = 128 * 1024 * 1024; // Schema 14 allows up to 8,192 modulation-heavy regions.
+
+int presetByteLimit(const XmlElement& xml)
+{
+    return xml.getIntAttribute("version") >= 14 ? maxPresetBytes : legacyPresetBytes;
+}
+
+bool writeBoundedPreset(const XmlElement& xml, const File& file)
+{
+    return xml.writeTo(file) && file.getSize() <= presetByteLimit(xml);
+}
+
+std::unique_ptr<XmlElement> parsePresetXml(const String& text)
+{
+    const auto size = text.getNumBytesAsUTF8();
+    if (size > maxPresetBytes || text.containsIgnoreCase("<!DOCTYPE")) return {};
+    auto xml = XmlDocument::parse(text);
+    if (xml && size > presetByteLimit(*xml)) return {};
+    return xml;
+}
 
 float bounded (const XmlElement& xml, const char* key, float fallback, float min, float max)
 {
@@ -39,7 +61,12 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     const bool timbre=model.sourceStageHint.has_value()||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.timbre.active()||hasTimbreMod(e.mapping.sfz.mod);});
     const bool nl41=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){const auto& z=e.mapping;return z.sfz.sourceBend||z.sfz.sourceGainDb!=0||z.sequenceLength>0||(z.loop&&z.loopStart<z.start);});
     const bool nl42=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){const auto& f=e.mapping.sfz;return f.sourcePolyGroup||f.sourcePolyphony||f.sourceNotePolyphony;});
-    xml.setAttribute ("version", nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool nl73=model.zones.size()>previousZoneCapacity
+        || std::any_of(model.groups.begin(),model.groups.end(),[](const auto& g){return g.id>=previousGroupCapacity;})
+        || std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){
+            return e.mapping.offsetController>=0||e.folder>=previousGroupCapacity;
+        });
+    xml.setAttribute ("version", model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -96,6 +123,12 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         }
         const auto& z = entry.mapping;
         node.setAttribute ("folder", entry.folder);
+        if(z.offsetController>=0)
+        {
+            node.setAttribute("offsetController",z.offsetController);
+            node.setAttribute("offsetDepth",z.offsetDepth);
+            node.setAttribute("offsetDefault",z.offsetDefault);
+        }
         node.setAttribute ("start", z.start);
         node.setAttribute ("end", z.end);
         node.setAttribute ("root", z.root);
@@ -191,17 +224,20 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
     s.polyphony = jlimit (1, maxVoices, xml->getIntAttribute ("voices", s.polyphony));
     if(xml->hasAttribute("pedalMode")){
         auto mode=sfz::integer(xml->getStringAttribute("pedalMode").toStdString());
-        if(xml->getIntAttribute("version")<7||!mode||*mode<0||*mode>2)
+        if(xml->getIntAttribute("version")<7||!mode||*mode<0||*mode>4
+            ||(*mode==3&&xml->getIntAttribute("version")<15)
+            ||(*mode==4&&xml->getIntAttribute("version")<16))
             return Result::fail("Invalid native sampler pedal mode.");
         s.pedalMode=static_cast<PedalMode>(*mode);
     }
+    const int groupCapacity=xml->getIntAttribute("version")>=14?maxGroups:previousGroupCapacity;
     if (xml->getChildByName ("GROUP")) model.groups.clear();
     for (auto* child : xml->getChildIterator())
     {
         if (child->hasTagName ("GROUP"))
         {
             const int id = child->getIntAttribute ("id", -1);
-            if (id < 0 || id >= maxGroups) return Result::fail ("Invalid instrument group.");
+            if (id < 0 || id >= groupCapacity) return Result::fail ("Invalid instrument group.");
             auto found = std::find_if (model.groups.begin(), model.groups.end(), [id] (auto& g) { return g.id == id; });
             if (found != model.groups.end()) return Result::fail ("Duplicate instrument group.");
             else
@@ -235,7 +271,8 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
             }
             continue;
         }
-        if (model.zones.size() >= maxZones) return Result::fail ("Too many sample zones.");
+        if (model.zones.size() >= (xml->getIntAttribute("version")>=14 ? maxZones : previousZoneCapacity))
+            return Result::fail ("Too many sample zones for this preset schema.");
         if (! child->hasTagName ("ZONE")) return Result::fail ("Invalid sample zone.");
         SampleZone entry;
         const auto absolute = child->getStringAttribute ("file");
@@ -270,7 +307,7 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
         auto& z = entry.mapping;
         z.start = child->getIntAttribute ("start");
         z.end = child->getIntAttribute ("end");
-        if (entry.folder < 0 || entry.folder >= maxGroups || z.start < 0 || z.end < 0 || (z.end && z.end <= z.start))
+        if (entry.folder < 0 || entry.folder >= groupCapacity || z.start < 0 || z.end < 0 || (z.end && z.end <= z.start))
             return Result::fail ("Invalid sample boundaries or group.");
         z.root = child->getIntAttribute ("root", z.root);
         z.low = child->getIntAttribute ("low", z.low);
@@ -386,6 +423,15 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
             f.fadeOutLow = child->getIntAttribute ("sfzFadeOutLow", 127);
             f.fadeOutHigh = child->getIntAttribute ("sfzFadeOutHigh", 127);
         }
+        if(child->hasAttribute("offsetController")||child->hasAttribute("offsetDepth")||child->hasAttribute("offsetDefault"))
+        {
+            const auto cc=sfz::integer(child->getStringAttribute("offsetController").toStdString());
+            const auto depth=sfz::integer(child->getStringAttribute("offsetDepth").toStdString());
+            const auto initial=sfz::integer(child->getStringAttribute("offsetDefault").toStdString());
+            if(xml->getIntAttribute("version")<14||!cc||*cc<0||*cc>127||!depth||!initial||*initial<0||*initial>127)
+                return Result::fail("Invalid trigger-time sample offset.");
+            z.offsetController=*cc;z.offsetDepth=*depth;z.offsetDefault=*initial;
+        }
         if (! validMapping (z) || z.loopStart < 0 || z.loopEnd < z.loopStart
             || (z.loop && ! validLoop (z, std::numeric_limits<int>::max())))
             return Result::fail ("A sample zone has an invalid key, velocity or loop range.");
@@ -475,7 +521,8 @@ private:
     std::vector<Entry> entries;
 };
 
-Result readSample (const File& file, std::size_t budget, std::shared_ptr<const Sample>& output, std::atomic<bool>* cancelled = nullptr)
+Result readSample (const File& file, std::size_t budget, std::shared_ptr<const Sample>& output, std::atomic<bool>* cancelled = nullptr,
+                   StreamLayout layout = StreamLayout::standard)
 {
     if (! file.existsAsFile()) return Result::fail ("Missing sample");
     const auto sizeBefore=file.getSize(), timeBefore=file.getLastModificationTime().toMilliseconds();
@@ -489,14 +536,17 @@ Result readSample (const File& file, std::size_t budget, std::shared_ptr<const S
     const auto floatFrameBytes = reader->numChannels * sizeof (float);
     const auto fullBytes = static_cast<std::uint64_t> (frames) * floatFrameBytes;
     const bool stereo = reader->numChannels == 2;
-    const bool streamed = frames > residentSampleFrames || fullBytes > std::min (budget, maxSampleBytes);
-    const auto preload = streamed ? std::min (frames, streamPreloadFrames) : frames;
+    const auto pageFrames=pageFramesFor(layout);
+    const auto preloadLimit=2*pageFrames;
+    const auto residentLimit=layout==StreamLayout::compact?preloadLimit:residentSampleFrames;
+    const bool streamed = frames > residentLimit || fullBytes > std::min (budget, maxSampleBytes);
+    const auto preload = streamed ? std::min (frames, preloadLimit) : frames;
     const auto memory = static_cast<std::size_t> (preload) * floatFrameBytes
-        + (streamed ? StreamCache::capacityBytes (stereo, frames) : 0);
-    if (streamed && frames <= streamPreloadFrames)
+        + (streamed ? StreamCache::capacityBytes (stereo, frames, layout) : 0);
+    if (streamed && frames <= preloadLimit)
         return Result::fail ("Sample exceeds Studio's resident/preload memory budget.");
 
-    const SharedSamplePool::Key key{file.getFullPathName().toStdString(),sizeBefore,timeBefore};
+    const SharedSamplePool::Key key{file.getFullPathName().toStdString(),sizeBefore,timeBefore,layout};
     String failure;
     const auto outcome=sharedSamples().acquire(key,budget,memory,output,[&]() -> std::shared_ptr<const Sample>
     {
@@ -537,10 +587,10 @@ Result readSample (const File& file, std::size_t budget, std::shared_ptr<const S
         const auto size = sample->sourceBytes, modified = sample->sourceTime;
         sample->stream = std::make_shared<StreamCache> (frames, stereo,
             [sharedPool, file, size, modified] (int first, int count, float* left, float* right)
-            { return sharedPool->read (file, size, modified, first, count, left, right); });
+            { return sharedPool->read (file, size, modified, first, count, left, right); },layout);
         if (! sample->stream->prime (preload))
             return reject ("Could not read the first streaming page.");
-        if (preload + streamPageFrames < frames && ! sample->stream->prime (preload + streamPageFrames))
+        if (preload + pageFrames < frames && ! sample->stream->prime (preload + pageFrames))
             return reject ("Could not read the second streaming page.");
         StreamWorker::instance().add (sample->stream);
     }
@@ -559,12 +609,14 @@ Result readSample (const File& file, std::size_t budget, std::shared_ptr<const S
 
 bool primeZone (const Zone& z)
 {
+    if (! validStartRange(z)) return false;
     if (! z.sample || ! z.sample->stream) return true;
     auto& stream = *z.sample->stream;
+    const auto pageFrames=stream.framesPerPage();
     const auto prime = [&] (int frame)
     {
         return stream.prime (frame)
-            && (frame > z.sample->frameCount() - streamPageFrames - 1 || stream.prime (frame + streamPageFrames));
+            && (frame > z.sample->frameCount() - pageFrames - 1 || stream.prime (frame + pageFrames));
     };
     return prime (z.start) && (! z.loop || (prime (z.loopStart)
         && stream.prime (std::max (z.loopStart, z.loopEnd - 1))));
@@ -609,24 +661,41 @@ bool currentSample (const SampleZone& z, const File& file, std::optional<SoundFo
         && z.mapping.sample->sourceTime == file.getLastModificationTime().toMilliseconds();
 }
 
-void prepareSamples (Instrument& next, const Instrument& current, std::atomic<bool>* cancelled = nullptr)
+void prepareSamples (Instrument& next, const Instrument& current, std::atomic<bool>* cancelled = nullptr,
+                     std::atomic<int>* regionsCompleted = nullptr)
 {
+    const auto layout=next.zones.size()>previousZoneCapacity?StreamLayout::compact:StreamLayout::standard;
+    // Index candidates by file once instead of scanning every unrelated
+    // region for each sample. Keep the existing identity checks, ordering,
+    // memory accounting and per-region stream priming.
+    std::map<String,std::vector<const SampleZone*>> nextByFile,currentByFile;
+    for(const auto& entry:next.zones)nextByFile[entry.file.getFullPathName()].push_back(&entry);
+    for(const auto& entry:current.zones)currentByFile[entry.file.getFullPathName()].push_back(&entry);
+    int processed=0;
     for (auto& entry : next.zones)
     {
         if (cancelled && cancelled->load()) return;
+        const ScopeGuard count{[&]{if(regionsCompleted)regionsCompleted->store(++processed);}};
         auto& sample = entry.mapping.sample;
-        const auto reuse = [&] (const auto& zone) { return currentSample (zone, entry.file, entry.soundFont); };
-        if (auto loaded = std::find_if (next.zones.begin(), next.zones.end(), reuse); loaded != next.zones.end())
-            sample = loaded->mapping.sample;
-        else if (auto previous = std::find_if (current.zones.begin(), current.zones.end(), reuse);
-                 previous != current.zones.end() && previous->file.existsAsFile()
-                    && previous->mapping.sample->bytes() <= maxBankBytes - sampleBytes (next))
-            sample = previous->mapping.sample;
+        const auto key=entry.file.getFullPathName();
+        const auto find=[&](const auto& index)->const SampleZone*{
+            const auto candidates=index.find(key);
+            if(candidates==index.end())return nullptr;
+            for(const auto* zone:candidates->second)
+                if(currentSample(*zone,entry.file,entry.soundFont))return zone;
+            return nullptr;
+        };
+        if(auto* loaded=find(nextByFile))
+            sample=loaded->mapping.sample;
+        else if(auto* previous=find(currentByFile);
+                previous&&previous->file.existsAsFile()
+                    &&previous->mapping.sample->bytes()<=maxBankBytes-sampleBytes(next))
+            sample=previous->mapping.sample;
         else
         {
             const auto budget = maxBankBytes - sampleBytes (next);
             entry.problem = (entry.soundFont ? readEmbeddedSample (entry, budget, sample, cancelled)
-                                            : readSample (entry.file, budget, sample, cancelled)).getErrorMessage();
+                                            : readSample (entry.file, budget, sample, cancelled, layout)).getErrorMessage();
         }
 
         if (! sample) continue;
@@ -641,6 +710,108 @@ void prepareSamples (Instrument& next, const Instrument& current, std::atomic<bo
         if (! primeZone (entry.mapping)) entry.problem = "Could not prime sample start or loop from disk.";
     }
 }
+}
+
+namespace
+{
+thread_local ProjectSamplePreparation* preparedProject=nullptr;
+}
+
+ScopedProjectSamplePreparation::ScopedProjectSamplePreparation(ProjectSamplePreparation* next)
+    : previous(preparedProject)
+{
+    preparedProject=next;
+}
+ScopedProjectSamplePreparation::~ScopedProjectSamplePreparation(){preparedProject=previous;}
+
+ProjectSamplePreparation::Progress ProjectSamplePreparation::progress() const
+{
+    const ScopedLock lock(progressLock);
+    return {total.load(),completed.load(),regions.load(),regionsCompleted.load(),currentName};
+}
+
+bool ProjectSamplePreparation::matchesProject(const File& file) const
+{
+    return source==file&&file.existsAsFile()&&file.getSize()==size
+        &&file.getLastModificationTime().toMilliseconds()==modified;
+}
+
+Result ProjectSamplePreparation::prepare(const File& project,const File& catalog,
+                                        std::atomic<bool>& cancelled)
+{
+    source=project;size=project.getSize();modified=project.getLastModificationTime().toMilliseconds();
+    if(cancelled.load())return Result::fail("Project loading cancelled.");
+    auto started=Time::getMillisecondCounterHiRes();
+    document=XmlDocument::parse(project);
+    measured.xmlMs=Time::getMillisecondCounterHiRes()-started;
+    started=Time::getMillisecondCounterHiRes();
+    if(!document||!document->hasTagName("EDIT"))return Result::fail("Could not read this Studio project.");
+    struct Source{String raw,name;};
+    std::vector<Source> documents;
+    std::function<void(const XmlElement&,String)> visit=[&](const XmlElement& element,String name){
+        if(cancelled.load())return;
+        if(element.hasTagName("TRACK")&&element.getStringAttribute("name").isNotEmpty())
+            name=element.getStringAttribute("name");
+        // Tracktion may normalize plugin type identifiers. This private
+        // state property is authoritative for identifying sampler data.
+        if(element.hasTagName("PLUGIN")&&element.hasAttribute("studioSamplerState")){
+            auto raw=element.getStringAttribute("studioSamplerState");
+            if(raw.isNotEmpty())documents.push_back({std::move(raw),name.isNotEmpty()?name:String("Studio Sampler")});
+        }
+        for(auto* child:element.getChildIterator())visit(*child,name);
+    };
+    visit(*document,{});
+    measured.discoveryMs=Time::getMillisecondCounterHiRes()-started;
+    {
+        const ScopedLock lock(progressLock);
+        total.store(static_cast<int>(documents.size()));
+        currentName=documents.empty()?String():documents.front().name;
+    }
+    entries.reserve(documents.size());
+    for(auto& sourceState:documents){
+        if(cancelled.load())return Result::fail("Project loading cancelled.");
+        {
+            const ScopedLock lock(progressLock);
+            currentName=sourceState.name;
+            regions.store(0);regionsCompleted.store(0);
+        }
+        Entry entry;entry.raw=std::move(sourceState.raw);
+        started=Time::getMillisecondCounterHiRes();
+        auto result=readProjectInstrumentDocument(entry.raw,project.getParentDirectory(),entry.instrument,catalog);
+        measured.definitionMs+=Time::getMillisecondCounterHiRes()-started;
+        entry.error=result.getErrorMessage();
+        if(result.failed())entry.instrument={};
+        {
+            const ScopedLock lock(progressLock);
+            currentName=entry.instrument.name;
+            regions.store(static_cast<int>(entry.instrument.zones.size()));
+            regionsCompleted.store(0);
+        }
+        started=Time::getMillisecondCounterHiRes();
+        prepareSamples(entry.instrument,{},&cancelled,&regionsCompleted);
+        measured.samplesMs+=Time::getMillisecondCounterHiRes()-started;
+        if(cancelled.load())return Result::fail("Project loading cancelled.");
+        entries.push_back(std::move(entry));
+        {
+            const ScopedLock lock(progressLock);
+            completed.fetch_add(1);
+            regions.store(0);regionsCompleted.store(0);
+        }
+    }
+    if(!matchesProject(project))return Result::fail("Project changed during loading. Open it again.");
+    return Result::ok();
+}
+
+bool ProjectSamplePreparation::consume(const String& raw,const File& base,
+                                       Instrument& next,String& error)
+{
+    if(base!=source.getParentDirectory())return false;
+    const auto found=std::find_if(entries.begin(),entries.end(),[&](const auto& entry){return entry.raw==raw;});
+    if(found==entries.end())return false;
+    next=std::move(found->instrument);error=std::move(found->error);
+    entries.erase(found);
+    ++reused;
+    return true;
 }
 
 Plugin::Plugin (const te::PluginCreationInfo& info) : te::Plugin (info)
@@ -675,6 +846,11 @@ void Plugin::loadState()
 {
     Instrument next;
     const auto raw = state.getProperty (presetState).toString();
+    if(raw.isNotEmpty()&&preparedProject&&preparedProject->consume(raw,projectDirectory(),next,restoreError))
+    {
+        publish(std::move(next));
+        return;
+    }
     if (raw.isNotEmpty())
     {
         const auto result = readProjectInstrumentDocument(raw, projectDirectory(), next, library::directory().getChildFile("Catalog.xml"));
@@ -697,8 +873,9 @@ void Plugin::valueTreePropertyChanged (ValueTree& tree, const Identifier& proper
 void Plugin::change (Instrument next, bool markDirty)
 {
     if (markDirty) next.dirty = true;
-    const auto xml = encode (next, projectDirectory(), true).toString (XmlElement::TextFormat().singleLine());
-    if (xml.getNumBytesAsUTF8() > maxPresetBytes) return;
+    const auto document = encode (next, projectDirectory(), true);
+    const auto xml = document.toString (XmlElement::TextFormat().singleLine());
+    if (xml.getNumBytesAsUTF8() > presetByteLimit(document)) return;
 
     const ScopedValueSetter<bool> transaction (writing, true);
     if (auto* undo = getUndoManager()) undo->beginNewTransaction ("Edit Studio Sampler");
@@ -814,6 +991,70 @@ std::vector<studio::ArticulationMapping> Plugin::articulations() const
         if (studio::validArticulation (mapping)) result.push_back (std::move (mapping));
     }
     return result;
+}
+
+bool Plugin::articulationActive(const studio::ArticulationMapping& mapping,int previewChannel) const
+{
+    if(mapping.message!=studio::ArticulationMessage::keyswitch)return false;
+    const auto g=std::find_if(model.groups.begin(),model.groups.end(),[&](const auto& entry){
+        return mapping.id=="sampler-group-"+String(entry.id);
+    });
+    if(g==model.groups.end())return false;
+    const auto channel=g->playback.channel?g->playback.channel:jlimit(1,16,previewChannel);
+    const int key=activeKeyswitch(channel);
+    return key>=g->playback.key&&key<=std::max(g->playback.key,g->playback.keyHigh);
+}
+
+std::vector<studio::ArticulationMapping> Plugin::noteArticulations(int channel) const
+{
+    auto result=articulations();
+    std::erase_if(result,[&](const auto& a){
+        if(a.message!=studio::ArticulationMessage::keyswitch)return true;
+        const auto g=std::find_if(model.groups.begin(),model.groups.end(),[&](const auto& entry){
+            return a.id=="sampler-group-"+String(entry.id);
+        });
+        return g==model.groups.end()||g->playback.mute
+            ||(g->playback.channel&&g->playback.channel!=channel)
+            ||std::none_of(model.zones.begin(),model.zones.end(),[&](const auto& z){
+                return z.folder==g->id&&z.mapping.sample&&z.problem.isEmpty();
+            });
+    });
+    for(auto& a:result)a.channel=channel;
+    return result;
+}
+
+std::array<String,12> Plugin::keyboardSwitchNames(int channel) const
+{
+    std::array<String,12> result;
+    if(!current||!current->indexed||channel<1||channel>16)return result;
+    const auto mappings=noteArticulations(channel);
+    for(int note=0;note<12;++note){
+        const int alias=current->switchAliases[static_cast<std::size_t>(channel-1)][static_cast<std::size_t>(note)];
+        const int key=alias>=0?alias:note;
+        for(const auto& a:mappings)
+            if(a.number==key){result[static_cast<std::size_t>(note)]=a.name;break;}
+    }
+    return result;
+}
+
+int Plugin::authoredSwitchForInput(int channel,int note) const noexcept
+{
+    if(!current||!current->indexed||channel<1||channel>16||note<0||note>127)return -1;
+    if(current->switchChannels[static_cast<std::size_t>(note)]&(1u<<(channel-1)))return note;
+    return note<12?current->switchAliases[static_cast<std::size_t>(channel-1)][static_cast<std::size_t>(note)]:-1;
+}
+
+void Plugin::clearNoteArticulationChase() noexcept
+{
+    for(auto& value:noteArticulationChase)value.store(0,std::memory_order_release);
+}
+
+void Plugin::queueNoteArticulationChase(int channel,int note)
+{
+    const int actual=authoredSwitchForInput(channel,note);
+    if(actual<0)return;
+    noteArticulationChase[static_cast<std::size_t>(channel-1)].store(
+        (switchRevision<<8)|std::uint64_t(actual+1),std::memory_order_release);
 }
 
 void Plugin::undoMapping (bool redo)
@@ -994,7 +1235,7 @@ Result Plugin::prepareGuided (const GuidedBuild& options, const juce::Array<File
             if(indices.size()>1)
             {
                 if(!options.roundRobin)return fail("Multiple recordings share a root and velocity range at MIDI note "+String(root)+". Enable alternate takes or define layers.");
-                if(++rr>maxGroups)return fail("More than "+String(maxGroups)+" independent alternate-take groups. Use Build for a smaller instrument.");
+                if(++rr>maxSequences)return fail("More than "+String(maxSequences)+" independent alternate-take groups. Use Build for a smaller instrument.");
                 for(auto i:indices)proposed.zones[i].mapping.group=rr;
             }
         }
@@ -1057,7 +1298,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 ? sfz::Resolver([&](const sfz::Path& path) {
                     const auto file=recovery->resolveDefinition(pathToFile(path));
                     return file==File()?sfz::Path{}:sfz::path(file.getFullPathName().toStdString());
-                }) : sfz::Resolver{}, recovery ? recovery->installationMacros : sfz::MacroBindings{});
+                }) : sfz::Resolver{}, recovery ? recovery->installationMacros : sfz::MacroBindings{},
+            recovery && recovery->sourceSyntax ? *recovery->sourceSyntax : sfz::SourceSyntax{});
     }
     catch (const std::exception& e) { return Result::fail ("Cannot parse SFZ: " + String (e.what())); }
     if (aborted()) return Result::fail ("Import cancelled.");
@@ -1153,10 +1395,24 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         try{modulation=sfz::translateModulation(document,o);}
         catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
         for(const auto& message:modulation.warnings){warn(message);limitedHeader=true;}
+        const bool mapOffsets=!recovery||recovery->controllerOffsets;
+        int offsetController=-1, offsetDepth=0;
         std::set<int> controllers;
         bool unsupportedCondition = false;
         for (const auto& [key, value] : o)
         {
+            if(mapOffsets&&(key.starts_with("offset_oncc")||key.starts_with("offset_cc")))
+            {
+                const auto controller=sfz::integer(key.substr(key.starts_with("offset_oncc")?11:9));
+                const auto depth=sfz::integer(value);
+                if(!controller||*controller<0||*controller>127||!depth||offsetController>=0)
+                    return Result::fail(String(prefix+"Unsupported sample offset route. Expected one integer MIDI CC depth."));
+                offsetController=*controller;offsetDepth=*depth;
+                if(recovery)classifications[key]="trigger-time native sample offset";
+                continue;
+            }
+            if(mapOffsets&&(key.starts_with("offset_curvecc")||key.starts_with("offset_stepcc")||key.starts_with("offset_smoothcc")))
+                return Result::fail(String(prefix+"Unsupported sample offset curve, step or smoothing."));
             if(modulation.consumed.count(key)){
                 if(recovery)classifications[key]="native modulation mapping; event/curve semantics require playback validation";
                 continue;
@@ -1312,6 +1568,9 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         const auto curve = sfz::lower (get ("xf_velcurve", "power"));
         x.powerFade = curve != "gain";
         if (curve != "power" && curve != "gain") invalid = "xf_velcurve=" + curve;
+        z.offsetController=offsetController;
+        z.offsetDepth=offsetDepth;
+        if(offsetController>=0) z.offsetDefault=integer("set_cc"+std::to_string(offsetController),0,0,127);
         z.start = integer ("offset", 0, 0, std::numeric_limits<int>::max() - 2);
         if (has ("end")) z.end = integer ("end", 0, 0, std::numeric_limits<int>::max() - 2) + 1;
         const auto mode = sfz::lower (get ("loop_mode"));
@@ -1373,7 +1632,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         if (existingGroup == groupIds.end())
         {
             if (converted.groups.size() >= maxGroups)
-                return Result::fail ("SFZ exceeds Studio's 128 articulation-group limit. No changes made.");
+                return Result::fail ("SFZ exceeds Studio's articulation-group limit. No changes made.");
             g.id = static_cast<int> (converted.groups.size());
             const auto label = get ("sw_label", get ("group_label"));
             String name (label);
@@ -1408,7 +1667,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             z.sample = old->mapping.sample;
         else if (! entry.file.hasFileExtension ("wav;wave;aif;aiff;aifc;caf;flac"))
             entry.problem = "Unsupported sample encoding (WAV/AIFF or supported macOS CAF required)";
-        else if (auto result = readSample (entry.file, maxBankBytes - sampleBytes (converted), z.sample, cancelled); result.failed())
+        else if (auto result = readSample (entry.file, maxBankBytes - sampleBytes (converted), z.sample, cancelled,
+                 document.regions.size()>previousZoneCapacity?StreamLayout::compact:StreamLayout::standard); result.failed())
             entry.problem = result.getErrorMessage();
         if (aborted()) return Result::fail ("Import cancelled.");
         if (z.sample)
@@ -1427,6 +1687,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                     warn (prefix + "loop crossfade limited by native loop length.");
             }
             else if (z.loopEnd == 0) z.loopEnd = frames;
+            if (!validStartRange(z))
+                return Result::fail(String(prefix+"Controller offset range exceeds sample, loop, or resident stream preload."));
             if (primeZone (z)) { ++playable; if (z.sample->stream) ++streamed; }
             else { entry.problem = "Could not preload streamed start or loop"; z.sample.reset(); }
         }
@@ -1517,7 +1779,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             warnings.insert("Round-robin positions use different sample ranges with identical note/velocity coverage. Original regions and positions are retained; the remapped ranges share a native sequence counter.");
         }
     }
-    if (sequences.size() > maxGroups)
+    if (sequences.size() > maxSequences)
         return Result::fail ("SFZ exceeds Studio's 128 independent round-robin sequences.");
     // Preserve seq_position order regardless of the source text ordering.
     // The native counter is per sequence group (not a complete SFZ state machine).
@@ -1782,7 +2044,7 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         auto existing=groupIds.find(r.group);
         if(existing==groupIds.end())
         {
-            if(converted.groups.size()>=maxGroups) return Result::fail("EXS exceeds Studio's 128 group limit.");
+            if(converted.groups.size()>=maxGroups) return Result::fail("EXS exceeds Studio's articulation-group limit.");
             const int id=static_cast<int>(converted.groups.size());
             Group playback; playback.id=id; playback.mute=g.mute; playback.releaseTrigger=g.release;
             if(g.condition==1){playback.trigger=GroupTrigger::keyswitch;playback.key=g.key;playback.switchDefault=-1;}
@@ -1861,7 +2123,7 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         for(const auto& w:warnings)report+=String(w)+"\n";
         return Result::fail(report);
     }
-    if(sequences.size()>maxGroups)return Result::fail("EXS exceeds native 128 round-robin sequence limit.");
+    if(sequences.size()>maxSequences)return Result::fail("EXS exceeds native 128 round-robin sequence limit.");
     if(!sequences.empty())
     {
         std::vector<SampleZone> ordered;
@@ -2274,7 +2536,7 @@ Result Plugin::prepareXmlInstrument (const File& input, const Instrument& cache,
                 auto existing=groupIds.find(groupKey);
                 if(existing==groupIds.end())
                 {
-                    if(converted.groups.size()>=maxGroups)fail("Instrument exceeds Studio's 128 group limit.");
+                    if(converted.groups.size()>=maxGroups)fail("Instrument exceeds Studio's articulation-group limit.");
                     g.id=static_cast<int>(converted.groups.size());
                     auto label=group->getStringAttribute("name","Group "+String(groupIndex));
                     converted.groups.push_back({g.id,label.substring(0,120),g});groupIds.emplace(groupKey,g.id);e.folder=g.id;
@@ -2296,7 +2558,7 @@ Result Plugin::prepareXmlInstrument (const File& input, const Instrument& cache,
         }
         if(aborted())fail("Import cancelled.");
         if(!playable){std::string reason="No playable accessible recordings found.\n";for(const auto& w:warnings)reason+=w+"\n";fail(reason);}
-        if(sequences.size()>maxGroups)fail("Too many independent round-robin sequences.");
+        if(sequences.size()>maxSequences)fail("Too many independent round-robin sequences.");
         if(!sequences.empty())
         {
             std::vector<SampleZone> ordered;std::set<int> used;int rr=0;
@@ -2601,7 +2863,7 @@ Result Plugin::writeConvertedPreset (const Instrument& instrument, const File& f
     next.preset = file.getFileNameWithoutExtension().substring (0, 120);
     next.dirty = false;
     TemporaryFile temp (file);
-    if (! encode (next, file.getParentDirectory(), false).writeTo (temp.getFile())
+    if (! writeBoundedPreset(encode (next, file.getParentDirectory(), false), temp.getFile())
         || file.exists() || ! temp.overwriteTargetFileWithTemporary())
         return Result::fail ("Could not write converted native preset.");
     return Result::ok();
@@ -2614,7 +2876,7 @@ String instrumentDocument (const Instrument& model, const File& base)
 
 Result readInstrumentDocument (const String& text, const File& base, Instrument& model)
 {
-    auto xml = text.getNumBytesAsUTF8() <= maxPresetBytes && ! text.containsIgnoreCase ("<!DOCTYPE") ? XmlDocument::parse (text) : nullptr;
+    auto xml = parsePresetXml(text);
     return decode (xml.get(), base, model);
 }
 
@@ -2636,7 +2898,7 @@ Result writeImportedPreset (Instrument model, const File& file, std::atomic<bool
     model.preset = model.name;
     model.dirty = false;
     TemporaryFile temporary (file);
-    if (! encode (model, file.getParentDirectory(), false).writeTo (temporary.getFile()))
+    if (! writeBoundedPreset(encode (model, file.getParentDirectory(), false), temporary.getFile()))
         return Result::fail ("Could not write the imported Studio Sampler instrument.");
     if (cancelled.load()) return Result::fail ("Import cancelled.");
     return publishNewFile (temporary.getFile(), file);
@@ -2650,7 +2912,7 @@ Result Plugin::savePreset (const File& file)
     next.preset = file.getFileNameWithoutExtension().substring (0, 120);
     next.dirty = false;
     TemporaryFile temp (file);
-    if (! encode (next, file.getParentDirectory(), false).writeTo (temp.getFile())
+    if (! writeBoundedPreset(encode (next, file.getParentDirectory(), false), temp.getFile())
         || ! temp.overwriteTargetFileWithTemporary())
         return Result::fail ("Could not save the Studio Sampler preset.");
     change (std::move (next), false);
@@ -2746,14 +3008,27 @@ bool Plugin::sendArticulation (const studio::ArticulationMapping& mapping)
 {
     const auto verified = articulations();
     if (std::find (verified.begin(), verified.end(), mapping) == verified.end()) return false;
-    const auto write = writeIndex.load (std::memory_order_relaxed);
-    const unsigned needed = mapping.message == studio::ArticulationMessage::keyswitch ? 2 : 1;
-    if (write - readIndex.load (std::memory_order_acquire) + needed > queueSize) return false;
+    const auto group=std::find_if(model.groups.begin(),model.groups.end(),[&](const auto& g){
+        return mapping.id=="sampler-group-"+String(g.id);
+    });
+    if(group==model.groups.end())return false;
     const bool key = mapping.message == studio::ArticulationMessage::keyswitch;
-    queue[write % queueSize] = { 2, mapping.channel - 1, mapping.number, mapping.value, -1, sampleRevision, -1, -1,
-        (key ? 0x90 : 0xb0) | (mapping.channel - 1), switchRevision };
-    if (key) queue[(write + 1) % queueSize] = { 2, mapping.channel - 1, mapping.number, 0, -1, sampleRevision, -1, -1, 0x80 | (mapping.channel - 1), switchRevision };
-    writeIndex.store (write + needed, std::memory_order_release);
+    // A native omni keyswitch is a track-wide selection when clicked
+    // in the UI. Direct MIDI keyswitches still remain channel-specific.
+    // Do not broadcast explicit channel mappings or CC messages.
+    const bool omni=key&&group->playback.channel==0;
+    const int first=omni?0:mapping.channel-1;
+    const int last=omni?15:first;
+    const unsigned needed=unsigned(last-first+1)*(key?2u:1u);
+    const auto write=writeIndex.load(std::memory_order_relaxed);
+    if(write-readIndex.load(std::memory_order_acquire)+needed>queueSize)return false;
+    auto cursor=write;
+    for(int ch=first;ch<=last;++ch){
+        queue[cursor++%queueSize]={2,ch,mapping.number,mapping.value,-1,sampleRevision,-1,-1,
+            (key?0x90:0xb0)|ch,switchRevision};
+        if(key)queue[cursor++%queueSize]={2,ch,mapping.number,0,-1,sampleRevision,-1,-1,0x80|ch,switchRevision};
+    }
+    writeIndex.store(cursor,std::memory_order_release);
     return true;
 }
 
@@ -2822,6 +3097,17 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
                 renderer.preview (event.source, event.channel, event.note, event.velocity, event.zone, event.first, event.end);
         }
     readIndex.store (read, std::memory_order_release);
+    if(context.isPlaying&&!context.isRendering)
+        for(int ch=0;ch<16;++ch){
+            const auto command=noteArticulationChase[static_cast<std::size_t>(ch)].exchange(0,std::memory_order_acq_rel);
+            if(command&&(command>>8)==bank->switchRevision){
+                const int note=int(command&255)-1;
+                if(note>=0&&note<=127){
+                    renderer.midi(0x90|ch,note,100);
+                    renderer.midi(0x80|ch,note,0);
+                }
+            }
+        }
 
     const auto start = context.bufferStartSample;
     const auto size = context.bufferNumSamples;
@@ -2831,26 +3117,56 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
     if (midi)
     {
         constexpr int maxEventsPerBlock = 4096;
-        int events = 0;
-        for (const auto& message : *midi)
-        {
-            if (++events > maxEventsPerBlock)
-            {
-                renderer.panic();
-                break;
+        int events=0;
+        const bool sharedLive=!context.isPlaying&&!context.isRendering;
+        const auto frameFor=[&](const auto& message){
+            const auto time=message.getTimeStamp();
+            return std::isfinite(time)?static_cast<int>(jlimit(0.0,double(size),time*rate+.5)):-1;
+        };
+        const auto valid=[](const auto& message){
+            const auto length=message.getRawDataSize();
+            const auto bytes=message.getRawData();
+            return length>=2&&length<=3&&bytes[0]>=0x80&&bytes[0]<0xf0;
+        };
+        const auto isSwitch=[&](const auto& message){
+            if(!valid(message)||!message.isNoteOn())return false;
+            const int ch=message.getChannel()-1,note=message.getNoteNumber();
+            return bank->indexed&&ch>=0&&ch<16&&
+                ((bank->switchChannels[static_cast<size_t>(note)]&(1u<<ch))!=0
+                ||(note<12&&bank->switchAliases[static_cast<size_t>(ch)][static_cast<size_t>(note)]>=0));
+        };
+        const auto deliver=[&](const auto& message){
+            if(!valid(message))return;
+            const auto bytes=message.getRawData();
+            renderer.midi(bytes[0],bytes[1]&127,message.getRawDataSize()==3?bytes[2]&127:0,sharedLive);
+        };
+        // Bounded two-pass processing within each audio frame. Apply
+        // ordinary note-offs/controllers in original order where possible,
+        // but defer musical note-ons until all same-frame switches are set.
+        // No allocations, locks, I/O or changes to host MIDI storage.
+        for(auto* first=midi->begin();first!=midi->end();){
+            const int frame=frameFor(*first);
+            if(frame<0){++first;if(++events>maxEventsPerBlock){renderer.panic();break;}continue;}
+            auto* last=first+1;
+            while(last!=midi->end()&&frameFor(*last)==frame&&events+(last-first)<maxEventsPerBlock)++last;
+            events+=int(last-first);
+            if(events>maxEventsPerBlock||(events==maxEventsPerBlock&&last!=midi->end())){renderer.panic();break;}
+            if(frame>offset){
+                renderer.render(left+offset,right?right+offset:nullptr,frame-offset,context.isRendering);
+                offset=frame;
             }
-            const auto bytes = message.getRawData();
-            const auto length = message.getRawDataSize();
-            if (length < 2 || length > 3 || bytes[0] < 0x80 || bytes[0] >= 0xf0) continue;
-            const auto time = message.getTimeStamp();
-            if (! std::isfinite (time)) continue;
-            const auto frame = static_cast<int> (jlimit (0.0, static_cast<double> (size), time * rate + 0.5));
-            if (frame > offset)
-            {
-                renderer.render (left + offset, right ? right + offset : nullptr, frame - offset, context.isRendering);
-                offset = frame;
+            bool hasSwitch=false;
+            for(auto* it=first;it!=last;++it)if(isSwitch(*it)){hasSwitch=true;break;}
+            if(!hasSwitch||sharedLive){
+                // Preserve original live event ordering.
+                for(auto* it=first;it!=last;++it)deliver(*it);
+            }else{
+                // A switch must precede any musical attack at this frame;
+                // earlier note-offs and CCs keep their relative ordering.
+                for(auto* it=first;it!=last;++it)if(!it->isNoteOn()||isSwitch(*it))deliver(*it);
+                for(auto* it=first;it!=last;++it)if(it->isNoteOn()&&!isSwitch(*it))deliver(*it);
             }
-            renderer.midi (bytes[0], bytes[1] & 127, length == 3 ? bytes[2] & 127 : 0);
+            first=last;
         }
     }
 

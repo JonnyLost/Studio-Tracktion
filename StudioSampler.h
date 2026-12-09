@@ -9,7 +9,7 @@
 #include <map>
 #include <string>
 
-namespace studio::sfz { struct Document; }
+namespace studio::sfz { struct Document; struct SourceSyntax; }
 
 namespace studio::sampler
 {
@@ -55,6 +55,56 @@ struct Instrument
     std::vector<InstrumentGroup> groups { {} };
 };
 
+// Pure project sample preparation. Worker owns entries until it publishes
+// completion; only the message thread consumes them after joining.
+class ProjectSamplePreparation
+{
+public:
+    struct Entry
+    {
+        juce::String raw, error;
+        Instrument instrument;
+    };
+    struct Progress
+    {
+        int total=0, completed=0, regions=0, regionsCompleted=0;
+        juce::String name;
+    };
+    juce::Result prepare(const juce::File& project, const juce::File& catalog,
+                         std::atomic<bool>& cancelled);
+    Progress progress() const;
+    bool matchesProject(const juce::File&) const;
+    const juce::XmlElement* projectDocument() const noexcept { return document.get(); }
+    int reusedCount() const noexcept { return reused; }
+    struct Timings { double xmlMs=0, discoveryMs=0, definitionMs=0, samplesMs=0; };
+    Timings timings() const noexcept { return measured; } // read only after worker join
+    bool consume(const juce::String& raw, const juce::File& base,
+                 Instrument&, juce::String& error);
+private:
+    juce::File source;
+    juce::int64 size=0, modified=0;
+    std::vector<Entry> entries;
+    std::unique_ptr<juce::XmlElement> document;
+    int reused=0;
+    Timings measured;
+    mutable juce::CriticalSection progressLock;
+    juce::String currentName;
+    std::atomic<int> total{0}, completed{0}, regions{0}, regionsCompleted{0};
+};
+
+// Only active during synchronous message-thread Edit construction. The
+// worker never creates or edits Tracktion objects.
+class ScopedProjectSamplePreparation
+{
+public:
+    explicit ScopedProjectSamplePreparation(ProjectSamplePreparation*);
+    ~ScopedProjectSamplePreparation();
+    ScopedProjectSamplePreparation(const ScopedProjectSamplePreparation&)=delete;
+    ScopedProjectSamplePreparation& operator=(const ScopedProjectSamplePreparation&)=delete;
+private:
+    ProjectSamplePreparation* previous;
+};
+
 struct GuidedBuild
 {
     enum class Layout { pitched, percussion };
@@ -96,6 +146,12 @@ public:
     juce::String stateError() const { return restoreError; }
     bool sendArticulation (const studio::ArticulationMapping&);
     int activeKeyswitch (int channel) const { return renderer.activeKeyswitch (channel); }
+    bool articulationActive(const studio::ArticulationMapping&,int previewChannel) const;
+    std::array<juce::String,12> keyboardSwitchNames(int channel) const;
+    std::vector<studio::ArticulationMapping> noteArticulations(int channel) const;
+    int authoredSwitchForInput(int channel,int note) const noexcept;
+    void clearNoteArticulationChase() noexcept;
+    void queueNoteArticulationChase(int channel,int note);
     bool noteActive (int note) const { return renderer.noteActive (note); }
     void preview (int source, int channel, int note, int velocity, int zone = -1, int first = -1, int end = -1);
     void previewRange (int zone, int first, int end);
@@ -116,6 +172,8 @@ public:
         std::map<std::string, std::string> installationMacros;
         bool fluteDynamicsFallback = false; // Explicitly scoped GPO4 bank approximation.
         std::function<juce::Result(studio::sfz::Document&)> reviewSourceRepair; // Local evidence only; no source mutation.
+        const studio::sfz::SourceSyntax* sourceSyntax = nullptr;
+        bool controllerOffsets = false;
     };
     static juce::Result prepareSfz (const juce::File&, const Instrument& cache, Instrument&, juce::String& report,
                                    std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr,
@@ -178,6 +236,9 @@ private:
     std::array<Preview, queueSize> queue {};
     std::atomic<unsigned> writeIndex { 0 }, readIndex { 0 };
     std::atomic<bool> previewOverflow { false };
+    // One pending, revision-bound switch per MIDI channel. Published by
+    // the UI before Play and consumed after reset in a playing callback.
+    std::array<std::atomic<std::uint64_t>,16> noteArticulationChase {};
 };
 
 juce::String instrumentDocument (const Instrument&, const juce::File& base);

@@ -17,12 +17,13 @@ float signal (int frame, int channel)
         + 0.16 * std::sin (frame * 0.027 + channel * 0.7));
 }
 
-std::shared_ptr<Sample> makeSample (bool streamed, bool stereo, std::atomic<unsigned>& decodes)
+std::shared_ptr<Sample> makeSample (bool streamed, bool stereo, std::atomic<unsigned>& decodes, StreamLayout layout = StreamLayout::standard)
 {
     auto sample = std::make_shared<Sample>();
     sample->rate = 48000;
     sample->totalFrames = length;
-    const int frames = streamed ? streamPreloadFrames : length;
+    const int page=pageFramesFor(layout);
+    const int frames = streamed ? 2*page : length;
     sample->left.resize (frames);
     if (stereo) sample->right.resize (frames);
     for (int i = 0; i < frames; ++i)
@@ -42,9 +43,9 @@ std::shared_ptr<Sample> makeSample (bool streamed, bool stereo, std::atomic<unsi
                     if (r) r[n] = signal (first + n, 1);
                 }
                 return true;
-            });
-        assert (sample->stream->prime (streamPreloadFrames));
-        assert (sample->stream->prime (streamPreloadFrames + streamPageFrames));
+            },layout);
+        assert (sample->stream->prime (2*page));
+        assert (sample->stream->prime (3*page));
     }
     return sample;
 }
@@ -66,16 +67,17 @@ Bank bankFor (const std::shared_ptr<Sample>& sample, bool loop, int start)
     b.buildIndex();
     return b;
 }
-void compare (bool stereo, bool loop, bool offline, int start, int note)
+void compare (bool stereo, bool loop, bool offline, int start, int note, StreamLayout layout = StreamLayout::standard)
 {
     std::atomic<unsigned> decodes { 0 };
     auto resident = makeSample (false, stereo, decodes);
-    auto streamed = makeSample (true, stereo, decodes);
+    auto streamed = makeSample (true, stereo, decodes, layout);
     assert (streamed->bytes() < resident->bytes());
     assert (streamed->frameCount() == resident->frameCount());
-    assert (streamed->left.size() == streamPreloadFrames);
+    const auto preload=2*pageFramesFor(layout);
+    assert (streamed->left.size() == static_cast<std::size_t>(preload));
     auto a = bankFor (resident, loop, start), b = bankFor (streamed, loop, start);
-    if (start >= streamPreloadFrames) assert (streamed->stream->prime (start));
+    if (start >= preload) assert (streamed->stream->prime (start));
     if (loop) assert (streamed->stream->prime (b.zones[0].loopStart));
     Engine reference, actual;
     reference.prepare (48000); actual.prepare (48000);
@@ -197,6 +199,74 @@ void workerDiskTest()
     cache.reset();
 }
 
+void requestQueueTest()
+{
+    const int page = pageFramesFor (StreamLayout::compact);
+    std::vector<int> decoded;
+    StreamCache cache (80 * page, false,
+        [&](int first, int count, float* l, float*)
+        {
+            decoded.push_back (first / page);
+            std::fill_n (l, count, float(first / page));
+            return true;
+        }, StreamLayout::compact);
+
+    // Both pages map to the same original request slot. Neither may be lost.
+    cache.requestFrame (2 * page);
+    cache.requestFrame (34 * page);
+    cache.requestFrame (2 * page);
+    assert (decoded.empty() && cache.pending() && cache.requestDrops() == 0);
+    cache.service();
+    assert (decoded.size() == 2);
+    assert (std::find(decoded.begin(), decoded.end(), 2) != decoded.end());
+    assert (std::find(decoded.begin(), decoded.end(), 34) != decoded.end());
+
+    // Saturation must not overwrite previously accepted requests or decode
+    // on the producer. A dropped request can be retried after service.
+    decoded.clear();
+    for (int n = 40; n < 40 + streamRequestSlots; ++n) cache.requestFrame(n * page);
+    cache.requestFrame ((40 + streamRequestSlots) * page);
+    assert (decoded.empty() && cache.requestDrops() == 1);
+    cache.service();
+    assert (decoded.size() == streamRequestSlots);
+    for (int n = 40; n < 40 + streamRequestSlots; ++n)
+        assert (std::find(decoded.begin(), decoded.end(), n) != decoded.end());
+    cache.requestFrame ((40 + streamRequestSlots) * page);
+    cache.service();
+    assert (decoded.back() == 40 + streamRequestSlots);
+}
+
+void pairedReadTest()
+{
+    for (const auto layout : {StreamLayout::standard, StreamLayout::compact})
+    {
+        const auto page = pageFramesFor(layout);
+        std::atomic<unsigned> decodes {0};
+        auto s = makeSample (true, true, decodes, layout);
+        assert (s->stream->prime (4 * page));
+        assert (s->stream->prime (5 * page));
+        StreamCache::Cursor primary, secondary, third, fourth;
+        float al=0, ar=0, bl=0, br=0;
+        const auto pair = [&](int a, int b)
+        {
+            const auto before = decodes.load();
+            assert (s->readPair(a,b,primary,secondary,al,ar,bl,br,false));
+            assert (al==signal(a,0) && ar==signal(a,1));
+            assert (bl==signal(b,0) && br==signal(b,1));
+            assert (decodes.load()==before);
+        };
+        pair(2*page-1,2*page); // preload boundary
+        pair(2*page,2*page+1);
+        pair(3*page-1,3*page); // page boundary
+        pair(3*page,3*page+1);
+        pair(3*page+2,2*page); // non-adjacent loop boundary
+        pair(3*page+3,3*page+4); // secondary must release old pin
+        assert (third.read(*s->stream,4*page,al,ar,false));
+        assert (fourth.read(*s->stream,5*page,al,ar,false));
+        assert (s->stream->prime(6*page)); // compact cache still has an evictable slot
+    }
+}
+
 void failureTest()
 {
     auto sample = std::make_shared<Sample>();
@@ -232,7 +302,11 @@ int main()
     compare (true, false, false, 0, 60);
     compare (false, true, false, 0, 64);
     compare (true, true, true, 6 * streamPageFrames + 177, 67);
+    compare (true, false, false, 0, 60, StreamLayout::compact);
+    compare (true, true, true, 6 * streamPageFrames + 177, 67, StreamLayout::compact);
     workerDiskTest();
+    requestQueueTest();
+    pairedReadTest();
     failureTest();
     std::puts ("Sampler disk streaming: resident equivalence, loops, offline, disk worker, pin safety and failure handling passed.");
 }

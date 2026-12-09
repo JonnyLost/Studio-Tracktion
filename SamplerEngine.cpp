@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SamplerEngine.h"
+#include <stdexcept>
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -54,31 +55,109 @@ float velocityWeight (const Zone& z, int v) noexcept
 void Bank::buildIndex()
 {
     indexed=false;
-    for(auto& list:noteZones)list.clear();
-    if(zones.size()>maxZones)return;
+    for(auto& notes:eventZones)for(auto& list:notes)list.clear();
+    if(zones.size()>maxZones)throw std::length_error("Sampler bank exceeds region capacity.");
+    std::array<ZoneEvent,maxGroups> events{};
+    groupPositions.fill(-1);
+    switchChannels.fill(0);
+    shareOmniLiveSwitches=true;
+    releaseGroupPositions.clear();
+    liveLayerGroups.reset();
+    for(auto& mask:liveLayerControllers)mask.reset();
+    hasSoloGroup=false;
+    for(std::size_t i=0;i<groups.size();++i)
+    {
+        const auto& g=groups[i];
+        if(!validGroup(g))continue;
+        const auto id=static_cast<std::size_t>(g.id);
+        events[id]=!g.releaseTrigger?ZoneEvent::attack:g.releaseKey?ZoneEvent::keyRelease:ZoneEvent::release;
+        groupPositions[id]=static_cast<int>(i);
+        hasSoloGroup|=g.solo;
+        if(g.releaseTrigger)releaseGroupPositions.push_back(i);
+        if(g.trigger==GroupTrigger::controller&&!g.releaseTrigger)liveLayerGroups.set(id);
+        if(g.trigger==GroupTrigger::keyswitch)
+        {
+            if(g.channel!=0)shareOmniLiveSwitches=false;
+            const auto channels=g.channel?std::uint16_t(1u<<(g.channel-1)):std::uint16_t(0xffffu);
+            const auto low=g.switchLow<0?g.key:g.switchLow;
+            const auto high=g.switchHigh<0?std::max(g.key,g.keyHigh):g.switchHigh;
+            for(int note=low;note<=high;++note)switchChannels[static_cast<std::size_t>(note)]|=channels;
+        }
+    }
+    // Keep a whole folder on its original note-on policy if it contains
+    // any mapping that cannot safely be independently started/stopped.
+    for(const auto& z:zones){
+        if(z.folder<0||z.folder>=maxGroups)continue;
+        if(!validMapping(z)||!z.sample||z.sample->frameCount()<2||z.oneShot
+            ||z.group||z.chokeGroup||z.offBy||z.sfz.sourcePolyphony||z.sfz.sourceNotePolyphony)
+            liveLayerGroups.reset(static_cast<std::size_t>(z.folder));
+    }
+    for(const auto& g:groups){
+        if(!validGroup(g)||!liveLayerGroups.test(static_cast<std::size_t>(g.id)))continue;
+        const auto id=static_cast<std::size_t>(g.id);
+        liveLayerControllers[static_cast<std::size_t>(g.controller)].set(id);
+        for(int i=0;i<g.extraCcCount;++i)
+            liveLayerControllers[static_cast<std::size_t>(g.extraCc[static_cast<std::size_t>(i)].controller)].set(id);
+    }
     for(std::size_t i=0;i<zones.size();++i)
     {
         const auto& z=zones[i];
-        if(!validMapping(z)||!z.sample)continue;
-        for(int note=z.low;note<=z.high;++note)noteZones[static_cast<std::size_t>(note)].push_back(static_cast<std::uint16_t>(i));
+        if(!validMapping(z)||!z.sample||z.sample->frameCount()<2)continue;
+        const auto event=events[static_cast<std::size_t>(z.folder)];
+        auto& notes=eventZones[static_cast<std::size_t>(event)];
+        for(int note=z.low;note<=z.high;++note)notes[static_cast<std::size_t>(note)].push_back(static_cast<std::uint16_t>(i));
+    }
+    // Assign an octave of alternate input keys only to unused pitches.
+    // Any mapped musical range (even missing media) and any authored
+    // keyswitch domain takes precedence. Never change an authored pitch.
+    std::bitset<12> musical;
+    GroupMask playableGroups;
+    for(const auto& z:zones){
+        if(z.folder>=0&&z.folder<maxGroups&&z.sample&&validMapping(z))
+            playableGroups.set(static_cast<std::size_t>(z.folder));
+        for(int note=std::max(0,z.low);note<=std::min(11,z.high);++note)
+            musical.set(static_cast<std::size_t>(note));
+    }
+    for(int ch=0;ch<16;++ch){
+        auto& aliases=switchAliases[static_cast<std::size_t>(ch)];
+        aliases.fill(-1);
+        std::bitset<128> assigned;
+        for(const auto& g:groups){
+            if(!validGroup(g)||g.trigger!=GroupTrigger::keyswitch||g.releaseTrigger||g.mute
+                ||g.extraCcCount||!playableGroups.test(static_cast<std::size_t>(g.id))
+                ||(g.channel&&g.channel!=ch+1)||assigned.test(static_cast<std::size_t>(g.key)))continue;
+            if(g.key<12){assigned.set(static_cast<std::size_t>(g.key));continue;}
+            for(int low=0;low<12;++low){
+                if(musical.test(static_cast<std::size_t>(low))||switchChannels[static_cast<std::size_t>(low)]
+                    ||aliases[static_cast<std::size_t>(low)]>=0)continue;
+                aliases[static_cast<std::size_t>(low)]=g.key;
+                assigned.set(static_cast<std::size_t>(g.key));
+                break;
+            }
+        }
     }
     indexed=true;
 }
 const Group* Engine::groupFor (int id) const noexcept
 {
-    return id>=0&&id<maxGroups?groupLookup[static_cast<std::size_t>(id)]:nullptr;
+    if (id < 0 || id >= maxGroups) return nullptr;
+    const auto index=static_cast<std::size_t>(id);
+    if (!bank || !bank->indexed) return groupLookup[index];
+    const auto position=bank->groupPositions[index];
+    return position<0?nullptr:&bank->groups[static_cast<std::size_t>(position)];
 }
 bool Engine::audible (int id) const noexcept
 {
     const auto* g = groupFor (id);
     return g ? ! g->mute && (! anySolo || g->solo) : ! anySolo;
 }
-bool Engine::groupMatches (const Group& g, int channel) const noexcept
+bool Engine::groupMatches (const Group& g, int channel, bool deferPianoPedals) const noexcept
 {
     if (g.channel && g.channel != channel + 1) return false;
     const auto& c = channels[static_cast<std::size_t> (channel)];
     for(int i=0;i<g.extraCcCount;++i){
         const auto& cc=g.extraCc[static_cast<std::size_t>(i)];
+        if(deferPianoPedals&&(cc.controller==64||cc.controller==67))continue;
         const auto value=c.cc[static_cast<std::size_t>(cc.controller)];
         if(value<cc.low||value>cc.high)return false;
     }
@@ -90,10 +169,92 @@ bool Engine::groupMatches (const Group& g, int channel) const noexcept
             if (first.trigger == GroupTrigger::keyswitch && (! first.channel || first.channel == channel + 1)) { key = first.key; break; }
         return key >= g.key && key <= std::max(g.key,g.keyHigh);
     }
-    return g.trigger != GroupTrigger::controller || (c.cc[static_cast<std::size_t> (g.controller)] >= g.ccLow && c.cc[static_cast<std::size_t> (g.controller)] <= g.ccHigh);
+    return g.trigger != GroupTrigger::controller
+        || (deferPianoPedals && (g.controller==64||g.controller==67))
+        || (c.cc[static_cast<std::size_t> (g.controller)] >= g.ccLow && c.cc[static_cast<std::size_t> (g.controller)] <= g.ccHigh);
 }
+
+bool Engine::pianoReleasePedalsMatch (const Group& g, int channel) const noexcept
+{
+    const auto& c=channels[static_cast<std::size_t>(channel)];
+    const auto match=[&](int cc,int low,int high)
+    {
+        if(cc!=64&&cc!=67)return true;
+        const auto value=c.cc[static_cast<std::size_t>(cc)];
+        return value>=low&&value<=high;
+    };
+    if(g.trigger==GroupTrigger::controller&&!match(g.controller,g.ccLow,g.ccHigh))return false;
+    for(int i=0;i<g.extraCcCount;++i){
+        const auto& cc=g.extraCc[static_cast<std::size_t>(i)];
+        if(!match(cc.controller,cc.low,cc.high))return false;
+    }
+    return true;
+}
+GroupMask Engine::matchingLiveLayers (int channel, const GroupMask& candidates) const noexcept
+{
+    GroupMask matches;
+    if(!bank->indexed||candidates.none())return matches;
+    for(const auto& g:bank->groups){
+        if(!validGroup(g)||g.trigger!=GroupTrigger::controller||g.releaseTrigger)continue;
+        const auto id=static_cast<std::size_t>(g.id);
+        if(candidates.test(id)&&audible(g.id)&&groupMatches(g,channel))matches.set(id);
+    }
+    return matches;
+}
+
+void Engine::updateLiveLayers (int channel, const GroupMask& before, const GroupMask& after) noexcept
+{
+    const auto disabled=before&~after;
+    const auto enabled=after&~before;
+    if(disabled.none()&&enabled.none())return;
+    if(disabled.any()){
+        for(auto& v:voices){
+            if(!v.sample||v.source!=0||v.channel!=channel||v.oneShot||!v.down
+                ||v.folder<0||v.folder>=maxGroups||!disabled.test(static_cast<std::size_t>(v.folder)))continue;
+            v.down=false;
+            release(v);
+            // At most a five-millisecond transition; never prolong a release.
+            v.releaseStep=std::max(v.releaseStep,float(v.level/std::max(1.0,outputRate*.005)));
+        }
+    }
+    if(enabled.none())return;
+    // Only real held MIDI notes can introduce new layers. The immutable
+    // attack index bounds the search to relevant pitches. Limit new voice
+    // starts per CC event to the current voice budget; under saturation
+    // later candidates are not queued or silently replayed.
+    int budget=settings.polyphony;
+    const auto& notes=bank->eventZones[static_cast<std::size_t>(ZoneEvent::attack)];
+    for(int note=0;note<128&&budget>0;++note){
+        const auto& strike=(*held)[0][static_cast<std::size_t>(channel)][static_cast<std::size_t>(note)];
+        if(!strike.velocity||strike.keyReleased)continue;
+        for(auto i:notes[static_cast<std::size_t>(note)]){
+            const auto& z=bank->zones[i];
+            if(!enabled.test(static_cast<std::size_t>(z.folder))
+                ||strike.velocity<z.soft||strike.velocity>z.hard)continue;
+            trigger(z,0,channel,note,strike.velocity,false,-1,-1,false,false,-1,true);
+            if(--budget==0)break;
+        }
+    }
+}
+
 bool Engine::controlNote (int channel, int note, bool on) noexcept
 {
+    if (bank->indexed)
+    {
+        const auto consumed=(bank->switchChannels[static_cast<std::size_t>(note)] & (1u<<channel)) != 0;
+        if(consumed){
+            if(on)channels[static_cast<std::size_t>(channel)].selectedKey=note;
+            return true;
+        }
+        if(note<12){
+            const int alias=bank->switchAliases[static_cast<std::size_t>(channel)][static_cast<std::size_t>(note)];
+            if(alias>=0){
+                if(on)channels[static_cast<std::size_t>(channel)].selectedKey=alias;
+                return true;
+            }
+        }
+        return false;
+    }
     for (const auto& g : bank->groups)
         if (validGroup(g) && g.trigger == GroupTrigger::keyswitch && note >= (g.switchLow<0?g.key:g.switchLow) && note <= (g.switchHigh<0?std::max(g.key,g.keyHigh):g.switchHigh) && (! g.channel || g.channel == channel + 1))
         {
@@ -103,10 +264,23 @@ bool Engine::controlNote (int channel, int note, bool on) noexcept
     return false;
 }
 
+bool validStartRange (const Zone& zone) noexcept
+{
+    if (zone.offsetController < 0) return zone.offsetController == -1;
+    if (zone.offsetController > 127 || zone.offsetDefault < 0 || zone.offsetDefault > 127) return false;
+    const auto low = std::int64_t(zone.start) + std::min(0, zone.offsetDepth);
+    const auto high = std::int64_t(zone.start) + std::max(0, zone.offsetDepth);
+    if (low < 0 || high >= std::numeric_limits<int>::max()
+        || (zone.end && high >= zone.end) || (zone.loop && high >= zone.loopEnd)) return false;
+    if (! zone.sample) return true;
+    return high < zone.sample->frameCount()
+        && (! zone.sample->stream || std::uint64_t(high) < zone.sample->left.size());
+}
+
 bool validMapping (const Zone& z) noexcept
 {
-    return z.root >= 0 && z.root <= 127 && z.low >= 0 && z.low <= z.high && z.high <= 127
-        && z.soft >= 1 && z.soft <= z.hard && z.hard <= 127 && z.group >= 0 && z.group <= maxGroups
+    return validStartRange(z) && z.root >= 0 && z.root <= 127 && z.low >= 0 && z.low <= z.high && z.high <= 127
+        && z.soft >= 1 && z.soft <= z.hard && z.hard <= 127 && z.group >= 0 && z.group <= maxSequences
         && ((z.sequenceLength==0&&z.sequencePosition==0)||(z.group>0&&z.sequenceLength>=2&&z.sequenceLength<=100&&z.sequencePosition>=1&&z.sequencePosition<=z.sequenceLength))
         && z.folder >= 0 && z.folder < maxGroups && z.loopCrossfade >= -1 && z.loopCrossfade <= 1000000
         && z.fadeIn >= 0 && z.fadeIn <= 127 && z.fadeOut >= 0 && z.fadeOut <= 127
@@ -144,30 +318,43 @@ void Engine::prepare (double rate) noexcept
 
 void Engine::use (const Bank& next) noexcept
 {
-    if (revision != next.sampleRevision)
+    if (next.zones.size() > maxZones) { panic(); bank = nullptr; return; }
+    // Changing an opt-in event policy invalidates held release snapshots.
+    // Keep MIDI controller state, but clear old voices and held notes.
+    const auto special=[](PedalMode mode){return mode==PedalMode::piano||mode==PedalMode::liveLayers;};
+    const bool eventPolicyChanged=settings.pedalMode!=next.settings.pedalMode
+        &&(special(settings.pedalMode)||special(next.settings.pedalMode));
+    if (revision != next.sampleRevision || eventPolicyChanged)
     {
         for (auto& voice : voices) voice = {};
-        for (auto& source : held) for (auto& channel : source) channel.fill ({});
+        for (auto& source : *held) for (auto& channel : source) channel.fill ({});
         roundRobin.fill (0);
         revision = next.sampleRevision;
     }
     bank = &next;
     settings = next.settings;
     settings.polyphony=std::clamp(settings.polyphony,1,maxVoices);
-    groupLookup.fill(nullptr);anySolo=false;
-    for(const auto& g:next.groups)if(validGroup(g))
-    {groupLookup[static_cast<std::size_t>(g.id)]=&g;anySolo|=g.solo;}
+    anySolo = next.hasSoloGroup;
+    if (!next.indexed)
+    {
+        groupLookup.fill(nullptr);anySolo=false;
+        for(const auto& g:next.groups)if(validGroup(g))
+        {groupLookup[static_cast<std::size_t>(g.id)]=&g;anySolo|=g.solo;}
+    }
     instrumentGain = amplitude (settings.gainDb);
     for (auto& voice : voices) if (voice.sample && controlNote (voice.channel, voice.note, false))
-    { voice.down = false; release (voice); held[static_cast<std::size_t> (voice.source)][static_cast<std::size_t> (voice.channel)][static_cast<std::size_t> (voice.note)] = {}; }
+    { voice.down = false; release (voice); (*held)[static_cast<std::size_t> (voice.source)][static_cast<std::size_t> (voice.channel)][static_cast<std::size_t> (voice.note)] = {}; }
     for (auto& voice : voices) if (voice.sample && ! voice.muted && ! audible (voice.folder)) { voice.muted = true; release (voice); voice.releaseStep = voice.level / 32; }
+    // Inactive slots are already empty. Avoid repeatedly zeroing their
+    // large modulation/region state on every audio block.
     for (int i = settings.polyphony; i < maxVoices; ++i)
-        voices[static_cast<std::size_t> (i)] = {};
+        if (auto& voice = voices[static_cast<std::size_t> (i)]; voice.sample)
+            voice = {};
 }
 
 void Engine::panic() noexcept
 {
-    for (auto& source : held) for (auto& channel : source) channel.fill ({});
+    for (auto& source : *held) for (auto& channel : source) channel.fill ({});
     voices.fill ({});
     channels.fill ({});
     roundRobin.fill (0);
@@ -219,9 +406,9 @@ void Engine::release (Voice& voice) noexcept
     }
 }
 
-void Engine::trigger (const Zone& zone, int source, int channel, int note, int velocity, bool releasing, int firstOverride, int endOverride, bool direct, bool legato, float inheritedReleaseGain) noexcept
+void Engine::trigger (const Zone& zone, int source, int channel, int note, int velocity, bool releasing, int firstOverride, int endOverride, bool direct, bool legato, float inheritedReleaseGain, bool liveLayerStart) noexcept
 {
-    if (! zone.sample || zone.sample->frameCount() < 2 || zone.start < 0 || zone.start >= zone.sample->frameCount()
+    if (! zone.sample || !validStartRange(zone) || zone.sample->frameCount() < 2 || zone.start < 0 || zone.start >= zone.sample->frameCount()
         || zone.end < 0 || (zone.end && (zone.end <= zone.start || zone.end > zone.sample->frameCount()))) return;
     // Source-group limits are independent of the native articulation folders,
     // sequence IDs and choke IDs. Apply a bounded short fade to the oldest
@@ -267,7 +454,15 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     *voice = {};
     voice->sample = zone.sample.get();
     const int frames = zone.sample->frameCount();
-    voice->position = std::clamp (zone.start, 0, frames - 1);
+    int startFrame = zone.start;
+    if (! direct && zone.offsetController >= 0)
+    {
+        const auto& state = channels[static_cast<std::size_t>(channel)];
+        const auto cc = static_cast<std::size_t>(zone.offsetController);
+        const int value = source == 0 && state.received.test(cc) ? state.cc[cc] : zone.offsetDefault;
+        startFrame += static_cast<int>(std::int64_t(zone.offsetDepth) * value / 127);
+    }
+    voice->position = startFrame;
     voice->end = zone.end > 0 ? std::clamp (zone.end, zone.start + 1, frames) : frames;
     voice->channel = channel;
     voice->note = note;
@@ -329,7 +524,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     // Manual legato is an attack approximation, not a sustain latch or
     // monophonic choke. Limit the offset to the actual playable range and
     // avoid skipping across a loop boundary; retain a short anti-click ramp.
-    if(legato && !voice->authoredLegato && !releasing && !voice->oneShot && voice->sfz.enabled){
+    if(legato && zone.offsetController < 0 && !voice->authoredLegato && !releasing && !voice->oneShot && voice->sfz.enabled){
         const auto limit=voice->loop?std::min(voice->end,voice->loopEnd):voice->end;
         const auto available=std::max(0,limit-static_cast<int>(voice->position)-2);
         const auto skip=std::min(available/4,int(std::clamp(zone.sample->rate*.020,0.0,15360.0)));
@@ -341,6 +536,12 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     }
     if (firstOverride >= 0 && endOverride > firstOverride && endOverride <= frames)
     { voice->position = firstOverride; voice->end = endOverride; voice->loop = false; voice->oneShot = true; }
+    if(liveLayerStart){
+        // Existing output transition ramp fades the newly opened layer
+        // in from silence without changing its programmed envelope.
+        voice->exitL=voice->exitR=0;
+        voice->exitTotal=voice->exitFrames=std::max(1,int(outputRate*.005));
+    }
     if (source != 0) voice->previewFrames = static_cast<int> (outputRate * 0.045);
 }
 
@@ -353,64 +554,113 @@ void Engine::start (int source, int channel, int note, int velocity) noexcept
         c.lastMusicalNote=note;
         c.polyPressure[static_cast<std::size_t>(note)]=0;
     }
-    // Retriggering a pitch releases the previous sustained strike on that source.
+    // Legacy retrigger behavior remains unchanged. In opt-in piano mode,
+    // released strikes can continue under the damper pedal. A duplicate
+    // note-on without an intervening note-off is still a replacement.
+    const bool pianoSustain=source==0&&settings.pedalMode==PedalMode::piano
+        &&channels[static_cast<std::size_t>(channel)].pedal;
     for (auto& voice : voices)
         if (voice.sample && voice.source == source && voice.channel == channel && voice.note == note && ! voice.oneShot)
         {
+            if(pianoSustain&&!voice.down)
+            {
+                // Earlier strikes of a vibrating string do not continue
+                // indefinitely at full independent amplitude. Native
+                // approximation: halve their remaining amplitude per
+                // restrike, smoothing over 5 ms. Very quiet old strikes
+                // retire instead of filling the entire voice pool.
+                if(voice.stage!=Voice::release){
+                    voice.pianoTarget*=.5f;
+                    if(voice.pianoTarget<.03125f)voice.pianoTarget=0;
+                    voice.pianoStep=(voice.pianoGain-voice.pianoTarget)
+                        /float(std::max(1.0,outputRate*.005));
+                }
+                continue;
+            }
             voice.down = false;
             release (voice);
         }
 
-    auto& strike = held[static_cast<std::size_t> (source)][static_cast<std::size_t> (channel)][static_cast<std::size_t> (note)];
+    auto& strike = (*held)[static_cast<std::size_t> (source)][static_cast<std::size_t> (channel)][static_cast<std::size_t> (note)];
     strike = {}; strike.velocity = static_cast<unsigned char> (velocity);
-    for (const auto& g : bank->groups)
-        if (validGroup(g) && g.releaseTrigger && groupMatches (g, channel) && audible (g.id)) strike.mask.set(static_cast<std::size_t>(g.id));
+    const auto enableRelease=[&](const Group& g)
+    {
+        // Latch non-pedal articulation conditions at strike time. In native
+        // piano mode only CC64 and CC67 are evaluated at the release event.
+        if (groupMatches(g,channel,source==0&&settings.pedalMode==PedalMode::piano)
+            && audible(g.id)) strike.mask.set(static_cast<std::size_t>(g.id));
+    };
+    if (bank->indexed)
+        for (auto i:bank->releaseGroupPositions) enableRelease(bank->groups[i]);
+    else
+        for (const auto& g:bank->groups) if (validGroup(g)&&g.releaseTrigger) enableRelease(g);
     const bool legato=source==0&&settings.pedalMode==PedalMode::legato&&channels[static_cast<std::size_t>(channel)].pedal;
     playZones (source, channel, note, velocity, false, strike.mask, legato);
 }
 
 void Engine::playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato, float inheritedReleaseGain, bool keyOnly) noexcept
 {
-    std::array<unsigned, maxGroups + 1> count {}, index {};
-    const auto matches = [=, this] (const Zone& z)
+    std::array<unsigned, maxSequences + 1> count {}, index {};
+    // Cache the articulation decision for each folder during this one event.
+    GroupMask checked, enabled;
+    const auto matches = [&](const Zone& z)
     {
-        const auto* g = groupFor (z.folder);
-        const bool enabled = g ? (releasing ? mask.test(static_cast<std::size_t>(g->id)) : groupMatches (*g, channel)) : true;
-        return enabled && audible (z.folder) && (g && g->releaseTrigger) == releasing && (!releasing || (g && g->releaseKey==keyOnly))
-            && z.sample && z.sample->frameCount() >= 2 && validMapping (z)
-            && note >= z.low && note <= z.high && velocity >= z.soft && velocity <= z.hard;
-    };
-
-    // Indexed banks visit only regions that span this key. One match
-    // evaluation per candidate, preserving original region/sequence order.
-    std::array<const Zone*,maxZones> eligible;
-    std::size_t used=0;
-    const auto consider=[&](const Zone& z)
-    {
-        if(used<eligible.size()&&matches(z))
+        if (velocity < z.soft || velocity > z.hard) return false;
+        const auto* g = groupFor(z.folder);
+        if (g)
         {
-            eligible[used++]=&z;
-            if(z.group!=0)++count[static_cast<std::size_t>(z.group)];
+            const auto id = static_cast<std::size_t>(g->id);
+            if (!checked.test(id))
+            {
+                checked.set(id);
+                enabled.set(id, audible(z.folder)
+                    && (releasing ? (mask.test(id)
+                        && (source!=0||settings.pedalMode!=PedalMode::piano||pianoReleasePedalsMatch(*g,channel)))
+                        : groupMatches(*g, channel)));
+            }
+            return enabled.test(id);
+        }
+        return !releasing && audible(z.folder);
+    };
+    const auto event = releasing ? (keyOnly ? ZoneEvent::keyRelease : ZoneEvent::release) : ZoneEvent::attack;
+    const auto visit = [&](const auto& action)
+    {
+        if (bank->indexed)
+        {
+            const auto& notes = bank->eventZones[static_cast<std::size_t>(event)];
+            for (auto i : notes[static_cast<std::size_t>(note)])
+                if (const auto& z = bank->zones[i]; matches(z)) action(z);
+        }
+        else
+        {
+            // Direct engine callers may pass a small mutable bank without an index.
+            for (const auto& z : bank->zones)
+            {
+                const auto* g = groupFor(z.folder);
+                if (z.sample && z.sample->frameCount() >= 2 && validMapping(z)
+                    && note >= z.low && note <= z.high && (g && g->releaseTrigger) == releasing
+                    && (!releasing || (g && g->releaseKey == keyOnly)) && matches(z)) action(z);
+            }
         }
     };
-    if(bank->indexed)
-        for(auto i:bank->noteZones[static_cast<std::size_t>(note)])consider(bank->zones[i]);
-    else
-        for(const auto& z:bank->zones)consider(z);
-    // Resolve the sequence selection first; choke only existing voices, not
-    // other layers of the same incoming strike. IDs are independent of folders.
-    std::size_t selected=0;
-    for(std::size_t i=0;i<used;++i)
+    bool hasChoke = false;
+    visit([&](const Zone& z)
     {
-        const auto& z=*eligible[i];
-        const auto group=static_cast<std::size_t>(z.group);
-        if(group==0||(z.sequenceLength>0?unsigned(z.sequencePosition-1)==roundRobin[group]%unsigned(z.sequenceLength):index[group]++==roundRobin[group]%count[group]))
-            eligible[selected++]=&z;
-    }
-    for(std::size_t i=0;i<selected;++i)
+        if (z.group) ++count[static_cast<std::size_t>(z.group)];
+        hasChoke |= z.chokeGroup > 0;
+    });
+    const auto selected = [&](const Zone& z)
     {
-        const auto id=eligible[i]->chokeGroup;
-        if(id<=0)continue;
+        const auto group = static_cast<std::size_t>(z.group);
+        return group == 0 || (z.sequenceLength > 0
+            ? unsigned(z.sequencePosition - 1) == roundRobin[group] % unsigned(z.sequenceLength)
+            : index[group]++ == roundRobin[group] % count[group]);
+    };
+    // Choke pre-existing voices before triggering any selected layer.
+    if (hasChoke) visit([&](const Zone& z)
+    {
+        if (!selected(z) || z.chokeGroup <= 0) return;
+        const auto id = z.chokeGroup;
         for(auto& v:voices){
             if(!v.sample||v.source!=source||v.channel!=channel||v.offBy!=id)continue;
             v.down=false;
@@ -422,9 +672,13 @@ void Engine::playZones (int source, int channel, int note, int velocity, bool re
             // Never prolong an existing release or restart its fade.
             v.releaseStep=alreadyReleasing?std::max(previousStep,chokeStep):chokeStep;
         }
-    }
-    for(std::size_t i=0;i<selected;++i)
-        trigger(*eligible[i],source,channel,note,velocity,releasing,-1,-1,false,legato,inheritedReleaseGain);
+    });
+    index.fill(0);
+    visit([&](const Zone& z)
+    {
+        if (selected(z))
+            trigger(z,source,channel,note,velocity,releasing,-1,-1,false,legato,inheritedReleaseGain);
+    });
 
     for (std::size_t group = 1; group < roundRobin.size(); ++group)
         if (count[group] != 0)
@@ -433,7 +687,7 @@ void Engine::playZones (int source, int channel, int note, int velocity, bool re
 
 void Engine::releaseSamples (int source, int channel, int note, bool keyOnly) noexcept
 {
-    auto& strike = held[static_cast<std::size_t> (source)][static_cast<std::size_t> (channel)][static_cast<std::size_t> (note)];
+    auto& strike = (*held)[static_cast<std::size_t> (source)][static_cast<std::size_t> (channel)][static_cast<std::size_t> (note)];
     if (! strike.velocity || (keyOnly && strike.keyReleased)) return;
     const auto velocity = strike.velocity; const auto mask = strike.mask;
     if(keyOnly)strike.keyReleased=true;else strike = {};
@@ -453,8 +707,10 @@ void Engine::releaseSamples (int source, int channel, int note, bool keyOnly) no
 void Engine::stop (int source, int channel, int note) noexcept
 {
     if (controlNote (channel, note, false)) return;
-    auto& strike = held[static_cast<std::size_t> (source)][static_cast<std::size_t> (channel)][static_cast<std::size_t> (note)];
-    const bool sustain=source==0&&settings.pedalMode==PedalMode::sustain&&channels[static_cast<std::size_t>(channel)].pedal;
+    auto& strike = (*held)[static_cast<std::size_t> (source)][static_cast<std::size_t> (channel)][static_cast<std::size_t> (note)];
+    const bool sustain=source==0
+        &&(settings.pedalMode==PedalMode::sustain||settings.pedalMode==PedalMode::piano)
+        &&channels[static_cast<std::size_t>(channel)].pedal;
     releaseSamples (source, channel, note, true);
     if (sustain) strike.pending = strike.velocity!=0;
     else releaseSamples (source, channel, note);
@@ -472,7 +728,7 @@ void Engine::preview (int source, int channel, int note, int velocity, int zone,
     if (! bank || source < 0 || source > 3 || channel < 0 || channel > 15 || note > 127 || velocity < 0 || velocity > 127) return;
     if (note < 0)
     {
-        for (auto& channelHeld : held[static_cast<std::size_t> (source)]) channelHeld.fill ({});
+        for (auto& channelHeld : (*held)[static_cast<std::size_t> (source)]) channelHeld.fill ({});
         for (auto& voice : voices)
             if (voice.source == source)
                 voice = {};
@@ -493,7 +749,7 @@ void Engine::preview (int source, int channel, int note, int velocity, int zone,
     }
 }
 
-void Engine::midi (int status, int data1, int data2) noexcept
+void Engine::midi (int status, int data1, int data2, bool sharedLive) noexcept
 {
     if (! bank || data1 < 0 || data1 > 127 || data2 < 0 || data2 > 127) return;
     const int channel = status & 15;
@@ -502,14 +758,29 @@ void Engine::midi (int status, int data1, int data2) noexcept
     {
         case 0x80: stop (0, channel, data1); break;
         case 0x90:
-            if (data2 != 0) start (0, channel, data1, data2);
-            else stop (0, channel, data1);
+            if(data2!=0){
+                // Only explicitly live input on an entirely omni-switch
+                // bank shares the latch. Musical notes, explicit channel
+                // maps, and all sequenced MIDI retain independent channels.
+                if(sharedLive&&bank->indexed&&bank->shareOmniLiveSwitches
+                    &&controlNote(channel,data1,true)){
+                    const int key=state.selectedKey;
+                    for(auto& c:channels)c.selectedKey=key;
+                }else start(0,channel,data1,data2);
+            }else stop(0,channel,data1);
             break;
         case 0xa0: state.polyPressure[static_cast<std::size_t>(data1)]=static_cast<unsigned char>(data2); break;
         case 0xd0: state.pressure = static_cast<float> (data1) / 127.0f; break;
         case 0xe0: state.bend = (static_cast<float> (data1 | (data2 << 7)) - 8192) / 8192; break;
         case 0xb0:
         {
+            GroupMask liveCandidates, previousLayers;
+            if(settings.pedalMode==PedalMode::liveLayers&&bank->indexed){
+                if(data1==121)liveCandidates=bank->liveLayerGroups;
+                else if(data1<120&&state.cc[static_cast<std::size_t>(data1)]!=data2)
+                    liveCandidates=bank->liveLayerControllers[static_cast<std::size_t>(data1)];
+                if(liveCandidates.any())previousLayers=matchingLiveLayers(channel,liveCandidates);
+            }
             state.cc[static_cast<std::size_t> (data1)] = static_cast<unsigned char> (data2);
             state.received.set(static_cast<std::size_t>(data1));
             if (data1 == 1) { state.modulation = static_cast<float> (data2) / 127.0f; state.modulationReceived = true; }
@@ -519,8 +790,8 @@ void Engine::midi (int status, int data1, int data2) noexcept
             if (data1 == 64) state.pedal = data2 >= 64;
             if (data1 == 121) state = {};
             if ((data1 == 64 || data1 == 121) && ! state.pedal)
-                for (int n = 0; n < 128; ++n) if (held[0][static_cast<std::size_t> (channel)][static_cast<std::size_t> (n)].pending) releaseSamples (0, channel, n);
-            if (data1 == 120 || data1 == 123) held[0][static_cast<std::size_t> (channel)].fill ({});
+                for (int n = 0; n < 128; ++n) if ((*held)[0][static_cast<std::size_t> (channel)][static_cast<std::size_t> (n)].pending) releaseSamples (0, channel, n);
+            if (data1 == 120 || data1 == 123) (*held)[0][static_cast<std::size_t> (channel)].fill ({});
             if (data1 == 64 || data1 >= 120)
                 for (auto& voice : voices)
                 {
@@ -533,8 +804,16 @@ void Engine::midi (int status, int data1, int data2) noexcept
                         release (voice);
                     }
                     if ((data1 == 64 || data1 == 121) && ! state.pedal && ! voice.down && ! voice.oneShot)
-                        release (voice);
+                    {
+                        // A currently held key keeps its damper lifted even
+                        // when the sustain pedal rises. Older strikes on that
+                        // pitch decay until the held key is released.
+                        const auto& strike=(*held)[0][static_cast<std::size_t>(channel)][static_cast<std::size_t>(voice.note)];
+                        if(settings.pedalMode!=PedalMode::piano||!strike.velocity||strike.keyReleased)
+                            release (voice);
+                    }
                 }
+            if(liveCandidates.any())updateLiveLayers(channel,previousLayers,matchingLiveLayers(channel,liveCandidates));
             break;
         }
         default: break;
@@ -551,33 +830,38 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
     // count multiple sample layers for the same pitch as separate notes.
     // Use the outgoing envelope level so fading notes gradually relinquish
     // their share. This is conservative gain compensation, not a limiter.
-    std::array<std::array<float,128>,16> noteWeights{};
+    std::array<float,16> overlapTarget{},overlapStart{};
+    overlapTarget.fill(1.f);
+    // Ordinary sustain and disabled pedal modes have no legato weights.
+    // Retain the return-to-unity ramp, but skip building and summing the
+    // 2,048-note table unless this bank actually uses legato compensation.
     if(settings.pedalMode==PedalMode::legato){
+        std::array<std::array<float,128>,16> noteWeights{};
         for(const auto& v:voices){
             if(!v.sample||v.source!=0||!v.orchestral||v.authoredLegato||v.muted||!channels[static_cast<std::size_t>(v.channel)].pedal)continue;
             auto& weight=noteWeights[static_cast<std::size_t>(v.channel)][static_cast<std::size_t>(v.note)];
             const float estimate=(v.stage==Voice::release||v.oneShot)?v.level:1.f;
             weight=std::max(weight,estimate);
         }
+        for(std::size_t ch=0;ch<channels.size();++ch){
+            float total=0;
+            for(float weight:noteWeights[ch])total+=weight;
+            overlapTarget[ch]=1.f/std::max(1.f,total);
+        }
     }
-    std::array<float,16> overlapTarget{},overlapStart{};
     const float overlapStep=1.f/float(std::max(1.0,.005*outputRate));
-    for(std::size_t ch=0;ch<channels.size();++ch){
-        float total=0;
-        for(float weight:noteWeights[ch])total+=weight;
-        overlapTarget[ch]=1.f/std::max(1.f,total);
+    for(std::size_t ch=0;ch<channels.size();++ch)
         overlapStart[ch]=channels[ch].overlapGain;
-    }
     const auto overlapAt=[&](std::size_t ch,int frame){
         const float start=overlapStart[ch],target=overlapTarget[ch];
         const float movement=overlapStep*float(frame+1);
         return start+std::clamp(target-start,-movement,movement);
     };
+    const Channel previewChannel;
     for (int voiceIndex=0;voiceIndex<settings.polyphony;++voiceIndex)
     {
         auto& v=voices[static_cast<std::size_t>(voiceIndex)];
         if (v.sample == nullptr) continue;
-        const Channel previewChannel;
         const auto& channel = v.source == 0 ? channels[static_cast<std::size_t> (v.channel)] : previewChannel;
         const double bendRange=v.sfz.enabled&&v.sfz.sourceBend?(channel.bend>=0?v.sfz.bendUpCents:-v.sfz.bendDownCents)*.01:settings.bendRange;
         const double step = v.baseStep * pitchRatio (settings.semitones + channel.bend * bendRange);
@@ -613,15 +897,16 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
         {
             const auto position = static_cast<int> (v.position);
             stream->requestFrame (position);
-            if (position <= v.sample->frameCount() - streamPageFrames - 1)
-                stream->requestFrame (position + streamPageFrames);
-            if (position <= v.sample->frameCount() - 2 * streamPageFrames - 1)
-                stream->requestFrame (position + 2 * streamPageFrames);
-            if (v.loop && v.loopEnd - position <= 2 * streamPageFrames)
+            const auto pageFrames=stream->framesPerPage();
+            if (position <= v.sample->frameCount() - pageFrames - 1)
+                stream->requestFrame (position + pageFrames);
+            if (position <= v.sample->frameCount() - 2 * pageFrames - 1)
+                stream->requestFrame (position + 2 * pageFrames);
+            if (v.loop && v.loopEnd - position <= 2 * pageFrames)
             {
                 stream->requestFrame (v.loopStart);
-                if (v.loopStart <= v.sample->frameCount() - streamPageFrames - 1)
-                    stream->requestFrame (v.loopStart + streamPageFrames);
+                if (v.loopStart <= v.sample->frameCount() - pageFrames - 1)
+                    stream->requestFrame (v.loopStart + pageFrames);
             }
         }
 
@@ -647,7 +932,10 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
                 case Voice::release: v.level = std::max (0.0f, v.level - v.releaseStep); break;
             }
 
-            if (v.position >= length || (v.stage == Voice::release && v.level <= 0))
+            if(v.pianoGain>v.pianoTarget)
+                v.pianoGain=std::max(v.pianoTarget,v.pianoGain-v.pianoStep);
+            if (v.position >= length || (v.stage == Voice::release && v.level <= 0)
+                || v.pianoGain<=0)
             {
                 v = {};
                 break;
@@ -692,7 +980,7 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
             }
             const auto endFade = v.loop ? 1.0 : std::min (1.0, (length - v.position) / (32 * advance));
             if(dynamicGain)v.controllerGain+=gainSlew*(targetGain-v.controllerGain);
-            const auto level = v.level * gain * v.controllerGain * modGain * static_cast<float> (endFade);
+            const auto level = v.level * gain * v.controllerGain * modGain * v.pianoGain * static_cast<float> (endFade);
             float l = 0, r = 0;
             if (! stream)
             {
@@ -705,9 +993,7 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
                                  float& outL, float& outR)
                 {
                     float al = 0, ar = 0, bl = 0, br = 0;
-                    const bool firstOK = v.sample->readFrame (a, c1, al, ar, offline);
-                    const bool nextOK = v.sample->readFrame (b, c2, bl, br, offline);
-                    if (! firstOK || ! nextOK) return false;
+                    if (! v.sample->readPair (a, b, c1, c2, al, ar, bl, br, offline)) return false;
                     outL = std::lerp (al, bl, fraction);
                     outR = std::lerp (ar, br, fraction);
                     return true;

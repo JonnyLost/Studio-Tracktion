@@ -14,7 +14,7 @@
 
 namespace studio::sampler
 {
-constexpr int maxVoices = 128, maxZones = 2048, maxGroups = 128;
+constexpr int maxVoices = 128, maxZones = 8192, maxGroups = 512, maxSequences = 128;
 constexpr std::size_t maxSampleBytes = 64 * 1024 * 1024;
 constexpr std::size_t maxBankBytes = 256 * 1024 * 1024;
 
@@ -45,6 +45,18 @@ struct Sample
             return true;
         }
         return stream && cursor.read (*stream, frame, l, r, offline);
+    }
+    bool readPair (int first, int next, StreamCache::Cursor& primary, StreamCache::Cursor& secondary,
+                   float& al, float& ar, float& bl, float& br, bool offline) const noexcept
+    {
+        if (stream && first >= 0 && next >= 0
+            && static_cast<std::size_t>(first) >= left.size()
+            && static_cast<std::size_t>(next) >= left.size())
+            return primary.readPair (*stream, first, next, secondary, al, ar, bl, br, offline);
+        // Includes the immutable preload and its boundary with streamed data.
+        const bool firstOK = readFrame (first, primary, al, ar, offline);
+        const bool nextOK = readFrame (next, secondary, bl, br, offline);
+        return firstOK && nextOK;
     }
 };
 
@@ -83,6 +95,7 @@ struct Zone
     int sequenceLength=0,sequencePosition=0; // Explicit positions can contain multiple simultaneous layers.
     int folder = 0, loopCrossfade = -1; // -1 preserves legacy 64-frame smoothing.
     int fadeIn = 0, fadeOut = 0; // Velocity steps inside the zone range.
+    int offsetController = -1, offsetDepth = 0, offsetDefault = 0; // Trigger-time linear MIDI CC, in frames.
     int chokeGroup=0, offBy=0; // Independent of articulation folder and sequence.
     float chokeSeconds=.01f; // Native timed linear fade; zero uses a one-frame cutoff.
     std::shared_ptr<const Sample> sample;
@@ -114,7 +127,8 @@ struct Group
 bool validGroup (const Group&) noexcept;
 float velocityWeight (const Zone&, int velocity) noexcept;
 
-enum class PedalMode { sustain=0, disabled=1, legato=2 };
+// Piano is an explicit native policy, not an ARIA virtual-controller mapping.
+enum class PedalMode { sustain=0, disabled=1, legato=2, piano=3, liveLayers=4 };
 struct Settings
 {
     float attack = 0.005f, decay = 0.12f, sustain = 1.0f, release = 0.12f;
@@ -123,18 +137,33 @@ struct Settings
     PedalMode pedalMode = PedalMode::sustain;
 };
 
+enum class ZoneEvent { attack, release, keyRelease };
+
 struct Bank
 {
     Settings settings;
     std::vector<Zone> zones;
     std::vector<Group> groups;
     std::uint64_t sampleRevision = 0, switchRevision = 0;
-    std::array<std::vector<std::uint16_t>,128> noteZones;
+    using NoteIndex = std::array<std::vector<std::uint16_t>,128>;
+    std::array<NoteIndex,3> eventZones;
+    std::array<int,maxGroups> groupPositions {};
+    std::array<std::uint16_t,128> switchChannels {};
+    // Studio C-1 aliases (MIDI 0..11). Authoring pitches remain intact.
+    std::array<std::array<int,12>,16> switchAliases {};
+    bool shareOmniLiveSwitches = false;
+    std::vector<std::size_t> releaseGroupPositions;
+    // Prepared off-thread. Only simple controller-gated sustained groups
+    // are eligible for the explicit native live-layer policy.
+    GroupMask liveLayerGroups;
+    std::array<GroupMask,120> liveLayerControllers {};
+    bool hasSoloGroup = false;
     bool indexed = false;
     void buildIndex(); // Writer thread only; immutable after publication.
 };
 
 bool validMapping (const Zone&) noexcept;
+bool validStartRange (const Zone&) noexcept;
 bool validLoop (const Zone&, int frames) noexcept;
 
 class Engine
@@ -143,7 +172,7 @@ public:
     void prepare (double rate) noexcept;
     void use (const Bank&) noexcept;
     void panic() noexcept;
-    void midi (int status, int data1, int data2) noexcept;
+    void midi (int status, int data1, int data2, bool sharedLive=false) noexcept;
     void preview (int source, int channel, int note, int velocity, int zone = -1, int first = -1, int end = -1) noexcept;
     void render (float* left, float* right, int frames, bool offline = false) noexcept;
     void publishMeters() noexcept;
@@ -170,6 +199,9 @@ private:
         float velocityGain = 0, level = 0, releaseStep = 0;
         float streamGain = 1, lastLeft = 0, lastRight = 0;
         float controllerGain = 1;
+        // Native piano only: independent retrike damping, not the
+        // programmed envelope or the track volume.
+        float pianoGain = 1, pianoTarget = 1, pianoStep = 0;
         int strikeVelocity=0, keyDelta=0;
         std::array<float,modParamCount> modValues{};
         std::array<float,modRoutes> modCurrent{};
@@ -192,10 +224,12 @@ private:
     };
 
     struct Held { GroupMask mask {}; unsigned char velocity = 0; bool pending = false, keyReleased = false; };
-    std::array<std::array<std::array<Held, 128>, 16>, 4> held {};
+    using HeldNotes = std::array<std::array<std::array<Held, 128>, 16>, 4>;
+    // Engine construction is off-thread. Large release masks stay off the callback stack.
+    std::unique_ptr<HeldNotes> held = std::make_unique<HeldNotes>();
     std::array<Channel, 16> channels {};
     std::array<Voice, maxVoices> voices {};
-    std::array<std::uint32_t, maxGroups + 1> roundRobin {};
+    std::array<std::uint32_t, maxSequences + 1> roundRobin {};
     std::array<std::atomic<std::uint64_t>, 2> notes {};
     std::array<std::atomic<int>, 16> keyMeters {};
     std::atomic<unsigned> active { 0 };
@@ -209,7 +243,10 @@ private:
 
     const Group* groupFor (int id) const noexcept;
     bool audible (int id) const noexcept;
-    bool groupMatches (const Group&, int channel) const noexcept;
+    bool groupMatches (const Group&, int channel, bool deferPianoPedals = false) const noexcept;
+    bool pianoReleasePedalsMatch (const Group&, int channel) const noexcept;
+    GroupMask matchingLiveLayers (int channel, const GroupMask&) const noexcept;
+    void updateLiveLayers (int channel, const GroupMask& before, const GroupMask& after) noexcept;
     bool controlNote (int channel, int note, bool on) noexcept;
     void releaseSamples (int source, int channel, int note, bool keyOnly = false) noexcept;
     void playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato = false, float inheritedReleaseGain = -1, bool keyOnly = false) noexcept;
@@ -217,6 +254,6 @@ private:
     void stop (int source, int channel, int note) noexcept;
     float modulationValue(const ModRoute&,const Voice&,const Channel&) const noexcept;
     void release (Voice&) noexcept;
-    void trigger (const Zone&, int source, int channel, int note, int velocity, bool releasing = false, int first = -1, int end = -1, bool direct = false, bool legato = false, float inheritedReleaseGain = -1) noexcept;
+    void trigger (const Zone&, int source, int channel, int note, int velocity, bool releasing = false, int first = -1, int end = -1, bool direct = false, bool legato = false, float inheritedReleaseGain = -1, bool liveLayerStart = false) noexcept;
 };
 }
