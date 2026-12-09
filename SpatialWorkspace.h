@@ -3,6 +3,7 @@
 
 #include <JuceHeader.h>
 #include "SpatialState.h"
+#include "AcousticSpaceBrowser.h"
 #include <functional>
 
 namespace studio::spatial
@@ -93,6 +94,7 @@ private:
 };
 
 class MicStrip;
+class WorkshopWindow;
 
 class SpatialWorkspace final : public juce::Component, private juce::ListBoxModel
 {
@@ -117,6 +119,8 @@ public:
     void resized() override;
    #if STUDIO_SPATIAL_TESTS
     void arrangeForInterfaceReview (Seating);
+    bool verifyAcousticComposerForReview();
+    void setAcousticPanelForReview(int panel);
     bool verifyMoveForInterfaceReview (tracktion::AudioTrack&);
     bool verifyInspectorForInterfaceReview (tracktion::AudioTrack&);
     bool verifyDropForInterfaceReview (tracktion::AudioTrack&, Position);
@@ -125,6 +129,7 @@ public:
 
 private:
     tracktion::Edit* edit = nullptr;
+    std::unique_ptr<WorkshopWindow> workshopWindow;
     View view = View::stage;
     bool editable = false, routable = false, mixer = false, roomDraftDirty = false, compactStage = false;
     tracktion::EditItemID selectedTrack, lastArrangementSelection;
@@ -173,7 +178,22 @@ private:
     SpatialField directLevel { "Direct", -24, 6, .5, " dB" }, sourceWidth { "Width", 0, 2, .01, " x" },
                  sourceEarly { "Reflections", 0, 1, .01, " x" };
 
-    juce::ComboBox roomList, wall, floor, ceiling;
+    juce::ComboBox roomList, wall, floor, ceiling, spaceList;
+    juce::TextEditor spaceSearch;
+    juce::Label spaceIntro, spaceDescription, modeDescription;
+    SpaceArtwork modeledArtwork;
+    juce::TextButton composerView{"Composer"}, engineerView{"Engineer"}, designerView{"Designer"};
+    juce::TextButton setIRDelay{"Set pre-delay"}, libraryOptions{"Library options"};
+    SpatialField amount{"Reverb amount", 0, 100, 1, "%"},
+        musicalDecay{"Decay", .25, 3, .05, " x"}, warmth{"Warmth", -6, 12, .5, " dB"},
+        musicalDelay{"Pre-delay", 0, 100, 1, " ms"}, impulseDelay{"IR pre-delay", 0, 250, 1, " ms"};
+    enum class RoomView { composer, engineer, designer };
+    RoomView roomView = RoomView::composer;
+    juce::String lastSpaceListStamp, lastImpulseDelay;
+    void filterSpaces();
+    void showAcousticLibraryOptions(bool hybrid);
+    void setImpulseDelay();
+
     juce::TextButton algorithmicMode { "Algorithmic" }, convolutionMode { "Convolution" }, hybridMode { "Hybrid" };
     juce::Label geometryLabel;
     int lastAcousticLayout = -1;
@@ -226,7 +246,7 @@ private:
     void showSourceOptions();
     void editSourceField (float stage::Source::*, float);
     void showRoomOptions();
-    void showAcousticSpaces (bool useHybrid = false);
+    void showAcousticSpaces (std::optional<bool> hybridOverride = {});
     void chooseAcousticMode (int mode);
     void showAtlas();
     void manageLayout (bool recall);

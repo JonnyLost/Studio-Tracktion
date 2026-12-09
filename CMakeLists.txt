@@ -786,7 +786,7 @@ target_sources(Studio PRIVATE Studio.cpp OstinatoCore.h OstinatoLibrary.h Ostina
     GarritanAudio.h GarritanRecovery.h GarritanProfiles.h GarritanBank.h
     StudioSoundFont.cpp SoundFontEditor.cpp StudioObsidian.cpp ObsidianAudio.cpp ObsidianEditor.cpp StudioSynth.cpp SynthEditor.cpp InstrumentWorkspace.cpp InstrumentPerformance.cpp AtelierInstrumentEditor.cpp AtelierInstrumentEditor.h
     SpatialStage.cpp SpatialStage.h SpatialPublication.h SpatialModel.h SpatialState.h SpatialReverb.cpp SpatialReverb.h SpatialRouting.cpp SpatialRouting.h
-    StudioReverbEffect.cpp StudioReverbEffect.h StudioSpatialEffect.cpp StudioSpatialEffect.h SpatialSource.h SpatialBinaural.h SpatialEarlyReflections.h
+    StudioImpulseWorkshop.cpp StudioImpulseWorkshop.h StudioConvolutionEffect.cpp StudioConvolutionEffect.h StudioReverbEffect.cpp StudioReverbEffect.h StudioSpatialEffect.cpp StudioSpatialEffect.h SpatialSource.h SpatialBinaural.h SpatialEarlyReflections.h
     SpatialCanvas.cpp SpatialWorkspace.cpp SpatialWorkspace.h StagePresentation.h
     StudioEnvironments.cpp StudioEnvironments.h EnvironmentSelection.h DailyPreludeCatalog.h DailyPreludeWeather.h DailyPreludeWeatherModel.h
     ListeningRoom.cpp ListeningRoom.h ListeningRoomModel.h ListeningRoomMini.h ComposerJournal.cpp ComposerJournal.h StudioAudioStartup.h
@@ -834,6 +834,9 @@ if(BUILD_TESTING)
     target_include_directories(StudioProjectPackageTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_features(StudioProjectPackageTests PRIVATE cxx_std_20)
     add_test(NAME StudioProjectPackage COMMAND StudioProjectPackageTests)
+    add_executable(StudioFxCoreTests tests/StudioFxCoreTests.cpp)
+    target_compile_features(StudioFxCoreTests PRIVATE cxx_std_20)
+    add_test(NAME StudioFxCore COMMAND StudioFxCoreTests)
     add_executable(StudioSoundFontTests tests/SoundFontTests.cpp)
     target_link_libraries(StudioSoundFontTests PRIVATE StudioSoundFontEngine)
     target_compile_options(StudioSoundFontTests PRIVATE -UNDEBUG)
@@ -1062,8 +1065,12 @@ if(BUILD_TESTING)
     add_test(NAME StudioSamplerIntegration COMMAND $<TARGET_FILE:Studio> --studio-test-sampler)
     set_tests_properties(StudioSamplerIntegration PROPERTIES TIMEOUT 180)
     target_compile_definitions(Studio PRIVATE STUDIO_SPATIAL_TESTS=1)
+    add_test(NAME StudioFxHosted COMMAND $<TARGET_FILE:Studio> --studio-test-fx-hosted)
+    set_tests_properties(StudioFxHosted PROPERTIES TIMEOUT 120)
     add_test(NAME StudioSpatialRouting COMMAND $<TARGET_FILE:Studio> --studio-test-spatial-routing)
-    set_tests_properties(StudioSpatialRouting PROPERTIES TIMEOUT 45)
+    # Hosted Debug routing includes offline convolution and project recall;
+    # leave headroom for variable CI runner speed without dropping any assertions.
+    set_tests_properties(StudioSpatialRouting PROPERTIES TIMEOUT 120)
     add_test(NAME StudioAdaptiveWorkspace COMMAND $<TARGET_FILE:Studio> --studio-adaptive-workspace-review)
     set_tests_properties(StudioAdaptiveWorkspace PROPERTIES TIMEOUT 150)
     add_test(NAME StudioInstrumentWorkspace COMMAND $<TARGET_FILE:Studio> --studio-instrument-workspace-review)

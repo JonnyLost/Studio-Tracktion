@@ -1,3 +1,5 @@
+#include "../StudioReverbEffect.h"
+#include "../UnifiedAcousticSpace.h"
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../ComposerBounce.h"
 #include "../SpatialRouting.h"
@@ -5,6 +7,8 @@
 #include "../StageConvolution.h"
 #include "../StudioSpatialEffect.h"
 #include "../StudioReverbEffect.h"
+#include "../StudioConvolutionEffect.h"
+#include "../StudioFxEffects.h"
 #include <limits>
 
 namespace studio::spatial
@@ -500,6 +504,141 @@ juce::Result verify()
         return Result::fail ("undo route removal");
     return Result::ok();
 }
+Result verifyConvolutionInsert()
+{
+    te::Engine engine("Studio convolution insert tests",{},std::make_unique<OfflineEngine>());
+    registerPlugins(engine);engine.getPluginManager().createBuiltInType<DryPiano>();
+    HostedDevice device(engine);
+    const auto work=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("studio-c8","");
+    struct Cleanup{juce::File f;~Cleanup(){convolution::testRegistryOverride=juce::File();f.deleteRecursively();}} cleanup{work};
+    namespace lib=acoustics::library;
+    const auto root=work.getChildFile("IR");
+    convolution::testRegistryOverride=work.getChildFile("Registry.xml");
+    lib::Catalog catalog;juce::String id;
+    if(auto r=lib::create(root,"C8 test fixture",catalog);r.failed())return r;
+    if(auto r=convolution::makeDemo(root,catalog,id);r.failed())return r;
+    lib::Registry registry;
+    if(auto r=lib::registerRoot(convolution::testRegistryOverride,root,registry);r.failed())return r;
+    const auto preset=catalog.presets.front();
+    convolution::Selection room{{catalog.id,id},preset};
+    auto session=work.getChildFile("insert.tracktionedit");
+    auto edit=te::createEmptyEdit(engine,session);
+    if(!edit)return Result::fail("C8 create edit");
+    auto track=edit->insertNewAudioTrack(te::TrackInsertPoint::getEndOfTracks(*edit),nullptr);
+    if(!track)return Result::fail("C8 track");
+    const auto trackId=track->itemID;
+    auto piano=edit->getPluginCache().createNewPlugin(DryPiano::xmlTypeName,{});
+    auto effect=edit->getPluginCache().createNewPlugin(ConvolutionPlugin::xmlTypeName,{});
+    auto* fx=dynamic_cast<ConvolutionPlugin*>(effect.get());
+    if(!piano||!fx)return Result::fail("C8 registration");
+    track->pluginList.insertPlugin(piano,0,nullptr);
+    auto clip=track->insertMIDIClip({{},te::TimePosition::fromSeconds(1.4)},nullptr);
+    if(!clip)return Result::fail("C8 MIDI fixture");
+    clip->getSequence().addNote(60,te::BeatPosition::fromBeats(.5),te::BeatDuration::fromBeats(.2),96,0,nullptr);
+    edit->getMasterVolumePlugin()->setVolumeDb(0);track->getVolumePlugin()->setVolumeDb(0);
+    const auto dry=device.capture(*edit);
+    track->pluginList.insertPlugin(effect,track->pluginList.indexOf(track->getVolumePlugin()),nullptr);
+    if(energyDb(device.capture(*edit).output,0,&dry.output)>-95)return Result::fail("C8 no room dry pass-through");
+    if(auto r=fx->select(convolution::encode(room));r.failed())return r;
+    fx->setControls({1,1,1,false});
+    const auto wet=device.capture(*edit);
+    const auto tail=wet.output.getMagnitude(0,testRate/2,testRate/2);
+    if(!std::isfinite(tail)||tail<.0001f||energyDb(wet.output,0,&dry.output)<-60)
+        return Result::fail("C8 wet response/tail");
+    double stereoDifference=0;
+    for(int i=0;i<wet.output.getNumSamples();++i)
+        stereoDifference+=std::abs(wet.output.getSample(0,i)-wet.output.getSample(1,i));
+    if(stereoDifference<.001)return Result::fail("C8 matrix stereo output");
+    fx->setControls({0,1,1,false});
+    const auto live=device.capture(*edit,{},-1,[&](int block){if(block==5)fx->setControls({1,1,1,false});});
+    if(energyDb(live.output,0,&wet.output)>-75)return Result::fail("C8 live control publication");
+    fx->setControls({.65f,.7f,.8f,true});
+    if(energyDb(device.capture(*edit).output,0,&dry.output)>-90)return Result::fail("C8 bypass dry");
+    fx->setControls({0,1,1,false});
+    if(energyDb(device.capture(*edit).output,0,&dry.output)>-90)return Result::fail("C8 zero mix dry");
+    fx->setControls({.65f,.7f,.8f,false});
+    room.preset.room.preSeconds=.02f;
+    if(auto r=fx->select(convolution::encode(room));r.failed())return r;
+    const auto expected=device.capture(*edit);
+    auto invalid=room;invalid.preset.audioHash=juce::String::repeatedString("f",64);
+    if(fx->select(convolution::encode(invalid)).wasOk()||fx->selection()!=convolution::encode(room))
+        return Result::fail("C8 rejects invalid room without replacing current");
+    Result running=Result::ok();
+    device.capture(*edit,[&]{running=fx->select({});});
+    if(running.wasOk())return Result::fail("C8 stopped-only selection");
+    const auto effectId=fx->itemID;
+    if(!te::EditFileOperations(*edit).writeToFile(session,false))return Result::fail("C8 save");
+    track=nullptr;clip=nullptr;piano=nullptr;effect=nullptr;edit.reset();
+    edit=te::loadEditFromFile(engine,session);
+    if(!edit)return Result::fail("C8 reopen");
+    auto* restored=te::findAudioTrackForID(*edit,trackId);
+    ConvolutionPlugin* again=nullptr;
+    if(restored)for(auto* p:restored->pluginList.getPlugins())if(p->itemID==effectId)again=dynamic_cast<ConvolutionPlugin*>(p);
+    if(!again||again->selection()!=convolution::encode(room)||std::abs(again->controls().mix-.65f)>.001f||
+       energyDb(device.capture(*edit).output,0,&expected.output)>-75)return Result::fail("C8 project recall");
+    // Independently configured master processor, with track insert dry.
+    again->setControls({0,1,1,false});
+    auto master=edit->getPluginCache().createNewPlugin(ConvolutionPlugin::xmlTypeName,{});
+    auto* masterFX=dynamic_cast<ConvolutionPlugin*>(master.get());
+    if(!masterFX)return Result::fail("C8 master creation");
+    edit->getMasterPluginList().insertPlugin(master,-1,nullptr);
+    if(edit->getMasterPluginList().indexOf(master.get())<0)return Result::fail("C8 master insertion");
+    if(energyDb(device.capture(*edit).output,0,&dry.output)>-90)return Result::fail("C8 master empty dry");
+    if(auto r=masterFX->select(convolution::encode(room));r.failed())return r;
+    masterFX->setControls({1,1,1,false});
+    const auto masterWet=device.capture(*edit);
+    if(masterWet.output.getMagnitude(0,testRate/2,testRate/2)<.0001f||
+       energyDb(masterWet.output,0,&dry.output)<-60)return Result::fail("C8 master wet playback");
+    masterFX->setControls({0,1,1,false});
+    auto consolidated=edit->getPluginCache().createNewPlugin(ReverbPlugin::xmlTypeName,{});
+    auto* reverb=dynamic_cast<ReverbPlugin*>(consolidated.get());
+    if(!reverb)return Result::fail("C9.2 unified insert registration");
+    restored->pluginList.insertPlugin(consolidated,restored->pluginList.indexOf(restored->getVolumePlugin()),nullptr);
+    auto modeled=reverb->room();
+    modeled.bypass=true;
+    reverb->setRoom(modeled);
+    if(energyDb(device.capture(*edit).output,0,&dry.output)>-90)return Result::fail("C9.2 legacy algorithmic settings");
+    if(acoustic::preferredMode(room.preset)!=acoustic::Mode::convolution)return Result::fail("C9.2 legacy IR automatic choice");
+    if(auto r=reverb->chooseSpace(convolution::encode(room));r.failed())return r;
+    reverb->setRecordedControls({.65f,.7f,.8f,false});
+    if(energyDb(device.capture(*edit).output,0,&expected.output)>-75)return Result::fail("C9.2 original convolution render parity");
+    auto hybridRoom=room;
+    hybridRoom.preset.preferHybrid=true;
+    hybridRoom.hybrid=true;
+    convolution::Selection decoded;
+    if(!convolution::decode(convolution::encode(hybridRoom),decoded)
+        || acoustic::preferredMode(decoded.preset)!=acoustic::Mode::hybrid)
+        return Result::fail("C9.2 explicit preferred-engine metadata recall");
+    if(auto r=reverb->chooseSpace(convolution::encode(hybridRoom));r.failed())return r;
+    const auto hybridRender=device.capture(*edit);
+    if(hybridRender.output.getMagnitude(0,testRate/2,testRate/2)<.0001f
+        || energyDb(hybridRender.output,0,&expected.output)<-75)
+        return Result::fail("C9.2 hybrid complements the recorded tail");
+    if(reverb->chooseSpace(convolution::encode(invalid)).wasOk() || reverb->space()!=convolution::encode(hybridRoom))
+        return Result::fail("C9.2 invalid asset leaves the insert unchanged");
+    reverb->setRecordedControls({.65f,.7f,.8f,true});
+    if(energyDb(device.capture(*edit).output,0,&dry.output)>-90)return Result::fail("C9.2 recorded bypass");
+    reverb->setRecordedControls({.65f,.7f,.8f,false});
+    const auto unifiedId=reverb->itemID;
+    if(!te::EditFileOperations(*edit).writeToFile(session,false))return Result::fail("C9.2 save");
+    consolidated=nullptr;master=nullptr;edit.reset();
+    edit=te::loadEditFromFile(engine,session);
+    if(!edit)return Result::fail("C9.2 reopen");
+    restored=te::findAudioTrackForID(*edit,trackId);
+    reverb=nullptr;
+    if(restored)for(auto* p:restored->pluginList.getPlugins())
+        if(p->itemID==unifiedId)reverb=dynamic_cast<ReverbPlugin*>(p);
+    if(!reverb || reverb->space()!=convolution::encode(hybridRoom)
+        || energyDb(device.capture(*edit).output,0,&hybridRender.output)>-75)
+        return Result::fail("C9.2 recalls Hybrid, controls and effect identity");
+    std::printf("C9.2 original reference parity, automatic metadata, Hybrid and project recall passed.\n");
+    const auto asset=lib::audioFile(root,preset);
+    if(!asset.deleteFile())return Result::fail("C8 simulate missing audio");
+    if(energyDb(device.capture(*edit).output,0,&dry.output)>-90)return Result::fail("C8 missing room dry safety on track and master");
+    std::printf("C8 hosted convolution insert: wet tail, bypass, zero mix, live controls, stopped selection, failed load, recall and master playback passed.\n");
+    return Result::ok();
+}
+
 Result verifyPhysicalStage()
 {
     te::Engine engine ("Studio physical Stage tests", {}, std::make_unique<OfflineEngine>());
@@ -850,6 +989,125 @@ Result verifyPhysicalStage()
 }
 
 
+
+Result verifyFxHosted()
+{
+    te::Engine engine("Studio FX1 hosted tests",{},std::make_unique<OfflineEngine>());
+    studio::fx::registerPlugins(engine);
+    engine.getPluginManager().createBuiltInType<DryPiano>();
+    HostedDevice device(engine);
+    const juce::TemporaryFile temporary(".tracktionedit");
+    auto edit=te::createEmptyEdit(engine,temporary.getFile());
+    if(!edit)return Result::fail("FX1 create edit");
+    edit->getMasterVolumePlugin()->setVolumeDb(0.f);
+    namespace fx=studio::fx;
+    for(auto k:fx::kinds){
+        auto plugin=edit->getPluginCache().createNewPlugin(fx::id(k),{});
+        if(!plugin||plugin->getPluginType()!=fx::id(k))return Result::fail("FX1 registration: "+juce::String(fx::name(k)));
+        const auto spec=fx::parameters(k);
+        const auto params=plugin->getAutomatableParameters();
+        for(const auto& p:spec){
+            bool found=false;
+            for(auto* a:params)if(a->paramID==p.id){found=true;break;}
+            if(!found)return Result::fail("FX1 missing automatable parameter: "+juce::String(p.id));
+        }
+        for(const auto& preset:fx::factoryPresets(k))
+            for(std::size_t i=0;i<spec.size();++i)
+                if(!std::isfinite(preset.values[i])||preset.values[i]<spec[i].low||preset.values[i]>spec[i].high)
+                    return Result::fail("FX1 preset out of range: "+juce::String(preset.title)+" / "+spec[i].id);
+        auto editor=plugin->createEditor();
+        if(!editor||editor->getWidth()<100||editor->getHeight()<100)return Result::fail("FX1 editor: "+juce::String(fx::name(k)));
+    }
+    auto set=[](te::Plugin& plugin,const char* id,float value){
+        for(auto* a:plugin.getAutomatableParameters())if(a->paramID==id){
+            a->setParameter(value,juce::sendNotification);
+            return std::abs(a->getCurrentValue()-value)<.001f;
+        }
+        return false;
+    };
+    auto insert=[&](te::AudioTrack& track,fx::Kind k){
+        auto p=edit->getPluginCache().createNewPlugin(fx::id(k),{});
+        if(p)track.pluginList.insertPlugin(p,track.pluginList.indexOf(track.getVolumePlugin()),nullptr);
+        return p;
+    };
+    auto makeTrack=[&](){
+        auto track=edit->insertNewAudioTrack(te::TrackInsertPoint::getEndOfTracks(*edit),nullptr);
+        if(!track)return decltype(track){};
+        auto piano=edit->getPluginCache().createNewPlugin(DryPiano::xmlTypeName,{});
+        if(!piano)return decltype(track){};
+        track->pluginList.insertPlugin(piano,0,nullptr);
+        auto clip=track->insertMIDIClip({{},te::TimePosition::fromSeconds(1.4)},nullptr);
+        if(!clip)return decltype(track){};
+        clip->getSequence().addNote(60,te::BeatPosition::fromBeats(.5),te::BeatDuration::fromBeats(.2),96,0,nullptr);
+        track->getVolumePlugin()->setVolumeDb(0.f);
+        track->getOutput().setOutputToDefaultDevice(false);
+        return track;
+    };
+    auto left=makeTrack(),right=makeTrack();
+    if(!left||!right)return Result::fail("FX1 parallel fixture");
+    const auto leftId=left->itemID,rightId=right->itemID;
+    const auto dry=device.capture(*edit);
+    if(!std::isfinite(energyDb(dry.output,0))||energyDb(dry.output,0)<-36.f)return Result::fail("FX1 fixture silent");
+    {
+        auto polarity=insert(*right,fx::Kind::stereo);
+        if(!polarity||!set(*polarity,"invertL",1)||!set(*polarity,"invertR",1))
+            return Result::fail("FX1 polarity setup");
+    }
+    auto null=device.capture(*edit);
+    if(energyDb(null.output,0)>-85.f||energyDb(null.output,1)>-85.f)return Result::fail("FX1 parallel reference did not cancel");
+    {
+        auto limiter=insert(*left,fx::Kind::limiter),saturation=insert(*right,fx::Kind::saturation);
+        if(!limiter||!saturation||!set(*limiter,"bypass",1)||!set(*saturation,"bypass",1)||!set(*saturation,"quality",2))
+            return Result::fail("FX1 latency fixture setup");
+    }
+    auto silentKey=edit->insertNewAudioTrack(te::TrackInsertPoint::getEndOfTracks(*edit),nullptr);
+    if(!silentKey)return Result::fail("FX1 silent detector track");
+    const auto silentId=silentKey->itemID;
+    {
+        auto compressor=insert(*left,fx::Kind::compressor);
+        auto* comp=dynamic_cast<fx::Effect<fx::Kind::compressor>*>(compressor.get());
+        if(!comp||!set(*comp,"threshold",-55)||!set(*comp,"ratio",12)||!set(*comp,"attack",.1f)||!set(*comp,"knee",0))
+            return Result::fail("FX1 sidechain fixture");
+        // Compare a silent external key with the active right-track key.
+        if(!comp->selectSidechain(silentId))return Result::fail("FX1 silent sidechain routing");
+        auto silent=device.capture(*edit);
+        if(energyDb(silent.output,0)>-75.f)return Result::fail("FX1 silent external key did not preserve the parallel null");
+        if(!comp->selectSidechain(rightId)||comp->getNumWires()!=4)
+            return Result::fail("FX1 sidechain wiring");
+        auto triggered=device.capture(*edit);
+        if(energyDb(triggered.output,0)<-45.f)return Result::fail("FX1 sidechain did not alter main path");
+        if(!comp->selectSidechain(silentId))return Result::fail("FX1 restore silent key");
+    }
+    const auto aligned=device.capture(*edit);
+    if(energyDb(aligned.output,0)>-75.f||energyDb(aligned.output,1)>-75.f)
+        return Result::fail("FX1 hosted plug-in delay compensation did not align bypass paths: "+juce::String(energyDb(aligned.output,0),2)+" dBFS");
+    if(!te::EditFileOperations(*edit).writeToFile(temporary.getFile(),false))return Result::fail("FX1 save");
+    left=nullptr;right=nullptr;silentKey=nullptr;
+    edit.reset();edit=te::loadEditFromFile(engine,temporary.getFile());
+    if(!edit)return Result::fail("FX1 reopen");
+    auto* l=te::findAudioTrackForID(*edit,leftId);auto* r=te::findAudioTrackForID(*edit,rightId);
+    if(!l||!r)return Result::fail("FX1 track identity");
+    bool lim=false,sat=false,sidechain=false;
+    for(auto* p:l->pluginList.getPlugins())if(p->getPluginType()==fx::id(fx::Kind::compressor))sidechain=p->getSidechainSourceID()==silentId&&p->getNumWires()==4;
+    if(!sidechain)return Result::fail("FX1 persisted sidechain source and channel wires");
+    for(auto* p:l->pluginList.getPlugins())if(p->getPluginType()==fx::id(fx::Kind::limiter))
+        for(auto* a:p->getAutomatableParameters())if(a->paramID=="bypass"&&a->getCurrentValue()>.5f)lim=true;
+    for(auto* p:r->pluginList.getPlugins())if(p->getPluginType()==fx::id(fx::Kind::saturation))
+        for(auto* a:p->getAutomatableParameters())if(a->paramID=="quality"&&std::abs(a->getCurrentValue()-2.f)<.001f)sat=true;
+    if(!lim||!sat)return Result::fail("FX1 parameter recall");
+    auto recalled=device.capture(*edit);
+    if(energyDb(recalled.output,0)>-75.f||energyDb(recalled.output,1)>-75.f)return Result::fail("FX1 recalled latency alignment");
+    return Result::ok();
+}
+
+}
+
+int runFxHostedTest()
+{
+    const auto result=verifyFxHosted();
+    if(result.failed())fprintf(stderr,"Studio FX1 hosted test failed: %s\n",result.getErrorMessage().toRawUTF8());
+    else fprintf(stdout,"FX1 registration, editor construction, preset ranges, latency alignment and recall passed.\n");
+    return result.wasOk()?0:1;
 }
 
 int runSpatialRoutingTest()
@@ -858,6 +1116,7 @@ int runSpatialRoutingTest()
     if (result.wasOk()) result = verifySignal();
     if (result.wasOk()) result = verifySourceInsert();
     if (result.wasOk()) result = verifyPhysicalStage();
+    if (result.wasOk()) result = verifyConvolutionInsert();
     if (result.failed()) fprintf (stderr, "Studio spatial routing test failed: %s\n", result.getErrorMessage().toRawUTF8());
     else fprintf (stdout, "Tracktion room routing, audible stereo wet signal, meters, depth, solo, bypass, project reopen, native inserts, physical Stage, microphone mixer and offline export passed.\n");
     return result.wasOk() ? 0 : 1;

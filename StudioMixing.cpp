@@ -427,7 +427,7 @@ public:
     explicit InspectorChannelStrip (TrackActions& callbacks) : actions (callbacks)
     {
         for (Component* item : std::initializer_list<Component*> {
-                 &trackName, &colourButton, &iconButton, &midiIn, &midiOut, &mix, &meter })
+                 &trackName, &colourButton, &iconButton, &midiIn, &midiOut, &mix, &meter, &eq, &comp, &gate })
             addAndMakeVisible (*item);
         for (auto* label : { &trackName, &midiIn, &midiOut })
         {
@@ -443,6 +443,10 @@ public:
         iconButton.setTooltip ("Choose the selected track's icon");
         colourButton.onClick = [this] { if (actions.editTrackColour) actions.editTrackColour (id, colourButton); };
         iconButton.onClick = [this] { if (actions.editTrackIcon) actions.editTrackIcon (id, iconButton); };
+        eq.setTooltip("Open existing Studio EQ, or insert one");comp.setTooltip("Open existing Studio Compressor, or insert one");gate.setTooltip("Open existing Studio Gate, or insert one");
+        eq.onClick=[this]{if(actions.openChannelEffect)actions.openChannelEffect(id,"studioFxEqualizerV1");};
+        comp.onClick=[this]{if(actions.openChannelEffect)actions.openChannelEffect(id,"studioFxCompressorV1");};
+        gate.onClick=[this]{if(actions.openChannelEffect)actions.openChannelEffect(id,"studioFxGateV1");};
         mix.resolveVolume = [this]() -> te::VolumeAndPanPlugin::Ptr
         {
             if (! actions.canChangeMix || ! actions.canChangeMix()) return {};
@@ -469,6 +473,9 @@ public:
 
         colourButton.setEnabled (enabled && ready);
         iconButton.setEnabled (enabled && ready);
+        for(auto* b:{&eq,&comp,&gate})b->setEnabled(enabled&&ready);
+        auto mark=[&](TextButton& b,const char* name,const char* type){bool present=false;if(track)for(auto* p:track->pluginList.getPlugins())if(p->getPluginType()==type){present=true;break;}b.setButtonText(String(name)+(present?" *":" +"));};
+        mark(eq,"EQ","studioFxEqualizerV1");mark(comp,"Comp","studioFxCompressorV1");mark(gate,"Gate","studioFxGateV1");
         if (! enabled)
         {
             midiIn.setText ("MIDI In: —", dontSendNotification);
@@ -519,6 +526,8 @@ public:
         auto info = area.removeFromTop (2 * m.line (11, 2));
         midiIn.setBounds (info.removeFromTop (m.line (11, 2)));
         midiOut.setBounds (info);
+        auto fxRow=area.removeFromTop(m.control(23,10));const int third=fxRow.getWidth()/3;
+        eq.setBounds(fxRow.removeFromLeft(third).reduced(m.px(1)));comp.setBounds(fxRow.removeFromLeft(third).reduced(m.px(1)));gate.setBounds(fxRow.reduced(m.px(1)));
         const int meterWidth = m.px (22);
         meter.setBounds (area.removeFromRight (meterWidth).reduced (m.px (1), m.px (2)));
         mix.setBounds (area);
@@ -539,7 +548,7 @@ private:
     te::Edit* edit = nullptr;
     te::EditItemID id;
     Label trackName, midiIn, midiOut;
-    TextButton colourButton, iconButton;
+    TextButton colourButton, iconButton, eq{"EQ +"}, comp{"Comp +"}, gate{"Gate +"};
     MixControls mix { true };
     StereoMeter meter;
 };
@@ -807,6 +816,7 @@ public:
         name.onClick = [this] { mixer.actions.selectTrack (id); };
         inserts.onClick = [this]
         {
+            if(masterStrip){if(mixer.actions.showMasterEffects)mixer.actions.showMasterEffects(inserts);return;}
             if (mixer.edit != nullptr
                 && dynamic_cast<te::FolderTrack*> (te::findTrackForID (*mixer.edit, id)) != nullptr)
             {
@@ -841,6 +851,7 @@ public:
         };
         for (auto* c : { &inserts, &room, &mute, &solo, &arm })
             c->setVisible (! masterStrip);
+        if(masterStrip){inserts.setVisible(true);inserts.setTooltip("Master convolution inserts");}
         name.setEnabled (! masterStrip);
         out.setEnabled (! masterStrip);
         if (masterStrip) identity.setText ("Main output", dontSendNotification);
@@ -866,6 +877,7 @@ public:
             meter.setTooltip ("Master stereo peak levels");
             auto* device = edit != nullptr ? edit->engine.getDeviceManager().getDefaultWaveOutDevice() : nullptr;
             out.setButtonText (device != nullptr ? device->getName() : "Default audio");
+            inserts.setEnabled(ready&&edit!=nullptr&&bool(mixer.actions.showMasterEffects));
             mix.refresh (edit != nullptr ? edit->getMasterVolumePlugin().get() : nullptr, ready);
         }
         else if (track != nullptr)
@@ -1010,7 +1022,7 @@ public:
         }
         else
         {
-            inserts.setBounds ({});
+            inserts.setBounds (area.removeFromTop(m.control(19,10)).reduced(m.px(1),0));
             room.setBounds ({});
         }
         out.setBounds (area.removeFromBottom (m.control (22)));

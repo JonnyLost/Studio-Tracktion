@@ -13,3 +13,12 @@ target_compile_features(StudioConvolutionTests PRIVATE cxx_std_20)
 target_compile_definitions(StudioConvolutionTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
 target_link_libraries(StudioConvolutionTests PRIVATE juce::juce_dsp juce::juce_audio_formats juce::juce_cryptography Threads::Threads)
 add_test(NAME StudioConvolutionCore COMMAND StudioConvolutionTests)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    juce_add_console_app(StudioUnifiedReverbBenchmark PRODUCT_NAME "Studio Unified Reverb Benchmark")
+    target_sources(StudioUnifiedReverbBenchmark PRIVATE ../UnifiedReverbBenchmark.cpp)
+    target_compile_features(StudioUnifiedReverbBenchmark PRIVATE cxx_std_20)
+    target_compile_definitions(StudioUnifiedReverbBenchmark PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    target_link_libraries(StudioUnifiedReverbBenchmark PRIVATE juce::juce_dsp juce::juce_audio_formats
+        juce::juce_data_structures juce::juce_cryptography Threads::Threads)
+endif()

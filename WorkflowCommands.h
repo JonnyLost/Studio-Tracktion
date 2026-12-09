@@ -12,7 +12,7 @@ inline constexpr std::array workflowCommands {
     WorkflowEntry { WorkflowCommand::piano, "Piano Roll", "compose notes midi Command-1" },
     WorkflowEntry { WorkflowCommand::mixer, "Mixer", "mix volume pan faders Command-2" },
     WorkflowEntry { WorkflowCommand::stage, "Orchestral Stage", "seating orchestra Command-3" },
-    WorkflowEntry { WorkflowCommand::rooms, "Rooms", "reverb hall acoustics" },
+    WorkflowEntry { WorkflowCommand::rooms, "Acoustic Space", "rooms reverb hall acoustics" },
     WorkflowEntry { WorkflowCommand::microphones, "Virtual Microphones", "stage spatial mic" },
     WorkflowEntry { WorkflowCommand::picture, "Film Scoring", "score video picture cue Command-4" },
     WorkflowEntry { WorkflowCommand::inspector, "Show / Hide Inspector", "track settings Command-I" },
