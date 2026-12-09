@@ -34,7 +34,8 @@ public:
     void setRoom (Room);
     juce::String space() const;
     juce::String modeledName() const;
-    juce::Result chooseSpace(const juce::String&, std::optional<Room> modeled = {}, const juce::String& name = {});
+    juce::Result chooseSpace(const juce::String&, std::optional<Room> modeled = {}, const juce::String& name = {},
+                             std::optional<acoustics::Controls> wet = {});
     acoustics::Controls recordedControls() const;
     void setRecordedControls(acoustics::Controls);
     bool recordedReady() const noexcept { return irReady.load(); }

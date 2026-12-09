@@ -25,7 +25,7 @@ inline void addModeledEarly(acoustics::Impulse& impulse, acoustics::Layout& layo
     matrix.clear();
     const auto copy = [&](int dst, int src, float gain)
     {
-        matrix.addFrom(dst, 0, impulse.samples, src, 0, frames, gain);
+        matrix.addFrom(dst, 0, impulse.samples, src, 0, frames, gain * room.late);
     };
     switch (layout)
     {

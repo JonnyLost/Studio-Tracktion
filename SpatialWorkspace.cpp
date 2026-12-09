@@ -370,7 +370,7 @@ SpatialWorkspace::SpatialWorkspace()
     sourceOptions.onClick = [this] { showSourceOptions(); };
     atlasButton.onClick = [this] { showAtlas(); };
     roomOptions.onClick = [this] { showRoomOptions(); };
-    acousticSpaces.onClick = [this] { showAcousticSpaces (convolution::hybridMode (scene())); };
+    acousticSpaces.onClick = [this] { showAcousticSpaces(); };
     algorithmicMode.onClick = [this] { chooseAcousticMode (0); };
     convolutionMode.onClick = [this] { chooseAcousticMode (1); };
     hybridMode.onClick = [this] { chooseAcousticMode (2); };
@@ -1198,8 +1198,9 @@ void SpatialWorkspace::chooseAcousticMode (int mode)
     finish();
 }
 
-void SpatialWorkspace::showAcousticSpaces (bool useHybrid)
+void SpatialWorkspace::showAcousticSpaces (std::optional<bool> hybridOverride)
 {
+    const bool useHybrid=hybridOverride.value_or(convolution::hybridMode(scene()));
     if (! editable || edit == nullptr || ! isPhysicalScene (scene())) return;
     auto* panel = new StagePanel;
     auto& browser = panel->make<AcousticSpaceBrowser>();
@@ -1239,7 +1240,7 @@ void SpatialWorkspace::showAcousticSpaces (bool useHybrid)
     browser.onChoose = [&use] (const auto&) { use.setEnabled (true); };
     const SafePointer<SpatialWorkspace> safe (this);
     auto* project = edit;
-    use.onClick = [safe, project, panel, &browser, split, active, useHybrid]
+    use.onClick = [safe, project, panel, &browser, split, active, hybridOverride]
     {
         if (!safe || safe->edit != project || !safe->editable) return;
         const auto* item = browser.selected();
@@ -1267,7 +1268,7 @@ void SpatialWorkspace::showAcousticSpaces (bool useHybrid)
             return;
         }
         convolution::Selection selection {item->ref, item->preset};
-        selection.hybrid = useHybrid || acoustic::preferredMode(item->preset)==acoustic::Mode::hybrid;
+        selection.hybrid = hybridOverride.value_or(acoustic::preferredMode(item->preset)==acoustic::Mode::hybrid);
         selection.splitMs = split ? split->get() : active.splitMs;
         const auto result = setStageConvolution (*project, convolution::encode (selection));
         safe->setStatus (result.getErrorMessage());

@@ -13,11 +13,21 @@ An ordinary channel can run source → Spatial → Reverb → mixer. A Stage cha
 
 Track, group and master add menus expose Studio Reverb. Existing `studioConvolutionV1`, `studioReverbV1`, and `studioSpatialSourceV1` instances keep their saved identities and order. There is no automatic migration. Existing convolution controls use project state and block-safe publication. C9.1 did not expose convolution automation lanes. This change does not assert migration of those lanes.
 
-The common Acoustic Spaces browser reads the same registry and recorded blobs from Stage and Reverb. Its modeled factory entries use stable names and have no audio files. Stage's project-scoped custom geometry and Reverb's existing local user presets retain their respective stores. A recorded preset defaults to Convolution when engine metadata is absent. An explicitly authored Hybrid preference selects Hybrid in Automatic. Model-only destinations use Algorithmic. No separate copy of the Originals pack is required.
+The common Acoustic Spaces browser reads the same registry and recorded blobs from Stage and Reverb. Its modeled factory entries use stable names and have no audio files. Stage's project-scoped custom geometry and Reverb's existing local user presets retain their respective stores. A recorded preset defaults to Convolution when engine metadata is absent. An explicitly authored Hybrid preference selects Hybrid in Automatic. Workshop can set the preference when registering a derivative. Model-only destinations use Algorithmic. No separate copy of the Originals pack is required.
 
 The insert prepares one engine for the active selection. Hybrid builds a temporary four-path response using the existing Stage image-source reflection taps and the complementary early and late time windows. Original impulse files remain unmodified. The modeled paths and recorded tail pass through one convolution processor and share width, pre-delay and wet gain. Stage retains its existing direct, early, microphone and late paths. Partition state is instance-local. The render callback does no file I/O or allocation.
 
-Recorded spaces retain the four-second limit. Switching a recorded insert space, its engine or its pre-delay still requires stopped transport. An invalid saved response passes dry while an invalid new selection leaves the current space in place. Cross-instance immutable decoded IR caching, longer impulses and insert live swapping are separate performance work. The checked-in DSP measurements are synthetic and hosted-runner results. Target Intel MacBook CPU, memory and listening acceptance require a local session.
+Recorded spaces retain the four-second limit. Switching a recorded insert space, its engine or its pre-delay still requires stopped transport. An invalid saved response passes dry while an invalid new selection leaves the current space in place. Cross-instance immutable decoded IR caching, longer impulses and insert live swapping are separate performance work. The Linux benchmark target exercises the C9.1 full convolution path, the identical C9.2 full convolution Core path, and C9.2 Hybrid preparation and processing. Expected parity is tested separately with actual plug-in renders in the hosted regression. Run:
+
+```bash
+cmake -S tools/convolution -B build-c92-dsp -DCMAKE_BUILD_TYPE=Release -DJUCE_ROOT=/path/to/juce
+cmake --build build-c92-dsp --target StudioUnifiedReverbBenchmark
+for mode in legacy unified hybrid; do
+  build-c92-dsp/StudioUnifiedReverbBenchmark_artefacts/Release/StudioUnifiedReverbBenchmark "$mode"
+done
+```
+
+The synthetic benchmark reports per-thread callback CPU, wall-clock preparation, process peak RSS and exact wrapper/impulse sample payloads. It does not measure the full Tracktion wrapper, user project load or Intel MacBook deadlines. Target-machine measurements and listening acceptance require a local session.
 
 ## Product-owner acceptance
 

@@ -102,7 +102,7 @@ public:
         for(Component* c:std::initializer_list<Component*>{&open,&library,&refresh,&sourceLabel,&stats,&wave,&view,&zoom,&marker,
             &format,&wetType,&origin,&directEnd,&end,&fadeIn,&fadeOut,&gain,&originLabel,&directLabel,&endLabel,&fadeInLabel,&fadeOutLabel,&gainLabel,
             &prepareButton,&dry,&wet,&stop,&name,&category,&credit,&rights,&save,&status,
-            &inspectPage,&preparePage,&savePage,&guide})
+            &inspectPage,&preparePage,&savePage,&guide,&preferHybrid})
             addAndMakeVisible(*c);
         sourceLabel.setText("No impulse loaded",dontSendNotification);
         sourceLabel.setFont(uiFont(16.f));
@@ -147,6 +147,7 @@ public:
         name.setTextToShowWhenEmpty("New acoustic space name",colours::secondary);name.setInputRestrictions(160);
         credit.setTextToShowWhenEmpty("Source / author / capture / rights notes",colours::secondary);credit.setInputRestrictions(500);
         category.addItemList(lib::categories(),1);category.setSelectedId(lib::categories().size(),dontSendNotification);
+        preferHybrid.setButtonText("Prefer Hybrid in Automatic");
         rights.setButtonText("I have permission for this local derivative");
         open.onClick=[this]{chooseFile();};
         refresh.onClick=[this]{populate();};
@@ -259,6 +260,7 @@ public:
             category.setBounds(row.reduced(2,0));
             credit.setBounds(area.removeFromTop(h).reduced(2,0));
             rights.setBounds(area.removeFromTop(h));
+            preferHybrid.setBounds(area.removeFromTop(h));
             save.setBounds(area.removeFromTop(h).withWidth(appearance.span(180)));
         }
     }
@@ -281,7 +283,7 @@ private:
     Label sourceLabel,stats,originLabel,directLabel,endLabel,fadeInLabel,fadeOutLabel,gainLabel,status;
     Slider origin,directEnd,end,fadeIn,fadeOut,gain;
     TextEditor name,credit;
-    ToggleButton rights;
+    ToggleButton rights, preferHybrid;
     Waveform wave;
     inline static Editor* activeAuditioner=nullptr; // settings-thread only, one Workshop audition at a time
     AudioDeviceManager* manager=nullptr;
@@ -303,7 +305,7 @@ private:
              &fadeOut,&gain,&originLabel,&directLabel,&endLabel,&fadeInLabel,&fadeOutLabel,&gainLabel,&prepareButton})
             c->setVisible(preparing);
         for(auto& map:maps) map.setVisible(preparing);
-        for(Component* c:std::initializer_list<Component*>{&dry,&wet,&stop,&name,&category,&credit,&rights,&save})
+        for(Component* c:std::initializer_list<Component*>{&dry,&wet,&stop,&name,&category,&credit,&rights,&preferHybrid,&save})
             c->setVisible(saving);
         guide.setText(inspecting?"Choose a local impulse and inspect its waveform."
             : preparing?"Confirm the channel layout and set the retained part of the impulse."
@@ -383,6 +385,7 @@ private:
         wetType.setSelectedId(1,dontSendNotification);
         name.setText((registered?registered->preset.name:file.getFileNameWithoutExtension())+" - Workshop",false);
         credit.clear();rights.setToggleState(false,dontSendNotification);
+        preferHybrid.setToggleState(false,dontSendNotification);
         view.setSelectedId(1,dontSendNotification);zoom.setSelectedId(1,dontSendNotification);
         invalidate();refreshWave();setStatus("Inspect waveform and confirm layout and wet-only treatment.");
     }
@@ -447,6 +450,7 @@ private:
         p.source=(sourceCredit+" | "+credit.getText().trim()).substring(0,920);
         p.license=sourceRights.substring(0,1900);
         p.description="Local Workshop derivative; original recording preserved.";
+        p.preferHybrid=preferHybrid.getToggleState();
         lib::Catalog catalog;String id;
         auto r=w::save(w::root(),convolution::registryLocation(),source,sourceHash,preparedRecipe,p,catalog,id);
         setStatus(r.failed()?r.getErrorMessage():String("Saved and registered. Refresh Acoustic Spaces or Studio Convolution."));

@@ -6738,7 +6738,7 @@ private:
         };
         for (const auto& [label, type] : builtIns)
             effects.addItem (label, String (type) != studio::spatial::SourcePlugin::xmlTypeName
-                                    || (! studio::spatial::isRoomReturn (track)  ), false,
+                                    || !studio::spatial::isRoomReturn(track), false,
                 trackMenuAction (id, [type] (StudioView& studio, te::AudioTrack& target)
             {
                 if (! studio.canInsertPlugin()) return;
@@ -7990,11 +7990,18 @@ int StudioView::runUnifiedStageReview (const File& output)
         spatialWorkspace.setAcousticPanelForReview (1);
         if (!capture ("acoustic-space-hybrid-engineer.png")) return fail ("capture Hybrid controls");
 
-        if (effect->chooseSpace (convolution::encode ({ { catalog.id, demoId }, *demo })).failed())
-            return fail ("load synthetic insert space");
-        ReverbWindow insert ([effect] { return effect; });
-        if (!savePanel (*insert.getContentComponent(), "unified-reverb.png")) return fail ("capture unified reverb");
-        insert.setVisible (false);
+        const auto captureReverb = [&](const String& file)
+        {
+            ReverbWindow insert ([effect]{return effect;});
+            return savePanel(*insert.getContentComponent(),file);
+        };
+        if (!captureReverb("unified-reverb-algorithmic.png")) return fail("capture modeled insert");
+        if (effect->chooseSpace(convolution::encode({{catalog.id,demoId},*demo})).failed()
+            || !captureReverb("unified-reverb-convolution.png"))
+            return fail("capture recorded insert");
+        if (effect->chooseSpace(convolution::encode({{catalog.id,demoId},*demo,true})).failed()
+            || !captureReverb("unified-reverb-hybrid.png"))
+            return fail("capture hybrid insert");
         WorkshopWindow workshop ([&] { return insertEdit.get(); });
         const std::array<const char*, 3> workshopCaptures {
             "impulse-workshop-inspect.png", "impulse-workshop-prepare.png", "impulse-workshop-register.png"

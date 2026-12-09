@@ -91,7 +91,8 @@ void ReverbPlugin::setRecordedControls(acoustics::Controls controls)
     state.setProperty(wetKey, xml.toString(XmlElement::TextFormat().singleLine()), getUndoManager());
 }
 
-Result ReverbPlugin::chooseSpace(const String& encoded, std::optional<Room> modeled, const String& name)
+Result ReverbPlugin::chooseSpace(const String& encoded, std::optional<Room> modeled, const String& name,
+                               std::optional<acoustics::Controls> wet)
 {
     if (auto* owner = getOwnerTrack(); owner && owner->isFrozen(te::Track::anyFreeze))
         return Result::fail("Unfreeze the track before changing its space.");
@@ -115,7 +116,8 @@ Result ReverbPlugin::chooseSpace(const String& encoded, std::optional<Room> mode
         const ScopedValueSetter<bool> changing(stoppedChange, true);
         if (modeled) setRoom(*modeled);
         if (name.isNotEmpty()) state.setProperty(modelNameKey, name, &undo);
-        if (previous.isEmpty() && encoded.isNotEmpty()) setRecordedControls(selection.preset.controls);
+        if (wet) setRecordedControls(*wet);
+        else if (previous.isEmpty() && encoded.isNotEmpty()) setRecordedControls(selection.preset.controls);
         state.setProperty(spaceKey, encoded, &undo);
     }
     undo.beginNewTransaction();
@@ -440,7 +442,7 @@ public:
     {
         for (Component* item : std::initializer_list<Component*> { &browser, &saveName, &save, &advanced,
              &bypass, &undo, &redo, &meters, &chart, &viewport, &details, &mode, &workshop, &library,
-             &wetMix, &wetWidth, &wetGain, &delay, &delayApply, &split })
+             &wetMix, &wetWidth, &wetGain, &delay, &delayApply, &split, &geometry })
             addAndMakeVisible(*item);
         details.setColour(Label::textColourId, colours::secondary);
         saveName.setTextToShowWhenEmpty("User preset name", colours::secondary);
@@ -517,6 +519,7 @@ public:
             }
         };
         wetMix.onChange = wetWidth.onChange = wetGain.onChange = editWet;
+        geometry.onClick = [this] { designHybrid(); };
         delayApply.onClick = [this]
         {
             if (auto* plugin = resolve())
@@ -566,21 +569,24 @@ public:
         library.setBounds(row.removeFromRight(appearance.span(126)).reduced(2,0));
         workshop.setBounds(row.removeFromRight(appearance.span(110)).reduced(2,0));
         if (expanded) mode.setBounds(row.removeFromLeft(appearance.span(150)));
+        if (geometry.isVisible()) geometry.setBounds(row);
         browser.setBounds(box.removeFromTop(AcousticSpaceBrowser::height()));
         details.setBounds(box.removeFromTop(h));
         row = box.removeFromTop(h);
         save.setBounds(row.removeFromRight(appearance.span(75)));
         saveName.setBounds(row.withTrimmedRight(6));
         row = box.removeFromTop(h);
-        for (auto* button : {&advanced, &bypass, &undo, &redo})
-            button->setBounds(row.removeFromLeft(row.getWidth() / (button==&advanced ? 4 : button==&bypass ? 3 : button==&undo ? 2 : 1)).withTrimmedRight(3));
+        const std::array buttons{&advanced,&bypass,&undo,&redo};
+        for (size_t i=0; i<buttons.size(); ++i)
+            buttons[i]->setBounds(row.removeFromLeft(row.getWidth()/int(buttons.size()-i)).withTrimmedRight(3));
         meters.setBounds(box.removeFromTop(2*appearance.line(11,2)));
         if (recorded)
         {
             const auto height = appearance.line(12,2) + h;
             row = box.removeFromTop(height);
-            for (auto* field : {&wetMix,&wetWidth,&wetGain})
-                field->setBounds(row.removeFromLeft(row.getWidth() / (field==&wetMix ? 3 : field==&wetWidth ? 2 : 1)));
+            const std::array fields{&wetMix,&wetWidth,&wetGain};
+            for (size_t i=0; i<fields.size(); ++i)
+                fields[i]->setBounds(row.removeFromLeft(row.getWidth()/int(fields.size()-i)));
             row = box.removeFromTop(height);
             delayApply.setBounds(row.removeFromRight(appearance.span(136)).withTrimmedTop(appearance.line(12,2)));
             delay.setBounds(row.removeFromLeft(row.getWidth() / 2));
@@ -599,7 +605,7 @@ public:
     }
 
 private:
-    struct Entry { String name; Room room; String encoded; std::optional<acoustics::Controls> wet; };
+    struct Entry { String name; Room room; String encoded; std::optional<acoustics::Controls> wet; String id; };
     std::vector<Entry> entries;
     ReverbWindow::Resolve resolve;
     PropertiesFile user { presetOptions() };
@@ -607,7 +613,7 @@ private:
     ComboBox mode;
     TextEditor saveName;
     TextButton save{"Save"}, advanced{"Engineer"}, bypass{"Bypass"}, undo{"Undo"}, redo{"Redo"},
-               workshop{"IR Workshop"}, library{"Library options"}, delayApply{"Set delay / split"};
+               workshop{"IR Workshop"}, library{"Library options"}, delayApply{"Set delay / split"}, geometry{"Hybrid Designer"};
     SpatialField wetMix{"Reverb amount",0,100,1,"%"}, wetWidth{"Stereo width",0,200,1,"%"},
         wetGain{"Wet gain",0,4,.01," x"}, delay{"Pre-delay",0,250,1," ms"},
         split{"Hybrid handoff",40,180,1," ms"};
@@ -621,6 +627,46 @@ private:
     String lastSpace, notice;
     bool initial=true;
 
+    void designHybrid()
+    {
+        auto* plugin=resolve();
+        if (!plugin || plugin->edit.getTransport().isPlaying() || plugin->edit.getTransport().isRecording()) return;
+        convolution::Selection selected;
+        const auto space=plugin->space();
+        if (!convolution::decode(space,selected) || !selected.hybrid) return;
+        auto room=plugin->room();
+        auto panel=std::make_unique<AlertWindow>("Hybrid Designer","Model the early field and balance the recorded tail.",MessageBoxIconType::NoIcon);
+        for (const auto& value : {std::pair{"Width",room.width}, {"Length",room.length}, {"Height",room.height},
+                                 {"Treatment %",room.treatment*100}, {"Early %",room.early*100}, {"Late %",room.late*100}})
+            panel->addTextEditor(value.first,String(value.second,2),value.first);
+        const std::array<std::pair<const char*, Surface>,3> materials{{{"Walls",room.wall}, {"Floor",room.floor}, {"Ceiling",room.ceiling}}};
+        for (const auto& [name,surface] : materials)
+        {
+            StringArray names;
+            for (const auto* surfaceName : surfaceNames) names.add(surfaceName);
+            panel->addComboBox(name,names,name);
+            panel->getComboBoxComponent(name)->setSelectedId(int(surface)+1,dontSendNotification);
+        }
+        panel->addButton("Apply",1,KeyPress(KeyPress::returnKey));
+        panel->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));
+        auto* dialog=panel.release();
+        const SafePointer<ReverbEditor> safe(this);
+        const auto owner=plugin->itemID;
+        dialog->enterModalState(true,ModalCallbackFunction::create([safe,dialog,room,space,owner](int result) mutable
+        {
+            if (!safe || result!=1) return;
+            auto* active=safe->resolve();
+            if (!active || active->itemID!=owner || active->space()!=space) return;
+            const auto read=[dialog](const char* name){return dialog->getTextEditorContents(name).getFloatValue();};
+            room.width=read("Width"); room.length=read("Length"); room.height=read("Height");
+            room.treatment=read("Treatment %")/100.f; room.early=read("Early %")/100.f; room.late=read("Late %")/100.f;
+            room.wall=Surface(dialog->getComboBoxComponent("Walls")->getSelectedId()-1);
+            room.floor=Surface(dialog->getComboBoxComponent("Floor")->getSelectedId()-1);
+            room.ceiling=Surface(dialog->getComboBoxComponent("Ceiling")->getSelectedId()-1);
+            safe->select(space,validate(room));
+        }),true);
+    }
+
     void populate()
     {
         entries.clear();
@@ -633,6 +679,7 @@ private:
             preset.description=description;
             preset.collection=custom ? spaces::Collection::user : spaces::Collection::factory;
             const auto id=(custom ? "user:" : "factory:")+entry.name;
+            entry.id=id;
             rows.push_back({{acoustic::modeledLibrary,id},{},std::move(preset)});
             entries.push_back(std::move(entry));
         };
@@ -650,11 +697,12 @@ private:
         browser.setModeled(std::move(rows));
     }
 
-    bool select(const String& encoded, std::optional<Room> room = {}, const String& name = {})
+    bool select(const String& encoded, std::optional<Room> room = {}, const String& name = {},
+                std::optional<acoustics::Controls> wet = {})
     {
         auto* plugin = resolve();
         if (!plugin) return false;
-        const auto result=plugin->chooseSpace(encoded,room,name);
+        const auto result=plugin->chooseSpace(encoded,room,name,wet);
         notice=result.getErrorMessage();
         initial=true;
         timerCallback();
@@ -666,16 +714,16 @@ private:
         const auto requested=static_cast<acoustic::Mode>(mode.getSelectedId());
         if (item.ref.libraryId == acoustic::modeledLibrary)
         {
-            const auto found=std::find_if(entries.begin(),entries.end(),[&](const auto& e){return e.name==item.preset.name;});
+            const auto found=std::find_if(entries.begin(),entries.end(),[&](const auto& e){return e.id==item.ref.presetId;});
             if (found==entries.end()) return;
             if (requested==acoustic::Mode::convolution || requested==acoustic::Mode::hybrid)
             {
                 notice="Choose a recorded response for Convolution or Hybrid.";
                 return;
             }
-            if (select(requested==acoustic::Mode::algorithmic ? String() : found->encoded,found->room,item.ref.presetId)
-                && found->wet && found->encoded.isNotEmpty() && requested==acoustic::Mode::automatic)
-                if (auto* plugin=resolve()) changeWet(*plugin,*found->wet);
+            const bool useRecorded = requested == acoustic::Mode::automatic && found->encoded.isNotEmpty();
+            select(useRecorded ? found->encoded : String(),found->room,item.ref.presetId,
+                   useRecorded ? found->wet : std::optional<acoustics::Controls>{});
             return;
         }
         if (requested==acoustic::Mode::algorithmic)
@@ -757,6 +805,7 @@ private:
             for (Component* c : std::initializer_list<Component*>{&delay,&wetMix,&wetWidth,&wetGain,&delayApply}) c->setVisible(recorded);
             split.setVisible(expanded && valid && selected.hybrid);
             mode.setVisible(expanded);
+            geometry.setVisible(expanded && valid && selected.hybrid);
             viewport.setVisible(!recorded);
             chart.setVisible(!recorded && expanded);
             resized();
@@ -770,6 +819,7 @@ private:
         }
         const bool stopped=!plugin->edit.getTransport().isPlaying() && !plugin->edit.getTransport().isRecording();
         delayApply.setEnabled(stopped);
+        geometry.setEnabled(stopped);
         const auto wet=plugin->recordedControls();
         if (recorded)
         {
