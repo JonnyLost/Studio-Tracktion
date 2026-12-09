@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#if defined(__APPLE__)
+#include <IOKit/ps/IOPowerSources.h>
+#include <IOKit/ps/IOPSKeys.h>
+#endif
+
 #include "StudioEnvironments.h"
 #include "StudioProjectTemplates.h"
 #include "DailyPreludeCatalog.h"
@@ -9,10 +14,6 @@
 #include <algorithm>
 #include <array>
 
-#if JUCE_MAC
-#include <IOKit/ps/IOPowerSources.h>
-#include <IOKit/ps/IOPSKeys.h>
-#endif
 
 namespace studio
 {
