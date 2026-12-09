@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "AudioEditor.h"
 #include "StudioUI.h"
-#include <array>
+#include "MusicalRuler.h"
 
 namespace te = tracktion;
 using namespace juce;
@@ -138,6 +138,7 @@ void StudioAudioEditor::setClip (te::WaveAudioClip* next)
 {
     if (clip.get() == next) return;
     clip = next;
+    if (next == nullptr) waveformImage = {};
     cursor = anchor = rangeStart = rangeEnd = 0;
     viewStart = viewLength = 0;
     mapping = {};
@@ -363,6 +364,25 @@ double StudioAudioEditor::timeAtX (float x) const
                                       / jmax (1, waveform.getWidth())) * viewLength;
 }
 
+double StudioAudioEditor::snapPointer (const MouseEvent& event) const
+{
+    auto time = timeAtX (event.position.x);
+    if (time == 0 || time == mapping.duration) return time;
+    if (! event.mods.isAltDown())
+    {
+        const auto absolute = mapping.timelineStart + time;
+        if (snap == Snap::musical)
+        {
+            const auto& edit = clip->edit;
+            time = studio::snapMusicalTime (edit.tempoSequence, te::TimePosition::fromSeconds (absolute),
+                                            studio::regionSnapStep (edit)).inSeconds() - mapping.timelineStart;
+        }
+        else if (snap == Snap::milliseconds)
+            time = std::round (absolute * 100.0) / 100.0 - mapping.timelineStart;
+    }
+    return mapped ? mapping.snap (time) : jlimit (0.0, mapping.duration, time);
+}
+
 float StudioAudioEditor::xAtTime (double time) const
 {
     return waveform.getX() + float ((time - viewStart) * waveform.getWidth() / viewLength);
@@ -555,7 +575,7 @@ void StudioAudioEditor::mouseDown (const MouseEvent& event)
         || ! waveform.getUnion (ruler).contains (event.getPosition()))
         return;
     grabKeyboardFocus();
-    const auto point = mapped ? mapping.snap (timeAtX (event.position.x)) : timeAtX (event.position.x);
+    const auto point = snapPointer (event);
     if (! event.mods.isShiftDown()) anchor = point;
     dragging = true;
     cursor = point;
@@ -569,8 +589,7 @@ void StudioAudioEditor::mouseDown (const MouseEvent& event)
 void StudioAudioEditor::mouseDrag (const MouseEvent& event)
 {
     if (! dragging) return;
-    const auto point = timeAtX (event.position.x);
-    cursor = mapped ? mapping.snap (point) : point;
+    cursor = snapPointer (event);
     rangeStart = jmin (anchor, cursor);
     rangeEnd = jmax (anchor, cursor);
     updateLabels();
@@ -593,9 +612,24 @@ void StudioAudioEditor::mouseWheelMove (const MouseEvent&, const MouseWheelDetai
 
 bool StudioAudioEditor::keyPressed (const KeyPress& key)
 {
-    if (clip == nullptr || key.getModifiers().isCommandDown() || key.getModifiers().isAltDown()
-        || (key.getKeyCode() != KeyPress::leftKey && key.getKeyCode() != KeyPress::rightKey))
-        return false;
+    const auto mods = key.getModifiers();
+    const auto code = key.getKeyCode();
+    if (clip == nullptr || mods.isCommandDown() || mods.isAltDown() || mods.isCtrlDown()) return false;
+    if (code == KeyPress::deleteKey || code == KeyPress::backspaceKey)
+    {
+        // StudioView handles whole-region deletion when the arrangement has focus.
+        if (mapped && overview.sampleRate > 0) send (Command::deleteRange);
+        return true;
+    }
+    if (code == KeyPress::escapeKey && hasRange())
+    {
+        anchor = rangeStart = rangeEnd = cursor;
+        updateLabels();
+        updateControls();
+        repaint();
+        return true;
+    }
+    if (code != KeyPress::leftKey && code != KeyPress::rightKey) return false;
     const auto step = mapped && mapping.sampleRate > 0
         ? 1.0 / (mapping.sampleRate * mapping.speed) : 0.001;
     if (key.getModifiers().isShiftDown() && ! hasRange()) anchor = cursor;
@@ -639,6 +673,17 @@ void StudioAudioEditor::showEditMenu()
     add ("Split at audio cursor", editable && canSplit (cursor), Command::split);
     add ("Split at range boundaries", editable && splitRange, Command::splitRange);
     add ("Trim to range", editable && rangeInside, Command::trimRange);
+    add ("Delete range", editable && rangeInside
+         && (rangeStart == 0 || rangeEnd == mapping.duration || splitRange), Command::deleteRange);
+
+    PopupMenu snapMenu;
+    for (const auto& [label, mode] : std::initializer_list<std::pair<const char*, Snap>> {
+         { "Samples", Snap::samples }, { "Arrangement grid", Snap::musical }, { "10 milliseconds", Snap::milliseconds } })
+    {
+        const SafePointer<StudioAudioEditor> safe (this);
+        snapMenu.addItem (label, true, mode == snap, [safe, mode] { if (safe != nullptr) safe->snap = mode; });
+    }
+    menu.addSubMenu ("Snap", snapMenu);
     if (source == File {} || overview.status == WaveformResult::Status::missing)
         add ("Relink missing arrangement audio…", canUseTransport && ! edit->getTransport().isPlaying(), Command::relink);
     if (source != File {})
@@ -670,7 +715,7 @@ void StudioAudioEditor::send (Command command)
     };
     const auto point = timeline (hasRange() && command == Command::seek ? rangeStart : cursor);
     const bool useRange = command == Command::audition || command == Command::loop
-        || command == Command::splitRange || command == Command::trimRange;
+        || command == Command::splitRange || command == Command::trimRange || command == Command::deleteRange;
     if (useRange && ! hasRange()) return;
     onCommand (command, clip->itemID,
                useRange ? te::TimeRange (timeline (rangeStart), timeline (rangeEnd)) : te::TimeRange (point, point));

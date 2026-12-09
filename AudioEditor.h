@@ -8,7 +8,7 @@
 class StudioAudioEditor final : public juce::Component, private juce::ScrollBar::Listener
 {
 public:
-    enum class Command { seek, audition, loop, split, splitRange, trimRange, undo, redo, relink };
+    enum class Command { seek, audition, loop, split, splitRange, trimRange, deleteRange, undo, redo, relink };
 
     StudioAudioEditor();
     ~StudioAudioEditor() override;
@@ -45,6 +45,9 @@ private:
     void paintRuler (juce::Graphics&) const;
     void paintWaveform (juce::Graphics&) const;
     double timeAtX (float x) const;
+    double snapPointer (const juce::MouseEvent&) const;
+    enum class Snap { samples, musical, milliseconds };
+    Snap snap = Snap::samples;
     float xAtTime (double time) const;
     double viewStart = 0, viewLength = 0;
     double amplitude = 1, cursor = 0, anchor = 0, rangeStart = 0, rangeEnd = 0;

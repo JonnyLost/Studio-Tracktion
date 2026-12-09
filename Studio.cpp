@@ -3801,11 +3801,27 @@ private:
             return;
         }
 
-        // Tracktion's split requires at least 1 ms from existing edges.
+        const bool removing = command == Command::deleteRange;
         const auto start = range.getStart();
         const auto end = range.getEnd();
-        const bool splitStart = start > bounds.getStart();
-        const bool splitEnd = command == Command::splitRange && end < bounds.getEnd();
+        const bool atLeft = start == bounds.getStart();
+        const bool atRight = end == bounds.getEnd();
+        if (removing)
+        {
+            if (range.isEmpty() || (atLeft && atRight)) return;
+            if (atLeft || atRight)
+            {
+                history.beginNewTransaction ("Delete audio range");
+                if (atLeft) clip->setStart (end, true, false);
+                else clip->setEnd (start, true);
+                history.beginNewTransaction();
+                return;
+            }
+        }
+
+        // Tracktion's split requires at least 1 ms from existing edges.
+        const bool splitStart = ! atLeft;
+        const bool splitEnd = command != Command::split && ! atRight;
         const auto canSplit = [&] (te::TimePosition point)
         {
             return point - bounds.getStart() >= 0.001s && bounds.getEnd() - point >= 0.001s;
@@ -3813,12 +3829,21 @@ private:
         if ((! splitStart && ! splitEnd) || (splitStart && ! canSplit (start))
             || (splitEnd && ! canSplit (end)) || (splitStart && splitEnd && end - start < 0.001s)) return;
 
-        history.beginNewTransaction (command == Command::split ? "Split audio at cursor" : "Split audio at range");
-        if (splitEnd && track->splitClip (*clip, end) == nullptr) return;
+        history.beginNewTransaction (removing ? "Delete audio range"
+                                              : command == Command::split ? "Split audio at cursor" : "Split audio at range");
+        auto* right = splitEnd ? track->splitClip (*clip, end) : nullptr;
+        if (splitEnd && right == nullptr)
+        {
+            history.beginNewTransaction();
+            return;
+        }
         if (splitStart)
         {
             if (auto* middle = track->splitClip (*clip, start))
-                selection.selectOnly (middle);
+            {
+                if (removing) middle->removeFromParent();
+                selection.selectOnly (removing ? right : middle);
+            }
             else if (splitEnd)
                 history.undoCurrentTransactionOnly();
         }
@@ -10709,6 +10734,18 @@ int StudioView::runNativeProjectReview()
         return fail ("split preserves timing, source and offset");
     edit->undo();
     if (tracks[1]->getClips().size() != 1) return fail ("undo both audio splits in one transaction");
+    openAudioEditor (waveId);
+    command (StudioAudioEditor::Command::deleteRange, { time (1001), time (2999) });
+    if (tracks[1]->getClips().size() != 2
+        || ! close (wave->getPosition().getEnd().inSeconds(), time (1001).inSeconds()))
+        return fail ("delete interior audio range leaves a gap");
+    const auto* right = selection.getItemsOfType<te::WaveAudioClip>().getFirst();
+    if (right == nullptr || right->getOriginalFile() != media
+        || ! close (right->getPosition().getStart().inSeconds(), time (2999).inSeconds())
+        || ! close (right->getPosition().getOffset().inSeconds(), time (2999).inSeconds()))
+        return fail ("deleting audio range preserves the right side's timing and offset");
+    edit->undo();
+    if (tracks[1]->getClips().size() != 1) return fail ("undo audio range deletion in one transaction");
     openAudioEditor (waveId);
     command (StudioAudioEditor::Command::trimRange, { time (1001), time (2999) });
     if (! close (wave->getPosition().getOffset().inSeconds(), time (1001).inSeconds()))

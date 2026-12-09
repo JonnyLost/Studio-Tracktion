@@ -3,6 +3,60 @@
 
 namespace studio::audio
 {
+namespace
+{
+struct SourceStamp
+{
+    juce::File file;
+    juce::Time modified = file.getLastModificationTime();
+    juce::int64 bytes = file.getSize();
+    bool operator== (const SourceStamp&) const = default;
+};
+
+struct CachedOverview
+{
+    SourceStamp source;
+    WaveformResult waveform;
+};
+
+class OverviewCache
+{
+public:
+    WaveformResult find (const SourceStamp& source)
+    {
+        const std::scoped_lock lock (mutex);
+        for (auto it = entries.begin(); it != entries.end(); ++it)
+        {
+            if (it->source == source)
+            {
+                auto waveform = it->waveform;
+                std::rotate (entries.begin(), it, it + 1);
+                return waveform;
+            }
+        }
+        return {};
+    }
+
+    void add (const SourceStamp& source, const WaveformResult& waveform)
+    {
+        const std::scoped_lock lock (mutex);
+        std::erase_if (entries, [&] (const CachedOverview& entry) { return entry.source.file == source.file; });
+        entries.insert (entries.begin(), { source, waveform });
+        if (entries.size() > 2) entries.pop_back();
+    }
+
+private:
+    std::mutex mutex;
+    std::vector<CachedOverview> entries;
+};
+
+OverviewCache& overviewCache()
+{
+    static OverviewCache cache;
+    return cache;
+}
+}
+
 void WaveformRequest::clear()
 {
     if (state != nullptr) state->cancelled.store (true, std::memory_order_relaxed);
@@ -43,6 +97,16 @@ void WaveformRequest::State::decode (const juce::File& file, FrameRange requeste
         return;
     }
 
+    const SourceStamp source { file };
+    const bool entireFile = requested.length() <= 0;
+    if (entireFile)
+    {
+        if (auto cached = overviewCache().find (source); cached.envelope != nullptr)
+        {
+            publish (std::move (cached));
+            return;
+        }
+    }
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
@@ -67,7 +131,7 @@ void WaveformRequest::State::decode (const juce::File& file, FrameRange requeste
     next.channels = static_cast<int> (reader->numChannels);
     publish (next);
 
-    const auto range = requested.length() > 0
+    const auto range = ! entireFile
         ? FrameRange { std::clamp (requested.start, Frame {}, next.frames),
                        std::clamp (requested.end, Frame {}, next.frames) }
         : FrameRange { 0, next.frames };
@@ -93,9 +157,17 @@ void WaveformRequest::State::decode (const juce::File& file, FrameRange requeste
             publish (next);
         }
     }
+    if (cancelled.load (std::memory_order_relaxed)) return;
+    if (source != SourceStamp { file })
+    {
+        next.status = Status::unreadable;
+        publish (next);
+        return;
+    }
     next.percent = 100;
     next.status = Status::ready;
     next.envelope = std::move (envelope);
+    if (entireFile) overviewCache().add (source, next);
     publish (std::move (next));
 }
 }
