@@ -53,7 +53,7 @@ StudioAudioEditor::StudioAudioEditor()
     gainUp.setTooltip ("Increase waveform amplitude display");
     samples.setTooltip ("Zoom to individual source samples around the cursor");
     audition.setTooltip ("Play the selected timeline range through the arrangement");
-    loop.setTooltip ("Set Studio’s cycle markers to the selection (at least 120 ms)");
+    loop.setTooltip ("Set Studio's cycle markers to the selection (at least 120 ms)");
     rulerMode.setTitle ("Audio Editor ruler");
     rulerMode.addItem ("Time", 1);
     rulerMode.addItem ("Bars & Beats", 2);
@@ -65,7 +65,7 @@ StudioAudioEditor::StudioAudioEditor()
         firstChannel = (jmax (1, channelPage.getSelectedId()) - 1) * visibleChannels;
         invalidateWaveform();
     };
-    channelPage.setEnabled (false);
+    channelPage.setVisible (false);
     scroll.setTitle ("Audio waveform horizontal position");
     scroll.setAutoHide (false);
     scroll.addListener (this);
@@ -160,7 +160,7 @@ void StudioAudioEditor::updateSource (bool force)
     nextDetailRequest = 0;
     firstChannel = 0;
     channelPage.clear (dontSendNotification);
-    channelPage.setEnabled (false);
+    channelPage.setVisible (false);
     if (clip != nullptr && source != File {})
     {
         if (pool == nullptr) pool = std::make_unique<ThreadPool> (2);
@@ -217,10 +217,10 @@ void StudioAudioEditor::refresh (bool transportReady)
         channelPage.clear (dontSendNotification);
         for (int page = 0; page < pages; ++page)
             channelPage.addItem ("Ch " + String (page * visibleChannels + 1)
-                                 + "–" + String (jmin (overview.channels, (page + 1) * visibleChannels)), page + 1);
+                                 + "-" + String (jmin (overview.channels, (page + 1) * visibleChannels)), page + 1);
         channelPage.setSelectedId (1, dontSendNotification);
         firstChannel = 0;
-        channelPage.setEnabled (pages > 1);
+        channelPage.setVisible (pages > 1);
     }
 
     updateDetail();
@@ -243,21 +243,21 @@ void StudioAudioEditor::updateLabels()
         using Status = WaveformResult::Status;
         description = source != File {} ? source.getFileName() : "No source file";
         if (overview.sampleRate > 0)
-            description += "  ·  " + String (overview.sampleRate, 0) + " Hz  ·  "
+            description += "  |  " + String (overview.sampleRate, 0) + " Hz  |  "
                         + String (overview.bits) + "-bit " + overview.format
-                        + "  ·  " + String (overview.channels) + " ch  ·  Region " + timeText (mapping.duration)
-                        + "  ·  Offset " + timeText (mapping.offset);
+                        + "  |  " + String (overview.channels) + " ch  |  Region " + timeText (mapping.duration)
+                        + "  |  Offset " + timeText (mapping.offset);
         if (source == File {} || overview.status == Status::missing)
-            description += "  ·  Missing media. Use the project’s audio relink command.";
+            description += "  |  Missing media. Use the project's audio relink command.";
         else if (overview.status == Status::unreadable)
-            description += "  ·  Audio file could not be read.";
+            description += "  |  Audio file could not be read.";
         else if (overview.status == Status::unsupported)
-            description += "  ·  Waveform channel count unsupported.";
+            description += "  |  Waveform channel count unsupported.";
         else if (overview.status == Status::loading)
-            description += "  ·  Building waveform…"
+            description += "  |  Building waveform..."
                 + (overview.percent > 0 ? " " + String (overview.percent) + "%" : String {});
         if (! mapped && overview.sampleRate > 0)
-            description += "  ·  Source preview (transformed region).";
+            description += "  |  Source preview (transformed region).";
     }
     metadata.setText (description, dontSendNotification);
     metadata.setTooltip (source.getFullPathName() + (description.isNotEmpty() ? "\n" + description : ""));
@@ -267,15 +267,15 @@ void StudioAudioEditor::updateLabels()
     if (clip != nullptr)
     {
         info = hasRange() ? "Start " + timeText (mapping.timelineStart + start)
-                          + "  ·  End " + timeText (mapping.timelineStart + end)
-                          + "  ·  Duration " + timeText (end - start)
+                          + "  |  End " + timeText (mapping.timelineStart + end)
+                          + "  |  Duration " + timeText (end - start)
                           : "Cursor " + timeText (mapping.timelineStart + start);
         if (mapped && mapping.sampleRate > 0)
         {
             if (hasRange())
-                info += "  ·  " + String ((int64) std::llround (mapping.frameAt (end) - mapping.frameAt (start))) + " frames";
+                info += "  |  " + String ((int64) std::llround (mapping.frameAt (end) - mapping.frameAt (start))) + " frames";
             else
-                info += "  ·  Source frame " + String ((int64) std::llround (mapping.frameAt (start)));
+                info += "  |  Source frame " + String ((int64) std::llround (mapping.frameAt (start)));
         }
     }
     rangeLabel.setText (info, dontSendNotification);
@@ -604,10 +604,12 @@ void StudioAudioEditor::mouseUp (const MouseEvent&)
     send (Command::seek);
 }
 
-void StudioAudioEditor::mouseWheelMove (const MouseEvent&, const MouseWheelDetails& wheel)
+void StudioAudioEditor::mouseWheelMove (const MouseEvent& event, const MouseWheelDetails& wheel)
 {
     if (std::abs (wheel.deltaX) > 0.0001f)
         setView (viewStart - wheel.deltaX * viewLength * 0.3, viewLength);
+    else
+        Component::mouseWheelMove (event, wheel);
 }
 
 bool StudioAudioEditor::keyPressed (const KeyPress& key)
@@ -685,7 +687,7 @@ void StudioAudioEditor::showEditMenu()
     }
     menu.addSubMenu ("Snap", snapMenu);
     if (source == File {} || overview.status == WaveformResult::Status::missing)
-        add ("Relink missing arrangement audio…", canUseTransport && ! edit->getTransport().isPlaying(), Command::relink);
+        add ("Relink missing arrangement audio...", canUseTransport && ! edit->getTransport().isPlaying(), Command::relink);
     if (source != File {})
     {
         const SafePointer<StudioAudioEditor> safe (this);

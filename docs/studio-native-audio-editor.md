@@ -80,3 +80,20 @@ Studio currently enables Tracktion's SoundTouch backend. Test that existing path
 Tracktion exposes recording punch state, transport sync points, wave-clip takes and comp sections. A take is immutable source media plus its captured placement. A comp is a sequence of timeline ranges selecting take IDs. Apply boundaries to all included microphones from one sample clock. Do not unlink alternate takes when changing the comp. Publish recording files and comp state using the existing package and recovery mechanisms. Record latency compensation once at capture alignment. Include input monitoring and count-in in physical testing and cover interrupted writes and missing files in recovery tests.
 
 A spectrogram tile is keyed by source identity, channel selection, time span, FFT size, hop and window. Use bounded background FFTs and a consistent overlap-add resynthesis window. A spectral operation carries time and frequency bounds, blend edges and a channel policy. Compare a bypass resynthesis with the source before testing denoise, hum removal, transient repair, declipping and de-essing. Enable individual controls only after a reproducible signal test and an audition on realistic material. Render into managed audio through the same job lifecycle as AE4.
+
+## Linux lifecycle comparison
+
+Three idle runs of Studio's native-project review on the same Linux host compared the published U2.4.1 Release binary and the locally built Release at `b3e82ec`. This small fixture exercises project creation, repeated saves, reopen, package relocation, missing-media handling and teardown. The editor build also exercises trim, range split and deletion, media protection, and multichannel decoding. These stage probes and the full fixture runtime are separate from the Intel MacBook owner's project timing.
+
+| Measurement | U2.4.1 median / max | Editor median / max |
+| --- | ---: | ---: |
+| Edit construction | 0.4 / 0.4 ms | 0.4 / 0.5 ms |
+| Audio graph and device setup | 215.6 / 221.3 ms | 215.2 / 216.5 ms |
+| Save flush, write and publish | 2.5 / 2.7 ms | 2.7 / 4.2 ms |
+| Close view and worker teardown | 0.5 / 0.8 ms | 0.9 / 5.5 ms |
+| Whole test process | 4,329 / 4,333 ms | 4,331 / 4,388 ms |
+| Peak process RSS | 44.4 / 44.5 MiB | 46.5 / 46.7 MiB |
+
+The U2.4.1 baseline and the feature snapshot both passed their hosted Linux suites. The portable waveform test also passed with AddressSanitizer and UndefinedBehaviorSanitizer. In a separate decoder check, a synthetic 30-minute stereo 48 kHz, 24-bit sparse WAV produced a correct overview in about 0.41 s, with 128 KiB of peak data. Switching to a five-second file during a second decode delivered the replacement waveform in about 2 ms. Sparse media measures decoding and cache work with minimal physical disk I/O. Physical recording, listening tests and lifecycle comparison on the MacBook remain product-owner gates.
+
+[Baseline Linux run](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/48378444692) · [Editor Linux run](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/48398449193) · [Editor Intel Release run](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/48398449147)

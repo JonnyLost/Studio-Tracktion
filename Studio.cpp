@@ -3302,7 +3302,8 @@ private:
         }
         const auto& m = studio::appearance;
         const auto mode = (studio::PerformanceMode) performanceMode.getSelectedId();
-        const bool visible = edit != nullptr && mode != studio::PerformanceMode::hidden;
+        const bool editingAudio = workspace == Workspace::audioEditor && dockMode != DockMode::compact;
+        const bool visible = edit != nullptr && mode != studio::PerformanceMode::hidden && ! editingAudio;
         const auto keyboardReserve=keyboardDocked
             ? m.keyboardAllocation(area.getHeight(),keyboardPreferredHeight,currentWorkspaceProfile())
             : studio::KeyboardAllocation{0,0};
@@ -3580,7 +3581,13 @@ private:
 
     int preferredWorkspaceHeight (Workspace w) const
     {
-        const auto standard = studio::appearance.defaultWorkspaceHeight (getHeight());
+        const auto& m = studio::appearance;
+        const auto standard = m.defaultWorkspaceHeight (getHeight());
+        if (w == Workspace::audioEditor)
+        {
+            const auto width = timeline.getWidth() > 0 ? timeline.getWidth() : jmax (1, getWidth() - m.span (80));
+            return jmax (standard, m.control (34) + audioEditor.minimumContentHeight (width));
+        }
         return isAcousticWorkspace (w) ? jmax (standard, getHeight() * 55 / 100) : standard;
     }
 
@@ -3728,7 +3735,9 @@ private:
             return;
         }
         if (! audioEditor.isVisible()) return;
-        audioEditor.setClip (selection.getItemsOfType<te::WaveAudioClip>().getFirst());
+        auto clips = selection.getItemsOfType<te::WaveAudioClip>();
+        clips.removeIf ([] (const auto* clip) { return ! clip->state.getParent().isValid(); });
+        audioEditor.setClip (clips.getFirst());
         audioEditor.refresh (canEditRegions() && ! chaseStarting);
     }
 
@@ -6848,7 +6857,7 @@ private:
                 setLibraryOpen (false);
                 showWorkspace (Workspace::closed);
                 setInspectorOpen (true);
-                message.setText ("Use the track’s Input control to choose audio channels or enable audio input.", dontSendNotification);
+                message.setText ("Use the track's Input control to choose audio channels or enable audio input.", dontSendNotification);
             }
         }
     }

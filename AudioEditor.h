@@ -63,9 +63,9 @@ private:
     std::size_t tempoHash = 0;
     juce::ScrollBar scroll { false };
     juce::Label identity, metadata, rangeLabel;
-    juce::TextButton zoomOut { "H−" }, zoomIn { "H+" }, gainDown { "V−" }, gainUp { "V+" },
+    juce::TextButton zoomOut { "H-" }, zoomIn { "H+" }, gainDown { "V-" }, gainUp { "V+" },
                      fit { "Fit Region" }, fitRange { "Fit Range" }, samples { "Samples" },
-                     audition { "Play Range" }, loop { "Cycle Range" }, editMenu { "Edit…" };
+                     audition { "Play Range" }, loop { "Cycle Range" }, editMenu { "Edit..." };
     juce::ComboBox rulerMode, channelPage;
     std::unique_ptr<juce::ThreadPool> pool;
     studio::audio::WaveformRequest overviewRequest, detailRequest;
