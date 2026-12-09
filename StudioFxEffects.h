@@ -205,11 +205,11 @@ public:
             addAndMakeVisible(saveButton);addAndMakeVisible(loadButton);addAndMakeVisible(presetStatus);
             if constexpr(K==Kind::equalizer){graph=std::make_unique<EqGraph>(plugin);addAndMakeVisible(*graph);}
             String help;
-            if constexpr(K==Kind::equalizer)help="Drag a band to adjust frequency and gain. Gray trace: mid spectrum.";
+            if constexpr(K==Kind::equalizer)help="Drag a band to adjust frequency and gain. Gray trace: mid spectrum. Dynamic attenuation is not shown in the static response.";
             if constexpr(K==Kind::limiter)help="Sample-peak limiter. True-peak and lookahead are not yet implemented.";
             if constexpr(K==Kind::modulation)help="Choose a modulation character. Controls depend on the selected effect.";
             if constexpr(K==Kind::saturation)help="Harmonic character and tone. Oversampling not yet implemented.";
-            if constexpr(K==Kind::multiband)help="Three complementary first-order bands; shared attack and release.";
+            if constexpr(K==Kind::multiband)help="Three complementary first-order bands; shared or individual timing.";
             if constexpr(K==Kind::delay)help="Milliseconds or project tempo; two-tap, ducking and feedback character options.";
             detail.setText(help,dontSendNotification);addAndMakeVisible(detail);
             for(std::size_t i=0;i<plugin.spec.size();++i){
@@ -262,6 +262,7 @@ public:
             if(i==2)return {"Active","Bypassed"};
             if constexpr(K==Kind::equalizer){if(i==6||i==10||i==14||i==18)return {"Off","Bell","Low shelf","High shelf","High-pass","Low-pass","Notch","Band-pass"};if(i==19)return {"Stereo","Mid","Side","Left","Right"};}
             if constexpr(K==Kind::compressor){if(i==8)return {"Peak","RMS"};if(i==10)return {"Transparent","VCA-inspired","Optical-inspired","FET-inspired","Tube-inspired"};if(i==11||i==12)return {"Off","On"};}
+            if constexpr(K==Kind::multiband){if(i==22)return {"Shared","Per band"};if(i==23)return {"All","Low","Mid","High"};if(i>=24&&i<=26)return {"Active","Bypassed"};}
             if constexpr(K==Kind::delay){if(i==9)return {"Milliseconds","Project tempo"};if(i==10||i==11)return {"1/16","Dotted 1/16","1/8 triplet","1/8","1/4","Dotted 1/4","1/2","1/4 triplet","1/2 triplet"};if(i==13)return {"Single","Two taps"};if(i==14)return {"Clean","Gentle saturation","Strong saturation"};}
             if constexpr(K==Kind::deesser){if(i==6)return {"Wideband","Split band"};if(i==7)return {"Off","Listen to detector"};}
             if constexpr(K==Kind::modulation){if(i==3)return {"Tremolo","Auto-pan","Chorus","Flanger","Vibrato","Phaser"};}

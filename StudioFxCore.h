@@ -11,7 +11,7 @@ namespace studio::fx
 {
 enum class Kind { equalizer, compressor, gate, deesser, delay, modulation, saturation, stereo, limiter, multiband };
 struct Parameter { const char* id; const char* label; float low, high, initial, step; };
-inline constexpr std::size_t maxParams=24;
+inline constexpr std::size_t maxParams=40;
 using Values=std::array<float,maxParams>;
 inline const char* name(Kind k)
 {
@@ -53,7 +53,12 @@ inline std::vector<Parameter> parameters(Kind k)
                  {"f2","Band 2 frequency (Hz)",20,20000,400,1},{"g2","Band 2 gain (dB)",-18,18,0,.1f},{"q2","Band 2 Q",.2f,10,1,.01f},{"t2","Band 2 type",0,7,1,1},
                  {"f3","Band 3 frequency (Hz)",20,20000,2500,1},{"g3","Band 3 gain (dB)",-18,18,0,.1f},{"q3","Band 3 Q",.2f,10,1,.01f},{"t3","Band 3 type",0,7,1,1},
                  {"f4","Band 4 frequency (Hz)",20,20000,8000,1},{"g4","Band 4 gain (dB)",-18,18,0,.1f},{"q4","Band 4 Q",.2f,10,.707f,.01f},{"t4","Band 4 type",0,7,1,1},
-                 {"channel","Channel (0 stereo / 1 mid / 2 side / 3 L / 4 R)",0,4,0,1}});break;
+                 {"channel","Channel (0 stereo / 1 mid / 2 side / 3 L / 4 R)",0,4,0,1},
+                 {"dyn1","Band 1 dynamic range (dB)",0,18,0,.1f},{"th1","Band 1 dynamic threshold (dB)",-60,0,-24,.1f},
+                 {"dyn2","Band 2 dynamic range (dB)",0,18,0,.1f},{"th2","Band 2 dynamic threshold (dB)",-60,0,-24,.1f},
+                 {"dyn3","Band 3 dynamic range (dB)",0,18,0,.1f},{"th3","Band 3 dynamic threshold (dB)",-60,0,-24,.1f},
+                 {"dyn4","Band 4 dynamic range (dB)",0,18,0,.1f},{"th4","Band 4 dynamic threshold (dB)",-60,0,-24,.1f},
+                 {"dynAttack","Dynamic attack (ms)",1,200,12,1},{"dynRelease","Dynamic release (ms)",10,1000,120,1}});break;
         case Kind::compressor:
             add({{"threshold","Threshold (dB)",-60,0,-18,.1f},{"ratio","Ratio",1,20,3,.1f},{"attack","Attack (ms)",.1f,200,15,.1f},{"release","Release (ms)",10,1500,120,1},{"knee","Knee (dB)",0,24,6,.1f},{"detector","Detector (0 peak / 1 RMS)",0,1,0,1},{"makeup","Makeup (dB)",-12,24,0,.1f},
                  {"character","Response character",0,4,0,1},{"autoMakeup","Automatic makeup",0,1,0,1},{"autoRelease","Adaptive release",0,1,0,1},
@@ -83,7 +88,12 @@ inline std::vector<Parameter> parameters(Kind k)
                 {"lowThreshold","Low threshold (dB)",-60,0,-18,.1f},{"lowRatio","Low ratio",1,20,2,.1f},{"lowGain","Low gain (dB)",-18,18,0,.1f},
                 {"midThreshold","Mid threshold (dB)",-60,0,-18,.1f},{"midRatio","Mid ratio",1,20,2,.1f},{"midGain","Mid gain (dB)",-18,18,0,.1f},
                 {"highThreshold","High threshold (dB)",-60,0,-18,.1f},{"highRatio","High ratio",1,20,2,.1f},{"highGain","High gain (dB)",-18,18,0,.1f},
-                {"attack","Attack (ms)",.1f,200,15,.1f},{"release","Release (ms)",10,1500,120,1}});break;
+                {"attack","Attack (ms)",.1f,200,15,.1f},{"release","Release (ms)",10,1500,120,1},
+                {"lowAttack","Low attack (ms)",.1f,200,15,.1f},{"lowRelease","Low release (ms)",10,1500,120,1},
+                {"midAttack","Mid attack (ms)",.1f,200,15,.1f},{"midRelease","Mid release (ms)",10,1500,120,1},
+                {"highAttack","High attack (ms)",.1f,200,15,.1f},{"highRelease","High release (ms)",10,1500,120,1},
+                {"individualTimes","Timing mode",0,1,0,1},{"solo","Band solo",0,3,0,1},
+                {"lowBypass","Low bypass",0,1,0,1},{"midBypass","Mid bypass",0,1,0,1},{"highBypass","High bypass",0,1,0,1}});break;
     }
     return p;
 }
@@ -148,7 +158,7 @@ public:
     void release(){for(auto& b:line){std::vector<float> empty;b.swap(empty);}ready=false;}
     void reset() noexcept {
         for(auto& b:line)std::fill(b.begin(),b.end(),0.f);
-        pos=0;eqTick=0;phase=0;env=0;gain=1;gateOpen=true;hold=0;low={};high={};last={};dc={};ap={};bands={};bandGain={1,1,1};delayMs={};meter={};
+        pos=0;eqTick=0;phase=0;env=0;gain=1;gateOpen=true;hold=0;low={};high={};last={};dc={};ap={};bands={};bandGain={1,1,1};detectors={};dynamicGain={};dynamicPeak={};delayMs={};meter={};
     }
     Values bounded(Values v)const noexcept {
         for(std::size_t i=0;i<spec.size();++i)v[i]=std::isfinite(v[i])?std::clamp(v[i],spec[i].low,spec[i].high):spec[i].initial;
@@ -163,6 +173,9 @@ public:
         const float releaseTime=coeff(k==Kind::gate?values[7]:k==Kind::compressor?values[6]:k==Kind::limiter?values[5]:k==Kind::multiband?values[15]:75,sr);
         const float detCoeff=1.f-coeff(10,sr);
         Meter m; double squares=0,crossEnergy=0,leftEnergy=0,rightEnergy=0;
+        const float dynAttack=coeff(values[28],sr),dynRelease=coeff(values[29],sr);
+        std::array<float,3> mbAttack{},mbRelease{};
+        if(k==Kind::multiband)for(int j=0;j<3;++j){mbAttack[j]=coeff(values[22]>.5f?values[16+2*j]:values[14],sr);mbRelease[j]=coeff(values[22]>.5f?values[17+2*j]:values[15],sr);}
         const float detectorHp=lpCoeff(std::max(10.f,values[13]),sr),duckAttack=coeff(8,sr),duckRelease=coeff(180,sr);
         for(int i=0;i<n;++i){
             for(std::size_t j=0;j<spec.size();++j) smooth[j]=clean(smooth[j]+smoothRate*(values[j]-smooth[j]));
@@ -174,11 +187,29 @@ public:
                 case Kind::equalizer:{
                     // Coefficients are refreshed every 16 samples from smoothed controls.
                     if((eqTick++&15)==0)for(int j=0;j<4;++j){
-                        const int t=3+j*4;auto c=Biquad::make(int(values[t+3]),s[t],s[t+1],s[t+2],sr);
+                        const int t=3+j*4;const int type=int(values[t+3]);
+                        if(type>=1&&type<=3&&s[20+j*2]>.001f){
+                            const auto detector=Biquad::make(7,s[t],0,s[t+2],sr);
+                            detectors[0][j].c=detector;detectors[1][j].c=detector;
+                        }
+                        const float reduction=(type>=1&&type<=3)?dynamicGain[j]:0.f;
+                        auto c=Biquad::make(type,s[t],s[t+1]-reduction,s[t+2],sr);
                         bands[0][j].c=c;bands[1][j].c=c;
                     }
-                    auto filter=[&](int ch,float v){for(auto& f:bands[ch])v=f.tick(v);return v;};
                     const int channel=int(values[19]);
+                    const float detectL=channel==1?(a+b)*.5f:channel==2?(a-b)*.5f:channel==4?b:a;
+                    const float detectR=channel==0?b:detectL;
+                    for(int j=0;j<4;++j){
+                        const int t=3+j*4,type=int(values[t+3]);float target=0;
+                        if(type>=1&&type<=3&&s[20+2*j]>.001f){
+                            const float dl=detectors[0][j].tick(detectL),dr=detectors[1][j].tick(detectR);
+                            const float peak=std::max(std::abs(dl),std::abs(dr));
+                            dynamicPeak[j]=follow(dynamicPeak[j],peak,dynRelease,dynAttack);
+                            target=std::clamp(.5f*(gainDb(dynamicPeak[j])-s[21+2*j]),0.f,s[20+2*j]);
+                        }else dynamicPeak[j]=0;
+                        dynamicGain[j]=follow(dynamicGain[j],target,dynRelease,dynAttack);red=std::max(red,dynamicGain[j]);
+                    }
+                    auto filter=[&](int ch,float v){for(auto& f:bands[ch])v=f.tick(v);return v;};
                     if(r&&(channel==1||channel==2)){
                         float mid=(a+b)*.5f,side=(a-b)*.5f;
                         if(channel==1)mid=filter(0,mid);else side=filter(1,side);x=mid+side;y=mid-side;
@@ -278,8 +309,10 @@ public:
                     const float al[3]{low[0],high[0]-low[0],a-high[0]},bl[3]{low[1],high[1]-low[1],b-high[1]};
                     x=y=0;
                     for(int j=0;j<3;++j){const int t=5+j*3;const float target=dbGain(compressionDb(gainDb(std::max(std::abs(al[j]),std::abs(bl[j]))),s[t],s[t+1],0));
-                        bandGain[j]=follow(bandGain[j],target,attack,releaseTime);red=std::max(red,-gainDb(bandGain[j]));
-                        const float g=bandGain[j]*dbGain(s[t+2]);x+=al[j]*g;y+=bl[j]*g;}break;}
+                        bandGain[j]=follow(bandGain[j],target,mbAttack[j],mbRelease[j]);
+                        if(values[24+j]<.5f)red=std::max(red,-gainDb(bandGain[j]));
+                        const float g=values[24+j]>.5f?1.f:bandGain[j]*dbGain(s[t+2]);
+                        if(int(values[23])==0||int(values[23])==j+1){x+=al[j]*g;y+=bl[j]*g;}}break;}
             }
             const float wet=s[0]*.01f*(1-s[2]),out=dbGain(s[1]*(1-s[2]));
             float o0=clean((a+(x-a)*wet)*out),o1=clean((b+(y-b)*wet)*out);
@@ -306,7 +339,7 @@ private:
     std::array<std::vector<float>,2> line;std::size_t pos=0;unsigned eqTick=0;
     bool ready=false,gateOpen=true;int hold=0;float env=0,gain=1;Meter meter{};
     std::array<float,2> low{},high{},last{},dc{},delayMs{};std::array<std::array<float,4>,2> ap{};
-    std::array<std::array<Biquad,4>,2> bands{};std::array<float,3> bandGain{1,1,1};
+    std::array<std::array<Biquad,4>,2> bands{},detectors{};std::array<float,4> dynamicGain{},dynamicPeak{};std::array<float,3> bandGain{1,1,1};
 };
 inline Values defaults(Kind k){Values v{};const auto p=parameters(k);for(std::size_t i=0;i<p.size();++i)v[i]=p[i].initial;return v;}
 }
