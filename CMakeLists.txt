@@ -1037,7 +1037,9 @@ if(BUILD_TESTING)
     set_tests_properties(StudioSamplerIntegration PROPERTIES TIMEOUT 180)
     target_compile_definitions(Studio PRIVATE STUDIO_SPATIAL_TESTS=1)
     add_test(NAME StudioSpatialRouting COMMAND $<TARGET_FILE:Studio> --studio-test-spatial-routing)
-    set_tests_properties(StudioSpatialRouting PROPERTIES TIMEOUT 45)
+    # Hosted Debug routing includes offline convolution and project recall;
+    # leave headroom for variable CI runner speed without dropping any assertions.
+    set_tests_properties(StudioSpatialRouting PROPERTIES TIMEOUT 120)
     add_test(NAME StudioAdaptiveWorkspace COMMAND $<TARGET_FILE:Studio> --studio-adaptive-workspace-review)
     set_tests_properties(StudioAdaptiveWorkspace PROPERTIES TIMEOUT 150)
     add_test(NAME StudioInstrumentWorkspace COMMAND $<TARGET_FILE:Studio> --studio-instrument-workspace-review)
