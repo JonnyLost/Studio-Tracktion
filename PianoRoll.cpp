@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "PianoRoll.h"
 #include "StudioSampler.h"
+#include "NoteArticulations.h"
 #include "StudioSynth.h"
 #include "StudioObsidian.h"
 #include "StudioObsidian.h"
@@ -16,9 +17,16 @@ StudioPianoRoll::StudioPianoRoll()
     for (Component* c : std::initializer_list<Component*> { &tool, &grid, &quantize, &undo, &redo,
                                                               &zoomIn, &zoomOut, &verticalZoomIn,
                                                               &verticalZoomOut, &caption,
-                                                              &horizontal, &vertical, &expression, &controllers })
+                                                              &horizontal, &vertical, &expression, &controllers, &noteArticulation })
         addAndMakeVisible (c);
 
+    noteArticulation.setTextWhenNothingSelected("Articulation...");
+    noteArticulation.setTooltip("Assign a verified native keyswitch to selected notes.");
+    noteArticulation.onChange=[this]{
+        const auto id=noteArticulation.getSelectedId();
+        if(id==1)applyNoteArticulation(std::nullopt);
+        else if(id>=2&&size_t(id-2)<noteMappings.size())applyNoteArticulation(noteMappings[size_t(id-2)]);
+    };
     tool.addItem ("Select", 1);
     tool.addItem ("Draw", 2);
     tool.setSelectedId (1, dontSendNotification);
@@ -123,6 +131,7 @@ void StudioPianoRoll::setEditingEnabled (bool enabled)
     }
     editingEnabled = enabled;
     controllers.setEditingEnabled (enabled);
+    refreshNoteArticulation();
     for (Component* c : std::initializer_list<Component*> { &tool, &grid, &quantize, &undo, &redo })
         c->setEnabled (enabled && clip != nullptr);
     repaint();
@@ -151,6 +160,7 @@ void StudioPianoRoll::refresh()
         c->setEnabled (hasClip && (editingEnabled || c == &zoomIn || c == &zoomOut));
     verticalZoomIn.setEnabled (hasClip);
     verticalZoomOut.setEnabled (hasClip);
+    refreshNoteArticulation();
     updateScrollBars();
     controllers.repaint();
     repaint();
@@ -170,7 +180,7 @@ int StudioPianoRoll::minimumContentHeight (int width)
     return studio::toolbarHeight (jmax (1, width - m.px (8)),
         { { &tool, 85 }, { &grid, 94 }, { &quantize, 83 }, { &undo, 54 }, { &redo, 54 },
           { &verticalZoomIn, 31 }, { &verticalZoomOut, 31 }, { &zoomIn, 31 }, { &zoomOut, 31 },
-          { &expression, 112 } })
+          { &expression, 112 }, { &noteArticulation, 150 } })
         + m.line (13, 2) + m.control (24) + m.scrollbar() + m.px (118) + controllers.preferredHeight() + (performanceLaneVisible ? m.control(38) : 0);
 }
 
@@ -182,7 +192,7 @@ void StudioPianoRoll::resized()
     studio::layoutToolbar (area,
         { { &tool, 85 }, { &grid, 94 }, { &quantize, 83 }, { &undo, 54 }, { &redo, 54 },
           { &verticalZoomIn, 31 }, { &verticalZoomOut, 31 }, { &zoomIn, 31 }, { &zoomOut, 31 },
-          { &expression, 112 } });
+          { &expression, 112 }, { &noteArticulation, 150 } });
     caption.setBounds (area.removeFromTop (m.line (13, 2)));
     auto rulerRow = area.removeFromTop (m.control (24));
     const auto scrollbar = m.scrollbar();
@@ -321,6 +331,60 @@ void StudioPianoRoll::selectOnlyNote (ValueTree state)
     if (state.isValid())
         selectedNotes.add (state);
     selectedNote = state;
+    refreshNoteArticulation();
+}
+
+void StudioPianoRoll::refreshNoteArticulation()
+{
+    using namespace studio::noteart;
+    const auto next=clip?mappings(*clip):std::vector<studio::ArticulationMapping>{};
+    if(next!=noteMappings||noteArticulation.getNumItems()==0){
+        noteMappings=next;
+        noteArticulation.clear(dontSendNotification);
+        noteArticulation.addItem("Unassigned / inherit",1);
+        for(size_t i=0;i<noteMappings.size();++i)noteArticulation.addItem(noteMappings[i].name,int(i+2));
+    }
+    const bool enabled=clip&&editingEnabled&&!selectedNotes.isEmpty()&&!noteMappings.empty()
+        &&studio::designer::supportedPerformanceClip(*clip)
+        &&!clip->edit.getTransport().isPlaying()&&!clip->edit.getTransport().isRecording();
+    noteArticulation.setEnabled(enabled);
+    int id=0;
+    if(!selectedNotes.isEmpty()){
+        const auto first=selectedNotes.getFirst();
+        id=assigned(first)?0:1;
+        if(const auto* a=resolve(first,noteMappings))id=int(a-noteMappings.data())+2;
+        for(const auto& s:selectedNotes)
+            if(s["studioNoteArticulationId"]!=first["studioNoteArticulationId"]
+                ||s["studioNoteArticulationPitch"]!=first["studioNoteArticulationPitch"])id=0;
+    }
+    noteArticulation.setSelectedId(id,dontSendNotification);
+}
+
+bool StudioPianoRoll::finishArticulationEdit(UndoManager* undo)
+{
+    if(!clip)return true;
+    const auto result=studio::noteart::rebuild(*clip,undo);
+    if(result.wasOk())return true;
+    if(undo)undo->undoCurrentTransactionOnly();
+    if(onArticulationStatus)onArticulationStatus(result.getErrorMessage());
+    return false;
+}
+
+void StudioPianoRoll::applyNoteArticulation(const std::optional<studio::ArticulationMapping>& a)
+{
+    using namespace studio::noteart;
+    if(!clip||!editingEnabled||selectedNotes.isEmpty()||!studio::designer::supportedPerformanceClip(*clip)
+        ||clip->edit.getTransport().isPlaying()||clip->edit.getTransport().isRecording())return;
+    const auto current=mappings(*clip);
+    if(a&&std::find(current.begin(),current.end(),*a)==current.end())return;
+    auto* undo=clip->getUndoManager();if(!undo)return;
+    undo->beginNewTransaction("Assign note articulation");
+    for(auto state:selectedNotes)
+        if(clip->getSequence().getNoteFor(state)&&!studio::designer::isNamedEvent(state))
+            assign(state,a?&*a:nullptr,undo);
+    finishArticulationEdit(undo);
+    undo->beginNewTransaction();
+    refresh();
 }
 
 te::MidiNote* StudioPianoRoll::noteAt (Point<int> point) const
@@ -857,8 +921,9 @@ void StudioPianoRoll::paintNotes (Graphics& g)
         {
             g.setColour (fraction < 0.48f ? studio::colours::text : studio::colours::well);
             g.setFont (studio::uiFont (10.0f));
-            g.drawText (MidiMessage::getMidiNoteName (note->getNoteNumber(), true, true, 4),
-                        bounds.reduced (3, 0), Justification::centredLeft);
+            const auto articulation=studio::noteart::label(note->state);
+            g.drawFittedText(articulation.isNotEmpty()?articulation:MidiMessage::getMidiNoteName(note->getNoteNumber(),true,true,4),
+                bounds.reduced(3,0),Justification::centredLeft,1);
         }
     }
     g.restoreState();
@@ -901,6 +966,20 @@ void StudioPianoRoll::mouseDown (const MouseEvent& event)
     {
         PopupMenu menu;
         const Component::SafePointer<StudioPianoRoll> safe (this);
+        if(auto* hit=noteAt(event.getPosition());hit&&!selectedNotes.contains(hit->state))selectOnlyNote(hit->state);
+        refreshNoteArticulation();
+        if(noteArticulation.isEnabled()){
+            PopupMenu articulations;
+            const auto target=clip;
+            const auto notes=selectedNotes;
+            articulations.addItem("Unassigned / inherit",[safe,target,notes]{
+                if(safe&&safe->clip==target&&safe->selectedNotes==notes)safe->applyNoteArticulation(std::nullopt);
+            });
+            for(const auto& a:noteMappings)articulations.addItem(a.name,[safe,target,notes,a]{
+                if(safe&&safe->clip==target&&safe->selectedNotes==notes)safe->applyNoteArticulation(a);
+            });
+            menu.addSubMenu("Set articulation",articulations);
+        }
         menu.addSectionHeader ("Piano Roll");
         menu.addItem ("Select Tool", true, tool.getSelectedId() == 1, [safe]
         {
@@ -996,6 +1075,7 @@ void StudioPianoRoll::mouseDown (const MouseEvent& event)
                     selectedNotes.add (hit->state);
                 selectedNote = selectedNotes.isEmpty() ? ValueTree() : selectedNotes.getLast();
                 draggedNote = {};
+                refreshNoteArticulation();
                 repaint();
                 return;
             }
@@ -1029,6 +1109,7 @@ void StudioPianoRoll::mouseDown (const MouseEvent& event)
             gesture = Gesture::lasso;
         }
     }
+    refreshNoteArticulation();
     repaint();
 }
 
@@ -1206,6 +1287,7 @@ void StudioPianoRoll::mouseUp (const MouseEvent& event)
         gesture = Gesture::none;
         lassoBounds = {};
         lassoInitialSelection.clear();
+        refreshNoteArticulation();
         repaint();
         return;
     }
@@ -1261,6 +1343,7 @@ void StudioPianoRoll::mouseUp (const MouseEvent& event)
                     chosen->setVelocity (jlimit (1, 127,
                         chosen->getVelocity() + previewVelocity - originalVelocity), um);
     }
+    finishArticulationEdit(um);
     gesture = Gesture::none;
     draggedNote = {};
     refresh();
@@ -1280,6 +1363,7 @@ void StudioPianoRoll::deleteSelected()
         for (auto state : toRemove)
             if (auto* note = clip->getSequence().getNoteFor (state);note&&!studio::designer::isNamedEvent(note->state))
                 clip->getSequence().removeNote (*note, um);
+        finishArticulationEdit(um);
         refresh();
     }
 }
@@ -1301,6 +1385,7 @@ void StudioPianoRoll::quantizeNotes()
         note->setStartAndLength (te::BeatPosition::fromBeats (start),
                                  te::BeatDuration::fromBeats (jmax (gridBeats(), end - start)), um);
     }
+    finishArticulationEdit(um);
     refresh();
 }
 
@@ -1329,6 +1414,7 @@ bool StudioPianoRoll::keyPressed (const KeyPress& key)
                 for (auto* note : clip->getSequence().getNotes())
                     if(!studio::designer::isNamedEvent(note->state))selectedNotes.add (note->state);
                 selectedNote = selectedNotes.isEmpty() ? ValueTree() : selectedNotes.getLast();
+                refreshNoteArticulation();
                 repaint();
             }
             return true;

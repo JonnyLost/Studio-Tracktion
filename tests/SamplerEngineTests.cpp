@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../SamplerEngine.h"
+#include "../SamplerBodyExperiment.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -179,6 +180,27 @@ void mappingAndStealing()
     h.render (8);
     require (! h.engine.noteActive (60) && h.engine.noteActive (62) && h.engine.noteActive (63)
              && h.engine.activeVoices() == 2, "then steal oldest active voice");
+
+    h.engine.panic();
+    h.bank.settings.polyphony = 4;
+    h.use();
+    for (int note = 60; note < 64; ++note) h.on(note);
+    h.render(8);
+    require(h.engine.activeVoices()==4, "four occupied voice slots");
+    h.bank.settings.polyphony = 2;
+    h.use();
+    h.render(8);
+    require(h.engine.activeVoices()==2 && h.engine.noteActive(60) && h.engine.noteActive(61)
+            && !h.engine.noteActive(62) && !h.engine.noteActive(63),
+            "lowered polyphony removes occupied slots outside the limit");
+    h.bank.settings.polyphony = 4;
+    h.use();
+    h.render(8);
+    require(h.engine.activeVoices()==2 && !h.engine.noteActive(62) && !h.engine.noteActive(63),
+            "raising polyphony cannot resurrect cleared slots");
+    h.on(64);
+    h.render(8);
+    require(h.engine.activeVoices()==3 && h.engine.noteActive(64), "cleared slots can be reused");
 }
 
 void modulation()
@@ -366,6 +388,57 @@ int main()
         h.bank.zones = { z }; h.use(); h.on();
         const auto audio = h.render (400);
         require (audio[50] > 0 && audio[250] == 0, "trim begins at selected frame and stops at exclusive end");
+    }
+    {
+        Harness h;
+        auto sample=tone(0.25f);
+        std::fill(sample->left.begin()+128,sample->left.end(),0.5f);
+        Zone zone;zone.sample=sample;zone.offsetController=64;zone.offsetDepth=128;
+        h.bank.zones={zone};h.bank.buildIndex();h.use();
+        h.cc(64,127);h.on();
+        require(h.render(16).back()>.26f,"controller selects a nonzero start position");
+        auto bad=zone;bad.offsetDepth=-1;
+        require(!validStartRange(bad),"negative reachable start is rejected");
+        bad=zone;bad.end=128;
+        require(!validStartRange(bad),"offset at the exclusive end is rejected");
+    }
+    {
+        Harness h;
+        Group first;first.id=1;first.trigger=GroupTrigger::controller;first.controller=70;first.ccLow=1;
+        first.extraCcCount=1;first.extraCc[0]={50,3,8};
+        auto second=first;second.id=431;second.controller=71;
+        h.bank.groups={first,second};
+        Zone a;a.folder=1;a.sample=tone(.125f);a.low=36;a.high=84;
+        auto b=a;b.folder=431;b.sample=tone(.25f);
+        h.bank.zones={a,b};h.use();
+        h.cc(50,4);h.cc(70,127);h.cc(71,127);h.on();
+        require(std::abs(h.render(64).back()-.375f)<1.e-6f,"independent stops combine");
+        h.cc(71,0);
+        require(std::abs(h.render(64).back()-.375f)<1.e-6f,"existing stop voices retain their trigger-time mapping");
+        h.on(62);
+        require(std::abs(h.render(64).back()-.5f)<1.e-6f,"next note follows the new stop selection");
+        h.on(30);
+        require(std::abs(h.render(64).back()-.5f)<1.e-6f,"notes outside the manual range remain silent");
+    }
+    {
+        using namespace experimental;
+        BodyKernel kernel(48000,{0.5f,0.25f,-0.125f});
+        BodyFilter body;
+        body.prepare(48000,32);
+        require(body.select(&kernel),"body kernel accepted");
+        std::array<float,BodyFilter::fadeFrames> warm{};
+        body.process(warm.data(),nullptr,warm.size());
+        std::array<float,5> left{1,0,0,0,0}, right{};
+        body.process(left.data(),right.data(),1);
+        body.process(left.data()+1,right.data()+1,4);
+        require(left==std::array<float,5>{.5f,.25f,-.125f,0,0}
+                && right==std::array<float,5>{},"body onset, tail and stereo isolation");
+        require(body.select(nullptr),"body bypass accepted");
+        warm.fill(1);
+        body.process(warm.data(),nullptr,warm.size());
+        float dry=1;
+        body.process(&dry,nullptr,1);
+        require(dry==1 && BodyFilter::latencyFrames==0,"body settles to dry without an added delay");
     }
     std::cout << "Sampler playback, expression, mapping and offline render passed.\n";
 }

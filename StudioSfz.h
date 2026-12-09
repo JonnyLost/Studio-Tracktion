@@ -405,16 +405,23 @@ inline Path samplePath (const Path& definition, const Opcodes& ops)
     return (definition.parent_path() / path (get (ops, "default_path")) / path (get (ops, "sample"))).lexically_normal();
 }
 
+struct SourceSyntax
+{
+    int includeFiles = 64;
+    bool allowEntryRelativeFallback = false;
+    std::set<std::string> filenamePrefixes;
+};
+
 class Parser
 {
 public:
-    Document parse (const Path& source, const Loader& load, int limit = 128, bool nestedRelative = false, Resolver resolver = {}, MacroBindings initialMacros = {})
+    Document parse (const Path& source, const Loader& load, int limit = 128, bool nestedRelative = false, Resolver resolver = {}, MacroBindings initialMacros = {}, SourceSyntax sourceSyntax = {})
     {
         doc = {}; defines = std::move(initialMacros); active.clear(); bytes = files = 0;
         global.clear(); master.clear(); group.clear(); region.clear(); control.clear(); curve.clear(); ignoredHeader.clear();
         section = Section::none; line = regionLine = 1; root = source.parent_path();
-        relativeIncludes = nestedRelative; resolve = std::move(resolver);
-        regionLimit = std::clamp (limit, 1, 4096);
+        relativeIncludes = nestedRelative; resolve = std::move(resolver); syntax = std::move(sourceSyntax);
+        regionLimit = std::clamp (limit, 1, 8192);
         std::string flat;
         if (! expand (source.lexically_normal(), load, flat, 0)) return std::move (doc);
         lex (flat);
@@ -429,6 +436,7 @@ private:
     Path root;
     bool relativeIncludes = false;
     Resolver resolve;
+    SourceSyntax syntax;
     std::map<std::string, std::string> defines;
     std::set<Path> active;
     Opcodes control, global, master, group, region, curve;
@@ -457,8 +465,27 @@ private:
                 if (end == p + 1) { next += s[p++]; continue; }
                 const auto name = s.substr (p, end - p);
                 const auto it = defines.find (name);
-                if (it == defines.end()) return fail ("Undefined SFZ macro: " + name);
-                next += it->second; p = end; changed = true;
+                if (it != defines.end()) next += it->second;
+                else
+                {
+                    // Explicitly opted-in filename stems may concatenate at an
+                    // underscore boundary. Whole-name definitions take precedence.
+                    auto separator = name.rfind('_');
+                    auto prefix = defines.end();
+                    while (separator != std::string::npos && separator > 0)
+                    {
+                        const auto candidate = name.substr(0, separator);
+                        if (syntax.filenamePrefixes.count(candidate))
+                        {
+                            prefix = defines.find(candidate);
+                            if (prefix != defines.end()) break;
+                        }
+                        separator = name.rfind('_', separator - 1);
+                    }
+                    if (prefix == defines.end()) return fail ("Undefined SFZ macro: " + name);
+                    next += prefix->second + name.substr(separator);
+                }
+                p = end; changed = true;
                 if (next.size() > maxBytes) return fail ("Expanded SFZ exceeds size limit.");
             }
             s = std::move (next);
@@ -470,7 +497,7 @@ private:
     {
         const auto source = resolve ? resolve(requested) : requested;
         if(source.empty())return fail("Missing or ambiguous SFZ dependency: " + requested.string());
-        if (depth >= 16 || ++files > 64 || active.count (source))
+        if (depth >= 16 || ++files > std::clamp(syntax.includeFiles, 1, 512) || active.count (source))
             return fail ("SFZ include cycle or include limit: " + source.string());
         const auto data = load (source);
         if (! data) return fail ("Cannot read SFZ definition: " + source.string());
@@ -523,7 +550,17 @@ private:
                     return fail ("SFZ #include requires a quoted path.");
                 const auto target = path (file.substr (1, file.size() - 2));
                 const auto base = relativeIncludes ? source.parent_path() : root;
-                if (! expand ((base / target).lexically_normal(), load, out, depth + 1)) return false;
+                auto request = (base / target).lexically_normal();
+                if (syntax.allowEntryRelativeFallback && base != root)
+                {
+                    if (!resolve) return fail("Mixed SFZ include roots require a scoped resolver.");
+                    const auto nested = resolve(request);
+                    const auto entry = resolve((root / target).lexically_normal());
+                    if (!nested.empty() && !entry.empty() && nested != entry)
+                        return fail("Ambiguous SFZ include roots: " + target.string());
+                    if (nested.empty() && !entry.empty()) request = entry;
+                }
+                if (! expand (request, load, out, depth + 1)) return false;
                 continue;
             }
             if (! row.empty() && row.front() == '#') return fail ("Unsupported SFZ preprocessor directive: " + row);

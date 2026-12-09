@@ -6,6 +6,7 @@
 #include <memory>
 #include "MidiControllerLanes.h"
 #include "InstrumentPerformanceSequence.h"
+#include "ArticulationMappings.h"
 
 namespace te = tracktion;
 
@@ -26,6 +27,7 @@ public:
     void setTransportPosition (tracktion::TimePosition);
     void silencePreview();
     std::function<void()> onMidiChanged, onControllerLayout;
+    std::function<void(const juce::String&)> onArticulationStatus;
     std::function<std::optional<studio::designer::Profile>(te::MidiClip&)> performanceProfile;
     std::function<bool()> canWritePerformance;
     void refreshPerformanceLane();
@@ -55,7 +57,11 @@ private:
     juce::Array<juce::ValueTree> selectedNotes;
     juce::Array<juce::ValueTree> lassoInitialSelection;
     juce::Rectangle<int> lassoBounds;
-    juce::ComboBox tool, grid;
+    juce::ComboBox tool, grid, noteArticulation;
+    std::vector<studio::ArticulationMapping> noteMappings;
+    void refreshNoteArticulation();
+    void applyNoteArticulation(const std::optional<studio::ArticulationMapping>&);
+    bool finishArticulationEdit(juce::UndoManager*);
     juce::TextButton quantize { "Quantize" }, undo { "Undo" }, redo { "Redo" },
                      zoomIn { "H+" }, zoomOut { "H-" },
                      verticalZoomIn { "V+" }, verticalZoomOut { "V-" },

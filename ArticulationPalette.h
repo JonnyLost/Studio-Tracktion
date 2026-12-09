@@ -43,7 +43,7 @@ private:
     bool ready = false, mappingWritable = false, panelOpen = false;
     unsigned nativeRevision = 0;
     bool nativeSampler = false;
-    juce::String serialized, selectedId, actionStatus;
+    juce::String serialized, selectedId, actionStatus, observedNativeSelection;
     std::vector<ArticulationMapping> mappings;
     std::vector<std::unique_ptr<juce::TextButton>> pads;
     juce::Viewport padViewport;

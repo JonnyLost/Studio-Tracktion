@@ -1,0 +1,52 @@
+name: Studio Sample Converter NL7.2
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/studio-sample-converter-nl1
+      - feature/studio-native-library-gpo5-nl70
+      - feature/studio-native-library-gpo5-nl72
+      - feature/studio-native-library-gpo5-nl73
+      - integration/studio-unified-u24
+permissions:
+  contents: read
+concurrency:
+  group: sample-converter-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  linux-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run converter and existing PCM regressions
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra tests/SampleConverterTests.cpp -o "$RUNNER_TEMP/converter-tests"
+          "$RUNNER_TEMP/converter-tests"
+          c++ -std=c++20 -O2 -Wall -Wextra tests/GarritanAudioTests.cpp -o "$RUNNER_TEMP/pcm-tests"
+          "$RUNNER_TEMP/pcm-tests"
+  intel-app:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run native converter regressions
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra tests/SampleConverterTests.cpp -o "$RUNNER_TEMP/converter-tests"
+          "$RUNNER_TEMP/converter-tests"
+          c++ -std=c++20 -O2 -Wall -Wextra tests/GarritanAudioTests.cpp -o "$RUNNER_TEMP/pcm-tests"
+          "$RUNNER_TEMP/pcm-tests"
+      - name: Build standalone Intel Mac app
+        run: |
+          app="$RUNNER_TEMP/Studio Sample Converter.app"
+          mkdir -p "$app/Contents/MacOS"
+          xcrun clang++ -std=c++20 -O2 -arch x86_64 -mmacosx-version-min=14.0 -fobjc-arc -framework Cocoa tools/sample-converter/main.mm -o "$app/Contents/MacOS/StudioSampleConverter"
+          cp tools/sample-converter/Info.plist "$app/Contents/Info.plist"
+          plutil -lint "$app/Contents/Info.plist"
+          test "$(lipo -archs "$app/Contents/MacOS/StudioSampleConverter")" = x86_64
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/Studio-Sample-Converter-NL72-Intel.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Studio-Sample-Converter-NL72-Intel
+          path: ${{ runner.temp }}/Studio-Sample-Converter-NL72-Intel.zip
+          if-no-files-found: error

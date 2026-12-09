@@ -21,6 +21,11 @@ inline constexpr int streamPreloadFrames = 2 * streamPageFrames;
 inline constexpr int residentSampleFrames = 131072;
 inline constexpr int streamCachePages = 6;
 inline constexpr int streamRequestSlots = 32;
+enum class StreamLayout { standard, compact };
+constexpr int pageFramesFor(StreamLayout layout) noexcept
+{ return layout == StreamLayout::compact ? 4096 : streamPageFrames; }
+constexpr int cachePagesFor(StreamLayout layout) noexcept
+{ return layout == StreamLayout::compact ? 4 : streamCachePages; }
 
 class StreamCache
 {
@@ -35,30 +40,34 @@ class StreamCache
     };
 public:
     using Decoder = std::function<bool(int, int, float*, float*)>;
-    StreamCache (int length, bool stereo, Decoder decoder)
-        : frames (length), twoChannels (stereo), decode (std::move (decoder))
+    StreamCache (int length, bool stereo, Decoder decoder, StreamLayout layout = StreamLayout::standard)
+        : frames (length), pageFrames (pageFramesFor(layout)), pageShift (layout==StreamLayout::compact?12:14), preloadFrames (2 * pageFrames),
+          slotCount (pageCount(length,layout)), twoChannels (stereo), decode (std::move (decoder))
     {
-        for (int i=0;i<pageCount(frames);++i)
+        for (int i=0;i<slotCount;++i)
         {
             auto& slot=slots[static_cast<std::size_t>(i)];
-            slot.left.resize (streamPageFrames);
-            if (stereo) slot.right.resize (streamPageFrames);
+            slot.left.resize (pageFrames);
+            if (stereo) slot.right.resize (pageFrames);
         }
         for (auto& request : requests) request.store (-1);
     }
 
-    static constexpr int pageCount (int length) noexcept
+    static constexpr int pageCount(int length, StreamLayout layout = StreamLayout::standard) noexcept
     {
-        return std::clamp ((length - 1) / streamPageFrames + 1 - streamPreloadFrames / streamPageFrames, 1, streamCachePages);
+        return std::clamp((length - 1) / pageFramesFor(layout) - 1, 1, cachePagesFor(layout));
     }
-    static constexpr std::size_t capacityBytes (bool stereo, int length = 2147483647) noexcept
+    static constexpr std::size_t capacityBytes(bool stereo, int length = 2147483647,
+                                                StreamLayout layout = StreamLayout::standard) noexcept
     {
-        return std::size_t (pageCount(length)) * streamPageFrames * (stereo ? 2 : 1) * sizeof (float);
+        return std::size_t(pageCount(length,layout)) * pageFramesFor(layout) * (stereo ? 2 : 1) * sizeof(float);
     }
-    std::size_t bytes() const noexcept { return capacityBytes (twoChannels, frames); }
+    std::size_t bytes() const noexcept { return std::size_t(slotCount)*pageFrames*(twoChannels?2:1)*sizeof(float); }
+    int framesPerPage() const noexcept { return pageFrames; }
     unsigned misses() const noexcept { return missedBlocks.load (std::memory_order_relaxed); }
     unsigned errors() const noexcept { return readErrors.load (std::memory_order_relaxed); }
     unsigned offlineErrors() const noexcept { return failedOffline.load (std::memory_order_relaxed); }
+    unsigned requestDrops() const noexcept { return droppedRequests.load (std::memory_order_relaxed); }
     void recordMiss (bool offline) noexcept
     {
         missedBlocks.fetch_add (1, std::memory_order_relaxed);
@@ -76,8 +85,8 @@ public:
         ~Cursor() { release(); }
         bool read (StreamCache& cache, int frame, float& l, float& r, bool offline) noexcept
         {
-            if (frame < streamPreloadFrames || frame >= cache.frames) return false;
-            const int page = frame / streamPageFrames;
+            if (frame < cache.preloadFrames || frame >= cache.frames) return false;
+            const int page = frame >> cache.pageShift;
             if (failedPage == page) return false;
             if (slot == nullptr || owner != &cache || currentPage != page)
             {
@@ -100,10 +109,35 @@ public:
                 currentPage = page;
                 if (! offline) cache.requestPage (page + 1);
             }
-            const auto index = static_cast<std::size_t> (frame % streamPageFrames);
+            const auto index = static_cast<std::size_t> (frame & (cache.pageFrames - 1));
             l = slot->left[index];
             r = cache.twoChannels ? slot->right[index] : l;
             return true;
+        }
+
+        // Adjacent interpolation frames normally occupy one page. Keep a
+        // single reader pin for that case; use the second cursor only for
+        // page/loop boundaries. Both cursors belong to this render block.
+        bool readPair (StreamCache& cache, int first, int next, Cursor& other,
+                       float& al, float& ar, float& bl, float& br, bool offline) noexcept
+        {
+            if (first >= cache.preloadFrames && first < cache.frames
+                && next >= cache.preloadFrames && next < cache.frames
+                && (first >> cache.pageShift) == (next >> cache.pageShift))
+            {
+                const bool ready = read (cache, first, al, ar, offline);
+                // Keep the secondary pin until the primary has attempted
+                // to acquire the page, then free any stale boundary pin.
+                other.release();
+                if (! ready) return false;
+                const auto index = static_cast<std::size_t> (next & (cache.pageFrames - 1));
+                bl = slot->left[index];
+                br = cache.twoChannels ? slot->right[index] : bl;
+                return true;
+            }
+            const bool firstOK = read (cache, first, al, ar, offline);
+            const bool nextOK = other.read (cache, next, bl, br, offline);
+            return firstOK && nextOK;
         }
     private:
         void release() noexcept
@@ -118,13 +152,13 @@ public:
 
     void requestFrame (int frame) noexcept
     {
-        if (frame >= streamPreloadFrames && frame < frames) requestPage (frame / streamPageFrames);
+        if (frame >= preloadFrames && frame < frames) requestPage (frame >> pageShift);
     }
     // Called on import/edit threads, never live render.
     bool prime (int frame)
     {
         return frame >= 0 && frame < frames
-            && (frame < streamPreloadFrames || fill (frame / streamPageFrames));
+            && (frame < preloadFrames || fill (frame >> pageShift));
     }
     bool pending() const noexcept { return pendingWork.load (std::memory_order_acquire); }
     void service()
@@ -140,7 +174,7 @@ public:
 private:
     bool validPage (int p) const noexcept
     {
-        return p >= streamPreloadFrames / streamPageFrames && p <= (frames - 1) / streamPageFrames;
+        return p >= 2 && p <= ((frames - 1) >> pageShift);
     }
     Slot* pin (int page) noexcept
     {
@@ -164,9 +198,26 @@ private:
         if (! validPage (page)) return;
         for (const auto& slot : slots)
             if (slot.page.load (std::memory_order_acquire) == page) return;
-        auto& request = requests[static_cast<std::size_t> (page) % requests.size()];
-        if (request.exchange (page, std::memory_order_acq_rel) != page)
-            pendingWork.store (true, std::memory_order_release);
+        // A direct-mapped exchange could silently overwrite a different
+        // outstanding page (e.g. pages 2 and 34). Probe the fixed queue
+        // without replacing accepted work. Bounded lock-free producer path;
+        // a full queue drops the new request, which render may retry.
+        const auto start = static_cast<std::size_t> (page) % requests.size();
+        for (std::size_t i = 0; i < requests.size(); ++i)
+        {
+            auto& request = requests[(start + i) % requests.size()];
+            int expected = request.load (std::memory_order_relaxed);
+            if (expected == page) return;
+            if (expected != -1) continue;
+            if (request.compare_exchange_strong (expected, page, std::memory_order_acq_rel,
+                                                  std::memory_order_relaxed))
+            {
+                pendingWork.store (true, std::memory_order_release);
+                return;
+            }
+            if (expected == page) return;
+        }
+        droppedRequests.fetch_add (1, std::memory_order_relaxed);
     }
     bool fill (int page) noexcept
     {
@@ -183,11 +234,11 @@ private:
                 return true;
             }
         Slot* chosen = nullptr;
-        for (int attempt = 0; attempt < pageCount(frames); ++attempt)
+        for (int attempt = 0; attempt < slotCount; ++attempt)
         {
             chosen = nullptr;
             unsigned oldest = 0;
-            for (int i=0;i<pageCount(frames);++i)
+            for (int i=0;i<slotCount;++i)
             {
                 auto& slot=slots[static_cast<std::size_t>(i)];
                 if (slot.readers.load (std::memory_order_acquire) != 0) continue;
@@ -201,8 +252,8 @@ private:
         }
         if (chosen == nullptr) return false;
         chosen->page.store (-1, std::memory_order_release);
-        const int first = page * streamPageFrames;
-        const int count = std::min (streamPageFrames, frames - first);
+        const int first = page * pageFrames;
+        const int count = std::min (pageFrames, frames - first);
         bool ok = false;
         try { ok = decode (first, count, chosen->left.data(), twoChannels ? chosen->right.data() : nullptr); }
         catch (...) { ok = false; }
@@ -216,12 +267,13 @@ private:
         return ok;
     }
 
-    const int frames;
+    const int frames, pageFrames, pageShift, preloadFrames, slotCount;
     const bool twoChannels;
     Decoder decode;
     std::array<Slot, streamCachePages> slots;
     std::array<std::atomic<int>, streamRequestSlots> requests;
     std::atomic<unsigned> clock { 1 }, missedBlocks { 0 }, readErrors { 0 }, failedOffline { 0 };
+    std::atomic<unsigned> droppedRequests { 0 };
     std::atomic<bool> pendingWork { false };
     std::mutex decodeMutex;
 };

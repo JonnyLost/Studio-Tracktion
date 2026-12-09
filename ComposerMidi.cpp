@@ -353,6 +353,7 @@ Result write (te::Edit& edit, const Array<te::MidiClip*>& clips, const File& des
     for (auto* track : te::getAudioTracks (edit))
     {
         MidiMessageSequence events;
+        std::vector<MidiMessage> deferredNotes;
         struct NoteSpan { int key; double start, end; };
         std::vector<NoteSpan> notes;
         for (auto* clip : track->getClips())
@@ -368,8 +369,13 @@ Result write (te::Edit& edit, const Array<te::MidiClip*>& clips, const File& des
                     const auto start = ticks (first);
                     const auto end = std::max (start + 1, ticks (last));
                     notes.push_back ({ channel * 128 + note.getNoteNumber(), start, end });
-                    events.addEvent (MidiMessage::noteOn (channel, note.getNoteNumber(), (uint8) note.getVelocity()).withTimeStamp (start));
-                    events.addEvent (MidiMessage::noteOff (channel, note.getNoteNumber()).withTimeStamp (end));
+                    auto attack=MidiMessage::noteOn(channel,note.getNoteNumber(),(uint8)note.getVelocity()).withTimeStamp(start);
+                    auto release=MidiMessage::noteOff(channel,note.getNoteNumber()).withTimeStamp(end);
+                    if(note.state.hasProperty("studioNoteSwitch")){
+                        events.addEvent(attack);events.addEvent(release);
+                    }else{
+                        deferredNotes.push_back(std::move(attack));deferredNotes.push_back(std::move(release));
+                    }
                 },
                 [&] (const te::MidiControllerEvent& event, te::BeatPosition beat)
                 {
@@ -377,6 +383,9 @@ Result write (te::Edit& edit, const Array<te::MidiClip*>& clips, const File& des
                         events.addEvent (controllerMessage (event, channel).withTimeStamp (ticks (beat)));
                 });
         }
+        // JUCE inserts equal-time messages after existing messages. Add
+        // musical notes after generated switches so SMF has the same order.
+        for(const auto& m:deferredNotes)events.addEvent(m);
         std::stable_sort (notes.begin(), notes.end(), [] (const auto& a, const auto& b)
         {
             return std::pair (a.key, a.start) < std::pair (b.key, b.start);

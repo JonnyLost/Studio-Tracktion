@@ -340,6 +340,146 @@ int runLibraryTest()
         if(nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,stopped).wasOk()||stopped.directory!=File())return fail("NL4 pre-cancellation");
         std::puts("NL4: Standard-only enumeration, case resolution, bank macros, SHA checks, strict/review separation, native preset reopen and cancellation passed.");
     }
+    {
+        const auto bank=sandbox.getChildFile("Synthetic ordered bank.xml");
+        if(!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Personal Orchestra 5">
+<Define name="$layout" value="first"/>
+<AriaProgram name="Standard/First"><AriaElement path="first.sfz"/></AriaProgram>
+<Define name="$layout" value="second"/>
+<AriaProgram name="Standard/Second"><AriaElement path="second.sfz"><Define name="$layout" value="override"/></AriaElement></AriaProgram>
+</AriaBank>)xml"))return fail("NL7.3 ordered bank fixture");
+        const auto programs=recovery::readBank(bank,true,recovery::BankProfile::gpo5Standard);
+        if(programs.size()!=2||programs[0].id!="Standard/First"||programs[1].id!="Standard/Second"
+            ||programs[0].macros.at("$layout")!="first"||programs[1].macros.at("$layout")!="override")
+            return fail("NL7.3 ordered bank and override");
+    }
+    {
+        const auto offsetSource=sandbox.getChildFile("Offset.sfz");
+        const auto region=String("<region> key=60 offset=16 offset_oncc64=128 sample=")
+            +sample.getRelativePathFrom(sandbox)+"\n";
+        sampler::Instrument offsetInstrument;
+        String report;
+        if(!offsetSource.replaceWithText("<control> set_cc64=32\n"+region)
+            ||sampler::Plugin::prepareSfz(offsetSource,{},offsetInstrument,report).failed()
+            ||offsetInstrument.zones.size()!=1
+            ||offsetInstrument.zones[0].mapping.offsetController!=64
+            ||offsetInstrument.zones[0].mapping.offsetDepth!=128
+            ||offsetInstrument.zones[0].mapping.offsetDefault!=32)
+            return fail("NL7.3 authored SFZ offset");
+        if(!offsetSource.replaceWithText(region.replace("offset_oncc64","offset_oncc260"))
+            ||sampler::Plugin::prepareSfz(offsetSource,{},offsetInstrument,report).wasOk())
+            return fail("NL7.3 reject virtual offset mapping");
+    }
+    // NL7.3.7: background preparation matches exact serialized states,
+    // preserves region media and does not consume unrelated documents.
+    {
+        sampler::Instrument instrument; instrument.name="Prepared Tone";
+        sampler::SampleZone zone;zone.file=sample;instrument.zones.push_back(zone);
+        const auto raw=sampler::instrumentDocument(instrument,sandbox);
+        const auto project=sandbox.getChildFile("Prepared.tracktionedit");
+        XmlElement edit("EDIT");
+        auto* track=edit.createNewChildElement("TRACK");
+        for(int i=0;i<2;++i){
+            auto* plugin=track->createNewChildElement("PLUGIN");
+            plugin->setAttribute("type",i==0?String(sampler::Plugin::xmlTypeName):String(sampler::Plugin::xmlTypeName).toLowerCase());
+            plugin->setAttribute("studioSamplerState",raw);
+        }
+        if(!project.replaceWithText(edit.toString()))return fail("NL7.3.7 write project");
+        sampler::ProjectSamplePreparation prepared;
+        std::atomic<bool> cancelled{false};
+        if(prepared.prepare(project,sandbox.getChildFile("missing-catalog.xml"),cancelled).failed())
+            return fail("NL7.3.7 prepare project");
+        const auto progress=prepared.progress();
+        if(progress.total!=2||progress.completed!=2||!prepared.matchesProject(project)||!prepared.projectDocument())
+            return fail("NL7.3.7 completed progress");
+        sampler::Instrument a,b;String error;
+        if(prepared.consume(raw,sandbox.getChildFile("wrong"),a,error)
+            ||prepared.consume("wrong",sandbox,a,error)
+            ||!prepared.consume(raw,sandbox,a,error)||error.isNotEmpty()
+            ||!prepared.consume(raw,sandbox,b,error)||error.isNotEmpty()
+            ||prepared.consume(raw,sandbox,b,error)
+            ||a.zones.size()!=1||b.zones.size()!=1||!a.zones[0].mapping.sample
+            ||a.zones[0].mapping.sample!=b.zones[0].mapping.sample||prepared.reusedCount()!=2)
+            return fail("NL7.3.7 exact state reuse and shared PCM");
+        if(!project.appendText(" "))return fail("NL7.3.7 modify project");
+        if(prepared.matchesProject(project))return fail("NL7.3.7 reject changed project");
+        sampler::ProjectSamplePreparation stopped;cancelled=true;
+        if(stopped.prepare(project,{},cancelled).wasOk())return fail("NL7.3.7 cancellation");
+    }
+    // NL7.3.2: a persisted opt-in piano policy requires schema 15; old
+    // schema readers must not silently treat it as standard sustain.
+    {
+        sampler::Instrument piano;
+        sampler::SampleZone zone; zone.file=sample; piano.zones.push_back(zone);
+        piano.settings.pedalMode=sampler::PedalMode::piano;
+        const auto doc=sampler::instrumentDocument(piano,{});
+        auto xml=XmlDocument::parse(doc);
+        sampler::Instrument reopened;
+        if(!xml||xml->getIntAttribute("version")!=15
+            ||sampler::readInstrumentDocument(doc,{},reopened).failed()
+            ||reopened.settings.pedalMode!=sampler::PedalMode::piano)
+            return fail("NL7.3.2 piano pedal policy persistence");
+        xml->setAttribute("version",14);
+        sampler::Instrument invalid;
+        if(sampler::readInstrumentDocument(xml->toString(),{},invalid).wasOk())
+            return fail("NL7.3.2 reject piano policy in legacy schema");
+    }
+    // NL7.3.3: native live controller layers have their own persisted
+    // schema. Earlier preset versions must not silently reinterpret mode 4.
+    {
+        sampler::Instrument instrument;
+        sampler::SampleZone zone; zone.file=sample; instrument.zones.push_back(zone);
+        instrument.settings.pedalMode=sampler::PedalMode::liveLayers;
+        const auto doc=sampler::instrumentDocument(instrument,{});
+        auto xml=XmlDocument::parse(doc);
+        sampler::Instrument reopened;
+        if(!xml||xml->getIntAttribute("version")!=16
+            ||sampler::readInstrumentDocument(doc,{},reopened).failed()
+            ||reopened.settings.pedalMode!=sampler::PedalMode::liveLayers)
+            return fail("NL7.3.3 live layer policy persistence");
+        xml->setAttribute("version",15);
+        sampler::Instrument invalid;
+        if(sampler::readInstrumentDocument(xml->toString(),{},invalid).wasOk())
+            return fail("NL7.3.3 reject live layer policy in legacy schema");
+    }
+    // Exercise expanded presets at both representative source region counts.
+    for(const int count : {2223,6916})
+    {
+        sampler::Instrument large;
+        sampler::SampleZone zone;
+        zone.file=sample;
+        zone.mapping.offsetController=64;
+        zone.mapping.offsetDepth=120;
+        for(int id=1;id<432;++id){
+            sampler::InstrumentGroup group;group.id=group.playback.id=id;
+            large.groups.push_back(group);
+        }
+        zone.folder=zone.mapping.folder=431;
+        if(count==6916)
+        {
+            auto& program=zone.mapping.sfz.mod;
+            zone.mapping.sfz.enabled=true;
+            program.active=true;
+            program.count=sampler::modRoutes;
+            for(int route=0;route<program.count;++route)
+            {
+                program.routes[route].target=sampler::modVolume;
+                program.routes[route].source=route;
+                program.routes[route].depth=0.25f;
+            }
+        }
+        large.zones.assign(static_cast<std::size_t>(count),zone);
+        sampler::Instrument reopenedLarge;
+        const auto doc=sampler::instrumentDocument(large,{});
+        if((count==6916 && doc.getNumBytesAsUTF8()<=40u*1024*1024)
+            || sampler::readInstrumentDocument(doc,{},reopenedLarge).failed()
+            || reopenedLarge.zones.size()!=static_cast<std::size_t>(count)
+            || reopenedLarge.groups.back().id!=431 || reopenedLarge.zones.back().folder!=431
+            || reopenedLarge.zones.back().mapping.offsetController!=64
+            || reopenedLarge.zones.back().mapping.offsetDepth!=120
+            || reopenedLarge.zones.back().mapping.sfz.mod.count!=zone.mapping.sfz.mod.count)
+            return fail("NL7.3 expanded preset and CC offset roundtrip");
+    }
     MemoryBlock originalAudio;
     if (! sample.loadFileAsData (originalAudio)) return fail ("read synthetic PCM before discovery");
     const auto originalAudioTime = sample.getLastModificationTime();

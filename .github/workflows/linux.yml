@@ -18,6 +18,17 @@ on:
       - integration/studio-unified-u21
       - integration/studio-unified-u22
       - integration/studio-unified-u23
+      - integration/studio-unified-u24
+      - feature/studio-native-library-gpo5-nl73
+      - feature/studio-native-library-gpo5-nl731
+      - feature/studio-native-library-gpo5-nl732
+      - feature/studio-native-library-gpo5-nl733
+      - feature/studio-native-library-gpo5-nl734
+      - feature/studio-native-library-gpo5-nl735
+      - feature/studio-native-library-gpo5-nl737
+      - feature/studio-native-library-gpo5-nl736
+      - feature/studio-native-library-gpo5-nl738
+      - feature/studio-native-library-gpo5-nl739
       - feature/studio-acoustics-interface-c91
       - feature/studio-unified-acoustics-c92
       - feature/studio-native-effects-fx1

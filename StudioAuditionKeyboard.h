@@ -206,6 +206,15 @@ public:
         repaint();
     }
 
+    void showSwitches(const std::array<juce::String,12>& next)
+    {
+        if(switches==next)return;
+        switches=next;
+        const bool any=std::any_of(switches.begin(),switches.end(),[](const auto& s){return s.isNotEmpty();});
+        setAvailableRange(any?0:21,108);
+        repaint();
+    }
+
     void drawWhiteNote (int note, juce::Graphics& g, juce::Rectangle<float> area,
                         bool down, bool over, juce::Colour line, juce::Colour text) override
     {
@@ -216,6 +225,14 @@ public:
         {
             g.setColour (findColour (keyDownOverlayColourId).withAlpha (0.38f));
             g.fillRect (area.reduced (1.0f));
+        }
+        if(note>=0&&note<12&&switches[static_cast<std::size_t>(note)].isNotEmpty()){
+            g.setColour(juce::Colour(0xff3678ad).withAlpha(.7f));
+            g.fillRect(area.reduced(1));
+            g.setColour(juce::Colours::white);
+            g.setFont(10.f);
+            g.drawFittedText(switches[static_cast<std::size_t>(note)],area.toNearestInt().reduced(1),
+                juce::Justification::centredBottom,2);
         }
     }
 
@@ -230,10 +247,19 @@ public:
             g.setColour (findColour (keyDownOverlayColourId).withAlpha (0.38f));
             g.fillRect (area.reduced (1.0f));
         }
+        if(note>=0&&note<12&&switches[static_cast<std::size_t>(note)].isNotEmpty()){
+            g.setColour(juce::Colour(0xff224f78).withAlpha(.8f));
+            g.fillRect(area.reduced(1));
+            g.setColour(juce::Colours::white);
+            g.setFont(9.f);
+            g.drawFittedText(switches[static_cast<std::size_t>(note)],area.toNearestInt().reduced(1),
+                juce::Justification::centredBottom,2);
+        }
     }
 
 private:
     KeyboardActivitySnapshot activity;
+    std::array<juce::String,12> switches;
 };
 
 class AuditionKeyboardPanel final : public juce::Component,
@@ -278,6 +304,7 @@ public:
         channel.setColour (juce::ComboBox::textColourId, studioKeyboardColours::white());
         channel.setColour (juce::ComboBox::outlineColourId, studioKeyboardColours::outline());
         keys.setMidiChannel (1);
+        keys.setOctaveForMiddleC(4);
         keys.setAvailableRange (21, 108);
         keys.setLowestVisibleKey (48);
         keys.setKeyWidth (19.0f);
@@ -409,6 +436,7 @@ public:
     void releaseNotes() { state.allNotesOff (activeChannel); }
     void displayActivity (const KeyboardActivitySnapshot& notes) { keys.showActivity (notes); }
     void displayActivity (const std::bitset<128>& notes) { KeyboardActivitySnapshot a; a.pressed = notes; keys.showActivity (a); }
+    void displaySwitches(const std::array<juce::String,12>& names){keys.showSwitches(names);}
     void clearActivity() { keys.showActivity ({}); }
 
     void reflectPerformance (const KeyboardPerformanceValues& values)

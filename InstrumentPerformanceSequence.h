@@ -11,7 +11,8 @@ namespace studio::designer
 // Only explicit M50 events are tagged; ordinary low notes are never guessed.
 inline bool isNamedEvent(const juce::ValueTree& state)
 {
-    return state.getProperty("studioPerformanceElement").toString().isNotEmpty();
+    return state.hasProperty("studioNoteSwitch")
+        ||state.getProperty("studioPerformanceElement").toString().isNotEmpty();
 }
 inline void tag(juce::ValueTree state,const Profile& p,const Element& e,juce::UndoManager* undo)
 {
@@ -23,9 +24,9 @@ inline void tag(juce::ValueTree state,const Profile& p,const Element& e,juce::Un
 }
 inline void copyTag(const juce::ValueTree& from,juce::ValueTree to,juce::UndoManager* undo)
 {
-    if(!isNamedEvent(from))return;
-    for(const auto* key:{"studioPerformanceElement","studioPerformanceProfile","studioPerformanceSemantic","studioPerformanceLabel","studioPerformanceKind"})
-        to.setProperty(key,from.getProperty(key),undo);
+    for(const auto* key:{"studioPerformanceElement","studioPerformanceProfile","studioPerformanceSemantic","studioPerformanceLabel","studioPerformanceKind",
+                         "studioNoteSwitch","studioNoteArticulationId","studioNoteArticulationName","studioNoteArticulationPitch","studioNoteArticulationValue","studioNoteArticulationChannel"})
+        if(from.hasProperty(key))to.setProperty(key,from.getProperty(key),undo);
 }
 inline bool supportedPerformanceClip(tracktion::MidiClip& clip)
 {
@@ -91,7 +92,7 @@ inline std::vector<NamedPoint> namedPoints(tracktion::MidiClip& clip)
     std::vector<NamedPoint> result;
     if(!clip.hasValidSequence())return result;
     for(auto* n:clip.getSequence().getNotes())
-        if(isNamedEvent(n->state))result.push_back({n->getStartBeat().inBeats(),n->state,n->getNoteNumber(),n->getVelocity(),"note"});
+        if(isNamedEvent(n->state)&&!n->state.hasProperty("studioNoteSwitch"))result.push_back({n->getStartBeat().inBeats(),n->state,n->getNoteNumber(),n->getVelocity(),"note"});
     for(auto* c:clip.getSequence().getControllerEvents())
         if(isNamedEvent(c->state))
         {
@@ -105,7 +106,7 @@ inline std::vector<NamedPoint> namedPoints(tracktion::MidiClip& clip)
 }
 inline bool removeNamed(tracktion::MidiClip& clip,const juce::ValueTree& state,juce::UndoManager* undo)
 {
-    if(!isNamedEvent(state))return false;
+    if(!isNamedEvent(state)||state.hasProperty("studioNoteSwitch"))return false;
     if(auto* note=clip.getSequence().getNoteFor(state)){clip.getSequence().removeNote(*note,undo);return true;}
     for(auto* event:clip.getSequence().getControllerEvents())
         if(event->state==state){clip.getSequence().removeControllerEvent(*event,undo);return true;}
