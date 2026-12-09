@@ -65,7 +65,7 @@ private:
     void scanEnvironments (bool chooseNext);
     void importEnvironment (bool package);
     void applyScene (int, juce::Image, live::Scene, bool);
-    int nextScene() const;
+    int nextScene (int previous) const;
     void reconcileAnimation();
     void selectScene (int, bool persist);
     void advanceScene();
@@ -112,7 +112,7 @@ private:
     std::unique_ptr<juce::FileChooser> environmentChooser;
     juce::ThreadPool environmentWorker { 1 };
     std::shared_ptr<std::atomic<unsigned>> environmentRequest = std::make_shared<std::atomic<unsigned>> (0);
-    bool loadingEnvironment = false;
+    bool loadingEnvironment = false, restoreInitialScene = true;
     struct AnimationTimer final : juce::Timer
     {
         explicit AnimationTimer (StudioEnvironmentWelcome& desk) : owner (desk) {}

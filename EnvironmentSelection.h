@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace studio::environments
 {
@@ -19,39 +20,49 @@ constexpr int eligibleMask (int favourites)
     return valid != 0 ? valid : allScenesMask;
 }
 
-// The caller supplies randomness so launch/rotation behaviour can be verified
-// without a global RNG, clock, UI component, or audio-engine dependency.
-constexpr int nextScene (int previous, int favourites, Rotation rotation, std::uint32_t draw)
+// Eligible indices follow catalog order. A missing selection uses the first
+// eligible scene in fixed mode and participates normally in rotation.
+constexpr int nextEligibleScene (int previous, int count, std::span<const int> eligible,
+                                 Rotation rotation, std::uint32_t draw)
 {
-    std::array<int, sceneCount> eligible {};
-    int count = 0;
-    const auto mask = eligibleMask (favourites);
-    for (int scene = 0; scene < sceneCount; ++scene)
-        if ((mask & (1 << scene)) != 0)
-            eligible[(std::size_t) count++] = scene;
-
+    if (count <= 0) return -1;
+    const bool all = eligible.empty();
+    const int size = all ? count : int (eligible.size());
+    const auto at = [&] (int index) { return all ? index : eligible[std::size_t (index)]; };
     if (rotation == Rotation::fixed)
-        return previous >= 0 && previous < sceneCount ? previous : eligible[0];
+        return previous >= 0 && previous < count ? previous : at (0);
 
     if (rotation == Rotation::sequential)
     {
-        for (int i = 0; i < count; ++i)
-            if (eligible[(std::size_t) i] > previous)
-                return eligible[(std::size_t) i];
-        return eligible[0];
+        for (int i = 0; i < size; ++i)
+            if (at (i) > previous)
+                return at (i);
+        return at (0);
     }
 
     // Do not repeat the currently visible scene while another eligible scene
     // is available. Every remaining scene has equal selection probability.
     int options = 0;
-    for (int i = 0; i < count; ++i)
-        if (eligible[(std::size_t) i] != previous || count == 1)
+    for (int i = 0; i < size; ++i)
+        if (at (i) != previous || size == 1)
             ++options;
     int choice = (int) (draw % (std::uint32_t) options);
-    for (int i = 0; i < count; ++i)
-        if (eligible[(std::size_t) i] != previous || count == 1)
+    for (int i = 0; i < size; ++i)
+        if (at (i) != previous || size == 1)
             if (choice-- == 0)
-                return eligible[(std::size_t) i];
-    return eligible[0];
+                return at (i);
+    return at (0);
+}
+
+// Keep historical factory-only selection available to old callers.
+constexpr int nextScene (int previous, int favourites, Rotation rotation, std::uint32_t draw)
+{
+    std::array<int, sceneCount> eligible {};
+    std::size_t size = 0;
+    const auto mask = eligibleMask (favourites);
+    for (int scene = 0; scene < sceneCount; ++scene)
+        if ((mask & (1 << scene)) != 0)
+            eligible[size++] = scene;
+    return nextEligibleScene (previous, sceneCount, { eligible.data(), size }, rotation, draw);
 }
 }

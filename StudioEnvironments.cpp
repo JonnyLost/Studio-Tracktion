@@ -380,7 +380,11 @@ bool StudioEnvironmentWelcome::closeStudioJournal()
 {
     return ! journalOpenInStudio() || journal.closeEditor();
 }
-void StudioEnvironmentWelcome::selectForReview (int index) { selectScene (index, false); }
+void StudioEnvironmentWelcome::selectForReview (int index)
+{
+    restoreInitialScene = false;
+    if (isPositiveAndBelow (index, environments::sceneCount)) selectScene (index, false);
+}
 
 bool StudioEnvironmentWelcome::essentialControlsFit() const
 {
@@ -552,38 +556,26 @@ void StudioEnvironmentWelcome::scanEnvironments (bool chooseNext)
             if (currentIndex < 0)
                 safe->applyScene (0, safe->loadArtwork (0), {}, false);
             int preferred = find (safe->preferredScene);
-            if (preferred < 0)
+            const bool missing = preferred < 0;
+            if (missing)
             {
                 for (int i = 0; i < environments::sceneCount; ++i)
                     if (safe->favourites.contains (safe->sceneId (i))) { preferred = i; break; }
             }
-            const int previous = safe->scene;
-            if (chooseNext)
-            {
-                safe->scene = jmax (0, preferred);
-                const int next = safe->nextScene();
-                safe->scene = previous;
-                safe->selectScene (next, false);
-            }
+            const bool restore = std::exchange (safe->restoreInitialScene, false);
+            if (chooseNext && (! restore || ! missing))
+                safe->selectScene (safe->nextScene (restore ? preferred : safe->scene), false);
+            else if (restore) safe->selectScene (jmax (0, preferred), false);
         });
     });
 }
-int StudioEnvironmentWelcome::nextScene() const
+int StudioEnvironmentWelcome::nextScene (int previous) const
 {
-    if (currentRotation (rotationId) == environments::Rotation::fixed) return scene;
     std::vector<int> eligible;
     for (int i = 0; i < sceneCount(); ++i)
         if (favourites.contains (sceneId (i))) eligible.push_back (i);
-    if (eligible.empty())
-        for (int i = 0; i < sceneCount(); ++i) eligible.push_back (i);
-    if (currentRotation (rotationId) == environments::Rotation::sequential)
-    {
-        const auto next = std::upper_bound (eligible.begin(), eligible.end(), scene);
-        return next == eligible.end() ? eligible.front() : *next;
-    }
-    if (eligible.size() > 1)
-        eligible.erase (std::remove (eligible.begin(), eligible.end(), scene), eligible.end());
-    return eligible[size_t (Random::getSystemRandom().nextInt (int (eligible.size())))];
+    return environments::nextEligibleScene (previous, sceneCount(), eligible, currentRotation (rotationId),
+                                          std::uint32_t (Random::getSystemRandom().nextInt()));
 }
 void StudioEnvironmentWelcome::stepScene (int direction)
 {
@@ -825,7 +817,7 @@ void StudioEnvironmentWelcome::updateRotationTimer()
 }
 void StudioEnvironmentWelcome::advanceScene()
 {
-    selectScene (nextScene(), false);
+    selectScene (nextScene (scene), false);
 }
 void StudioEnvironmentWelcome::timerCallback()
 {
