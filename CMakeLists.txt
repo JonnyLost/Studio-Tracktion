@@ -21,6 +21,9 @@ if(NOT EXISTS "${TRACKTION_ROOT}/modules/juce/CMakeLists.txt")
     message(FATAL_ERROR "Set TRACKTION_ROOT to your Tracktion Engine checkout with JUCE initialized.")
 endif()
 
+# Apply narrow, reversible optimizations to the pinned build dependency.
+# Use a dedicated Tracktion checkout; never point at a shared production tree.
+include(cmake/ProjectLifecycle.cmake)
 set(TE_ADD_EXAMPLES OFF CACHE BOOL "Build Tracktion examples" FORCE)
 add_subdirectory("${TRACKTION_ROOT}" tracktion)
 
@@ -767,6 +770,9 @@ juce_add_binary_data(StudioInstrumentCatalogAssets
     SOURCES assets/instrument-designer/catalog-v1.json)
 target_link_libraries(Studio PRIVATE StudioInstrumentCatalogAssets)
 juce_generate_juce_header(Studio)
+if(STUDIO_LIFECYCLE_PROBES)
+    target_compile_definitions(Studio PRIVATE STUDIO_LIFECYCLE_PROBES=1)
+endif()
 target_sources(Studio PRIVATE Studio.cpp OstinatoCore.h OstinatoLibrary.h OstinatoPrint.h OstinatoMatrix.h OstinatoAudition.h OstinatoConductingInput.h StudioDlsAudioUnit.cpp StudioDlsAudioUnit.h MusicalTransport.cpp MusicalTransport.h ComposerMidi.cpp ComposerMidi.h ComposerFiles.h ComposerBounce.cpp ComposerBounce.h ComposerBounceUI.cpp ComposerBounceUI.h ComposerTracks.cpp ComposerTracks.h AppearanceMetrics.h StudioUI.h InstrumentBrowser.cpp InstrumentBrowser.h AriaCatalog.cpp AriaCatalog.h StudioMixing.cpp StudioMixing.h AtelierInspectorPanel.cpp AtelierInspectorPanel.h MidiMonitor.cpp MidiMonitor.h PianoRoll.cpp PianoRoll.h MusicalRuler.h StudioResources.cpp StudioResources.h MidiControllerLanes.cpp MidiControllerLanes.h MidiExpressionValues.h ArticulationPalette.cpp ArticulationPalette.h ArticulationMappings.h ResourceSample.h
     SamplerEngine.cpp StudioSampler.cpp SamplerEditor.cpp
     InstrumentReaders.cpp InstrumentReaders.h SampleSources.h
@@ -816,6 +822,12 @@ if(BUILD_TESTING)
     target_link_libraries(StudioSoundFontTests PRIVATE StudioSoundFontEngine)
     target_compile_options(StudioSoundFontTests PRIVATE -UNDEBUG)
     add_test(NAME StudioSoundFont COMMAND StudioSoundFontTests "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/soundfont")
+    add_executable(StudioProjectXmlTests tests/ProjectXmlTests.cpp)
+    target_compile_features(StudioProjectXmlTests PRIVATE cxx_std_20)
+    target_compile_definitions(StudioProjectXmlTests PRIVATE JUCE_USE_CURL=0 STUDIO_FAST_XML=$<BOOL:${STUDIO_OPTIMIZE_PROJECT_XML}>)
+    target_link_libraries(StudioProjectXmlTests PRIVATE juce::juce_core)
+    add_test(NAME StudioProjectXml COMMAND StudioProjectXmlTests)
+    set_tests_properties(StudioProjectXml PROPERTIES TIMEOUT 120)
     add_executable(StudioOstinatoCoreTests tests/OstinatoCoreTests.cpp)
     target_compile_features(StudioOstinatoCoreTests PRIVATE cxx_std_20)
     add_test(NAME StudioOstinatoCore COMMAND StudioOstinatoCoreTests)

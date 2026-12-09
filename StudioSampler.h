@@ -76,6 +76,8 @@ public:
     bool matchesProject(const juce::File&) const;
     const juce::XmlElement* projectDocument() const noexcept { return document.get(); }
     int reusedCount() const noexcept { return reused; }
+    struct Timings { double xmlMs=0, discoveryMs=0, definitionMs=0, samplesMs=0; };
+    Timings timings() const noexcept { return measured; } // read only after worker join
     bool consume(const juce::String& raw, const juce::File& base,
                  Instrument&, juce::String& error);
 private:
@@ -84,6 +86,7 @@ private:
     std::vector<Entry> entries;
     std::unique_ptr<juce::XmlElement> document;
     int reused=0;
+    Timings measured;
     mutable juce::CriticalSection progressLock;
     juce::String currentName;
     std::atomic<int> total{0}, completed{0}, regions{0}, regionsCompleted{0};

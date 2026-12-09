@@ -741,7 +741,10 @@ Result ProjectSamplePreparation::prepare(const File& project,const File& catalog
 {
     source=project;size=project.getSize();modified=project.getLastModificationTime().toMilliseconds();
     if(cancelled.load())return Result::fail("Project loading cancelled.");
+    auto started=Time::getMillisecondCounterHiRes();
     document=XmlDocument::parse(project);
+    measured.xmlMs=Time::getMillisecondCounterHiRes()-started;
+    started=Time::getMillisecondCounterHiRes();
     if(!document||!document->hasTagName("EDIT"))return Result::fail("Could not read this Studio project.");
     struct Source{String raw,name;};
     std::vector<Source> documents;
@@ -758,6 +761,7 @@ Result ProjectSamplePreparation::prepare(const File& project,const File& catalog
         for(auto* child:element.getChildIterator())visit(*child,name);
     };
     visit(*document,{});
+    measured.discoveryMs=Time::getMillisecondCounterHiRes()-started;
     {
         const ScopedLock lock(progressLock);
         total.store(static_cast<int>(documents.size()));
@@ -772,7 +776,9 @@ Result ProjectSamplePreparation::prepare(const File& project,const File& catalog
             regions.store(0);regionsCompleted.store(0);
         }
         Entry entry;entry.raw=std::move(sourceState.raw);
+        started=Time::getMillisecondCounterHiRes();
         auto result=readProjectInstrumentDocument(entry.raw,project.getParentDirectory(),entry.instrument,catalog);
+        measured.definitionMs+=Time::getMillisecondCounterHiRes()-started;
         entry.error=result.getErrorMessage();
         if(result.failed())entry.instrument={};
         {
@@ -781,7 +787,9 @@ Result ProjectSamplePreparation::prepare(const File& project,const File& catalog
             regions.store(static_cast<int>(entry.instrument.zones.size()));
             regionsCompleted.store(0);
         }
+        started=Time::getMillisecondCounterHiRes();
         prepareSamples(entry.instrument,{},&cancelled,&regionsCompleted);
+        measured.samplesMs+=Time::getMillisecondCounterHiRes()-started;
         if(cancelled.load())return Result::fail("Project loading cancelled.");
         entries.push_back(std::move(entry));
         {

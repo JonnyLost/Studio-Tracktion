@@ -62,15 +62,33 @@ using namespace tracktion::literals;
 
 // Local lifecycle timings contain only stage names, counts and elapsed
 // times, not serialized plug-in data or sample paths.
-static void workflowTiming(const String& stage,double started)
+static void workflowDuration(const String& stage,double elapsed)
 {
     const auto folder=File::getSpecialLocation(File::userApplicationDataDirectory).getChildFile("Studio");
     if(folder.createDirectory().failed())return;
     const auto file=folder.getChildFile("workflow-timing.log");
     if(file.getSize()>256*1024)file.deleteFile();
     file.appendText(Time::getCurrentTime().toISO8601(true)+" | "+stage+" | "
-        +String(Time::getMillisecondCounterHiRes()-started,1)+" ms\n");
+        +String(elapsed,1)+" ms\n");
 }
+static void workflowTiming(const String& stage,double started)
+{
+    workflowDuration(stage,Time::getMillisecondCounterHiRes()-started);
+}
+#if STUDIO_LIFECYCLE_PROBES
+namespace tracktion::inline engine
+{
+using StudioLifecycleCallback=void(*)(const juce::String&,double);
+StudioLifecycleCallback setStudioLifecycleCallback(StudioLifecycleCallback);
+}
+struct StudioLifecycleScope
+{
+    tracktion::engine::StudioLifecycleCallback previous=tracktion::engine::setStudioLifecycleCallback(&workflowTiming);
+    ~StudioLifecycleScope(){tracktion::engine::setStudioLifecycleCallback(previous);}
+};
+#else
+struct StudioLifecycleScope {};
+#endif
 
 class StudioPluginWindows final : public ExtendedUIBehaviour
 {
@@ -2548,7 +2566,7 @@ private:
     Component::SafePointer<AlertWindow> projectLoadingWindow;
     double projectLoadingProgress=-1;
     Component::SafePointer<AlertWindow> projectSavingWindow;
-    double projectSavingProgress=-1;
+    File lastSuccessfulSave;
 
     struct RegionClipboardItem
     {
@@ -4700,11 +4718,11 @@ private:
         if(edit==nullptr){if(quitAfter)JUCEApplicationBase::quit();return;}
         if(!canWriteProject())return;
         busy=true;
-        projectSavingProgress=-1;
         auto* window=new AlertWindow(quitAfter?"Saving and closing Studio":"Saving Studio project",
-            "Preparing to save the project...",MessageBoxIconType::NoIcon,this);
+            "Checking and saving project state...",MessageBoxIconType::NoIcon,this);
         projectSavingWindow=window;
-        window->addProgressBarComponent(projectSavingProgress);
+        // No invented percentage: Tracktion's save is synchronous and
+        // does not expose determinate progress.
         window->enterModalState(true,nullptr,true);
         const SafePointer<StudioView> safe(this);
         Timer::callAfterDelay(100,[safe,quitAfter]{
@@ -4722,11 +4740,31 @@ private:
                     if(!ok)AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon,
                         "Project not saved","The project remains open. Try Save As to a new filename.");
                 }
-            });
+            },quitAfter);
         });
     }
 
-    void save (std::function<void (bool)> after = {})
+    bool unchangedSavedProject()
+    {
+        if(!edit||lastSuccessfulSave!=projectFile||!projectFile.existsAsFile()
+            ||edit->hasChangedSinceSaved()||edit->isSaveInhibited()
+            ||edit->getTransport().isPlaying()||edit->getTransport().isRecording())return false;
+        const auto started=Time::getMillisecondCounterHiRes();
+        // An apparently clean Edit can still contain unsaved hosted AU
+        // parameters. Flush and compare ALL serialized state to disk.
+        // If anything differs, use the ordinary Tracktion save.
+        StudioLifecycleScope probe;
+        edit->getParameterControlMappings().saveToEdit();
+        edit->flushState();
+        auto disk=XmlDocument::parse(projectFile);
+        auto current=edit->state.createXml();
+        const bool same=disk&&current&&disk->isEquivalentTo(current.get(),true);
+        workflowTiming(same?"Save: exact persisted state unchanged; skipped redundant write"
+                           :"Save: persisted state differs; full write required",started);
+        return same;
+    }
+
+    void save (std::function<void (bool)> after = {},bool allowUnchangedSkip=false)
     {
         if (edit == nullptr)
         {
@@ -4745,18 +4783,29 @@ private:
         const auto requested=Time::getMillisecondCounterHiRes();
         auto onFailure = [after] { if (after) after (false); };
         writeWhenRecordingFinished (edit.get(), 0,
-            [this, requested, after = std::move (after)] () mutable
+            [this, requested, allowUnchangedSkip, after = std::move (after)] () mutable
             {
                 workflowTiming("Save: wait for recording finalisation",requested);
+                if(allowUnchangedSkip&&unchangedSavedProject()){
+                    busy=false;
+                    if(after)MessageManager::callAsync([after]{after(true);});
+                    return;
+                }
                 if(projectSavingWindow!=nullptr)
                     projectSavingWindow->setMessage("Writing project and instrument states...");
                 const auto writingStarted=Time::getMillisecondCounterHiRes();
                 // Tracktion's warnOfFailure=true can report a user's
                 // "carry on anyway" as success; never treat failed save
                 // as permission to quit. Studio reports the error itself.
-                te::EditFileOperations (*edit).save (false, true, false,
+                StudioLifecycleScope probe;
+                const auto snapshotStarted=Time::getMillisecondCounterHiRes();
+                te::EditFileOperations operations(*edit);
+                workflowTiming("Save detail: construct EditFileOperations/snapshot",snapshotStarted);
+                operations.save (false, true, false,
                     [this, writingStarted, after = std::move (after)] (bool ok)
                     {
+                        if(ok)lastSuccessfulSave=projectFile;
+                        else lastSuccessfulSave={};
                         workflowTiming(ok?"Save: Tracktion flush/write/publish succeeded":"Save: Tracktion flush/write/publish failed",writingStarted);
                         busy = false;
                         message.setText (ok ? "Saved " + projectFile.getFileName()
@@ -4810,6 +4859,7 @@ private:
                                     instrumentWorkspace.relocateProject (newFile);
                                     rememberInstrumentWorkspace();
                                     projectFile = newFile;
+                                    lastSuccessfulSave={}; // Save As may relocate media.
                                     edit->editFileRetriever = [newFile] { return newFile; };
                                     title.setText ("Studio 0.2  /  " + newFile.getFileNameWithoutExtension(),
                                                    dontSendNotification);
@@ -4932,6 +4982,11 @@ private:
         if(!job.done.load(std::memory_order_acquire))return;
         if(job.worker.joinable())job.worker.join();
         const auto finished=job.preparation.progress();
+        const auto measured=job.preparation.timings();
+        workflowDuration("Open detail: project XML parse",measured.xmlMs);
+        workflowDuration("Open detail: sampler state discovery",measured.discoveryMs);
+        workflowDuration("Open detail: native definitions decode",measured.definitionMs);
+        workflowDuration("Open detail: native sample/cache preparation",measured.samplesMs);
         workflowTiming("Open: background preparation, discovered="+String(finished.total)
             +", prepared="+String(finished.completed)+(job.error.isNotEmpty()?", failed":""),job.started);
         job.installing=true;
@@ -5007,8 +5062,7 @@ private:
         bool backupAvailable = true;
         if (! create)
         {
-            // Reuse the worker's already parsed XML for ARIA recovery.
-            // Tracktion still performs its normal validated Edit load.
+            // The prepared XML is also used by the Edit constructor below.
             auto ownedXml=preparedXml?std::unique_ptr<XmlElement>{}:XmlDocument::parse(file);
             const auto* xml=preparedXml?preparedXml:ownedXml.get();
             if (xml == nullptr || ! xml->hasTagName ("EDIT"))
@@ -5032,7 +5086,25 @@ private:
         auto next = [&]
         {
             const ScopedValueSetter<bool> loading (busy, true);
-            return create ? te::createEmptyEdit (engine, file) : te::loadEditFromFile (engine, file);
+            if(create)return te::createEmptyEdit(engine,file);
+            if(!preparedXml)return te::loadEditFromFile(engine,file);
+            // Mirror the pinned Tracktion loadEditFromFile/createEdit path,
+            // including legacy normalization, fresh project ID and the
+            // original file retriever. Avoid parsing the same large XML twice.
+            const auto stateStarted=Time::getMillisecondCounterHiRes();
+            XmlElement normalized(*preparedXml);
+            te::updateLegacyEdit(normalized);
+            auto state=ValueTree::fromXml(normalized);
+            if(!state.hasType(te::IDs::EDIT))return std::unique_ptr<te::Edit>{};
+            state.setProperty(te::IDs::projectID,te::ProjectItemRef{}.toString(),nullptr);
+            auto id=te::ProjectItemID::fromProperty(state,te::IDs::projectID);
+            if(!id.isValid())id=te::ProjectItemID::createNewID(te::ProjectID{});
+            workflowTiming("Open detail: legacy normalization and ValueTree",stateStarted);
+            const auto editStarted=Time::getMillisecondCounterHiRes();
+            auto loaded=te::Edit::createEdit(te::Edit::Options{engine,state,id,te::Edit::forEditing,nullptr,
+                te::Edit::getDefaultNumUndoLevels(),[file]{return file;},{}});
+            workflowTiming("Open detail: Edit graph and plugin construction",editStarted);
+            return loaded;
         }();
         workflowTiming("Open: Tracktion edit construction",constructionStarted);
         if (next == nullptr)
@@ -5103,6 +5175,7 @@ private:
         cycleAnchor.reset();
         const auto replacementStarted=Time::getMillisecondCounterHiRes();
         edit = std::move (next);
+        lastSuccessfulSave={};
         workflowTiming("Open: replace old edit",replacementStarted);
         const auto graphStarted=Time::getMillisecondCounterHiRes();
         music.setEdit (edit.get());
