@@ -795,6 +795,7 @@ target_sources(Studio PRIVATE Studio.cpp OstinatoCore.h OstinatoLibrary.h Ostina
     StudioImpulseWorkshop.cpp StudioImpulseWorkshop.h StudioConvolutionEffect.cpp StudioConvolutionEffect.h StudioReverbEffect.cpp StudioReverbEffect.h StudioSpatialEffect.cpp StudioSpatialEffect.h SpatialSource.h SpatialBinaural.h SpatialEarlyReflections.h
     SpatialCanvas.cpp SpatialWorkspace.cpp SpatialWorkspace.h StagePresentation.h
     StudioEnvironments.cpp StudioEnvironments.h EnvironmentSelection.h DailyPreludeCatalog.h DailyPreludeWeather.h DailyPreludeWeatherModel.h
+    LiveEnvironment.cpp
     ListeningRoom.cpp ListeningRoom.h ListeningRoomModel.h ListeningRoomMini.h ComposerJournal.cpp ComposerJournal.h StudioAudioStartup.h
     FilmScoringWorkspace.h FilmScoringCore.h FilmScoringState.h
     FilmPictureSync.h FilmScoringCueSheet.h FilmCueDelivery.h FilmCueRender.h
@@ -811,12 +812,12 @@ target_link_libraries(Studio PRIVATE
     juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils juce::juce_dsp juce::juce_cryptography)
 if(APPLE)
     enable_language(OBJCXX)
-    target_sources(Studio PRIVATE macos/StudioDocuments.mm macos/StudioWeather.mm macos/StudioListening.mm macos/StudioAudioPermission.mm assets/StudioDocument.icns)
+    target_sources(Studio PRIVATE macos/StudioDocuments.mm macos/StudioWeather.mm macos/StudioListening.mm macos/StudioAudioPermission.mm macos/StudioLiveEnvironment.mm assets/StudioDocument.icns)
     set_source_files_properties(macos/StudioWeather.mm macos/StudioListening.mm macos/StudioAudioPermission.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc -std=c++17")
     target_link_libraries(Studio PRIVATE "-framework CoreLocation" "-framework Foundation" "-framework AVFoundation" "-framework CoreMedia")
     set_source_files_properties(assets/StudioDocument.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     # The Apple DLS bridge calls MusicDeviceMIDIEvent in AudioToolbox.
-    target_link_libraries(Studio PRIVATE "-framework AudioToolbox")
+    target_link_libraries(Studio PRIVATE "-framework AudioToolbox" "-framework IOKit")
     target_compile_options(Studio PRIVATE "$<$<NOT:$<COMPILE_LANGUAGE:Swift>>:-fno-aligned-allocation>")
     set_target_properties(Studio PROPERTIES LINKER_LANGUAGE CXX)
     set(CMAKE_Swift_LANGUAGE_VERSION 5)
@@ -873,6 +874,11 @@ if(BUILD_TESTING)
     add_executable(StudioEnvironmentTests tests/EnvironmentSelectionTests.cpp)
     target_compile_features(StudioEnvironmentTests PRIVATE cxx_std_20)
     add_test(NAME StudioEnvironmentSelection COMMAND StudioEnvironmentTests)
+    add_executable(StudioLiveEnvironmentTests tests/LiveEnvironmentTests.cpp LiveEnvironment.cpp)
+    target_compile_features(StudioLiveEnvironmentTests PRIVATE cxx_std_20)
+    target_compile_definitions(StudioLiveEnvironmentTests PRIVATE JUCE_USE_CURL=0)
+    target_link_libraries(StudioLiveEnvironmentTests PRIVATE juce::juce_graphics)
+    add_test(NAME StudioLiveEnvironment COMMAND StudioLiveEnvironmentTests)
 
     add_executable(StudioFilmScoringTests tests/FilmScoringTests.cpp)
     target_compile_features(StudioFilmScoringTests PRIVATE cxx_std_20)

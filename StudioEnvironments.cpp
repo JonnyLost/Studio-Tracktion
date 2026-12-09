@@ -9,19 +9,27 @@
 #include <algorithm>
 #include <array>
 
+#if JUCE_MAC
+#include <IOKit/ps/IOPowerSources.h>
+#include <IOKit/ps/IOPSKeys.h>
+#endif
+
 namespace studio
 {
+#if JUCE_MAC
+bool deskMotionAllowed();
+#endif
 using namespace juce;
 
 namespace
 {
-struct SceneInfo { const char* title; const char* subtitle; const char* resource; };
+struct SceneInfo { const char* title; const char* subtitle; const char* resource; const char* id; };
 constexpr std::array<SceneInfo, environments::sceneCount> scenes {{
-    { "Blue-Hour Study", "A quiet evening with the score.", "BlueHourStudy_jpg" },
-    { "Midnight Film Scoring", "Where stories find their music.", "MidnightScoring_jpg" },
-    { "Orchestral Stage", "A room waiting for its first downbeat.", "OrchestralStage_jpg" },
-    { "The Composer's Desk", "A place for the next idea.", "ComposerDesk_jpg" },
-    { "Modern Scoring Studio", "Your orchestra, at your fingertips.", "ModernStudio_jpg" }
+    { "Blue-Hour Study", "A quiet evening with the score.", "BlueHourStudy_jpg", "studio.factory.blue-hour-study" },
+    { "Midnight Film Scoring", "Where stories find their music.", "MidnightScoring_jpg", "studio.factory.midnight-film-scoring" },
+    { "Orchestral Stage", "A room waiting for its first downbeat.", "OrchestralStage_jpg", "studio.factory.orchestral-stage" },
+    { "The Composer's Desk", "A place for the next idea.", "ComposerDesk_jpg", "studio.factory.composers-desk" },
+    { "Modern Scoring Studio", "Your orchestra, at your fingertips.", "ModernStudio_jpg", "studio.factory.modern-scoring-studio" }
 }};
 
 constexpr auto showKey = "studio.environments.showAtStartup";
@@ -29,6 +37,12 @@ constexpr auto lastKey = "studio.environments.lastScene";
 constexpr auto rotationKey = "studio.environments.rotation";
 constexpr auto cycleKey = "studio.environments.cycle";
 constexpr auto favouritesKey = "studio.environments.favourites";
+constexpr auto selectionKey = "studio.environments.selectionV2";
+constexpr auto favoriteIdsKey = "studio.environments.favoritesV2";
+constexpr auto liveKey = "studio.environments.liveEnabled";
+constexpr auto qualityKey = "studio.environments.animationQuality";
+constexpr auto batteryKey = "studio.environments.pauseOnBattery";
+constexpr auto motionKey = "studio.environments.followReduceMotion";
 constexpr auto recentKey = "studio.projects.recent";
 constexpr auto preludeKey = "studio.environments.dailyPrelude";
 constexpr double fadeDuration = 850.0;
@@ -178,7 +192,25 @@ StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : pre
     setTitle ("The Composer's Desk");
     setDescription ("The Composer's Desk: project templates, recent projects, Listening Room, Daily Prelude and journal.");
     setOpaque (true);
-    favourites = environments::eligibleMask (preferences.getIntValue (favouritesKey, environments::allScenesMask));
+    if (preferences.containsKey (selectionKey))
+    {
+        preferredScene = preferences.getValue (selectionKey);
+        favourites = StringArray::fromTokens (preferences.getValue (favoriteIdsKey), ",", "");
+    }
+    else
+    {
+        const int legacy = environments::eligibleMask (preferences.getIntValue (favouritesKey, environments::allScenesMask));
+        for (int i = 0; i < environments::sceneCount; ++i)
+            if ((legacy & (1 << i)) != 0) favourites.add (sceneId (i));
+        preferredScene = sceneId (jlimit (0, environments::sceneCount - 1, preferences.getIntValue (lastKey, 0)));
+        preferences.setValue (favoriteIdsKey, favourites.joinIntoString (","));
+        preferences.setValue (selectionKey, preferredScene);
+        preferences.saveIfNeeded();
+    }
+    liveEnabled = preferences.getBoolValue (liveKey, true);
+    animationQuality = jlimit (0, 2, preferences.getIntValue (qualityKey, 1));
+    pauseOnBattery = preferences.getBoolValue (batteryKey, true);
+    reduceMotion = preferences.getBoolValue (motionKey, true);
     launchEnabled = preferences.getBoolValue (showKey, true);
     cycleEnabled = preferences.getBoolValue (cycleKey, true);
     preludeEnabled = preferences.getBoolValue (preludeKey, true);
@@ -232,12 +264,19 @@ StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : pre
     settings.onClick = [this] { showBackgroundSettings(); };
     customTemplates.onClick = [this] { showCustomTemplates(); };
     customTemplates.setTooltip ("Create from your saved project templates");
-    selectScene (jlimit (0, environments::sceneCount - 1, preferences.getIntValue (lastKey, 0)), false);
+    int initial = 0;
+    for (int i = 0; i < environments::sceneCount; ++i)
+        if (sceneId (i) == preferredScene) initial = i;
+    selectScene (initial, false);
     setVisible (false);
 }
 StudioEnvironmentWelcome::~StudioEnvironmentWelcome()
 {
     stopTimer();
+    animationTimer.stopTimer();
+    environmentChooser.reset();
+    ++(*environmentRequest);
+    environmentWorker.removeAllJobs (true, -1);
     listeningRoom.onPlayingChanged = nullptr;
     listeningRoom.onPlayerUpdated = nullptr;
     listeningRoom.onCatalogChanged = nullptr;
@@ -282,9 +321,7 @@ void StudioEnvironmentWelcome::open (bool chooseNextArtwork)
         if (editor.isVisible() && ! journal.closeEditor()) return;
         addChildComponent (editor);
     }
-    if (chooseNextArtwork)
-        selectScene (environments::nextScene (preferences.getIntValue (lastKey, -1), favourites,
-                      currentRotation (rotationId), (std::uint32_t) Random::getSystemRandom().nextInt()), false);
+    scanEnvironments (chooseNextArtwork);
     refreshRecents();
     refreshPrelude();
     setVisible (true);
@@ -297,19 +334,23 @@ void StudioEnvironmentWelcome::open (bool chooseNextArtwork)
     toFront (false);
     grabKeyboardFocus();
     updateRotationTimer();
+    reconcileAnimation();
     repaint();
 }
 void StudioEnvironmentWelcome::dismiss()
 {
     const bool wasVisible = isVisible();
     stopTimer();
+    animationTimer.stopTimer();
+    environmentChooser.reset();
+    ++(*environmentRequest);
+    loadingEnvironment = false;
     weather.stop();
     listeningRoom.leaveWelcome();
     journal.leaveWelcome();
     previousArtwork = Image();
     previousSoftenedArtwork = Image();
     setVisible (false);
-    persistPreferences();
     if (wasVisible && onWelcomeVisibility) onWelcomeVisibility (false);
 }
 // The same journal instance (including its live draft) serves both views.
@@ -410,29 +451,181 @@ bool StudioEnvironmentWelcome::reviewTemplateCards()
     return valid;
 }
 
+int StudioEnvironmentWelcome::sceneCount() const
+{
+    return environments::sceneCount + int (personalScenes.size());
+}
+String StudioEnvironmentWelcome::sceneId (int index) const
+{
+    return index < environments::sceneCount ? scenes[size_t (index)].id
+        : personalScenes[size_t (index - environments::sceneCount)].id;
+}
+String StudioEnvironmentWelcome::sceneName (int index) const
+{
+    return index < environments::sceneCount ? scenes[size_t (index)].title
+        : personalScenes[size_t (index - environments::sceneCount)].name;
+}
+void StudioEnvironmentWelcome::applyScene (int next, Image decoded, live::Scene animated, bool persist)
+{
+    if (! decoded.isValid()) return;
+    previousArtwork = isVisible() ? artwork : Image();
+    previousSoftenedArtwork = isVisible() ? softenedArtwork : Image();
+    fadeStarted = Time::getMillisecondCounterHiRes();
+    softenedArtwork = soften (decoded);
+    artwork = std::move (decoded);
+    liveScene = std::move (animated);
+    scene = next;
+    updateRotationTimer();
+    reconcileAnimation();
+    repaint();
+    if (persist)
+    {
+        preferredScene = sceneId (scene);
+        persistPreferences();
+    }
+}
 void StudioEnvironmentWelcome::selectScene (int next, bool persist)
 {
-    if (! isPositiveAndBelow (next, environments::sceneCount)) return;
-    if (next != scene || ! artwork.isValid())
+    if (! isPositiveAndBelow (next, sceneCount())) return;
+    loadingEnvironment = false;
+    const auto request = ++(*environmentRequest);
+    if (next == scene && artwork.isValid() && (next < environments::sceneCount || liveScene.entry.id == sceneId (next)))
     {
-        auto decoded = loadArtwork (next);
-        if (decoded.isValid())
+        if (persist)
         {
-            previousArtwork = isVisible() ? artwork : Image();
-            previousSoftenedArtwork = isVisible() ? softenedArtwork : Image();
-            fadeStarted = Time::getMillisecondCounterHiRes();
-            softenedArtwork = soften (decoded);
-            artwork = std::move (decoded);
-            scene = next;
+            preferredScene = sceneId (scene);
+            persistPreferences();
         }
+        updateRotationTimer();
+        return;
     }
-    updateRotationTimer();
-    repaint();
-    if (persist) persistPreferences();
+    if (next < environments::sceneCount)
+    {
+        applyScene (next, loadArtwork (next), {}, persist);
+        return;
+    }
+    loadingEnvironment = true;
+    const auto entry = personalScenes[size_t (next - environments::sceneCount)];
+    const SafePointer<StudioEnvironmentWelcome> safe (this);
+    environmentWorker.addJob ([safe, request, generation = environmentRequest, entry, next, persist]
+    {
+        if (generation->load() != request) return;
+        auto result = live::load (entry.folder);
+        MessageManager::callAsync ([safe, request, entry, next, persist, result = std::move (result)] () mutable
+        {
+            if (safe == nullptr || safe->environmentRequest->load() != request) return;
+            safe->loadingEnvironment = false;
+            if (result.base.isValid() && result.entry.id == entry.id)
+            {
+                auto base = result.base;
+                safe->applyScene (next, std::move (base), std::move (result), persist);
+            }
+            else if (persist && safe->isShowing())
+                AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Environment unavailable",
+                    result.error.isNotEmpty() ? result.error : "The package identity changed.");
+        });
+    });
+}
+void StudioEnvironmentWelcome::scanEnvironments (bool chooseNext)
+{
+    const auto request = ++(*environmentRequest);
+    loadingEnvironment = true;
+    const SafePointer<StudioEnvironmentWelcome> safe (this);
+    environmentWorker.addJob ([safe, request, generation = environmentRequest, chooseNext]
+    {
+        if (generation->load() != request) return;
+        auto entries = live::scan();
+        MessageManager::callAsync ([safe, request, chooseNext, entries = std::move (entries)] () mutable
+        {
+            if (safe == nullptr || safe->environmentRequest->load() != request) return;
+            safe->loadingEnvironment = false;
+            const auto current = safe->sceneId (safe->scene);
+            safe->personalScenes = std::move (entries);
+            auto find = [&] (const String& id)
+            {
+                for (int i = 0; i < safe->sceneCount(); ++i)
+                    if (safe->sceneId (i) == id) return i;
+                return -1;
+            };
+            const int currentIndex = find (current);
+            safe->scene = jmax (0, currentIndex);
+            if (currentIndex < 0)
+                safe->applyScene (0, safe->loadArtwork (0), {}, false);
+            int preferred = find (safe->preferredScene);
+            if (preferred < 0)
+            {
+                for (int i = 0; i < environments::sceneCount; ++i)
+                    if (safe->favourites.contains (safe->sceneId (i))) { preferred = i; break; }
+            }
+            const int previous = safe->scene;
+            if (chooseNext)
+            {
+                safe->scene = jmax (0, preferred);
+                const int next = safe->nextScene();
+                safe->scene = previous;
+                safe->selectScene (next, false);
+            }
+        });
+    });
+}
+int StudioEnvironmentWelcome::nextScene() const
+{
+    if (currentRotation (rotationId) == environments::Rotation::fixed) return scene;
+    std::vector<int> eligible;
+    for (int i = 0; i < sceneCount(); ++i)
+        if (favourites.contains (sceneId (i))) eligible.push_back (i);
+    if (eligible.empty())
+        for (int i = 0; i < sceneCount(); ++i) eligible.push_back (i);
+    if (currentRotation (rotationId) == environments::Rotation::sequential)
+    {
+        const auto next = std::upper_bound (eligible.begin(), eligible.end(), scene);
+        return next == eligible.end() ? eligible.front() : *next;
+    }
+    if (eligible.size() > 1)
+        eligible.erase (std::remove (eligible.begin(), eligible.end(), scene), eligible.end());
+    return eligible[size_t (Random::getSystemRandom().nextInt (int (eligible.size())))];
 }
 void StudioEnvironmentWelcome::stepScene (int direction)
 {
-    selectScene ((scene + direction + environments::sceneCount) % environments::sceneCount, true);
+    selectScene ((scene + direction + sceneCount()) % sceneCount(), true);
+}
+void StudioEnvironmentWelcome::importEnvironment (bool package)
+{
+    environmentChooser = std::make_unique<FileChooser> (
+        package ? "Import a .studioenv package folder" : "Add a JPEG or PNG background",
+        File(), package ? "*" : "*.png;*.jpg;*.jpeg", true, package, this);
+    const SafePointer<StudioEnvironmentWelcome> safe (this);
+    environmentChooser->launchAsync (FileBrowserComponent::openMode
+        | (package ? FileBrowserComponent::canSelectDirectories : FileBrowserComponent::canSelectFiles),
+        [safe, package] (const FileChooser& chooser)
+    {
+        if (safe == nullptr || chooser.getResults().isEmpty()) return;
+        const auto file = chooser.getResult();
+        const auto request = ++(*safe->environmentRequest);
+        safe->loadingEnvironment = true;
+        safe->environmentWorker.addJob ([safe, request, generation = safe->environmentRequest, file, package]
+        {
+            auto result = live::install (file, package, live::personalFolder(),
+                                         [generation, request] { return generation->load() != request; });
+            MessageManager::callAsync ([safe, request, result = std::move (result)] () mutable
+            {
+                if (safe == nullptr || safe->environmentRequest->load() != request) return;
+                safe->loadingEnvironment = false;
+                if (! result.base.isValid())
+                {
+                    AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Import failed", result.error);
+                    return;
+                }
+                auto& entries = safe->personalScenes;
+                const auto insertAt = std::lower_bound (entries.begin(), entries.end(), result.entry.id,
+                    [] (const live::Entry& entry, const String& id) { return entry.id < id; });
+                const auto index = environments::sceneCount + int (std::distance (entries.begin(), insertAt));
+                entries.insert (insertAt, result.entry);
+                auto image = result.base;
+                safe->applyScene (index, std::move (image), std::move (result), true);
+            });
+        });
+    });
 }
 void StudioEnvironmentWelcome::chooseRotation (int mode)
 {
@@ -465,16 +658,16 @@ void StudioEnvironmentWelcome::showBackgroundSettings()
 {
     auto safe = Component::SafePointer<StudioEnvironmentWelcome> (this);
     PopupMenu menu, backgrounds, rotation, favoriteMenu;
-    for (int i = 0; i < environments::sceneCount; ++i)
+    for (int i = 0; i < sceneCount(); ++i)
     {
-        backgrounds.addItem (scenes[(size_t) i].title, true, i == scene,
+        backgrounds.addItem (sceneName (i), true, i == scene,
                              [safe, i] { if (safe != nullptr) safe->selectScene (i, true); });
-        favoriteMenu.addItem (scenes[(size_t) i].title, true, (favourites & (1 << i)) != 0,
-            [safe, i]
+        favoriteMenu.addItem (sceneName (i), true, favourites.contains (sceneId (i)),
+            [safe, id = sceneId (i)]
             {
                 if (safe == nullptr) return;
-                auto candidate = safe->favourites ^ (1 << i);
-                if (candidate != 0) safe->favourites = candidate;
+                if (safe->favourites.contains (id)) safe->favourites.removeString (id);
+                else safe->favourites.add (id);
                 safe->updateRotationTimer();
                 safe->persistPreferences();
             });
@@ -486,6 +679,46 @@ void StudioEnvironmentWelcome::showBackgroundSettings()
     menu.addSubMenu ("Choose Background", backgrounds);
     menu.addSubMenu ("Favorites", favoriteMenu);
     menu.addSubMenu ("Rotation", rotation);
+    menu.addItem ("Add Backgrounds...", [safe] { if (safe != nullptr) safe->importEnvironment (false); });
+    menu.addItem ("Import Live Environment...", [safe] { if (safe != nullptr) safe->importEnvironment (true); });
+    menu.addItem ("Open Environments Folder", []
+    {
+        const auto folder = live::personalFolder();
+        if (folder.createDirectory().wasOk()) folder.revealToUser();
+    });
+    menu.addItem ("Enable Live Environments", true, liveEnabled, [safe]
+    {
+        if (safe == nullptr) return;
+        safe->liveEnabled = ! safe->liveEnabled;
+        safe->updateRotationTimer();
+        safe->persistPreferences();
+        safe->reconcileAnimation();
+    });
+    PopupMenu quality;
+    const char* qualityNames[] { "Eco", "Balanced", "Cinematic" };
+    for (int i = 0; i < 3; ++i)
+        quality.addItem (qualityNames[i], true, animationQuality == i, [safe, i]
+        {
+            if (safe == nullptr) return;
+            safe->animationQuality = i;
+            safe->persistPreferences();
+            safe->reconcileAnimation();
+        });
+    menu.addSubMenu ("Animation Quality", quality);
+    menu.addItem ("Pause on Battery", true, pauseOnBattery, [safe]
+    {
+        if (safe == nullptr) return;
+        safe->pauseOnBattery = ! safe->pauseOnBattery;
+        safe->persistPreferences();
+        safe->reconcileAnimation();
+    });
+    menu.addItem ("Honor Reduce Motion", true, reduceMotion, [safe]
+    {
+        if (safe == nullptr) return;
+        safe->reduceMotion = ! safe->reduceMotion;
+        safe->persistPreferences();
+        safe->reconcileAnimation();
+    });
     menu.addItem ("Cycle while open", true, cycleEnabled, [safe]
     { if (safe != nullptr) { safe->cycleEnabled = ! safe->cycleEnabled; safe->updateRotationTimer(); safe->persistPreferences(); } });
     menu.addItem ("Show at startup", true, launchEnabled, [safe]
@@ -572,8 +805,12 @@ void StudioEnvironmentWelcome::persistPreferences()
     preferences.setValue (cycleKey, cycleEnabled);
     preferences.setValue (preludeKey, preludeEnabled);
     preferences.setValue (rotationKey, rotationId);
-    preferences.setValue (lastKey, scene);
-    preferences.setValue (favouritesKey, favourites);
+    preferences.setValue (selectionKey, preferredScene);
+    preferences.setValue (favoriteIdsKey, favourites.joinIntoString (","));
+    preferences.setValue (liveKey, liveEnabled);
+    preferences.setValue (qualityKey, animationQuality);
+    preferences.setValue (batteryKey, pauseOnBattery);
+    preferences.setValue (motionKey, reduceMotion);
     preferences.saveIfNeeded();
 }
 void StudioEnvironmentWelcome::updateRotationTimer()
@@ -583,12 +820,12 @@ void StudioEnvironmentWelcome::updateRotationTimer()
     const bool rotate = cycleEnabled && currentRotation (rotationId) != environments::Rotation::fixed;
     nextRotationAt = rotate ? Time::getMillisecondCounterHiRes() + 12000.0 : 0.0;
     if (previousArtwork.isValid()) startTimerHz (30);
+    else if (! liveScene.layers.empty() && liveEnabled) startTimer (250);
     else if (rotate || preludeEnabled) startTimer (1000);
 }
 void StudioEnvironmentWelcome::advanceScene()
 {
-    selectScene (environments::nextScene (scene, favourites, currentRotation (rotationId),
-                               (std::uint32_t) Random::getSystemRandom().nextInt()), false);
+    selectScene (nextScene(), false);
 }
 void StudioEnvironmentWelcome::timerCallback()
 {
@@ -601,12 +838,70 @@ void StudioEnvironmentWelcome::timerCallback()
         {
             previousArtwork = Image();
             previousSoftenedArtwork = Image();
-            if (nextRotationAt > 0 || preludeEnabled) startTimer (1000); else stopTimer();
+            if (! liveScene.layers.empty() && liveEnabled) startTimer (250);
+            else if (nextRotationAt > 0 || preludeEnabled) startTimer (1000);
+            else stopTimer();
         }
         repaint();
     }
-    if (nextRotationAt > 0 && now >= nextRotationAt) advanceScene();
+    reconcileAnimation();
+    if (nextRotationAt > 0 && now >= nextRotationAt && ! loadingEnvironment)
+    {
+        nextRotationAt = now + 12000.0;
+        advanceScene();
+    }
 }
+void StudioEnvironmentWelcome::visibilityChanged()
+{
+    reconcileAnimation();
+}
+
+void StudioEnvironmentWelcome::reconcileAnimation()
+{
+    bool allowed = liveEnabled && isShowing() && ! previousArtwork.isValid() && ! liveScene.layers.empty();
+    if (auto* peer = getPeer()) allowed = allowed && ! peer->isMinimised() && Process::isForegroundProcess();
+    else allowed = false;
+   #if JUCE_MAC
+    if (allowed && reduceMotion) allowed = deskMotionAllowed();
+    if (allowed && pauseOnBattery)
+    {
+        auto info = IOPSCopyPowerSourcesInfo();
+        auto type = info != nullptr ? IOPSGetProvidingPowerSourceType (info) : nullptr;
+        allowed = type != nullptr && CFEqual (type, CFSTR (kIOPSACPowerValue));
+        if (info != nullptr) CFRelease (info);
+    }
+   #else
+    if (reduceMotion || pauseOnBattery) allowed = false;
+   #endif
+    if (! allowed)
+    {
+        if (animationTimer.isTimerRunning())
+        {
+            animationTimer.stopTimer();
+            repaint();
+        }
+        return;
+    }
+    constexpr int intervals[] { 100, 50, 34 };
+    const int interval = intervals[animationQuality];
+    if (! animationTimer.isTimerRunning())
+    {
+        animationElapsed = 0;
+        animationTick = Time::getMillisecondCounterHiRes();
+    }
+    if (animationTimer.getTimerInterval() != interval) animationTimer.startTimer (interval);
+}
+
+void StudioEnvironmentWelcome::AnimationTimer::timerCallback()
+{
+    const auto now = Time::getMillisecondCounterHiRes();
+    owner.animationElapsed += jlimit (0.0, 100.0, now - owner.animationTick);
+    owner.animationTick = now;
+    const auto bounds = owner.getLocalBounds();
+    owner.repaint (live::animatedArea (owner.liveScene,
+        cropToFill (owner.artwork, bounds.toFloat()).getSmallestIntegerContainer(), bounds));
+}
+
 Image StudioEnvironmentWelcome::loadArtwork (int index) const
 {
     if (! isPositiveAndBelow (index, environments::sceneCount)) return {};
@@ -820,6 +1115,12 @@ void StudioEnvironmentWelcome::paint (Graphics& g)
         drawCover (g, current, bounds.toFloat());
     };
     drawScene (artwork, previousArtwork);
+    if (animationTimer.isTimerRunning())
+    {
+        constexpr int caps[] { 16, 48, 96 };
+        live::draw (g, liveScene, cropToFill (artwork, bounds.toFloat()).getSmallestIntegerContainer(),
+                    bounds, animationElapsed, caps[animationQuality]);
+    }
     for (auto panel : { identityPanel, recentPanel, preludePanel, listeningMini.getBounds(), journal.getBounds() })
     {
         if (panel.isEmpty() || ! softenedArtwork.isValid()) continue;
@@ -846,7 +1147,7 @@ void StudioEnvironmentWelcome::paint (Graphics& g)
     g.setFont (uiFont (11.0f));
     if (! recentButtons.front().isVisible())
         g.drawFittedText ("Your recent compositions will appear here.", recentEmpty, Justification::centredLeft, 2);
-    g.drawFittedText (scenes[(size_t) scene].title, sceneCaption, Justification::centredRight, 1);
+    g.drawFittedText (sceneName (scene), sceneCaption, Justification::centredRight, 1);
 }
 void StudioEnvironmentWelcome::resized()
 {

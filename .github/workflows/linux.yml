@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feature/studio-listening-room
+      - feature/studio-live-environments-le1
       - feature/studio-garritan-library-recovery-g1
       - feature/studio-garritan-library-recovery-g16
       - feature/studio-garritan-library-recovery-g17

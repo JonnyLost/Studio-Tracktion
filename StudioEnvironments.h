@@ -3,10 +3,12 @@
 
 #include <JuceHeader.h>
 #include <array>
+#include <atomic>
 #include <functional>
 #include <memory>
 
 #include "EnvironmentSelection.h"
+#include "LiveEnvironment.h"
 #include "EnvironmentTemplates.h"
 #include "DailyPreludeWeather.h"
 #include "ListeningRoom.h"
@@ -59,6 +61,12 @@ private:
     };
 
     void timerCallback() override;
+    void visibilityChanged() override;
+    void scanEnvironments (bool chooseNext);
+    void importEnvironment (bool package);
+    void applyScene (int, juce::Image, live::Scene, bool);
+    int nextScene() const;
+    void reconcileAnimation();
     void selectScene (int, bool persist);
     void advanceScene();
     void showBackgroundSettings();
@@ -94,7 +102,26 @@ private:
     int rotationId = 1;
     juce::Rectangle<int> templateHeading, recentHeading, recentEmpty, sceneCaption, recentPanel, identityPanel, preludePanel;
     int scene = 0;
-    int favourites = environments::allScenesMask;
+    juce::StringArray favourites;
+    std::vector<live::Entry> personalScenes;
+    live::Scene liveScene;
+    juce::String preferredScene;
+    juce::String sceneId (int) const;
+    juce::String sceneName (int) const;
+    int sceneCount() const;
+    std::unique_ptr<juce::FileChooser> environmentChooser;
+    juce::ThreadPool environmentWorker { 1 };
+    std::shared_ptr<std::atomic<unsigned>> environmentRequest = std::make_shared<std::atomic<unsigned>> (0);
+    bool loadingEnvironment = false;
+    struct AnimationTimer final : juce::Timer
+    {
+        explicit AnimationTimer (StudioEnvironmentWelcome& desk) : owner (desk) {}
+        void timerCallback() override;
+        StudioEnvironmentWelcome& owner;
+    } animationTimer { *this };
+    double animationElapsed = 0, animationTick = 0;
+    int animationQuality = 1;
+    bool liveEnabled = true, pauseOnBattery = true, reduceMotion = true;
 
     juce::TextButton openProject { "Open Project..." }, continueButton { "Continue to Studio" },
                      settings { "Settings..." }, customTemplates { "My Templates..." }, listeningButton { "Listening Room..." };
