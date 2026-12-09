@@ -3924,6 +3924,7 @@ private:
                                      { studio::fx::name(studio::fx::Kind::modulation), studio::fx::id(studio::fx::Kind::modulation) },
                                      { studio::fx::name(studio::fx::Kind::saturation), studio::fx::id(studio::fx::Kind::saturation) },
                                      { studio::fx::name(studio::fx::Kind::stereo), studio::fx::id(studio::fx::Kind::stereo) },
+                                     { studio::fx::name(studio::fx::Kind::analysis), studio::fx::id(studio::fx::Kind::analysis) },
                                      { "Studio Reverb", studio::spatial::ReverbPlugin::xmlTypeName } })
         {
             const String label (effect.first), kind (effect.second);
@@ -6760,6 +6761,7 @@ private:
             { studio::fx::name(studio::fx::Kind::modulation), studio::fx::id(studio::fx::Kind::modulation) },
             { studio::fx::name(studio::fx::Kind::saturation), studio::fx::id(studio::fx::Kind::saturation) },
             { studio::fx::name(studio::fx::Kind::stereo), studio::fx::id(studio::fx::Kind::stereo) },
+            { studio::fx::name(studio::fx::Kind::analysis), studio::fx::id(studio::fx::Kind::analysis) },
             { "Studio Spatial", studio::spatial::SourcePlugin::xmlTypeName },
             { "Studio Reverb", studio::spatial::ReverbPlugin::xmlTypeName }
         };

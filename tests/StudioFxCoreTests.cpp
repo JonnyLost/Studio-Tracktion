@@ -42,7 +42,24 @@ int main(){
             double re=0,im=0;for(int i=n/2;i<n;++i){double p=2*std::numbers::pi*18000*i/sr;re+=l[i]*std::cos(p);im+=l[i]*std::sin(p);}return std::hypot(re,im);};
         const double eco=alias(0),high=alias(2);check(high<eco*.5,"4x saturation reduces folded third harmonic");
     }
-    for(int kind=0;kind<=int(Kind::multiband);++kind){
+    for(double rate:{44100.,48000.,96000.}){
+        Loudness stereo,mono;stereo.prepare(rate);mono.prepare(rate);
+        const double amp=dbGain(-18);
+        for(int i=0;i<int(rate*5);++i){
+            const float signal=float(amp*std::sin(2*std::numbers::pi*1000*i/rate));
+            stereo.push(signal,signal,true);mono.push(signal,0,false);
+        }
+        auto a=stereo.reading(),b=mono.reading();
+        check(std::abs(a.integrated+18.f)<.35f&&std::abs(a.shortTerm+18.f)<.35f,"stereo loudness 1 kHz reference");
+        check(std::abs((a.integrated-b.integrated)-3.0103f)<.05f,"mono/stereo channel energy");
+        check(a.range>=0&&a.range<.25f,"steady tone loudness range");
+        for(int i=0;i<int(rate*4);++i)stereo.push(0,0,true);
+        check(std::abs(stereo.reading().integrated-a.integrated)<.6f,"integrated relative gating");
+        stereo.reset();check(stereo.reading().integrated<=-119,"analysis reset");
+    }
+    {auto v=defaults(Kind::analysis);for(int i=0;i<n;++i){l[i]=.1f*std::sin(i*.11f);r[i]=-.2f*std::sin(i*.12f);}auto copy=l;run(Kind::analysis,v);check(l==copy,"analysis transparent pass-through");}
+    {auto v=defaults(Kind::modulation);v[0]=100;v[3]=6;v[4]=5;fill(.1f,.1f);run(Kind::modulation,v);float variation=0;for(int i=n/2;i<n;++i)variation=std::max(variation,std::abs(l[i]-r[i]));check(variation>.001f,"rotary stereo amplitude motion");}
+    for(int kind=0;kind<=int(Kind::analysis);++kind){
         auto k=static_cast<Kind>(kind);auto v=defaults(k);
         for(double rate:{44100.,48000.,96000.}){
             Core c(k);c.prepare(rate,v);

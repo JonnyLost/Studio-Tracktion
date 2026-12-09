@@ -12,7 +12,7 @@ namespace studio::fx
 {
 namespace te=tracktion;
 using namespace juce;
-inline constexpr std::array kinds{Kind::equalizer,Kind::compressor,Kind::multiband,Kind::limiter,Kind::gate,Kind::deesser,Kind::delay,Kind::modulation,Kind::saturation,Kind::stereo};
+inline constexpr std::array kinds{Kind::equalizer,Kind::compressor,Kind::multiband,Kind::limiter,Kind::gate,Kind::deesser,Kind::delay,Kind::modulation,Kind::saturation,Kind::stereo,Kind::analysis};
 inline bool isNative(const String& type) {for(auto k:kinds)if(type==id(k))return true;return false;}
 inline const char* characterPreset(Kind k)
 {
@@ -27,6 +27,7 @@ inline const char* characterPreset(Kind k)
         case Kind::stereo:return "Mono compatibility";
         case Kind::limiter:return "Peak protection";
         case Kind::multiband:return "Gentle bus control";
+        case Kind::analysis:break;
     }return "Default";
 }
 inline Values characterValues(Kind k)
@@ -43,7 +44,64 @@ inline Values characterValues(Kind k)
         case Kind::stereo:v[9]=1;break;
         case Kind::limiter:v[3]=3;v[4]=-1;v[5]=100;break;
         case Kind::multiband:v[5]=-22;v[6]=1.5f;v[8]=-20;v[9]=1.5f;v[11]=-18;v[12]=1.5f;break;
+        case Kind::analysis:break;
     }return v;
+}
+struct FactoryPreset {const char* title;Values values;};
+inline std::vector<FactoryPreset> factoryPresets(Kind k){
+    if(k==Kind::analysis)return {};
+    std::vector<FactoryPreset> out{{"Default",defaults(k)},{characterPreset(k),characterValues(k)}};
+    const auto add=[&](const char* title,std::initializer_list<std::pair<int,float>> changes){auto v=defaults(k);for(auto [i,x]:changes)v[std::size_t(i)]=x;out.push_back({title,v});};
+    switch(k){
+        case Kind::equalizer:
+            add("Orchestral warmth",{{3,120},{4,1.5f},{6,2},{15,9000},{16,-1.5f},{18,3}});
+            add("Vocal presence",{{3,85},{6,4},{7,280},{8,-2.5f},{11,3200},{12,2.5f},{15,11000},{16,1.5f},{18,3}});
+            add("Bass definition",{{3,40},{6,4},{7,220},{8,-3},{11,900},{12,2}});
+            add("Tame string harshness",{{11,3300},{13,2.2f},{24,6},{25,-28}});break;
+        case Kind::compressor:
+            add("Vocal optical",{{3,-23},{4,3},{5,18},{6,160},{10,2},{12,1},{13,90}});
+            add("Drum punch",{{3,-18},{4,4},{5,25},{6,90},{10,1},{13,65}});
+            add("Parallel rock drums",{{0,40},{3,-30},{4,8},{5,3},{6,75},{10,3},{9,5}});
+            add("Orchestral bus",{{3,-12},{4,1.5f},{5,45},{6,250},{7,9},{13,100}});break;
+        case Kind::gate:
+            add("Gentle room expansion",{{3,-48},{4,2},{5,8},{6,50},{7,220},{8,14}});
+            add("Tight electric guitar",{{3,-45},{4,15},{5,.5f},{6,15},{7,60},{8,65}});
+            add("Snare isolation",{{3,-25},{4,12},{5,.5f},{6,40},{7,90},{8,50}});break;
+        case Kind::deesser:
+            add("Bright lead vocal",{{3,7800},{4,-25},{5,7}});
+            add("Lower vocal sibilance",{{3,4800},{4,-28},{5,7}});
+            add("Soft acoustic guitar",{{3,5000},{4,-26},{5,3}});break;
+        case Kind::delay:
+            add("Rock slapback",{{0,18},{3,95},{4,110},{5,10},{7,5200}});
+            add("Dotted eighth",{{0,24},{5,34},{6,100},{9,1},{10,8},{11,3},{12,5}});
+            add("Cinematic two-tap",{{0,32},{5,48},{6,65},{9,1},{10,5},{11,6},{13,1},{14,1}});
+            add("Vocal ducked echo",{{0,22},{5,30},{9,1},{10,4},{11,4},{12,16}});break;
+        case Kind::modulation:
+            add("Vintage electric piano tremolo",{{0,80},{3,0},{4,4.3f},{5,55},{6,90}});
+            add("Wide ensemble",{{0,35},{3,2},{4,.35f},{5,62},{6,135}});
+            add("Slow rotary organ",{{0,100},{3,6},{4,.8f},{5,75}});
+            add("Fast rotary organ",{{0,100},{3,6},{4,6.5f},{5,80}});
+            add("Rhythmic autopan",{{0,100},{3,1},{5,80},{9,1},{10,6}});break;
+        case Kind::saturation:
+            add("Orchestral subtle harmonics",{{0,18},{3,2},{5,14000},{6,-1}});
+            add("Tube-inspired vocal",{{0,35},{3,5},{4,1},{5,12000},{6,-4}});
+            add("Rock bass edge",{{0,45},{3,12},{4,0},{5,6500},{6,-8},{7,2}});
+            add("Hard synth distortion",{{0,70},{3,18},{4,2},{5,9000},{6,-10},{7,2}});break;
+        case Kind::stereo:
+            add("Narrow centered bass",{{4,-18}});
+            add("Gentle wide keys",{{4,2}});
+            add("Left-right swap",{{6,1}});break;
+        case Kind::limiter:
+            add("Transparent bus protection",{{3,0},{4,-1},{5,150},{6,1}});
+            add("Orchestral delivery",{{3,0},{4,-2},{5,250},{6,1}});
+            add("Rhythmic peak control",{{3,2},{4,-1},{5,55},{7,1}});break;
+        case Kind::multiband:
+            add("Bass control",{{5,-18},{6,3},{9,1},{12,1}});
+            add("Bright mix control",{{6,1},{9,1.3f},{11,-20},{12,2.5f}});
+            add("Orchestral balance",{{5,-15},{6,1.4f},{8,-14},{9,1.3f},{11,-16},{12,1.4f},{14,45},{15,250}});break;
+        case Kind::analysis:break;
+    }
+    return out;
 }
 template<Kind K> class Effect final: public te::Plugin
 {
@@ -87,18 +145,20 @@ public:
     }
     int getNumOutputChannelsGivenInputs(int n)override{return std::clamp(n,1,2);}
     BusLayout getBusses()const override{return BusLayout::singleStereoInOut();}
-    void initialise(const te::PluginInitialisationInfo& info)override{if constexpr(K==Kind::delay)tempo=std::make_unique<te::tempo::Sequence>(edit.tempoSequence.getInternalSequence());dsp.prepare(info.sampleRate,values());analysisRate.store(info.sampleRate);spectrumCursor.store(0);for(auto& v:spectrum)v.store(0);}
+    void initialise(const te::PluginInitialisationInfo& info)override{if constexpr(K==Kind::delay||K==Kind::modulation)tempo=std::make_unique<te::tempo::Sequence>(edit.tempoSequence.getInternalSequence());dsp.prepare(info.sampleRate,values());analysisRate.store(info.sampleRate);spectrumCursor.store(0);for(auto& v:spectrum)v.store(0);}
     void deinitialise()override{dsp.release();tempo.reset();}
     void reset()override{dsp.reset();}
     void applyToBuffer(const te::PluginRenderContext& c)override{
         auto* b=c.destBuffer;
         if(!b||b->getNumChannels()<1||c.bufferNumSamples<=0)return;
         ScopedNoDenormals noDenormals;
+        if constexpr(K==Kind::analysis)if(resetAnalysis.exchange(false))dsp.reset();
         auto m=dsp.process(b->getWritePointer(0,c.bufferStartSample),
             b->getNumChannels()>1?b->getWritePointer(1,c.bufferStartSample):nullptr,c.bufferNumSamples,values(),tempo?tempo->getBpmAt(c.editTime.getStart()):120.);
         meters[0].store(m.input,std::memory_order_relaxed);meters[1].store(m.output,std::memory_order_relaxed);
         meters[2].store(m.rms,std::memory_order_relaxed);meters[3].store(m.reduction,std::memory_order_relaxed);
         meters[4].store(m.correlation,std::memory_order_relaxed);meters[5].store(m.clipping?1.f:0.f,std::memory_order_relaxed);meters[6].store(m.truePeak,std::memory_order_relaxed);
+        if constexpr(K==Kind::analysis){meters[7].store(m.loudness.momentary);meters[8].store(m.loudness.shortTerm);meters[9].store(m.loudness.integrated);meters[10].store(m.loudness.range);}
         if constexpr(K==Kind::equalizer){
             auto p=spectrumCursor.load(std::memory_order_relaxed);
             const auto* l=b->getReadPointer(0,c.bufferStartSample);
@@ -195,28 +255,30 @@ public:
             title.setText(name(K),dontSendNotification);title.setColour(Label::textColourId,studio::colours::text);
             title.setFont(FontOptions(float(studio::appearance.px(20))));
             addAndMakeVisible(title);
-            preset.addItem("Default",1);preset.addItem(characterPreset(K),2);
+            for(std::size_t i=0;i<factory.size();++i)preset.addItem(factory[i].title,int(i+1));
             preset.setTextWhenNothingSelected("Factory presets");
             preset.onChange=[this]{
                 if(preset.getSelectedId()==0)return;
-                apply(preset.getSelectedId()==1?defaults(K):characterValues(K));
+                const auto index=std::size_t(preset.getSelectedId()-1);if(index<factory.size())apply(factory[index].values);
                 preset.setSelectedId(0,dontSendNotification);
             };
             addAndMakeVisible(preset);
-            resetButton.onClick=[this]{apply(defaults(K));};addAndMakeVisible(resetButton);
+            resetButton.onClick=[this]{if constexpr(K==Kind::analysis)plugin.resetAnalysis.store(true);else apply(defaults(K));};addAndMakeVisible(resetButton);
             undoButton.onClick=[this]{plugin.edit.getUndoManager().undo();};addAndMakeVisible(undoButton);
             redoButton.onClick=[this]{plugin.edit.getUndoManager().redo();};addAndMakeVisible(redoButton);
             addAndMakeVisible(meterLabel);
             saveButton.onClick=[this]{presetFile(true);};loadButton.onClick=[this]{presetFile(false);};
             addAndMakeVisible(saveButton);addAndMakeVisible(loadButton);addAndMakeVisible(presetStatus);
             if constexpr(K==Kind::equalizer){graph=std::make_unique<EqGraph>(plugin);addAndMakeVisible(*graph);}
+            if constexpr(K==Kind::analysis){preset.setVisible(false);saveButton.setVisible(false);loadButton.setVisible(false);undoButton.setVisible(false);redoButton.setVisible(false);resetButton.setButtonText("Reset meter");analysisText.setFont(uiFont(18));analysisText.setJustificationType(Justification::topLeft);addAndMakeVisible(analysisText);}
             String help;
             if constexpr(K==Kind::equalizer)help="Drag a band to adjust frequency and gain. Gray trace: mid spectrum. Dynamic attenuation is not shown in the static response.";
             if constexpr(K==Kind::limiter)help="Fixed 5 ms + detector lookahead. Four-phase estimated true peak with safety margin; not certified.";
-            if constexpr(K==Kind::modulation)help="Choose a modulation character. Controls depend on the selected effect.";
+            if constexpr(K==Kind::modulation)help="Modulation character, free or tempo-based rate, waveform and rotary horn balance.";
             if constexpr(K==Kind::saturation)help="1x, 2x or 4x processing; wet and dry paths share fixed 16-sample latency.";
             if constexpr(K==Kind::multiband)help="Three complementary first-order bands; shared or individual timing.";
             if constexpr(K==Kind::delay)help="Milliseconds or project tempo; two-tap, ducking and feedback character options.";
+            if constexpr(K==Kind::analysis)help="K-weighted loudness estimates. 400 ms momentary, 3 s short-term and gated integrated. Formal conformance tests pending.";
             detail.setText(help,dontSendNotification);addAndMakeVisible(detail);
             for(std::size_t i=0;i<plugin.spec.size();++i){
                 const auto& s=plugin.spec[i];
@@ -254,6 +316,7 @@ public:
             auto files=area.removeFromTop(px(30));saveButton.setBounds(files.removeFromLeft(px(112)).reduced(px(2)));loadButton.setBounds(files.removeFromLeft(px(112)).reduced(px(2)));presetStatus.setBounds(files);
             meterLabel.setBounds(area.removeFromTop(px(28)));
             if(detail.getText().isNotEmpty())detail.setBounds(area.removeFromTop(px(42)));
+            if constexpr(K==Kind::analysis){resetButton.setBounds(getLocalBounds().reduced(px(12)).removeFromTop(px(58)).removeFromRight(px(120)).withTrimmedTop(px(28)));analysisText.setBounds(area.reduced(px(8)));return;}
             if(graph)graph->setBounds(area.removeFromTop(std::min(px(172),area.getHeight()/2)));
             viewport.setBounds(area);
             const int row=px(34),width=std::max(px(200),area.getWidth()-px(20));
@@ -271,7 +334,7 @@ public:
             if constexpr(K==Kind::multiband){if(i==22)return {"Shared","Per band"};if(i==23)return {"All","Low","Mid","High"};if(i>=24&&i<=26)return {"Active","Bypassed"};}
             if constexpr(K==Kind::delay){if(i==9)return {"Milliseconds","Project tempo"};if(i==10||i==11)return {"1/16","Dotted 1/16","1/8 triplet","1/8","1/4","Dotted 1/4","1/2","1/4 triplet","1/2 triplet"};if(i==13)return {"Single","Two taps"};if(i==14)return {"Clean","Gentle saturation","Strong saturation"};}
             if constexpr(K==Kind::deesser){if(i==6)return {"Wideband","Split band"};if(i==7)return {"Off","Listen to detector"};}
-            if constexpr(K==Kind::modulation){if(i==3)return {"Tremolo","Auto-pan","Chorus","Flanger","Vibrato","Phaser"};}
+            if constexpr(K==Kind::modulation){if(i==3)return {"Tremolo","Auto-pan","Chorus","Flanger","Vibrato","Phaser","Rotary speaker"};if(i==8)return {"Sine","Triangle","Rounded square"};if(i==9)return {"Hertz","Project tempo"};if(i==10)return {"1/16","Dotted 1/16","1/8 triplet","1/8","1/4","Dotted 1/4","1/2","1/4 triplet","1/2 triplet"};}
             if constexpr(K==Kind::saturation){if(i==4)return {"Soft saturation","Asymmetric saturation","Hard clipping"};if(i==7)return {"1x (Eco)","2x (Standard)","4x (High)"};}
             if constexpr(K==Kind::limiter){if(i==6)return {"Sample peak","4x true-peak estimate"};if(i==7)return {"Manual","Adaptive"};}
             if constexpr(K==Kind::stereo){if(i>=6&&i<=9)return {"Off","On"};}
@@ -320,10 +383,12 @@ public:
             }
             if(graph)graph->update();
             const auto db=[this](int i){return String(gainDb(plugin.meters[i].load(std::memory_order_relaxed)),1)+" dB";};
-            const String peakText=K==Kind::limiter?" | TP est. "+db(6):String{};
+            const String peakText=(K==Kind::limiter||K==Kind::analysis)?" | TP est. "+db(6):String{};
+            if constexpr(K==Kind::analysis){auto lu=[this](int i){const auto v=plugin.meters[i].load();return v<=-119.f?String("--"):String(v,1);};analysisText.setText("Momentary   "+lu(7)+" LUFS\n\nShort-term   "+lu(8)+" LUFS\n\nIntegrated   "+lu(9)+" LUFS\n\nLoudness range   "+lu(10)+" LU\n\nTrue peak (block estimate)   "+db(6),dontSendNotification);}
             meterLabel.setText("In "+db(0)+"  |  Out "+db(1)+"  |  RMS "+db(2)+"  |  GR "+String(plugin.meters[3].load(std::memory_order_relaxed),1)+" dB | Corr "+String(plugin.meters[4].load(std::memory_order_relaxed),2)+(plugin.meters[5].load(std::memory_order_relaxed)>.5f?" | CLIP":"")+peakText,dontSendNotification);
         }
-        Effect& plugin;Label title,meterLabel,detail,presetStatus;ComboBox preset;
+        Effect& plugin;Label title,meterLabel,detail,presetStatus,analysisText;ComboBox preset;
+        const std::vector<FactoryPreset> factory=factoryPresets(K);
         TextButton saveButton{"Save preset"},loadButton{"Load preset"};
         std::unique_ptr<FileChooser> chooser;std::unique_ptr<EqGraph> graph;
         TextButton resetButton{"Reset"},undoButton{"Undo"},redoButton{"Redo"};
@@ -335,7 +400,7 @@ private:
     std::vector<Parameter> spec;Core dsp;
     std::array<CachedValue<float>,maxParams> base;
     std::array<te::AutomatableParameter::Ptr,maxParams> params;
-    std::array<std::atomic<float>,7> meters{};
+    std::array<std::atomic<float>,11> meters{};std::atomic<bool> resetAnalysis{false};
     std::unique_ptr<te::tempo::Sequence> tempo;
     std::array<std::atomic<float>,K==Kind::equalizer?4096:1> spectrum{};
     std::atomic<unsigned> spectrumCursor{0};std::atomic<double> analysisRate{48000.};
@@ -352,5 +417,6 @@ inline void registerPlugins(te::Engine& engine){
     pm.createBuiltInType<Effect<Kind::stereo>>();
     pm.createBuiltInType<Effect<Kind::limiter>>();
     pm.createBuiltInType<Effect<Kind::multiband>>();
+    pm.createBuiltInType<Effect<Kind::analysis>>();
 }
 }

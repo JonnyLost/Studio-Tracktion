@@ -7,10 +7,12 @@
 #include <numbers>
 #include <vector>
 #include "StudioFxAdvanced.h"
+#include "StudioFxLoudness.h"
+#include <memory>
 
 namespace studio::fx
 {
-enum class Kind { equalizer, compressor, gate, deesser, delay, modulation, saturation, stereo, limiter, multiband };
+enum class Kind { equalizer, compressor, gate, deesser, delay, modulation, saturation, stereo, limiter, multiband, analysis };
 struct Parameter { const char* id; const char* label; float low, high, initial, step; };
 inline constexpr std::size_t maxParams=40;
 using Values=std::array<float,maxParams>;
@@ -27,6 +29,7 @@ inline const char* name(Kind k)
         case Kind::stereo:return "Studio Stereo";
         case Kind::limiter:return "Studio Limiter";
         case Kind::multiband:return "Studio Multiband Dynamics";
+        case Kind::analysis:return "Studio Audio Analysis";
     } return "";
 }
 inline const char* id(Kind k)
@@ -42,10 +45,12 @@ inline const char* id(Kind k)
         case Kind::stereo:return "studioFxStereoV1";
         case Kind::limiter:return "studioFxLimiterV1";
         case Kind::multiband:return "studioFxMultibandV1";
+        case Kind::analysis:return "studioFxAnalysisV1";
     } return "";
 }
 inline std::vector<Parameter> parameters(Kind k)
 {
+    if(k==Kind::analysis)return {};
     std::vector<Parameter> p{{"mix","Wet mix (%)",0,100,100,.1f},{"output","Output (dB)",-24,12,0,.1f},{"bypass","Bypass (0/1)",0,1,0,1}};
     auto add=[&](std::initializer_list<Parameter> a){p.insert(p.end(),a);};
     switch(k){
@@ -75,7 +80,8 @@ inline std::vector<Parameter> parameters(Kind k)
                  {"duck","Ducking (dB)",0,24,0,.1f},{"taps","Tap pattern",0,1,0,1},{"character","Feedback character",0,2,0,1}});break;
         case Kind::modulation:
             p[0].initial=35;
-            add({{"mode","Mode (0 tremolo / 1 pan / 2 chorus / 3 flange / 4 vibrato / 5 phaser)",0,5,2,1},{"rate","Rate (Hz)",.05f,15,.6f,.01f},{"depth","Depth (%)",0,100,45,.1f},{"phase","Stereo phase (degrees)",0,180,90,1},{"feedback","Feedback (%)",-85,85,15,.1f}});break;
+            add({{"mode","Mode",0,6,2,1},{"rate","Rate (Hz)",.05f,15,.6f,.01f},{"depth","Depth (%)",0,100,45,.1f},{"phase","Stereo phase (degrees)",0,180,90,1},{"feedback","Feedback (%)",-85,85,15,.1f},
+                 {"wave","Waveform",0,2,0,1},{"sync","Timing",0,1,0,1},{"division","Cycle note division",0,8,4,1},{"rotorBalance","Horn balance (%)",0,100,50,1}});break;
         case Kind::saturation:
             p[0].initial=20;
             add({{"drive","Drive (dB)",0,30,6,.1f},{"character","Character (0 soft / 1 asymmetric / 2 hard)",0,2,0,1},{"tone","Tone low-pass (Hz)",500,20000,16000,1},{"compensation","Compensation (dB)",-30,0,-3,.1f},{"quality","Oversampling",0,2,1,1}});break;
@@ -95,6 +101,7 @@ inline std::vector<Parameter> parameters(Kind k)
                 {"highAttack","High attack (ms)",.1f,200,15,.1f},{"highRelease","High release (ms)",10,1500,120,1},
                 {"individualTimes","Timing mode",0,1,0,1},{"solo","Band solo",0,3,0,1},
                 {"lowBypass","Low bypass",0,1,0,1},{"midBypass","Mid bypass",0,1,0,1},{"highBypass","High bypass",0,1,0,1}});break;
+        case Kind::analysis:break;
     }
     return p;
 }
@@ -116,7 +123,7 @@ inline float noteBeats(int division) noexcept {
     return beats[std::size_t(std::clamp(division,0,8))];
 }
 inline float noteMs(int division,double bpm) noexcept {return noteBeats(division)*60000.f/float(std::clamp(std::isfinite(bpm)?bpm:120.,20.,400.));}
-struct Meter {float input=0,output=0,rms=0,reduction=0,correlation=0,truePeak=0;bool clipping=false;};
+struct Meter {float input=0,output=0,rms=0,reduction=0,correlation=0,truePeak=0;bool clipping=false;Loudness::Reading loudness{};};
 struct Biquad
 {
     struct Coefs {double b0=1,b1=0,b2=0,a1=0,a2=0;};
@@ -154,14 +161,19 @@ public:
     void prepare(double rate,const Values& v) {
         sr=std::isfinite(rate)?std::clamp(rate,8000.,384000.):48000.;
         if(k==Kind::delay||k==Kind::modulation)for(auto& b:line)b.assign(std::size_t(std::ceil(sr*(k==Kind::delay?6.01:.06)))+8,0);
-        if(k==Kind::limiter){limiter.prepare(sr);for(auto& p:outputPeak)p.prepare();}
+        if(k==Kind::limiter)limiter.prepare(sr);
+        if(k==Kind::limiter||k==Kind::analysis)for(auto& p:outputPeak)p.prepare();
+        if(k==Kind::analysis){loudness=std::make_unique<Loudness>();loudness->prepare(sr);}
         if(k==Kind::saturation)resampler.prepare();
         reset();smooth=bounded(v);ready=true;
     }
-    void release(){for(auto& b:line){std::vector<float> empty;b.swap(empty);}ready=false;}
+    void release(){for(auto& b:line){std::vector<float> empty;b.swap(empty);}loudness.reset();ready=false;}
     void reset() noexcept {
         for(auto& b:line)std::fill(b.begin(),b.end(),0.f);
-        if(k==Kind::limiter){limiter.reset();for(auto& p:outputPeak)p.reset();}
+        if(k==Kind::limiter)limiter.reset();
+        if(k==Kind::limiter||k==Kind::analysis)for(auto& p:outputPeak)p.reset();
+        if(loudness)loudness->reset();
+        rotorPhase=0;rotorRate=0;
         if(k==Kind::saturation)resampler.reset();
         pos=0;eqTick=0;phase=0;env=0;gain=1;gateOpen=true;hold=0;low={};high={};last={};dc={};ap={};bands={};bandGain={1,1,1};detectors={};dynamicGain={};dynamicPeak={};delayMs={};meter={};
     }
@@ -269,11 +281,24 @@ public:
                     y=(values[13]>.5f?.65f*d1+.35f*read(1,samples1*.5f):d1)*duck;advance();break;}
                 case Kind::modulation:{
                     const int mode=int(values[3]);const float dep=s[5]*.01f;
-                    const float lfo0=std::sin(float(phase)),lfo1=std::sin(float(phase)+s[6]*std::numbers::pi_v<float>/180);
-                    phase+=2*std::numbers::pi*s[4]/sr;if(phase>=2*std::numbers::pi)phase-=2*std::numbers::pi;
+                    const auto wave=[&](double p){const float a=std::sin(float(p));return values[8]<.5f?a:values[8]<1.5f?2.f/std::numbers::pi_v<float>*std::asin(a):std::tanh(5*a);};
+                    const float lfo0=wave(phase),lfo1=wave(phase+s[6]*std::numbers::pi_v<float>/180);
+                    const float rate=values[9]>.5f?1000.f/noteMs(int(values[10]),bpm):s[4];
+                    if(mode==6){rotorRate+=float(1-std::exp(-1./(sr*.35)))*(rate-rotorRate);}
+                    phase+=2*std::numbers::pi*(mode==6?rotorRate:rate)/sr;if(phase>=2*std::numbers::pi)phase-=2*std::numbers::pi;
                     if(mode==0){x=a*(1-dep*.5f*(1+lfo0));y=b*(1-dep*.5f*(1+lfo1));}
                     else if(mode==1){x=a*(1-dep*std::max(0.f,lfo0));y=b*(1-dep*std::max(0.f,-lfo0));}
-                    else if(mode==5){
+                    else if(mode==6){
+                        const float split=lpCoeff(800,sr),horn=s[11]*.02f,drum=2-horn;
+                        rotorPhase+=2*std::numbers::pi*rotorRate*.63/sr;if(rotorPhase>=2*std::numbers::pi)rotorPhase-=2*std::numbers::pi;
+                        for(int ch=0;ch<2;++ch){const float v=ch?b:a;low[ch]+=split*(v-low[ch]);
+                            const float offset=ch?std::numbers::pi_v<float>:0.f;
+                            const float top=std::sin(float(phase)+offset),bottom=std::sin(float(rotorPhase)+offset);
+                            const float hi=read(ch,(2.5f+1.6f*dep*top)*float(sr*.001));line[ch][pos]=clean(v-low[ch]);
+                            const float value=drum*low[ch]*(1+.22f*dep*bottom)+horn*hi*(1+.35f*dep*top);
+                            if(ch)y=value;else x=value;
+                        }advance();
+                    }else if(mode==5){
                         for(int c=0;c<2;++c){const float wave=c?lfo1:lfo0;
                             const float hz=200+dep*1800*(wave+1)*.5f;
                             const float t=std::tan(std::numbers::pi_v<float>*std::min(hz,float(sr*.4))/float(sr)),co=(1-t)/(1+t);
@@ -320,6 +345,7 @@ public:
                         if(values[24+j]<.5f)red=std::max(red,-gainDb(bandGain[j]));
                         const float g=values[24+j]>.5f?1.f:bandGain[j]*dbGain(s[t+2]);
                         if(int(values[23])==0||int(values[23])==j+1){x+=al[j]*g;y+=bl[j]*g;}}break;}
+                case Kind::analysis:break;
             }
             const float wet=s[0]*.01f*(1-s[2]),out=dbGain(s[1]*(1-s[2]));
             float o0=clean((dryL+(x-dryL)*wet)*out),o1=clean((dryR+(y-dryR)*wet)*out);
@@ -327,13 +353,14 @@ public:
             if(k==Kind::limiter && values[0]>=100 && values[2]<.5f && s[0]>99.99f && s[2]<.0001f){
                 const float ceiling=dbGain(s[4]);o0=std::clamp(o0,-ceiling,ceiling);o1=std::clamp(o1,-ceiling,ceiling);
             }
-            if(k==Kind::limiter){outputPeak[0].push(o0);outputPeak[1].push(o1);m.truePeak=std::max({m.truePeak,outputPeak[0].peak(),outputPeak[1].peak(),std::abs(o0),std::abs(o1)});}
+            if(k==Kind::limiter||k==Kind::analysis){outputPeak[0].push(o0);outputPeak[1].push(o1);m.truePeak=std::max({m.truePeak,outputPeak[0].peak(),outputPeak[1].peak(),std::abs(o0),std::abs(o1)});}
+            if(loudness)loudness->push(o0,o1,r!=nullptr);
             l[i]=o0;if(r)r[i]=o1;
             m.output=std::max(m.output,r?std::max(std::abs(o0),std::abs(o1)):std::abs(o0));
             squares+=r?.5*(double(o0)*o0+double(o1)*o1):double(o0)*o0;m.reduction=std::max(m.reduction,red);
             crossEnergy+=double(o0)*o1;leftEnergy+=double(o0)*o0;rightEnergy+=double(o1)*o1;m.clipping=m.clipping||std::abs(o0)>=1.f||(r&&std::abs(o1)>=1.f);
         }
-        m.rms=float(std::sqrt(squares/n));const double denom=std::sqrt(leftEnergy*rightEnergy);m.correlation=denom>1e-20?float(std::clamp(crossEnergy/denom,-1.,1.)):0.f;return m;
+        m.rms=float(std::sqrt(squares/n));const double denom=std::sqrt(leftEnergy*rightEnergy);m.correlation=denom>1e-20?float(std::clamp(crossEnergy/denom,-1.,1.)):0.f;if(loudness)m.loudness=loudness->reading();return m;
     }
 private:
     static float follow(float current,float target,float down,float up) noexcept {const float c=target<current?down:up;return clean(target+c*(current-target));}
@@ -346,6 +373,7 @@ private:
     Kind k;std::vector<Parameter> spec;Values smooth{};double sr=48000,phase=0;
     std::array<std::vector<float>,2> line;std::size_t pos=0;unsigned eqTick=0;
     bool ready=false,gateOpen=true;int hold=0;float env=0,gain=1;Meter meter{};
+    std::unique_ptr<Loudness> loudness;double rotorPhase=0;float rotorRate=0;
     LookaheadLimiter limiter;SaturationResampler resampler;std::array<Fractional4,2> outputPeak;
     std::array<float,2> low{},high{},last{},dc{},delayMs{};std::array<std::array<float,4>,2> ap{};
     std::array<std::array<Biquad,4>,2> bands{},detectors{};std::array<float,4> dynamicGain{},dynamicPeak{};std::array<float,3> bandGain{1,1,1};
