@@ -4578,6 +4578,11 @@ private:
         }
         const auto general = studio::tracks::restriction (track, false);
         const auto destructive = studio::tracks::restriction (track, true);
+        if(canEditRegions()&&!track.isFrozen(te::Track::anyFreeze)){
+            PopupMenu recordingInputs;
+            populateRecordingInputMenu(recordingInputs,track);
+            tracks.addSubMenu("Recording Input",recordingInputs);
+        }
         PopupMenu heights;
         const int currentHeight = (int) track.state.getProperty ("studioTrackHeight", 50);
         for (const auto& option : { std::pair { "Compact", 36 }, { "Normal", 50 },
@@ -6251,7 +6256,9 @@ private:
             loadProject(job->document,false,std::nullopt,File(),true,job->preparation.projectDocument());
         }
         workflowTiming("Open: install edit, prepared="+String(job->preparation.progress().completed)
-            +", reused="+String(job->preparation.reusedCount()),installationStarted);
+            +", reused="+String(job->preparation.reusedCount())
+            +", directory misses="+String(job->preparation.directoryMissCount())
+            +", state misses="+String(job->preparation.stateMissCount()),installationStarted);
         busy=false;
         if(edit&&projectGeneration!=oldGeneration&&projectDocument==job->document)environmentWelcome.dismiss();
         else{
@@ -8098,20 +8105,27 @@ private:
             populateOutputMenu (menu, *track);
         else if (kind == studio::TrackMenu::recordingInput)
         {
-            PopupMenu midi, audio;
-            populateInputMenu(midi,*track,true,true);
-            populateInputMenu(audio,*track,false,true);
-            menu.addSubMenu("MIDI keyboard",midi);
-            menu.addSubMenu("Audio device / channels",audio);
-            menu.addSeparator();
-            const SafePointer<StudioView> safe(this);
-            menu.addItem("Enable Audio Input / Device Settings...",!edit->getTransport().isPlaying(),false,[safe]{if(safe)safe->enableAudioInput();});
-            menu.addItem("Arm / disarm recording",true,EngineHelpers::isTrackArmed(*track),trackMenuAction(id,[](StudioView& v,te::AudioTrack& t){if(v.trackActions.toggleArm)v.trackActions.toggleArm(t.itemID);}));
-            menu.addItem("Toggle input monitoring",true,false,trackMenuAction(id,[](StudioView& v,te::AudioTrack& t){if(v.trackActions.toggleMonitoring)v.trackActions.toggleMonitoring(t.itemID);}));
+            populateRecordingInputMenu(menu,*track);
         }
         else
             populateInputMenu (menu, *track, kind == studio::TrackMenu::midiInput);
         menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&anchor));
+    }
+
+    void populateRecordingInputMenu(PopupMenu& menu,te::AudioTrack& track)
+    {
+        PopupMenu midi,audio;
+        populateInputMenu(midi,track,true,true);
+        populateInputMenu(audio,track,false,true);
+        menu.addSubMenu("MIDI keyboard",midi);
+        menu.addSubMenu("Audio device / channels",audio);
+        menu.addSeparator();
+        const SafePointer<StudioView> safe(this);
+        menu.addItem("Enable Audio Input / Device Settings...",!edit->getTransport().isPlaying(),false,[safe]{if(safe)safe->enableAudioInput();});
+        menu.addItem("Disarm track",EngineHelpers::isTrackArmed(track),false,trackMenuAction(track.itemID,[](StudioView&,te::AudioTrack& t){
+            for(auto* input:t.edit.getAllInputDevices())if(input->getTargets().contains(t.itemID))input->setRecordingEnabled(t.itemID,false);
+        }));
+        menu.addItem("Toggle input monitoring",true,false,trackMenuAction(track.itemID,[](StudioView& v,te::AudioTrack& t){if(v.trackActions.toggleMonitoring)v.trackActions.toggleMonitoring(t.itemID);}));
     }
 
     void populateInputMenu (PopupMenu& menu, te::AudioTrack& track, bool midi, bool selectRecordingKind=false)
@@ -8129,6 +8143,17 @@ private:
             const auto name = device.getName();
             const auto targets = instance->getTargets();
             const bool assigned = targets.contains (id);
+            if(selectRecordingKind&&assigned){
+                menu.addItem("Record from "+name,true,instance->isRecordingEnabled(id),trackMenuAction(id,[deviceId,type](StudioView&,te::AudioTrack& t){
+                    for(auto* in:t.edit.getAllInputDevices()){
+                        auto& d=in->getInputDevice();
+                        if(d.getDeviceType()==type&&d.getDeviceID()==deviceId&&d.isEnabled()&&in->getTargets().contains(t.itemID)){
+                            for(auto* other:t.edit.getAllInputDevices())if(other->getTargets().contains(t.itemID))other->setRecordingEnabled(t.itemID,other==in);
+                            return;
+                        }
+                    }
+                }));
+            }
             const auto label = assigned ? "Disconnect " + name
                 : ! targets.isEmpty() ? "Move " + name + " to this track" : "Assign " + name;
             menu.addItem (label, true, assigned, trackMenuAction (id,
@@ -10243,6 +10268,7 @@ int StudioView::runInstrumentWorkspaceReview (const File& output)
     auto articulationFx=edit->getPluginCache().createNewPlugin(studio::fx::id(studio::fx::Kind::compressor),{});
     if(!articulationFx||studio::isInstrumentPlugin(*articulationFx))return fail("U2.4.1 native effect must not be classified as instrument");
     violinTrack->pluginList.insertPlugin(articulationFx,violinTrack->pluginList.indexOf(violinTrack->getVolumePlugin()),nullptr);
+    articulationFx=nullptr;
     edit->dispatchPendingUpdatesSynchronously(); edit->getTransport().ensureContextAllocated(true);
     if(studio::findInstrument(*violinTrack)!=sampler)return fail("U2.4.1 instrument discovery with native effect");
     auto phrase = violinTrack->insertMIDIClip ("Violin articulations", { 0_tp, 2_tp }, nullptr);
@@ -10679,6 +10705,45 @@ int StudioView::runNativeProjectReview()
     environmentWelcome.dismiss();
     loadProject (newComposition, false);
     if (! edit || projectDocument != newComposition) return fail ("reopen after close");
+    // U2.4.1 combined native package regression: exercise the same internal
+    // file/base directory used by the asynchronous normal-open path.
+    const auto combined=root.getChildFile("Combined.studio");
+    loadProject(combined,true,studio::environments::TemplateId::empty);
+    auto combinedTracks=te::getAudioTracks(*edit);
+    if(combinedTracks.isEmpty())return fail("combined native track");
+    auto* combinedTrack=combinedTracks[0];
+    auto native=edit->getPluginCache().createNewPlugin(studio::sampler::Plugin::xmlTypeName,{});
+    auto processor=edit->getPluginCache().createNewPlugin(studio::fx::id(studio::fx::Kind::compressor),{});
+    if(!native||!processor)return fail("combined native plugins");
+    combinedTrack->pluginList.insertPlugin(native,0,nullptr);
+    combinedTrack->pluginList.insertPlugin(processor,combinedTrack->pluginList.indexOf(combinedTrack->getVolumePlugin()),nullptr);
+    auto* combinedSampler=dynamic_cast<studio::sampler::Plugin*>(native.get());
+    if(!combinedSampler||combinedSampler->loadSample(independentAudio).failed())return fail("combined sample");
+    const auto nativeId=native->itemID,fxId=processor->itemID;
+    auto mixedMidi=combinedTrack->insertMIDIClip("MIDI and audio on same track",{0_tp,1_tp},nullptr);
+    auto mixedWave=combinedTrack->insertWaveClip("Audio alongside MIDI",independentAudio,{{1_tp,1.1_tp},{}},false);
+    if(!mixedMidi||!mixedWave)return fail("hybrid clip coexistence");
+    mixedMidi->getSequence().addNote(60,0_bp,1_bd,100,0,nullptr);
+    auto combinedSave=std::make_shared<std::optional<bool>>();
+    save([combinedSave](bool ok){*combinedSave=ok;});
+    for(int attempt=0;attempt<300&&!combinedSave->has_value();++attempt)MessageManager::getInstance()->runDispatchLoopUntil(10);
+    if(!combinedSave->value_or(false))return fail("combined package save");
+    native=nullptr;processor=nullptr;mixedMidi=nullptr;mixedWave=nullptr;
+    {
+        studio::sampler::ProjectSamplePreparation prepared;
+        std::atomic<bool> cancelled{false};
+        const auto internal=projectFile;
+        if(prepared.prepare(internal,root.getChildFile("unused-catalog.xml"),cancelled).failed()
+           ||prepared.progress().total!=1)return fail("prepare combined package");
+        studio::sampler::ScopedProjectSamplePreparation reuse(&prepared);
+        loadProject(combined,false,std::nullopt,File(),false,prepared.projectDocument());
+        if(prepared.reusedCount()!=1||prepared.directoryMissCount()!=0||prepared.stateMissCount()!=0)
+            return fail("combined package must consume prepared sampler exactly once");
+    }
+    combinedTracks=te::getAudioTracks(*edit);
+    if(projectDocument!=combined||combinedTracks.isEmpty()||combinedTracks[0]->getClips().size()!=2
+        ||!te::findPluginForID(*edit,nativeId)||!te::findPluginForID(*edit,fxId))
+        return fail("combined package retains both clip types and native FX");
     // The active edit still owns its file; retain fixture until application teardown.
     std::puts ("Native project lifecycle, recovery, templates and document-request review passed.");
     return 0;

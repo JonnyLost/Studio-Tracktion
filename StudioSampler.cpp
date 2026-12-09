@@ -806,9 +806,9 @@ Result ProjectSamplePreparation::prepare(const File& project,const File& catalog
 bool ProjectSamplePreparation::consume(const String& raw,const File& base,
                                        Instrument& next,String& error)
 {
-    if(base!=source.getParentDirectory())return false;
+    if(base!=source.getParentDirectory()){++directoryMisses;return false;}
     const auto found=std::find_if(entries.begin(),entries.end(),[&](const auto& entry){return entry.raw==raw;});
-    if(found==entries.end())return false;
+    if(found==entries.end()){++stateMisses;return false;}
     next=std::move(found->instrument);error=std::move(found->error);
     entries.erase(found);
     ++reused;

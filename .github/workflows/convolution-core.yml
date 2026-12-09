@@ -2,7 +2,7 @@ name: Studio convolution core checks
 on:
   workflow_dispatch:
   push:
-    branches: ['feature/studio-convolution-acoustics-*', 'integration/studio-unified-u2', 'integration/studio-unified-u21', 'feature/studio-adaptive-interface-c101', 'integration/studio-unified-u22', 'integration/studio-unified-u23', 'integration/studio-unified-u24', 'feature/studio-acoustics-interface-c91', 'feature/studio-unified-acoustics-c92', 'feature/studio-native-effects-fx1']
+    branches: ['feature/studio-convolution-acoustics-*', 'integration/studio-unified-u2', 'integration/studio-unified-u21', 'feature/studio-adaptive-interface-c101', 'integration/studio-unified-u22', 'integration/studio-unified-u23', 'integration/studio-unified-u24', 'integration/studio-unified-u241', 'feature/studio-acoustics-interface-c91', 'feature/studio-unified-acoustics-c92', 'feature/studio-native-effects-fx1']
     paths: ['tools/convolution/**', '.github/workflows/convolution-core.yml']
 permissions:
   contents: read
