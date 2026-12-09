@@ -336,6 +336,11 @@ int runLibraryTest()
             ||cancelledDestination.getNumberOfChildFiles(File::findFilesAndDirectories)!=0)
             return fail("NL5 cancelled staging");
         std::puts("NL5 synthetic assembly, deduplication, registration, relocation and integrity checks passed.");
+        // The relocation test deliberately moved these source directories.
+        // Restore them before checking pre-cancellation and the next fixture.
+        if(!closedInputs.getChildFile("wav").moveFileTo(wavs)
+            ||!closedInputs.getChildFile("installation").moveFileTo(install))
+            return fail("Restore source roots after NL5 relocation fixture");
         nativegpo::Summary stopped;cancelled=true;
         if(nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,stopped).wasOk()||stopped.directory!=File())return fail("NL4 pre-cancellation");
         std::puts("NL4: Standard-only enumeration, case resolution, bank macros, SHA checks, strict/review separation, native preset reopen and cancellation passed.");
