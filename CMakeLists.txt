@@ -1036,6 +1036,8 @@ if(BUILD_TESTING)
     add_test(NAME StudioSamplerIntegration COMMAND $<TARGET_FILE:Studio> --studio-test-sampler)
     set_tests_properties(StudioSamplerIntegration PROPERTIES TIMEOUT 180)
     target_compile_definitions(Studio PRIVATE STUDIO_SPATIAL_TESTS=1)
+    add_test(NAME StudioFxHosted COMMAND $<TARGET_FILE:Studio> --studio-test-fx-hosted)
+    set_tests_properties(StudioFxHosted PROPERTIES TIMEOUT 120)
     add_test(NAME StudioSpatialRouting COMMAND $<TARGET_FILE:Studio> --studio-test-spatial-routing)
     # Hosted Debug routing includes offline convolution and project recall;
     # leave headroom for variable CI runner speed without dropping any assertions.

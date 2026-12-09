@@ -8,6 +8,7 @@
 #include "../StudioSpatialEffect.h"
 #include "../StudioReverbEffect.h"
 #include "../StudioConvolutionEffect.h"
+#include "../StudioFxEffects.h"
 #include <limits>
 
 namespace studio::spatial
@@ -988,6 +989,105 @@ Result verifyPhysicalStage()
 }
 
 
+
+Result verifyFxHosted()
+{
+    te::Engine engine("Studio FX1 hosted tests",{},std::make_unique<OfflineEngine>());
+    studio::fx::registerPlugins(engine);
+    engine.getPluginManager().createBuiltInType<DryPiano>();
+    HostedDevice device(engine);
+    const juce::TemporaryFile temporary(".tracktionedit");
+    auto edit=te::createEmptyEdit(engine,temporary.getFile());
+    if(!edit)return Result::fail("FX1 create edit");
+    edit->getMasterVolumePlugin()->setVolumeDb(0.f);
+    namespace fx=studio::fx;
+    for(auto k:fx::kinds){
+        auto plugin=edit->getPluginCache().createNewPlugin(fx::id(k),{});
+        if(!plugin||plugin->getPluginType()!=fx::id(k))return Result::fail("FX1 registration: "+juce::String(fx::name(k)));
+        const auto spec=fx::parameters(k);
+        const auto params=plugin->getAutomatableParameters();
+        for(const auto& p:spec){
+            bool found=false;
+            for(auto* a:params)if(a->paramID==p.id){found=true;break;}
+            if(!found)return Result::fail("FX1 missing automatable parameter: "+juce::String(p.id));
+        }
+        for(const auto& preset:fx::factoryPresets(k))
+            for(std::size_t i=0;i<spec.size();++i)
+                if(!std::isfinite(preset.values[i])||preset.values[i]<spec[i].low||preset.values[i]>spec[i].high)
+                    return Result::fail("FX1 preset out of range: "+juce::String(preset.title)+" / "+spec[i].id);
+        auto editor=plugin->createEditor();
+        if(!editor||editor->getWidth()<100||editor->getHeight()<100)return Result::fail("FX1 editor: "+juce::String(fx::name(k)));
+    }
+    auto set=[](te::Plugin& plugin,const char* id,float value){
+        for(auto* a:plugin.getAutomatableParameters())if(a->paramID==id){
+            a->setParameter(value,juce::sendNotification);
+            return std::abs(a->getCurrentValue()-value)<.001f;
+        }
+        return false;
+    };
+    auto insert=[&](te::AudioTrack& track,fx::Kind k){
+        auto p=edit->getPluginCache().createNewPlugin(fx::id(k),{});
+        if(p)track.pluginList.insertPlugin(p,track.pluginList.indexOf(track.getVolumePlugin()),nullptr);
+        return p;
+    };
+    auto makeTrack=[&](){
+        auto track=edit->insertNewAudioTrack(te::TrackInsertPoint::getEndOfTracks(*edit),nullptr);
+        if(!track)return decltype(track){};
+        auto piano=edit->getPluginCache().createNewPlugin(DryPiano::xmlTypeName,{});
+        if(!piano)return decltype(track){};
+        track->pluginList.insertPlugin(piano,0,nullptr);
+        auto clip=track->insertMIDIClip({{},te::TimePosition::fromSeconds(1.4)},nullptr);
+        if(!clip)return decltype(track){};
+        clip->getSequence().addNote(60,te::BeatPosition::fromBeats(.5),te::BeatDuration::fromBeats(.2),96,0,nullptr);
+        track->getVolumePlugin()->setVolumeDb(0.f);
+        track->getOutput().setOutputToDefaultDevice(false);
+        return track;
+    };
+    auto left=makeTrack(),right=makeTrack();
+    if(!left||!right)return Result::fail("FX1 parallel fixture");
+    const auto leftId=left->itemID,rightId=right->itemID;
+    const auto dry=device.capture(*edit);
+    if(!std::isfinite(energyDb(dry.output,0))||energyDb(dry.output,0)<-36.f)return Result::fail("FX1 fixture silent");
+    {
+        auto polarity=insert(*right,fx::Kind::stereo);
+        if(!polarity||!set(*polarity,"invertL",1)||!set(*polarity,"invertR",1))
+            return Result::fail("FX1 polarity setup");
+    }
+    auto null=device.capture(*edit);
+    if(energyDb(null.output,0)>-85.f||energyDb(null.output,1)>-85.f)return Result::fail("FX1 parallel reference did not cancel");
+    {
+        auto limiter=insert(*left,fx::Kind::limiter),saturation=insert(*right,fx::Kind::saturation);
+        if(!limiter||!saturation||!set(*limiter,"bypass",1)||!set(*saturation,"bypass",1)||!set(*saturation,"quality",2))
+            return Result::fail("FX1 latency fixture setup");
+    }
+    const auto aligned=device.capture(*edit);
+    if(energyDb(aligned.output,0)>-75.f||energyDb(aligned.output,1)>-75.f)
+        return Result::fail("FX1 hosted plug-in delay compensation did not align bypass paths: "+juce::String(energyDb(aligned.output,0),2)+" dBFS");
+    if(!te::EditFileOperations(*edit).writeToFile(temporary.getFile(),false))return Result::fail("FX1 save");
+    left=nullptr;right=nullptr;
+    edit.reset();edit=te::loadEditFromFile(engine,temporary.getFile());
+    if(!edit)return Result::fail("FX1 reopen");
+    auto* l=te::findAudioTrackForID(*edit,leftId);auto* r=te::findAudioTrackForID(*edit,rightId);
+    if(!l||!r)return Result::fail("FX1 track identity");
+    bool lim=false,sat=false;
+    for(auto* p:l->pluginList.getPlugins())if(p->getPluginType()==fx::id(fx::Kind::limiter))
+        for(auto* a:p->getAutomatableParameters())if(a->paramID=="bypass"&&a->getCurrentValue()>.5f)lim=true;
+    for(auto* p:r->pluginList.getPlugins())if(p->getPluginType()==fx::id(fx::Kind::saturation))
+        for(auto* a:p->getAutomatableParameters())if(a->paramID=="quality"&&std::abs(a->getCurrentValue()-2.f)<.001f)sat=true;
+    if(!lim||!sat)return Result::fail("FX1 parameter recall");
+    auto recalled=device.capture(*edit);
+    if(energyDb(recalled.output,0)>-75.f||energyDb(recalled.output,1)>-75.f)return Result::fail("FX1 recalled latency alignment");
+    return Result::ok();
+}
+
+}
+
+int runFxHostedTest()
+{
+    const auto result=verifyFxHosted();
+    if(result.failed())fprintf(stderr,"Studio FX1 hosted test failed: %s\n",result.getErrorMessage().toRawUTF8());
+    else fprintf(stdout,"FX1 registration, editor construction, preset ranges, latency alignment and recall passed.\n");
+    return result.wasOk()?0:1;
 }
 
 int runSpatialRoutingTest()

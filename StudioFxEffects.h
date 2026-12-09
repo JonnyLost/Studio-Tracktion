@@ -73,7 +73,7 @@ inline std::vector<FactoryPreset> factoryPresets(Kind k){
             add("Soft acoustic guitar",{{3,5000},{4,-26},{5,3}});break;
         case Kind::delay:
             add("Rock slapback",{{0,18},{3,95},{4,110},{5,10},{7,5200}});
-            add("Dotted eighth",{{0,24},{5,34},{6,100},{9,1},{10,8},{11,3},{12,5}});
+            add("Dotted eighth",{{0,24},{5,34},{6,100},{9,1},{10,9},{11,3},{12,5}});
             add("Cinematic two-tap",{{0,32},{5,48},{6,65},{9,1},{10,5},{11,6},{13,1},{14,1}});
             add("Vocal ducked echo",{{0,22},{5,30},{9,1},{10,4},{11,4},{12,16}});break;
         case Kind::modulation:
@@ -332,9 +332,9 @@ public:
             if constexpr(K==Kind::equalizer){if(i==6||i==10||i==14||i==18)return {"Off","Bell","Low shelf","High shelf","High-pass","Low-pass","Notch","Band-pass"};if(i==19)return {"Stereo","Mid","Side","Left","Right"};}
             if constexpr(K==Kind::compressor){if(i==8)return {"Peak","RMS"};if(i==10)return {"Transparent","VCA-inspired","Optical-inspired","FET-inspired","Tube-inspired"};if(i==11||i==12)return {"Off","On"};}
             if constexpr(K==Kind::multiband){if(i==22)return {"Shared","Per band"};if(i==23)return {"All","Low","Mid","High"};if(i>=24&&i<=26)return {"Active","Bypassed"};}
-            if constexpr(K==Kind::delay){if(i==9)return {"Milliseconds","Project tempo"};if(i==10||i==11)return {"1/16","Dotted 1/16","1/8 triplet","1/8","1/4","Dotted 1/4","1/2","1/4 triplet","1/2 triplet"};if(i==13)return {"Single","Two taps"};if(i==14)return {"Clean","Gentle saturation","Strong saturation"};}
+            if constexpr(K==Kind::delay){if(i==9)return {"Milliseconds","Project tempo"};if(i==10||i==11)return {"1/16","Dotted 1/16","1/8 triplet","1/8","1/4","Dotted 1/4","1/2","1/4 triplet","1/2 triplet","Dotted 1/8"};if(i==13)return {"Single","Two taps"};if(i==14)return {"Clean","Gentle saturation","Strong saturation"};}
             if constexpr(K==Kind::deesser){if(i==6)return {"Wideband","Split band"};if(i==7)return {"Off","Listen to detector"};}
-            if constexpr(K==Kind::modulation){if(i==3)return {"Tremolo","Auto-pan","Chorus","Flanger","Vibrato","Phaser","Rotary speaker"};if(i==8)return {"Sine","Triangle","Rounded square"};if(i==9)return {"Hertz","Project tempo"};if(i==10)return {"1/16","Dotted 1/16","1/8 triplet","1/8","1/4","Dotted 1/4","1/2","1/4 triplet","1/2 triplet"};}
+            if constexpr(K==Kind::modulation){if(i==3)return {"Tremolo","Auto-pan","Chorus","Flanger","Vibrato","Phaser","Rotary speaker"};if(i==8)return {"Sine","Triangle","Rounded square"};if(i==9)return {"Hertz","Project tempo"};if(i==10)return {"1/16","Dotted 1/16","1/8 triplet","1/8","1/4","Dotted 1/4","1/2","1/4 triplet","1/2 triplet","Dotted 1/8"};}
             if constexpr(K==Kind::saturation){if(i==4)return {"Soft saturation","Asymmetric saturation","Hard clipping"};if(i==7)return {"1x (Eco)","2x (Standard)","4x (High)"};}
             if constexpr(K==Kind::limiter){if(i==6)return {"Sample peak","4x true-peak estimate"};if(i==7)return {"Manual","Adaptive"};}
             if constexpr(K==Kind::stereo){if(i>=6&&i<=9)return {"Off","On"};}

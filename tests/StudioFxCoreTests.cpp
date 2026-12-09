@@ -11,6 +11,7 @@ int main(){
     std::vector<float> l(n),r(n);
     auto fill=[&](float a,float b){std::fill(l.begin(),l.end(),a);std::fill(r.begin(),r.end(),b);};
     auto run=[&](Kind k,Values v){Core c(k);c.prepare(sr,v);return c.process(l.data(),r.data(),n,v);};
+    check(std::abs(noteMs(9,120)-375.f)<.001f,"dotted eighth at 120 bpm");
     check(std::abs(compressionDb(-6,-18,3,0)+8)<.001f,"compressor hard knee curve");
     check(std::abs(compressionDb(-18,-18,3,6)+.5f)<.001f,"soft knee midpoint");
     {auto v=defaults(Kind::compressor);fill(.8f,.4f);auto m=run(Kind::compressor,v);check(l.back()<.35f&&std::abs(l.back()/r.back()-2)<.001f&&m.reduction>4,"linked compressor");}

@@ -9361,7 +9361,7 @@ int StudioView::runInterfaceReview (const File& output)
 }
 
 namespace studio::instrumentimport { int runLibraryTest(); int runUniversalImportTest(); }
-namespace studio::spatial { int runSpatialRoutingTest(); }
+namespace studio::spatial { int runSpatialRoutingTest(); int runFxHostedTest(); }
 namespace studio { int runComposerTransportTest(); int runComposerMidiTest(); int runComposerBounceTest (const File&); }
 #endif
 
@@ -9481,6 +9481,10 @@ public:
             setApplicationReturnValue (studio::runComposerTransportTest());
             quit();
             return;
+        }
+        if (commandLine == "--studio-test-fx-hosted")
+        {
+            setApplicationReturnValue(studio::spatial::runFxHostedTest());quit();return;
         }
         if (commandLine == "--studio-test-spatial-routing")
         {

@@ -76,12 +76,12 @@ inline std::vector<Parameter> parameters(Kind k)
         case Kind::delay:
             p[0].initial=25;
             add({{"left","Left time (ms)",1,2000,250,1},{"right","Right time (ms)",1,2000,375,1},{"feedback","Feedback (%)",0,95,30,.1f},{"cross","Cross-feedback (%)",0,100,0,.1f},{"lowpass","Feedback low-pass (Hz)",200,20000,8000,1},{"highpass","Feedback high-pass (Hz)",20,2000,80,1},
-                 {"sync","Timing",0,1,0,1},{"leftDivision","Left note division",0,8,4,1},{"rightDivision","Right note division",0,8,5,1},
+                 {"sync","Timing",0,1,0,1},{"leftDivision","Left note division",0,9,4,1},{"rightDivision","Right note division",0,9,5,1},
                  {"duck","Ducking (dB)",0,24,0,.1f},{"taps","Tap pattern",0,1,0,1},{"character","Feedback character",0,2,0,1}});break;
         case Kind::modulation:
             p[0].initial=35;
             add({{"mode","Mode",0,6,2,1},{"rate","Rate (Hz)",.05f,15,.6f,.01f},{"depth","Depth (%)",0,100,45,.1f},{"phase","Stereo phase (degrees)",0,180,90,1},{"feedback","Feedback (%)",-85,85,15,.1f},
-                 {"wave","Waveform",0,2,0,1},{"sync","Timing",0,1,0,1},{"division","Cycle note division",0,8,4,1},{"rotorBalance","Horn balance (%)",0,100,50,1}});break;
+                 {"wave","Waveform",0,2,0,1},{"sync","Timing",0,1,0,1},{"division","Cycle note division",0,9,4,1},{"rotorBalance","Horn balance (%)",0,100,50,1}});break;
         case Kind::saturation:
             p[0].initial=20;
             add({{"drive","Drive (dB)",0,30,6,.1f},{"character","Character (0 soft / 1 asymmetric / 2 hard)",0,2,0,1},{"tone","Tone low-pass (Hz)",500,20000,16000,1},{"compensation","Compensation (dB)",-30,0,-3,.1f},{"quality","Oversampling",0,2,1,1}});break;
@@ -119,8 +119,8 @@ inline float compressionDb(float level,float threshold,float ratio,float knee) n
     const float t=x+knee*.5f;return slope*t*t/(2*knee);
 }
 inline float noteBeats(int division) noexcept {
-    constexpr std::array<float,9> beats{.25f,.375f,1.f/3,.5f,1.f,1.5f,2.f,2.f/3,4.f/3};
-    return beats[std::size_t(std::clamp(division,0,8))];
+    constexpr std::array<float,10> beats{.25f,.375f,1.f/3,.5f,1.f,1.5f,2.f,2.f/3,4.f/3,.75f};
+    return beats[std::size_t(std::clamp(division,0,9))];
 }
 inline float noteMs(int division,double bpm) noexcept {return noteBeats(division)*60000.f/float(std::clamp(std::isfinite(bpm)?bpm:120.,20.,400.));}
 struct Meter {float input=0,output=0,rms=0,reduction=0,correlation=0,truePeak=0;bool clipping=false;Loudness::Reading loudness{};};
