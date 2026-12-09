@@ -4805,7 +4805,7 @@ private:
                     [this, writingStarted, after = std::move (after)] (bool ok)
                     {
                         if(ok)lastSuccessfulSave=projectFile;
-                        else lastSuccessfulSave={};
+                        else lastSuccessfulSave=File();
                         workflowTiming(ok?"Save: Tracktion flush/write/publish succeeded":"Save: Tracktion flush/write/publish failed",writingStarted);
                         busy = false;
                         message.setText (ok ? "Saved " + projectFile.getFileName()
@@ -4859,7 +4859,7 @@ private:
                                     instrumentWorkspace.relocateProject (newFile);
                                     rememberInstrumentWorkspace();
                                     projectFile = newFile;
-                                    lastSuccessfulSave={}; // Save As may relocate media.
+                                    lastSuccessfulSave=File(); // Save As may relocate media.
                                     edit->editFileRetriever = [newFile] { return newFile; };
                                     title.setText ("Studio 0.2  /  " + newFile.getFileNameWithoutExtension(),
                                                    dontSendNotification);
@@ -5096,7 +5096,7 @@ private:
             te::updateLegacyEdit(normalized);
             auto state=ValueTree::fromXml(normalized);
             if(!state.hasType(te::IDs::EDIT))return std::unique_ptr<te::Edit>{};
-            state.setProperty(te::IDs::projectID,te::ProjectItemRef{}.toString(),nullptr);
+            state.setProperty(te::IDs::projectID,te::ProjectItemRef(te::ProjectItemID{}).toString(),nullptr);
             auto id=te::ProjectItemID::fromProperty(state,te::IDs::projectID);
             if(!id.isValid())id=te::ProjectItemID::createNewID(te::ProjectID{});
             workflowTiming("Open detail: legacy normalization and ValueTree",stateStarted);
@@ -5175,7 +5175,7 @@ private:
         cycleAnchor.reset();
         const auto replacementStarted=Time::getMillisecondCounterHiRes();
         edit = std::move (next);
-        lastSuccessfulSave={};
+        lastSuccessfulSave=File();
         workflowTiming("Open: replace old edit",replacementStarted);
         const auto graphStarted=Time::getMillisecondCounterHiRes();
         music.setEdit (edit.get());
@@ -8824,7 +8824,20 @@ int StudioView::runInstrumentWorkspaceReview (const File& output)
     applyAppearance (100, 100, false);
     if (! te::EditFileOperations (*edit).writeToFile (session, false)) return fail ("save native instruments");
     const auto generation = projectGeneration;
-    loadProject (session, false);
+    {
+        // Exercise the same prepared-XML Edit construction path as the
+        // interactive open, not just the legacy synchronous fixture load.
+        studio::sampler::ProjectSamplePreparation prepared;
+        std::atomic<bool> cancelled{false};
+        if(prepared.prepare(session,folder.getChildFile("unused-catalog.xml"),cancelled).failed()
+            ||!prepared.matchesProject(session)||prepared.progress().total<2)
+            return fail("prepare saved native instrument project");
+        const auto counts=prepared.progress();
+        studio::sampler::ScopedProjectSamplePreparation reuse(&prepared);
+        loadProject(session,false,std::nullopt,prepared.projectDocument());
+        if(prepared.reusedCount()!=counts.total)
+            return fail("prepared project must reuse every native sampler state");
+    }
     auto* restored = dynamic_cast<studio::sampler::Plugin*> (instrumentWorkspace.getPlugin());
     if (projectGeneration != generation + 1 || restored == nullptr || restored->itemID != samplerID
         || restored->instrument().zones.size() != 3 || restored->instrument().groups.size() != 3

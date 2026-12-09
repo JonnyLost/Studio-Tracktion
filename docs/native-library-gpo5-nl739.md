@@ -53,7 +53,10 @@ write/parse times and exact XML round-trip. Escaped entities, Unicode,
 and line endings are checked. A 30 s parse ceiling is a broad
 regression guard, not the owner latency target. Build opt-out baseline
 and candidate in separate dedicated checkouts; --small compares
-7 x 100 regions. Existing application/library/ARIA tests remain.
+7 x 100 regions. Existing application/library/ARIA tests remain. The instrument-workspace
+review now opens the persisted fixture through the prepared-XML path
+and requires all native states to be consumed before checking restored
+instrument identity, mapping, keyswitch and workspace state.
 Actual owner project acceptance still required. Target opening <10 s,
 saving <2 s, shutdown <5 s; no claimed hardware measurements yet.
 No proprietary material, project file or Unified merge.
