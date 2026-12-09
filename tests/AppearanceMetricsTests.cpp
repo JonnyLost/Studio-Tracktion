@@ -151,7 +151,7 @@ int main()
         assert (metrics.adjacentInterfacePercent (-1) == choices[i == 0 ? 0 : i - 1]);
         assert (metrics.adjacentInterfacePercent (1) == choices[std::min (i + 1, choices.size() - 1)]);
         const auto iconAtStandardText = metrics.px (18);
-        assert (std::abs (metrics.fontSize (12.0f) - 12.0f * (float) ui / 100.0f) < 0.001f);
+        assert (std::abs (metrics.fontSize (12.0f) - 12.0f * (float) std::max(75,ui) / 100.0f) < 0.001f);
         for (int text : studio::AppearanceMetrics::textOptions)
         {
             metrics.set (ui, text);
@@ -204,5 +204,46 @@ int main()
     assert (metrics.resourcesFitHeader (1024 - metrics.px (20)));
     assert (! metrics.dropoutsFitHeader (1024 - metrics.px (20)));
     assert (metrics.dropoutsFitHeader (1280 - metrics.px (20)));
-    std::cout << "Appearance metrics passed at all 15 combinations.\n";
+    using studio::WorkspaceProfile;
+    if(studio::workspaceProfile(1280,720)!=WorkspaceProfile::compact||
+       studio::workspaceProfile(1366,768)!=WorkspaceProfile::standard||
+       studio::workspaceProfile(1920,1080)!=WorkspaceProfile::expanded||
+       studio::workspaceProfile(3840,2160)!=WorkspaceProfile::highResolution||
+       studio::recommendedInterfaceScale(1366,768)!=100)return 1;
+    for(const auto& size:std::array<std::array<int,2>,7>{{{920,500},{1280,720},{1366,768},{1440,900},{1920,1080},{2560,1440},{3840,2160}}})
+        for(auto scale:studio::AppearanceMetrics::interfaceOptions)
+            for(auto text:studio::AppearanceMetrics::textOptions)
+            {
+                metrics.set(scale,text);
+                const auto profile=studio::workspaceProfile(size[0],size[1]);
+                const int width=std::max(0,size[0]-metrics.span(80));
+                for(bool lib:{false,true})for(bool ins:{false,true})
+                {
+                    const auto side=metrics.sideAllocation(width,lib,ins,320,375,true,profile);
+                    if(side.library<0||side.inspector<0||side.arrangement<0||
+                       side.library+side.inspector+side.arrangement!=width||
+                       (!lib&&side.library!=0)||(!ins&&side.inspector!=0))return 1;
+                }
+                const int height=std::max(0,size[1]-metrics.px(110));
+                const auto keyboard=metrics.keyboardAllocation(height,185,profile);
+                if(keyboard.height<0||keyboard.divider<0||keyboard.height+keyboard.divider>height)return 1;
+            }
+    metrics.set(100,100);
+    if(metrics.keyboardAllocation(600,0,WorkspaceProfile::compact).height!=150||
+       metrics.keyboardAllocation(600,240,WorkspaceProfile::compact).height!=240||
+       metrics.keyboardAllocation(600,0,WorkspaceProfile::standard).height!=185)return 1;
+    metrics.set(50,130);
+    if(metrics.interfacePercent()!=50||metrics.px(100)!=50||
+       std::abs(metrics.fontSize(12.0f)-11.7f)>0.001f||
+       metrics.adjacentInterfacePercent(1)!=75||
+       metrics.keyboardAllocation(600,0,WorkspaceProfile::standard).height<110)return 1;
+    const auto miniature=metrics.sideAllocation(1200,true,true,320,375,false,WorkspaceProfile::standard);
+    metrics.set(75,130);
+    if(metrics.interfacePercent()!=75||metrics.px(100)!=75||
+       std::abs(metrics.fontSize(12.0f)-11.7f)>0.001f||
+       metrics.adjacentInterfacePercent(-1)!=50)return 1;
+    metrics.set(100,130);
+    const auto standard=metrics.sideAllocation(1200,true,true,320,375,false,WorkspaceProfile::standard);
+    if(miniature.arrangement<=standard.arrangement||studio::recommendedInterfaceScale(1366,768)!=100)return 1;
+    std::cout << "Appearance metrics and adaptive allocation matrix passed (21 scale/text combinations).\n";
 }
