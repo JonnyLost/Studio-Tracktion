@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "../StudioFxCore.h"
+#include <iostream>
+#include <cstdlib>
+#include <limits>
+using namespace studio::fx;
+void check(bool b,const char* m){if(!b){std::cerr<<m<<"\n";std::exit(1);}}
+int main(){
+    constexpr double sr=48000;
+    constexpr int n=48000;
+    std::vector<float> l(n),r(n);
+    auto fill=[&](float a,float b){std::fill(l.begin(),l.end(),a);std::fill(r.begin(),r.end(),b);};
+    auto run=[&](Kind k,Values v){Core c(k);c.prepare(sr,v);return c.process(l.data(),r.data(),n,v);};
+    check(std::abs(compressionDb(-6,-18,3,0)+8)<.001f,"compressor hard knee curve");
+    check(std::abs(compressionDb(-18,-18,3,6)+.5f)<.001f,"soft knee midpoint");
+    {auto v=defaults(Kind::compressor);fill(.8f,.4f);auto m=run(Kind::compressor,v);check(l.back()<.35f&&std::abs(l.back()/r.back()-2)<.001f&&m.reduction>4,"linked compressor");}
+    {auto v=defaults(Kind::gate);fill(.0001f,.0001f);run(Kind::gate,v);check(std::abs(l.back())<.00001f,"gate closes");}
+    {auto v=defaults(Kind::limiter);v[3]=12;fill(.8f,-.8f);auto m=run(Kind::limiter,v);check(m.output<=dbGain(-1)+1e-6f,"sample peak ceiling");}
+    {auto v=defaults(Kind::stereo);v[9]=1;fill(.75f,-.25f);run(Kind::stereo,v);check(std::abs(l.back()-.25f)<1e-6f&&std::abs(r.back()-.25f)<1e-6f,"mono fold");}
+    {auto v=defaults(Kind::delay);v[0]=100;v[3]=v[4]=10;v[5]=0;fill(0,0);l[0]=1;run(Kind::delay,v);check(std::abs(l[480]-1)<1e-5f&&std::abs(l[479])<1e-5f,"delay timing");}
+    {auto v=defaults(Kind::multiband);v[6]=v[9]=v[12]=1;for(int i=0;i<n;++i)l[i]=r[i]=std::sin(float(i)*.17f);auto copy=l;run(Kind::multiband,v);for(int i=0;i<n;++i)check(std::abs(l[i]-copy[i])<2e-6f,"crossover reconstruction");}
+    {auto v=defaults(Kind::equalizer);v[3]=1000;v[4]=6;v[5]=1;for(int i=0;i<n;++i)l[i]=r[i]=.1f*std::sin(float(2*std::numbers::pi*1000*i/sr));run(Kind::equalizer,v);float peak=0;for(int i=n/2;i<n;++i)peak=std::max(peak,std::abs(l[i]));check(std::abs(peak-.1f*dbGain(6))<.002f,"EQ bell response");}
+    for(int kind=0;kind<=int(Kind::multiband);++kind){
+        auto k=static_cast<Kind>(kind);auto v=defaults(k);
+        for(double rate:{44100.,48000.,96000.}){
+            Core c(k);c.prepare(rate,v);
+            for(int size:{1,17,256,511}){
+                for(int i=0;i<size;++i){l[i]=.5f*std::sin(i*.3f);r[i]=-.25f*std::sin(i*.7f);}
+                auto m=c.process(l.data(),r.data(),size,v);
+                check(std::isfinite(m.output)&&std::isfinite(m.rms),"finite stereo metering");
+                for(int i=0;i<size;++i)check(std::isfinite(l[i])&&std::isfinite(r[i]),"finite stereo audio");
+                c.process(l.data(),nullptr,size,v);
+                for(int i=0;i<size;++i)check(std::isfinite(l[i]),"finite mono audio");
+            }
+            c.reset();c.release();
+        }
+    }
+    std::cout<<"FX1 core reference checks passed\n";
+}

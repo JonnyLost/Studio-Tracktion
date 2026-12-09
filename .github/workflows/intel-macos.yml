@@ -21,6 +21,7 @@ on:
       - 'feature/studio-convolution-acoustics-*'
       - feature/studio-acoustics-interface-c91
       - feature/studio-unified-acoustics-c92
+      - feature/studio-native-effects-fx1
       - feature/studio-complete-algorithmic-stage
       - feature/studio-stage-interface-s2
       - feature/studio-universal-articulation-catalog-m45
@@ -419,11 +420,25 @@ jobs:
             ${{ runner.temp }}/Studio-C92-Intel.zip
             ${{ runner.temp }}/Studio-C92-Intel.sha256
           if-no-files-found: error
+      - name: Package FX1 Intel application
+        if: github.ref == 'refs/heads/feature/studio-native-effects-fx1'
+        run: |
+          export STUDIO_ICON_FILE="$PWD/build/StudioIcon/Studio.png"
+          tools/package-intel-studio.sh build/Studio_artefacts/Release/Studio.app "$RUNNER_TEMP/Studio-FX1-Intel.zip"
+          shasum -a 256 "$RUNNER_TEMP/Studio-FX1-Intel.zip" > "$RUNNER_TEMP/Studio-FX1-Intel.sha256"
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/feature/studio-native-effects-fx1'
+        with:
+          name: Studio-FX1-Intel-app
+          path: |
+            ${{ runner.temp }}/Studio-FX1-Intel.zip
+            ${{ runner.temp }}/Studio-FX1-Intel.sha256
+          if-no-files-found: error
       - name: Package Intel Studio application
-        if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability' && github.ref != 'refs/heads/integration/studio-unified' && !startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-') && github.ref != 'refs/heads/feature/studio-acoustics-interface-c91' && github.ref != 'refs/heads/feature/studio-unified-acoustics-c92'
+        if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability' && github.ref != 'refs/heads/integration/studio-unified' && !startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-') && github.ref != 'refs/heads/feature/studio-acoustics-interface-c91' && github.ref != 'refs/heads/feature/studio-unified-acoustics-c92' && github.ref != 'refs/heads/feature/studio-native-effects-fx1'
         run: ditto -c -k --sequesterRsrc --keepParent build/Studio_artefacts/$STUDIO_CONFIG/Studio.app "$RUNNER_TEMP/Studio-M13-Intel.zip"
       - uses: actions/upload-artifact@v4
-        if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability' && github.ref != 'refs/heads/integration/studio-unified' && !startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-') && github.ref != 'refs/heads/feature/studio-acoustics-interface-c91' && github.ref != 'refs/heads/feature/studio-unified-acoustics-c92'
+        if: github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability' && github.ref != 'refs/heads/integration/studio-unified' && !startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-') && github.ref != 'refs/heads/feature/studio-acoustics-interface-c91' && github.ref != 'refs/heads/feature/studio-unified-acoustics-c92' && github.ref != 'refs/heads/feature/studio-native-effects-fx1'
         with:
           name: Studio-M13-Intel-app
           path: ${{ runner.temp }}/Studio-M13-Intel.zip

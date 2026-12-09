@@ -35,6 +35,7 @@ using namespace tracktion::literals;
 #include "MidiPerformanceFocus.h"
 #include "InstrumentBrowser.h"
 #include "StudioMixing.h"
+#include "StudioFxEffects.h"
 #include "StudioResources.h"
 #include "ArticulationPalette.h"
 #include "SpatialWorkspace.h"
@@ -447,6 +448,7 @@ public:
         setLookAndFeel (&style);
         LookAndFeel::setDefaultLookAndFeel (&style);
         studio::spatial::registerPlugins (engine);
+        studio::fx::registerPlugins (engine);
         studio::sampler::registerPlugin (engine);
         studio::synth::registerPlugin (engine);
         studio::soundfont::registerPlugin (engine);
@@ -3817,14 +3819,15 @@ private:
         for(auto* p:edit->getMasterPluginList().getPlugins())
         {
             if(dynamic_cast<studio::spatial::ConvolutionPlugin*>(p)==nullptr
-                && dynamic_cast<studio::spatial::ReverbPlugin*>(p)==nullptr)continue;
+                && dynamic_cast<studio::spatial::ReverbPlugin*>(p)==nullptr
+                && !studio::fx::isNative(p->getPluginType()))continue;
             const auto id=p->itemID;
             PopupMenu actions;
             actions.addItem("Open editor",[safe,generation,id]
             {
                 if(safe==nullptr||safe->edit==nullptr||safe->projectGeneration!=generation)return;
                 for(auto* current:safe->edit->getMasterPluginList().getPlugins())
-                    if(current->itemID==id){safe->showSpatialEffect(*current);break;}
+                    if(current->itemID==id){if(!safe->showSpatialEffect(*current))current->showWindowExplicitly();break;}
             });
             actions.addItem("Remove",canInsertPlugin()&&!edit->getTransport().isPlaying(),false,[safe,generation,id]
             {
@@ -3833,12 +3836,22 @@ private:
                 for(auto* current:safe->edit->getMasterPluginList().getPlugins())
                     if(current->itemID==id)
                     {
-                        auto& undo=safe->edit->getUndoManager();undo.beginNewTransaction("Remove master reverb");
+                        auto& undo=safe->edit->getUndoManager();undo.beginNewTransaction("Remove master effect");
                         current->deleteFromParent();undo.beginNewTransaction();break;
                     }
             });
             menu.addSubMenu(p->getName(),actions);
         }
+        PopupMenu add;
+        for(const auto k:studio::fx::kinds) add.addItem(studio::fx::name(k),canInsertPlugin()&&!edit->getTransport().isPlaying(),false,[safe,generation,k]
+        {
+            if(safe==nullptr||safe->edit==nullptr||safe->projectGeneration!=generation||!safe->canInsertPlugin()||safe->edit->getTransport().isPlaying())return;
+            auto& ed=*safe->edit;auto p=ed.getPluginCache().createNewPlugin(studio::fx::id(k),{});if(!p)return;
+            auto& list=ed.getMasterPluginList();auto& undo=ed.getUndoManager();undo.beginNewTransaction("Add master effect");
+            const auto volume=ed.getMasterVolumePlugin();list.insertPlugin(p,volume?list.indexOf(volume.get()):-1,nullptr);undo.beginNewTransaction();
+            if(list.indexOf(p.get())>=0)p->showWindowExplicitly();
+        });
+        menu.addSubMenu("Add Native Effect",add);
         menu.addItem("Add Studio Reverb",canInsertPlugin()&&!edit->getTransport().isPlaying(),false,[safe,generation]
         {
             if(safe==nullptr||safe->edit==nullptr||safe->projectGeneration!=generation||!safe->canInsertPlugin()||
@@ -3901,9 +3914,16 @@ private:
             menu.addSubMenu (p->getName(), actions);
         }
         PopupMenu add;
-        for (const auto& effect : { std::pair { "EQ", te::EqualiserPlugin::xmlTypeName },
-                                     { "Compressor", te::CompressorPlugin::xmlTypeName },
-                                     { "Delay", te::DelayPlugin::xmlTypeName },
+        for (const auto& effect : { std::pair { studio::fx::name(studio::fx::Kind::equalizer), studio::fx::id(studio::fx::Kind::equalizer) },
+                                     { studio::fx::name(studio::fx::Kind::compressor), studio::fx::id(studio::fx::Kind::compressor) },
+                                     { studio::fx::name(studio::fx::Kind::multiband), studio::fx::id(studio::fx::Kind::multiband) },
+                                     { studio::fx::name(studio::fx::Kind::limiter), studio::fx::id(studio::fx::Kind::limiter) },
+                                     { studio::fx::name(studio::fx::Kind::gate), studio::fx::id(studio::fx::Kind::gate) },
+                                     { studio::fx::name(studio::fx::Kind::deesser), studio::fx::id(studio::fx::Kind::deesser) },
+                                     { studio::fx::name(studio::fx::Kind::delay), studio::fx::id(studio::fx::Kind::delay) },
+                                     { studio::fx::name(studio::fx::Kind::modulation), studio::fx::id(studio::fx::Kind::modulation) },
+                                     { studio::fx::name(studio::fx::Kind::saturation), studio::fx::id(studio::fx::Kind::saturation) },
+                                     { studio::fx::name(studio::fx::Kind::stereo), studio::fx::id(studio::fx::Kind::stereo) },
                                      { "Studio Reverb", studio::spatial::ReverbPlugin::xmlTypeName } })
         {
             const String label (effect.first), kind (effect.second);
@@ -6730,9 +6750,16 @@ private:
         if (! any) menu.addItem (10, "No instruments or effects", false);
         PopupMenu effects;
         const std::pair<const char*, const char*> builtIns[] {
-            { "Equaliser", te::EqualiserPlugin::xmlTypeName },
-            { "Compressor", te::CompressorPlugin::xmlTypeName },
-            { "Delay", te::DelayPlugin::xmlTypeName },
+            { studio::fx::name(studio::fx::Kind::equalizer), studio::fx::id(studio::fx::Kind::equalizer) },
+            { studio::fx::name(studio::fx::Kind::compressor), studio::fx::id(studio::fx::Kind::compressor) },
+            { studio::fx::name(studio::fx::Kind::multiband), studio::fx::id(studio::fx::Kind::multiband) },
+            { studio::fx::name(studio::fx::Kind::limiter), studio::fx::id(studio::fx::Kind::limiter) },
+            { studio::fx::name(studio::fx::Kind::gate), studio::fx::id(studio::fx::Kind::gate) },
+            { studio::fx::name(studio::fx::Kind::deesser), studio::fx::id(studio::fx::Kind::deesser) },
+            { studio::fx::name(studio::fx::Kind::delay), studio::fx::id(studio::fx::Kind::delay) },
+            { studio::fx::name(studio::fx::Kind::modulation), studio::fx::id(studio::fx::Kind::modulation) },
+            { studio::fx::name(studio::fx::Kind::saturation), studio::fx::id(studio::fx::Kind::saturation) },
+            { studio::fx::name(studio::fx::Kind::stereo), studio::fx::id(studio::fx::Kind::stereo) },
             { "Studio Spatial", studio::spatial::SourcePlugin::xmlTypeName },
             { "Studio Reverb", studio::spatial::ReverbPlugin::xmlTypeName }
         };

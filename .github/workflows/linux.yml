@@ -20,6 +20,7 @@ on:
       - 'feature/studio-native-spatial-*'
       - feature/studio-acoustics-interface-c91
       - feature/studio-unified-acoustics-c92
+      - feature/studio-native-effects-fx1
       - feature/studio-complete-algorithmic-stage
       - feature/studio-stage-interface-s2
       - feature/studio-universal-articulation-catalog-m45
