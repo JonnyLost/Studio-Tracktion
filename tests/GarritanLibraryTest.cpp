@@ -339,6 +339,40 @@ int runLibraryTest()
         nativegpo::Summary stopped;cancelled=true;
         if(nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,stopped).wasOk()||stopped.directory!=File())return fail("NL4 pre-cancellation");
         std::puts("NL4: Standard-only enumeration, case resolution, bank macros, SHA checks, strict/review separation, native preset reopen and cancellation passed.");
+        // NL7.4 runs the real translator against synthetic GPO5 source and
+        // an aggregate-shaped receipt. No privately owned definitions or audio.
+        cancelled=false;done=0;
+        const auto nested=defs.getChildFile("Nested");
+        if(nested.createDirectory().failed()
+            ||!nested.getChildFile("Part.sfz").replaceWithText("#include \"Leaf.sfz\"\n")
+            ||!defs.getChildFile("Leaf.sfz").replaceWithText("<region> sample=$B_one.audio key=C4 offset_oncc64=128\n")
+            ||!defs.getChildFile("Gpo5.sfz").replaceWithText("#define $B Tone\n<control> default_path=$sample_dir set_cc64=32\n#include \"Nested/Part.sfz\"\n")
+            ||!wav.copyFileTo(wavs.getChildFile("Tone_one.wav"))
+            ||!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Personal Orchestra 5">
+<Define name="$sample_dir" value="$Banks/Standard/sample_dir"/>
+<AriaProgram name="Standard/Test/Native GPO5"><AriaElement path="../../Instruments/Gpo5.sfz"/></AriaProgram>
+<AriaProgram name="Standard/Test/Blocked"><AriaElement path="../../Instruments/Unresolved.sfz"/></AriaProgram>
+</AriaBank>)xml")
+            ||!json.replaceWithText(reportText.replace("\"recordings\":[","\"library_profile\":\"GPO5\",\"receipt_schema\":\"studio.gpo5.nl72.aggregate.v1\",\"verified_recordings\":1,\"recordings\":[")
+                .replace("Tone.audio","Tone_one.audio").replace("Tone.wav","Tone_one.wav")))
+            return fail("NL7.4 synthetic translation fixture");
+        nativegpo::Summary gpo5;
+        const auto gpo5Result=nativegpo::run({install,wavs,json,output},true,cancelled,done,percent,gpo5);
+        if(gpo5Result.failed()||gpo5.programs!=2||gpo5.candidates!=1||gpo5.blocked!=1||gpo5.verified!=1){
+            std::fprintf(stderr,"NL7.4: %s\n%s\n",gpo5Result.getErrorMessage().toRawUTF8(),gpo5.report.loadFileAsString().toRawUTF8());
+            return fail("NL7.4 scoped review");
+        }
+        const auto gpo5Presets=gpo5.directory.findChildFiles(File::findFiles,false,"*.studiosampler");
+        sampler::Instrument gpo5Loaded;
+        const auto gpo5Report=XmlDocument::parse(gpo5.report);
+        if(gpo5Presets.size()!=1||!gpo5Report||!gpo5Report->hasTagName("STUDIO_NL74_REPORT")
+            ||sampler::Plugin::preparePreset(gpo5Presets[0],{},gpo5Loaded).failed()
+            ||gpo5Loaded.sourceLibrary!="GPO5 Standard - NL7.4 review"
+            ||!gpo5Loaded.sourceInstrument.endsWith(":Standard/Test/Native GPO5")
+            ||gpo5Loaded.zones.size()!=1||gpo5Loaded.zones[0].mapping.offsetController!=64
+            ||gpo5Loaded.zones[0].mapping.offsetDepth!=128||gpo5Loaded.zones[0].mapping.offsetDefault!=32)
+            return fail("NL7.4 preset identity and offset round trip");
+        std::puts("NL7.4: scoped GPO5 review, nested include fallback, filename prefix, receipt lookup and blocked-program inventory.");
     }
     {
         const auto bank=sandbox.getChildFile("Synthetic ordered bank.xml");

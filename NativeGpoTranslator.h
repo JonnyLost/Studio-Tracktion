@@ -59,13 +59,22 @@ inline File resolve(const File& root,const Index& index,const sfz::Path& request
 }
 struct Recording { sfz::Path output; String sourceSha,wavSha; recovery::Pcm pcm; };
 using Recordings=std::map<String,Recording>;
-inline Recordings readReport(const File& file){
+inline Recordings readReport(const File& file,bool* gpo5=nullptr){
     require(file.existsAsFile()&&!file.isSymbolicLink()&&file.getSize()>0&&file.getSize()<=32*1024*1024,"Select the NL1.2 conversion JSON (maximum 32 MiB).");
     const auto v=JSON::parse(file);
     require(v.isObject()&&v.getProperty("operation",{}).toString()=="convert"
         &&v.getProperty("cancelled",{}).isBool()&&!bool(v.getProperty("cancelled",{})),"Report is not a completed recording conversion.");
     const auto rows=v.getProperty("recordings",{});const auto* a=rows.getArray();
     require(a&&a->size()>0&&a->size()<=20000,"Invalid conversion report recording inventory.");
+    if(gpo5){
+        *gpo5=v.getProperty("library_profile",{}).toString()=="GPO5";
+        if(*gpo5){
+            const auto count=v.getProperty("verified_recordings",{});
+            require(v.getProperty("receipt_schema",{}).toString()=="studio.gpo5.nl72.aggregate.v1"
+                &&(count.isInt()||count.isInt64())&&int64(count)==a->size(),
+                "Select the reconciled NL7.2 GPO5 conversion inventory, not an individual batch.");
+        }
+    }
     Recordings out;std::set<String> outputs;
     for(const auto& row:*a){
         require(row.isObject(),"Invalid recording report entry.");
@@ -99,7 +108,7 @@ inline Verified verifyRecording(const File& root,const Recording& rec,const std:
     return {file,bytes,time};
 }
 struct Program { File bank,definition; recovery::BankProgram entry; String bankHash,problem; };
-inline std::vector<Program> programs(const File& root,const std::atomic<bool>& cancelled,int& bankCount){
+inline std::vector<Program> programs(const File& root,const std::atomic<bool>& cancelled,int& bankCount,bool gpo5=false){
     const auto definitions=canonicalDirectory(root.getChildFile("Instruments"));
     const auto banks=canonicalDirectory(root.getChildFile("Banks").getChildFile("Standard"));
     require(recovery::inside(root,definitions)&&recovery::inside(root,banks),"Bank or Instruments root escapes installation.");
@@ -109,7 +118,7 @@ inline std::vector<Program> programs(const File& root,const std::atomic<bool>& c
         if(!k.endsWith(".bank.xml"))continue;
         require(safeFile(banks,file),"Unsafe Standard bank path.");
         ++bankCount;const auto hash=recovery::checksum(file,cancelled);
-        const auto entries=recovery::readBank(file,true);
+        const auto entries=recovery::readBank(file,true,gpo5?recovery::BankProfile::gpo5Standard:recovery::BankProfile::legacy);
         require(!entries.empty(),"Empty or invalid Standard bank.");
         require(recovery::checksum(file,cancelled)==hash,"Bank changed during enumeration.");
         for(const auto& entry:entries){
@@ -133,17 +142,18 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         require(recovery::separateDestination(in.installation,in.outputParent)&&recovery::separateDestination(in.wavs,in.outputParent),"Choose an output directory separate from both source trees.");
         require(in.conversionReport.existsAsFile()&&!in.conversionReport.isSymbolicLink()&&in.conversionReport.getSize()>0&&in.conversionReport.getSize()<=32*1024*1024,"Invalid conversion report size or path.");
         const auto reportHash=recovery::checksum(in.conversionReport,cancelled);
-        const auto recordings=readReport(in.conversionReport);
+        bool gpo5=false;
+        const auto recordings=readReport(in.conversionReport,&gpo5);
         require(recovery::checksum(in.conversionReport,cancelled)==reportHash,"Conversion report changed during read.");
-        auto list=programs(in.installation,cancelled,summary.banks);summary.programs=int(list.size());
+        auto list=programs(in.installation,cancelled,summary.banks,gpo5);summary.programs=int(list.size());
         const auto defs=in.installation.getChildFile("Instruments");
         const auto definitionIndex=indexFiles(defs,cancelled);
         require(!cancelled.load(),"Cancelled before creating output.");
-        summary.directory=in.outputParent.getChildFile("NL4 Review "+Uuid().toString());
+        summary.directory=in.outputParent.getChildFile(String(gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
-        XmlElement report("STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope","Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision","NL4.3");report.setAttribute("conversionReportSha256",reportHash);
+        XmlElement report(gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope","Standard only");
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gpo5?"NL7.4":"NL4.3");report.setAttribute("conversionReportSha256",reportHash);
         report.setAttribute("sourceRoot",in.installation.getFullPathName());report.setAttribute("wavRoot",in.wavs.getFullPathName());
         report.setAttribute("bankCount",summary.banks);report.setAttribute("programCount",summary.programs);
         report.setAttribute("reviewCandidatesApproved",allowReviewCandidates);
@@ -175,9 +185,20 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 macros["$sample_dir"]=in.wavs.getFullPathName().replaceCharacter('\\','/').toStdString()+"/";
                 sampler::Plugin::SfzRecovery recovery;
                 recovery.allowPartial=allowReviewCandidates;
+                sfz::SourceSyntax syntax;
+                if(gpo5){
+                    // Only the filename stem convention actually observed in GPO5.
+                    // Body-effect paths are audit metadata; no vendor DSP is executed.
+                    syntax.includeFiles=512;
+                    syntax.allowEntryRelativeFallback=true;
+                    syntax.filenamePrefixes={"$B"};
+                    macros["$install_dir"]=in.installation.getFullPathName().replaceCharacter('\\','/').toStdString();
+                    recovery.sourceSyntax=&syntax;
+                    recovery.controllerOffsets=true;
+                }
                 // Owner-approved review-only repair. Both exact original
                 // definition and bank must match; never override a binding.
-                const bool choirFallback=allowReviewCandidates&&!macros.count("$legato_cc")
+                const bool choirFallback=!gpo5&&allowReviewCandidates&&!macros.count("$legato_cc")
                     &&id=="Banks/Standard/GPO.CHR.bank.xml:000"
                     &&p.entry.name=="Standard/9. Choir/Full Choir Lite KS"
                     &&p.bankHash=="5a8f1e80d00e36c74688cd2a9964b510ddcc6a189180a550d5b07e69e7b388d1"
@@ -191,20 +212,30 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                     };
                 }
                 recovery.installationMacros=macros;
-                recovery.fluteDynamicsFallback=p.entry.name=="Standard/1. Woodwinds/1. Flutes/Flute Solo Vib"&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")&&p.definition.getFileName().equalsIgnoreCase("Flute Solo V.sfz");
+                recovery.fluteDynamicsFallback=!gpo5&&p.entry.name=="Standard/1. Woodwinds/1. Flutes/Flute Solo Vib"&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")&&p.definition.getFileName().equalsIgnoreCase("Flute Solo V.sfz");
                 std::map<File,String> dependencies;
                 recovery.permits=[&](const File& f){
                     if(!safeFile(defs,f))return false;
                     dependencies.emplace(f,studio::recovery::checksum(f,cancelled));return true;
                 };
-                recovery.resolveDefinition=[&](const File& f){return resolve(defs,definitionIndex,studio::recovery::localPath(f));};
+                recovery.resolveDefinition=[&](const File& f){
+                    if(!gpo5)return resolve(defs,definitionIndex,studio::recovery::localPath(f));
+                    // Mixed include roots need a nonthrowing *missing* result,
+                    // but traversal, collisions and unsafe entries still fail closed.
+                    const auto rel=studio::recovery::localPath(f).lexically_normal().lexically_relative(studio::recovery::localPath(defs));
+                    require(safeRelative(rel),"SFZ dependency escapes approved Instruments root.");
+                    const auto it=definitionIndex.find(key(rel));
+                    if(it==definitionIndex.end())return File();
+                    require(safeFile(defs,it->second),"Unsafe SFZ dependency.");
+                    return it->second;
+                };
                 // Two owner-inspected definitions reference an absent curve 12.
                 // Only use the exact local release and two agreeing companion
                 // definitions; never synthesize a curve or modify a source file.
                 const bool altoMissingCurve=
                     (definitionHash=="b60fec3a3c931eacf42f830507f59c621d781038b2ce26e2254f38cb56cd6602"&&p.definition.getFileName()=="Alto Flute Plr2.sfz")
                     ||(definitionHash=="c78d14247bb8631b9ea22b1a5502af9aec6b0780ea3b6b547663e94c05c83224"&&p.definition.getFileName()=="Alto Flute Solo.sfz");
-                if(allowReviewCandidates&&altoMissingCurve&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")){
+                if(!gpo5&&allowReviewCandidates&&altoMissingCurve&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")){
                     recovery.reviewSourceRepair=[&](sfz::Document& d)->Result{
                         try{
                             require(!d.curves.count(12)&&!d.ambiguousCurves.count(12),"Expected missing alto flute curve, not a conflicting curve.");
@@ -264,7 +295,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 for(const auto& [file,hash]:dependencies)require(studio::recovery::checksum(file,cancelled)==hash,"SFZ dependency changed during translation.");
                 require(studio::recovery::checksum(p.bank,cancelled)==p.bankHash,"Bank changed during translation.");
                 instrument.name=p.entry.name.fromLastOccurrenceOf("/",false,false).substring(0,120);
-                instrument.sourceInstrument=id;instrument.sourceLibrary="GPO4 Standard - NL4.3 review";
+                instrument.sourceInstrument=id;instrument.sourceLibrary=gpo5?"GPO5 Standard - NL7.4 review":"GPO4 Standard - NL4.3 review";
                 const auto target=summary.directory.getChildFile(studio::recovery::digest(id).substring(0,16)+".studiosampler");
                 const auto saved=sampler::Plugin::writeConvertedPreset(instrument,target);
                 if(saved.failed())throw std::runtime_error(saved.getErrorMessage().toStdString());
