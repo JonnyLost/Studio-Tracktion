@@ -70,7 +70,7 @@ public:
     bool canBeAddedToRack()override{return false;}
     bool canBeAddedToClip()override{return false;}
     bool noTail()override{return false;}
-    bool producesAudioWhenNoAudioInput()override{return K==Kind::delay||K==Kind::modulation||K==Kind::equalizer;}
+    bool producesAudioWhenNoAudioInput()override{return K==Kind::delay||K==Kind::modulation||K==Kind::equalizer||K==Kind::limiter||K==Kind::saturation;}
     double getTailLength()const override {
         if constexpr(K==Kind::delay){
             const double t=params[9]->getCurrentValue()>.5f?6.:std::max(params[3]->getCurrentValue(),params[4]->getCurrentValue())*.001;
@@ -78,6 +78,12 @@ public:
             return t*(fb>.001?std::ceil(std::log(.001)/std::log(fb))+1:1);
         }
         return .3;
+    }
+    double getLatencySeconds()override{
+        const auto rate=std::clamp(sampleRate,8000.,384000.);
+        if constexpr(K==Kind::limiter)return double(limiterLatency(rate))/rate;
+        if constexpr(K==Kind::saturation)return double(saturationLatency)/rate;
+        return 0.;
     }
     int getNumOutputChannelsGivenInputs(int n)override{return std::clamp(n,1,2);}
     BusLayout getBusses()const override{return BusLayout::singleStereoInOut();}
@@ -92,7 +98,7 @@ public:
             b->getNumChannels()>1?b->getWritePointer(1,c.bufferStartSample):nullptr,c.bufferNumSamples,values(),tempo?tempo->getBpmAt(c.editTime.getStart()):120.);
         meters[0].store(m.input,std::memory_order_relaxed);meters[1].store(m.output,std::memory_order_relaxed);
         meters[2].store(m.rms,std::memory_order_relaxed);meters[3].store(m.reduction,std::memory_order_relaxed);
-        meters[4].store(m.correlation,std::memory_order_relaxed);meters[5].store(m.clipping?1.f:0.f,std::memory_order_relaxed);
+        meters[4].store(m.correlation,std::memory_order_relaxed);meters[5].store(m.clipping?1.f:0.f,std::memory_order_relaxed);meters[6].store(m.truePeak,std::memory_order_relaxed);
         if constexpr(K==Kind::equalizer){
             auto p=spectrumCursor.load(std::memory_order_relaxed);
             const auto* l=b->getReadPointer(0,c.bufferStartSample);
@@ -206,9 +212,9 @@ public:
             if constexpr(K==Kind::equalizer){graph=std::make_unique<EqGraph>(plugin);addAndMakeVisible(*graph);}
             String help;
             if constexpr(K==Kind::equalizer)help="Drag a band to adjust frequency and gain. Gray trace: mid spectrum. Dynamic attenuation is not shown in the static response.";
-            if constexpr(K==Kind::limiter)help="Sample-peak limiter. True-peak and lookahead are not yet implemented.";
+            if constexpr(K==Kind::limiter)help="Fixed 5 ms + detector lookahead. Four-phase estimated true peak with safety margin; not certified.";
             if constexpr(K==Kind::modulation)help="Choose a modulation character. Controls depend on the selected effect.";
-            if constexpr(K==Kind::saturation)help="Harmonic character and tone. Oversampling not yet implemented.";
+            if constexpr(K==Kind::saturation)help="1x, 2x or 4x processing; wet and dry paths share fixed 16-sample latency.";
             if constexpr(K==Kind::multiband)help="Three complementary first-order bands; shared or individual timing.";
             if constexpr(K==Kind::delay)help="Milliseconds or project tempo; two-tap, ducking and feedback character options.";
             detail.setText(help,dontSendNotification);addAndMakeVisible(detail);
@@ -266,7 +272,8 @@ public:
             if constexpr(K==Kind::delay){if(i==9)return {"Milliseconds","Project tempo"};if(i==10||i==11)return {"1/16","Dotted 1/16","1/8 triplet","1/8","1/4","Dotted 1/4","1/2","1/4 triplet","1/2 triplet"};if(i==13)return {"Single","Two taps"};if(i==14)return {"Clean","Gentle saturation","Strong saturation"};}
             if constexpr(K==Kind::deesser){if(i==6)return {"Wideband","Split band"};if(i==7)return {"Off","Listen to detector"};}
             if constexpr(K==Kind::modulation){if(i==3)return {"Tremolo","Auto-pan","Chorus","Flanger","Vibrato","Phaser"};}
-            if constexpr(K==Kind::saturation){if(i==4)return {"Soft saturation","Asymmetric saturation","Hard clipping"};}
+            if constexpr(K==Kind::saturation){if(i==4)return {"Soft saturation","Asymmetric saturation","Hard clipping"};if(i==7)return {"1x (Eco)","2x (Standard)","4x (High)"};}
+            if constexpr(K==Kind::limiter){if(i==6)return {"Sample peak","4x true-peak estimate"};if(i==7)return {"Manual","Adaptive"};}
             if constexpr(K==Kind::stereo){if(i>=6&&i<=9)return {"Off","On"};}
             return {};
         }
@@ -313,7 +320,8 @@ public:
             }
             if(graph)graph->update();
             const auto db=[this](int i){return String(gainDb(plugin.meters[i].load(std::memory_order_relaxed)),1)+" dB";};
-            meterLabel.setText("In "+db(0)+"  |  Out "+db(1)+"  |  RMS "+db(2)+"  |  GR "+String(plugin.meters[3].load(std::memory_order_relaxed),1)+" dB | Corr "+String(plugin.meters[4].load(std::memory_order_relaxed),2)+(plugin.meters[5].load(std::memory_order_relaxed)>.5f?" | CLIP":""),dontSendNotification);
+            const String peakText=K==Kind::limiter?" | TP est. "+db(6):String{};
+            meterLabel.setText("In "+db(0)+"  |  Out "+db(1)+"  |  RMS "+db(2)+"  |  GR "+String(plugin.meters[3].load(std::memory_order_relaxed),1)+" dB | Corr "+String(plugin.meters[4].load(std::memory_order_relaxed),2)+(plugin.meters[5].load(std::memory_order_relaxed)>.5f?" | CLIP":"")+peakText,dontSendNotification);
         }
         Effect& plugin;Label title,meterLabel,detail,presetStatus;ComboBox preset;
         TextButton saveButton{"Save preset"},loadButton{"Load preset"};
@@ -327,7 +335,7 @@ private:
     std::vector<Parameter> spec;Core dsp;
     std::array<CachedValue<float>,maxParams> base;
     std::array<te::AutomatableParameter::Ptr,maxParams> params;
-    std::array<std::atomic<float>,6> meters{};
+    std::array<std::atomic<float>,7> meters{};
     std::unique_ptr<te::tempo::Sequence> tempo;
     std::array<std::atomic<float>,K==Kind::equalizer?4096:1> spectrum{};
     std::atomic<unsigned> spectrumCursor{0};std::atomic<double> analysisRate{48000.};

@@ -26,6 +26,22 @@ int main(){
     {auto v=defaults(Kind::equalizer);v[3]=1000;v[20]=12;v[21]=-30;for(int i=0;i<n;++i)l[i]=r[i]=.5f*std::sin(float(2*std::numbers::pi*1000*i/sr));auto m=run(Kind::equalizer,v);float peak=0;for(int i=n/2;i<n;++i)peak=std::max(peak,std::abs(l[i]));check(peak<.4f&&m.reduction>3,"dynamic EQ attenuation");}
     {auto v=defaults(Kind::multiband);v[6]=v[9]=v[12]=1;v[23]=1;fill(.3f,.3f);run(Kind::multiband,v);check(std::abs(l.back()-.3f)<.001f,"low-band solo DC");}
     {auto v=defaults(Kind::multiband);v[24]=v[25]=v[26]=1;fill(.8f,-.6f);run(Kind::multiband,v);check(std::abs(l.back()-.8f)<1e-6f&&std::abs(r.back()+.6f)<1e-6f,"multiband bypass reconstruction");}
+    // A quarter-rate tone has peaks between samples when phase shifted.
+    {Fractional4 f;f.prepare();float peak=0;for(int i=0;i<512;++i){f.push(float(std::sin(std::numbers::pi*.5*i+std::numbers::pi*.25)));if(i>64)peak=std::max(peak,f.peak());}check(peak>.96f&&peak<1.04f,"intersample peak interpolation");}
+    {auto v=defaults(Kind::limiter);v[6]=1;v[4]=-1;for(int i=0;i<n;++i)l[i]=r[i]=1.4f*float(std::sin(std::numbers::pi*.5*i+std::numbers::pi*.25));auto m=run(Kind::limiter,v);check(m.truePeak<=dbGain(-1)+.015f,"true-peak estimate ceiling on quarter-rate tone");}
+    for(double rate:{44100.,48000.,96000.}){
+        for(int kind:{int(Kind::limiter),int(Kind::saturation)}){
+            auto k=static_cast<Kind>(kind);auto v=defaults(k);v[2]=1;fill(0,0);l[0]=.5f;
+            Core c(k);c.prepare(rate,v);c.process(l.data(),r.data(),4096,v);
+            const int delay=k==Kind::limiter?limiterLatency(rate):saturationLatency;
+            check(std::abs(l[delay]-.5f)<1e-6f&&l[delay-1]==0&&l[delay+1]==0,"latency-aligned internal bypass impulse");
+        }
+    }
+    {auto v=defaults(Kind::saturation);v[0]=100;v[3]=20;v[4]=2;v[5]=20000;v[6]=0;
+        auto alias=[&](int quality){v[7]=float(quality);for(int i=0;i<n;++i)l[i]=r[i]=.7f*float(std::sin(2*std::numbers::pi*10000*i/sr));run(Kind::saturation,v);
+            double re=0,im=0;for(int i=n/2;i<n;++i){double p=2*std::numbers::pi*18000*i/sr;re+=l[i]*std::cos(p);im+=l[i]*std::sin(p);}return std::hypot(re,im);};
+        const double eco=alias(0),high=alias(2);check(high<eco*.5,"4x saturation reduces folded third harmonic");
+    }
     for(int kind=0;kind<=int(Kind::multiband);++kind){
         auto k=static_cast<Kind>(kind);auto v=defaults(k);
         for(double rate:{44100.,48000.,96000.}){

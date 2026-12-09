@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <numbers>
 #include <vector>
+#include "StudioFxAdvanced.h"
 
 namespace studio::fx
 {
@@ -77,12 +78,12 @@ inline std::vector<Parameter> parameters(Kind k)
             add({{"mode","Mode (0 tremolo / 1 pan / 2 chorus / 3 flange / 4 vibrato / 5 phaser)",0,5,2,1},{"rate","Rate (Hz)",.05f,15,.6f,.01f},{"depth","Depth (%)",0,100,45,.1f},{"phase","Stereo phase (degrees)",0,180,90,1},{"feedback","Feedback (%)",-85,85,15,.1f}});break;
         case Kind::saturation:
             p[0].initial=20;
-            add({{"drive","Drive (dB)",0,30,6,.1f},{"character","Character (0 soft / 1 asymmetric / 2 hard)",0,2,0,1},{"tone","Tone low-pass (Hz)",500,20000,16000,1},{"compensation","Compensation (dB)",-30,0,-3,.1f}});break;
+            add({{"drive","Drive (dB)",0,30,6,.1f},{"character","Character (0 soft / 1 asymmetric / 2 hard)",0,2,0,1},{"tone","Tone low-pass (Hz)",500,20000,16000,1},{"compensation","Compensation (dB)",-30,0,-3,.1f},{"quality","Oversampling",0,2,1,1}});break;
         case Kind::stereo:
             add({{"mid","Mid gain (dB)",-24,12,0,.1f},{"side","Side gain (dB)",-60,12,0,.1f},{"balance","Balance (%)",-100,100,0,.1f},{"swap","Swap channels (0/1)",0,1,0,1},{"invertL","Invert left (0/1)",0,1,0,1},{"invertR","Invert right (0/1)",0,1,0,1},{"mono","Mono (0/1)",0,1,0,1}});break;
         case Kind::limiter:
             p[1].high=0;
-            add({{"input","Input (dB)",-12,24,0,.1f},{"ceiling","Sample ceiling (dBFS)",-12,0,-1,.1f},{"release","Release (ms)",5,1500,80,1}});break;
+            add({{"input","Input (dB)",-12,24,0,.1f},{"ceiling","Ceiling (dB)",-12,0,-1,.1f},{"release","Release (ms)",5,1500,80,1},{"peakMode","Peak detection",0,1,1,1},{"autoRelease","Adaptive release",0,1,0,1}});break;
         case Kind::multiband:
             add({{"lowCross","Low crossover (Hz)",60,1500,180,1},{"highCross","High crossover (Hz)",1600,12000,3000,1},
                 {"lowThreshold","Low threshold (dB)",-60,0,-18,.1f},{"lowRatio","Low ratio",1,20,2,.1f},{"lowGain","Low gain (dB)",-18,18,0,.1f},
@@ -115,7 +116,7 @@ inline float noteBeats(int division) noexcept {
     return beats[std::size_t(std::clamp(division,0,8))];
 }
 inline float noteMs(int division,double bpm) noexcept {return noteBeats(division)*60000.f/float(std::clamp(std::isfinite(bpm)?bpm:120.,20.,400.));}
-struct Meter {float input=0,output=0,rms=0,reduction=0,correlation=0;bool clipping=false;};
+struct Meter {float input=0,output=0,rms=0,reduction=0,correlation=0,truePeak=0;bool clipping=false;};
 struct Biquad
 {
     struct Coefs {double b0=1,b1=0,b2=0,a1=0,a2=0;};
@@ -153,11 +154,15 @@ public:
     void prepare(double rate,const Values& v) {
         sr=std::isfinite(rate)?std::clamp(rate,8000.,384000.):48000.;
         if(k==Kind::delay||k==Kind::modulation)for(auto& b:line)b.assign(std::size_t(std::ceil(sr*(k==Kind::delay?6.01:.06)))+8,0);
+        if(k==Kind::limiter){limiter.prepare(sr);for(auto& p:outputPeak)p.prepare();}
+        if(k==Kind::saturation)resampler.prepare();
         reset();smooth=bounded(v);ready=true;
     }
     void release(){for(auto& b:line){std::vector<float> empty;b.swap(empty);}ready=false;}
     void reset() noexcept {
         for(auto& b:line)std::fill(b.begin(),b.end(),0.f);
+        if(k==Kind::limiter){limiter.reset();for(auto& p:outputPeak)p.reset();}
+        if(k==Kind::saturation)resampler.reset();
         pos=0;eqTick=0;phase=0;env=0;gain=1;gateOpen=true;hold=0;low={};high={};last={};dc={};ap={};bands={};bandGain={1,1,1};detectors={};dynamicGain={};dynamicPeak={};delayMs={};meter={};
     }
     Values bounded(Values v)const noexcept {
@@ -181,7 +186,7 @@ public:
             for(std::size_t j=0;j<spec.size();++j) smooth[j]=clean(smooth[j]+smoothRate*(values[j]-smooth[j]));
             const float a=clean(l[i]),b=r?clean(r[i]):a;
             const float p=std::max(std::abs(a),std::abs(b));m.input=std::max(m.input,p);
-            float x=a,y=b,red=0;
+            float x=a,y=b,red=0,dryL=a,dryR=b;
             const auto& s=smooth;
             switch(k){
                 case Kind::equalizer:{
@@ -282,15 +287,19 @@ public:
                     }break;}
                 case Kind::saturation:{
                     const float drive=dbGain(s[3]),comp=dbGain(s[6]),c=lpCoeff(s[5],sr);
-                    auto shape=[&](int ch,float v){
-                        v*=drive;float w=0;
-                        if(values[4]<.5f)w=std::tanh(v);
-                        else if(values[4]<1.5f)w=std::tanh(v+.25f)-std::tanh(.25f);
-                        else w=std::clamp(v,-1.f,1.f);
-                        // Remove DC for asymmetric processing.
+                    auto shape=[&](float v){
+                        v*=drive;
+                        if(values[4]<.5f)return std::tanh(v);
+                        if(values[4]<1.5f)return std::tanh(v+.25f)-std::tanh(.25f);
+                        return std::clamp(v,-1.f,1.f);
+                    };
+                    const auto processed=resampler.process(a,b,1<<int(values[7]),shape);
+                    dryL=processed.dryL;dryR=processed.dryR;
+                    auto tone=[&](int ch,float w){
                         dc[ch]+=(1.f-coeff(30,sr))*(w-dc[ch]);w-=dc[ch];
                         low[ch]+=c*(w-low[ch]);return low[ch]*comp;
-                    };x=shape(0,a);y=shape(1,b);break;}
+                    };
+                    x=tone(0,processed.wetL);y=tone(1,processed.wetR);break;}
                 case Kind::stereo:{
                     if(!r){x=a*dbGain(s[3]);y=x;break;}
                     float mid=(a+b)*.5f*dbGain(s[3]),side=(a-b)*.5f*dbGain(s[4]);
@@ -298,10 +307,8 @@ public:
                     x=(mid+side)*(1-std::max(0.f,s[5]*.01f));y=(mid-side)*(1+std::min(0.f,s[5]*.01f));
                     if(values[6]>=.5f)std::swap(x,y);if(values[7]>=.5f)x=-x;if(values[8]>=.5f)y=-y;break;}
                 case Kind::limiter:{
-                    const float in=dbGain(s[3]),ceiling=dbGain(s[4]);
-                    const float target=std::min(1.f,ceiling/std::max(1e-12f,p*in));
-                    gain=std::min(target,follow(gain,target,0,releaseTime));red=-gainDb(gain);
-                    x=a*in*gain;y=b*in*gain;break;}
+                    const auto limited=limiter.process(a,b,dbGain(s[3]),dbGain(s[4]),releaseTime,s[7],values[6]>=.5f);
+                    dryL=limited.dryL;dryR=limited.dryR;x=limited.wetL;y=limited.wetR;red=limited.reduction;break;}
                 case Kind::multiband:{
                     // Complementary first-order split: low + mid + high equals the input.
                     const float c0=lpCoeff(s[3],sr),c1=lpCoeff(s[4],sr);
@@ -315,11 +322,12 @@ public:
                         if(int(values[23])==0||int(values[23])==j+1){x+=al[j]*g;y+=bl[j]*g;}}break;}
             }
             const float wet=s[0]*.01f*(1-s[2]),out=dbGain(s[1]*(1-s[2]));
-            float o0=clean((a+(x-a)*wet)*out),o1=clean((b+(y-b)*wet)*out);
+            float o0=clean((dryL+(x-dryL)*wet)*out),o1=clean((dryR+(y-dryR)*wet)*out);
             // Guarantee the stated sample ceiling only for fully engaged limiting.
             if(k==Kind::limiter && values[0]>=100 && values[2]<.5f && s[0]>99.99f && s[2]<.0001f){
                 const float ceiling=dbGain(s[4]);o0=std::clamp(o0,-ceiling,ceiling);o1=std::clamp(o1,-ceiling,ceiling);
             }
+            if(k==Kind::limiter){outputPeak[0].push(o0);outputPeak[1].push(o1);m.truePeak=std::max({m.truePeak,outputPeak[0].peak(),outputPeak[1].peak(),std::abs(o0),std::abs(o1)});}
             l[i]=o0;if(r)r[i]=o1;
             m.output=std::max(m.output,r?std::max(std::abs(o0),std::abs(o1)):std::abs(o0));
             squares+=r?.5*(double(o0)*o0+double(o1)*o1):double(o0)*o0;m.reduction=std::max(m.reduction,red);
@@ -338,6 +346,7 @@ private:
     Kind k;std::vector<Parameter> spec;Values smooth{};double sr=48000,phase=0;
     std::array<std::vector<float>,2> line;std::size_t pos=0;unsigned eqTick=0;
     bool ready=false,gateOpen=true;int hold=0;float env=0,gain=1;Meter meter{};
+    LookaheadLimiter limiter;SaturationResampler resampler;std::array<Fractional4,2> outputPeak;
     std::array<float,2> low{},high{},last{},dc{},delayMs{};std::array<std::array<float,4>,2> ap{};
     std::array<std::array<Biquad,4>,2> bands{},detectors{};std::array<float,4> dynamicGain{},dynamicPeak{};std::array<float,3> bandGain{1,1,1};
 };
