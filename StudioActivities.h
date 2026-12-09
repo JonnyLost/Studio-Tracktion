@@ -22,6 +22,7 @@ inline constexpr std::optional<Activity> activityForWorkspace (Workspace workspa
     {
         case Workspace::closed: return Activity::compose;
         case Workspace::piano: return Activity::compose;
+        case Workspace::audioEditor: return Activity::record;
         case Workspace::instruments: case Workspace::articulations: return Activity::perform;
         case Workspace::instrumentEditor: return Activity::design;
         case Workspace::mix: case Workspace::stage: case Workspace::rooms:

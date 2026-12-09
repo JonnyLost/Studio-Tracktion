@@ -20,6 +20,7 @@ on:
       - integration/studio-unified-u23
       - integration/studio-unified-u24
       - integration/studio-unified-u241
+      - feature/studio-native-audio-editor
       - feature/studio-native-library-gpo5-nl73
       - feature/studio-native-library-gpo5-nl731
       - feature/studio-native-library-gpo5-nl732

@@ -52,6 +52,7 @@ if(clip_header_match EQUAL -1)
     message(FATAL_ERROR "Tracktion example ClipComponent header has changed.")
 endif()
 string(REPLACE "${clip_header_anchor}" [=[    void mouseDown (const MouseEvent& e) override;
+    void mouseDoubleClick (const MouseEvent& e) override;
     void mouseDrag (const MouseEvent& e) override;
     void mouseUp (const MouseEvent& e) override;
     void mouseMove (const MouseEvent& e) override;
@@ -109,6 +110,7 @@ string(REPLACE "${studio_view_callbacks_anchor}" [=[    ValueTree state;
     std::function<void (te::EditItemID, Component&)> showStudioTrackFX;
     std::function<void (te::EditItemID, Component&)> showStudioTrackMenu;
     std::function<void (te::EditItemID, Component&)> showStudioRegionMenu;
+    std::function<void (te::EditItemID)> openStudioAudioEditor;
     // Studio-only UI choice; the Tracktion Edit and audio graph are unchanged.
     bool showStudioRoomReturn = false;
 };]=] editor_header "${editor_header}")
@@ -785,7 +787,7 @@ juce_generate_juce_header(Studio)
 if(STUDIO_LIFECYCLE_PROBES)
     target_compile_definitions(Studio PRIVATE STUDIO_LIFECYCLE_PROBES=1)
 endif()
-target_sources(Studio PRIVATE Studio.cpp OstinatoCore.h OstinatoLibrary.h OstinatoPrint.h OstinatoMatrix.h OstinatoAudition.h OstinatoConductingInput.h StudioDlsAudioUnit.cpp StudioDlsAudioUnit.h MusicalTransport.cpp MusicalTransport.h ComposerMidi.cpp ComposerMidi.h ComposerFiles.h ComposerBounce.cpp ComposerBounce.h ComposerBounceUI.cpp ComposerBounceUI.h ComposerTracks.cpp ComposerTracks.h AppearanceMetrics.h StudioUI.h InstrumentBrowser.cpp InstrumentBrowser.h AriaCatalog.cpp AriaCatalog.h StudioMixing.cpp StudioMixing.h AtelierInspectorPanel.cpp AtelierInspectorPanel.h MidiMonitor.cpp MidiMonitor.h PianoRoll.cpp PianoRoll.h MusicalRuler.h StudioResources.cpp StudioResources.h MidiControllerLanes.cpp MidiControllerLanes.h MidiExpressionValues.h ArticulationPalette.cpp ArticulationPalette.h ArticulationMappings.h ResourceSample.h
+target_sources(Studio PRIVATE Studio.cpp AudioEditor.cpp AudioEditor.h AudioEditorWaveform.cpp AudioEditorWaveform.h AudioWaveform.h OstinatoCore.h OstinatoLibrary.h OstinatoPrint.h OstinatoMatrix.h OstinatoAudition.h OstinatoConductingInput.h StudioDlsAudioUnit.cpp StudioDlsAudioUnit.h MusicalTransport.cpp MusicalTransport.h ComposerMidi.cpp ComposerMidi.h ComposerFiles.h ComposerBounce.cpp ComposerBounce.h ComposerBounceUI.cpp ComposerBounceUI.h ComposerTracks.cpp ComposerTracks.h AppearanceMetrics.h StudioUI.h InstrumentBrowser.cpp InstrumentBrowser.h AriaCatalog.cpp AriaCatalog.h StudioMixing.cpp StudioMixing.h AtelierInspectorPanel.cpp AtelierInspectorPanel.h MidiMonitor.cpp MidiMonitor.h PianoRoll.cpp PianoRoll.h MusicalRuler.h StudioResources.cpp StudioResources.h MidiControllerLanes.cpp MidiControllerLanes.h MidiExpressionValues.h ArticulationPalette.cpp ArticulationPalette.h ArticulationMappings.h ResourceSample.h
     SamplerEngine.cpp StudioSampler.cpp SamplerEditor.cpp
     InstrumentReaders.cpp InstrumentReaders.h SampleSources.h
     InstrumentLibrary.cpp InstrumentLibrary.h InstrumentImportWindow.cpp InstrumentImportWindow.h
@@ -836,6 +838,9 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(StudioAudioWaveformTests tests/AudioWaveformTests.cpp)
+    target_compile_features(StudioAudioWaveformTests PRIVATE cxx_std_20)
+    add_test(NAME StudioAudioWaveform COMMAND StudioAudioWaveformTests)
     add_executable(StudioProjectPackageTests tests/StudioProjectPackageTests.cpp)
     target_include_directories(StudioProjectPackageTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_features(StudioProjectPackageTests PRIVATE cxx_std_20)

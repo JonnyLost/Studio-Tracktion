@@ -101,6 +101,17 @@ void ClipComponent::mouseDown (const MouseEvent& event)
         regionDragClips.emplace_back (clip, clip->getPosition());
 }
 
+void ClipComponent::mouseDoubleClick (const MouseEvent& event)
+{
+    if (! event.mods.isLeftButtonDown() || event.mods.isPopupMenu() || event.mods.isShiftDown()
+        || dynamic_cast<te::WaveAudioClip*> (clip.get()) == nullptr || ! editViewState.openStudioAudioEditor)
+        return;
+
+    regionGesture = RegionGesture::none;
+    regionDragClips.clear();
+    editViewState.openStudioAudioEditor (clip->itemID);
+}
+
 void ClipComponent::mouseMove (const MouseEvent& event)
 {
     constexpr int edgePixels = 8;

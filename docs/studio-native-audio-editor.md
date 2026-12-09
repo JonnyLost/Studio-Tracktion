@@ -1,0 +1,60 @@
+# Studio native audio editor
+
+Development starts at U2.4.1, `da81e3cfecdadbd290a7755e03182be3f1207b02`, on `feature/studio-native-audio-editor`. Integration into the unified branch requires product-owner authorization.
+
+## Baseline audit
+
+| Area | U2.4.1 implementation and reuse |
+| --- | --- |
+| Arrangement | `CMakeLists.txt` configures Studio's copy of Tracktion's example editor. `RegionEditing.inc` owns mouse selection, context menus, trim and group move. The pinned engine's `AudioClipComponent` and `SmartThumbnail` paint arrangement waveforms. There is no Audio Editor double-click path. |
+| Commands and history | `Studio.cpp` uses the shared `SelectionManager`, `ClipTrack::splitClip`, `ClipCopy` and Edit undo/redo for arrangement actions. Musical snapping uses the tempo sequence. Audio joins and range editing lack Studio commands. |
+| Dock and appearance | `StudioView` owns rail navigation, the resizable workspace viewport, compact/split/expanded layouts and scroll restoration. Piano Roll follows selection and transport. `AppearanceMetrics.h` and `StudioUI.h` provide shared sizing and theme controls. |
+| Recording | U2.4.1 provides separate audio and MIDI input menus, arm/monitor actions and deferred macOS permission. The owner confirmed recording. The current transport disables recording while cycle is active. Tracktion take, comp and punch facilities need Studio workflow and persistence verification. |
+| Files and projects | `StudioProjectPackage.h` manages package creation, owned asset directories and backups. `Studio.cpp` imports, resolves and relinks arrangement media and tests package relocation. Follow those paths when adding rendered media. |
+| Sampler and instruments | `SamplerEditor.cpp` uses an adaptive JUCE thumbnail for streamed zones and a separate in-memory waveform for resident zones. Zone markers are source frames. `InstrumentDesigner.h` and import workflows work with library assets and sampler mappings. Share source analysis and preview primitives while leaving zone editing, licensing and instrument state in their current hosts. |
+| DSP | Tracktion AudioClipBase supplies clip gain, fades, looping, speed and clip effects. Tracktion supplies render, time stretching, warp and comp primitives. Studio FX1 supplies native DSP and hosted plugin state. Convolution Workshop has its own source/prepared views. Offline FX1 needs explicit support for state snapshots, sidechains, latency, tails and channel layouts. |
+| Lifecycle | `cmake/ProjectLifecycle.cmake`, U2.4.1 lifecycle probes and the Intel workflow remain the reference. The owner's NL7.3.9 timings of roughly 3 s open, 1 s save and 2 s Save and Quit are the target for a comparison on the same project. |
+
+## Shared design
+
+- The host binds editing commands to project generation and an Edit item ID. It owns selection, transport and undo. Views consume an immutable source description and use half-open frame ranges. Convert to timeline coordinates at command dispatch with current clip state. Tracktion stays authoritative for clip positions, offsets, tempo, fades and routing. Transformed clips need a verified piecewise mapping before exposing source-frame operations.
+- Source workers accept files or a future resident-source adapter. Cache by path and file identity, then channel layout, frame window and resolution. Keep decode blocks and published waveform envelopes bounded. Asset opening, decode, statistics and processing run off the UI and audio threads. Coalesce viewport changes, cancel obsolete requests and discard stale results. Start workers only when an editor requests data. Avoid waveform reads during project opening.
+- Keep analysis separate from drawing. Waveforms use min/max envelopes and frame detail. Analysis workers can later supply zero crossings, peak, RMS, loudness, transient markers and STFT tiles under separate budgets. Maintain distinct channels and preserve ordering and layout in exports. Source views do not own project objects.
+- Processing jobs consume immutable input and parameter snapshots. A job can inspect, render preview, render output or cancel. Progress reflects completed frames and finalization. Design each operation around range, channel policy, required pre/post context, latency and output length. Render in bounded blocks where possible, use unique staging files, validate channel/frame counts, then publish managed media and apply clip mutations as a single undo transaction. Undo changes references. Keep published media reachable for redo and across save/reopen. Cancel and failure delete staging files only. Guard apply against a changed project, region, source or selection.
+- Use existing project and clip schemas wherever possible. Version future additions for tempo analysis, transient anchors and restoration metadata. Keep derived caches outside the edit state. Older projects retain their current interpretation when new nodes are absent. A project may close or switch while analysis runs, so workers hold source descriptors and cancellation state only.
+
+## Workflow design
+
+Double-click a waveform region, open Audio Editor from its context menu, or choose Audio Editor on the rail. When open, follow the selected audio region. Drag a waveform range, inspect range boundaries and duration, zoom around the cursor, fit the selection or region, and audition the range through Studio's transport. Scroll the waveform independently of the arrangement. Use the selected range for editing commands. Keep less common operations behind contextual controls and retain the Studio dock modes. Confirm results with the common timeline and undo history.
+
+Create an Audio Track to reveal the Inspector Input control. Use the existing Audio device / channels menu and enable input only on request. Choose a source, confirm arming and monitoring, record, then double-click the recorded region. When a source is missing, show its identity and use Studio's media relinking workflow.
+
+## Implementation dependencies and gates
+
+| Series | Implementation and acceptance gate |
+| --- | --- |
+| AE1 | Dock, region selection and seek, source mapping, bounded waveform cache and sample detail, dual ruler modes, range transport, metadata and missing-media feedback. Test format/channel reading, precision, viewport bounds, stale jobs and basic recording-to-editor regression. |
+| AE2 | Start with non-destructive trim and split on Tracktion clips. Add source-offset changes, zero-crossing and grid snap, range clipboard, range delete, group/ripple planning and source-contiguous joins. Render consolidation after managed rendering lands. Verify offsets, linked automation and saved project state after each command and undo. |
+| AE3 | Add Tracktion region gain and edge fades, then overlap-aware crossfades and narrow-range gain. Add bounded peak/RMS and BS.1770 loudness analysis. Validate curve endpoints, overlapping fades, clipping, multichannel weighting and normalization targets before exposing loudness controls. |
+| AE4 | Add managed processing jobs with preview, cancellation, progress and redo. Implement reverse, silence, DC removal, gain, polarity, channel operations, conversion, dither and silence processing. Wrap eligible FX1 operations after offline latency, sidechain and tail contracts pass. |
+| AE5 | Evaluate Tracktion's already-pinned open algorithm paths on Intel first. A dependency review must cover OSS license, maintenance, supported CPU targets, quality and memory. Separate resampling/varispeed from independent pitch and duration. Test transient placement, tempo alignment, warp and pitch/formant quality against representative material. |
+| AE6 | Qualify Tracktion take/comp and recording recovery APIs. Add loop/punch/preroll, count-in and persistent comp selection. Use a common sample clock and one grouped transaction for phase-coherent edits. Verify on a physical interface and measure input-to-recorded latency. |
+| AE7 | Add cached STFT tiles and spectral ranges on the worker infrastructure. Validate resynthesis and selection edges, then profile noise reduction, hum, clicks, crackle, clipping and de-essing against clean references and listening tests. Expose production algorithms after quality gates. |
+
+For each buildable milestone, run the Intel Release and Linux regression workflows. Compare open, save and Save and Quit before and after on the same owner project and device. Report median and worst of repeated runs, peak process memory, waveform-ready time and cancellation latency separately. Record fixture duration, codecs, sample rates, channels, machine, commit and build mode. The portable fixtures and CI results supplement physical acceptance.
+
+## First milestone handoff
+
+The dock opens by audio-region double-click, the region context menu or the Audio Editor rail button. It displays source metadata, uses separate waveform lanes, and groups channels in pages of eight. The overview and viewport detail decode separately with 4,096-frame blocks and at most 8,192 peak bins per channel per resolution. Caches are in memory for the active source. Switch to sample view for individual decoded samples. Arrow keys step the edit cursor, and Shift extends the range. The vertical zoom changes display amplitude only.
+
+Use **Play Range** for arrangement audition through Tracktion's section player. Its stop boundary is checked on the engine's 25 Hz section timer. **Cycle Range** sets Studio's cycle markers and requires 120 ms, as with the arrangement. Trim and split act on a single ungrouped, unlinked region while stopped. Tracktion requires a minimum 1 ms from an existing split boundary. Transformed regions display a source preview, with source-frame commands disabled. Missing files can be located through **Edit → Relink missing arrangement audio**.
+
+### Product-owner pass
+
+1. On the Intel MacBook, open the same U2.4.1 session used for timing. Record opening, saving and Save and Quit before and after, and include the workflow timing log if a result regresses.
+2. Create an Audio Track. From its Input control, choose a mono channel or a stereo pair. Try enabling input explicitly from an output-only configuration, then check monitoring and arm state. Record and stop. Double-click the new region, and verify dock resize, Compact, Split and Expanded. Repeat with a pre-existing MIDI-only project.
+3. Test mono, stereo and multichannel media with identifiable differences between channels. Zoom to samples, step with the arrow keys, drag a range, try both rulers and compare the arrangement and editor playheads. Play and cycle a range while checking normal arrangement playback after audition.
+4. Trim a copy of a trimmed recording with a known source offset, then split a range. Undo and redo. Save, reopen and compare region boundaries and playback. Move a copy of the source file aside, confirm the missing-media message, and use the relink control.
+5. Import a long recording. Measure waveform-ready time, switch regions during decoding, close the editor and check idle CPU and project close time. Repeat at the largest supported text and interface scales.
+
+The remaining AE2 commands, audio gain/fade tools, offline processing, timing/pitch, advanced recording and spectral restoration require subsequent implementation and acceptance. Keep the feature branch separate from the unified branch pending those gates.

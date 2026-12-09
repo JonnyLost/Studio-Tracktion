@@ -30,7 +30,7 @@ struct SideAllocation { int library, inspector, arrangement; };
 struct KeyboardAllocation { int height, divider; };
 
 struct DockRoom { int panelHeight, splitLimit; };
-enum class Workspace { closed, instruments, channel, stage, articulations, piano, mix, midi, rooms, microphones, resources, instrumentEditor, orchestraSeating, filmScoring, count };
+enum class Workspace { closed, instruments, channel, stage, articulations, piano, mix, midi, rooms, microphones, resources, instrumentEditor, orchestraSeating, filmScoring, audioEditor, count };
 
 class WorkspaceScroll
 {
