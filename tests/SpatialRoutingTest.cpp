@@ -1,3 +1,5 @@
+#include "../StudioReverbEffect.h"
+#include "../UnifiedAcousticSpace.h"
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../ComposerBounce.h"
 #include "../SpatialRouting.h"
@@ -586,7 +588,49 @@ Result verifyConvolutionInsert()
     const auto masterWet=device.capture(*edit);
     if(masterWet.output.getMagnitude(0,testRate/2,testRate/2)<.0001f||
        energyDb(masterWet.output,0,&dry.output)<-60)return Result::fail("C8 master wet playback");
-    again->setControls({.65f,.7f,.8f,false});
+    masterFX->setControls({0,1,1,false});
+    auto consolidated=edit->getPluginCache().createNewPlugin(ReverbPlugin::xmlTypeName,{});
+    auto* reverb=dynamic_cast<ReverbPlugin*>(consolidated.get());
+    if(!reverb)return Result::fail("C9.2 unified insert registration");
+    restored->pluginList.insertPlugin(consolidated,restored->pluginList.indexOf(restored->getVolumePlugin()),nullptr);
+    auto modeled=reverb->room();
+    modeled.bypass=true;
+    reverb->setRoom(modeled);
+    if(energyDb(device.capture(*edit).output,0,&dry.output)>-90)return Result::fail("C9.2 legacy algorithmic settings");
+    if(acoustic::preferredMode(room.preset)!=acoustic::Mode::convolution)return Result::fail("C9.2 legacy IR automatic choice");
+    if(auto r=reverb->chooseSpace(convolution::encode(room));r.failed())return r;
+    reverb->setRecordedControls({.65f,.7f,.8f,false});
+    if(energyDb(device.capture(*edit).output,0,&expected.output)>-75)return Result::fail("C9.2 original convolution render parity");
+    auto hybridRoom=room;
+    hybridRoom.preset.preferHybrid=true;
+    hybridRoom.hybrid=true;
+    convolution::Selection decoded;
+    if(!convolution::decode(convolution::encode(hybridRoom),decoded)
+        || acoustic::preferredMode(decoded.preset)!=acoustic::Mode::hybrid)
+        return Result::fail("C9.2 explicit preferred-engine metadata recall");
+    if(auto r=reverb->chooseSpace(convolution::encode(hybridRoom));r.failed())return r;
+    const auto hybridRender=device.capture(*edit);
+    if(hybridRender.output.getMagnitude(0,testRate/2,testRate/2)<.0001f
+        || energyDb(hybridRender.output,0,&expected.output)<-75)
+        return Result::fail("C9.2 hybrid complements the recorded tail");
+    if(reverb->chooseSpace(convolution::encode(invalid)).wasOk() || reverb->space()!=convolution::encode(hybridRoom))
+        return Result::fail("C9.2 invalid asset leaves the insert unchanged");
+    reverb->setRecordedControls({.65f,.7f,.8f,true});
+    if(energyDb(device.capture(*edit).output,0,&dry.output)>-90)return Result::fail("C9.2 recorded bypass");
+    reverb->setRecordedControls({.65f,.7f,.8f,false});
+    const auto unifiedId=reverb->itemID;
+    if(!te::EditFileOperations(*edit).writeToFile(session,false))return Result::fail("C9.2 save");
+    consolidated=nullptr;master=nullptr;edit.reset();
+    edit=te::loadEditFromFile(engine,session);
+    if(!edit)return Result::fail("C9.2 reopen");
+    restored=te::findAudioTrackForID(*edit,trackId);
+    reverb=nullptr;
+    if(restored)for(auto* p:restored->pluginList.getPlugins())
+        if(p->itemID==unifiedId)reverb=dynamic_cast<ReverbPlugin*>(p);
+    if(!reverb || reverb->space()!=convolution::encode(hybridRoom)
+        || energyDb(device.capture(*edit).output,0,&hybridRender.output)>-75)
+        return Result::fail("C9.2 recalls Hybrid, controls and effect identity");
+    std::printf("C9.2 original reference parity, automatic metadata, Hybrid and project recall passed.\n");
     const auto asset=lib::audioFile(root,preset);
     if(!asset.deleteFile())return Result::fail("C8 simulate missing audio");
     if(energyDb(device.capture(*edit).output,0,&dry.output)>-90)return Result::fail("C8 missing room dry safety on track and master");

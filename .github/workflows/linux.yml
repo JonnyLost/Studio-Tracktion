@@ -19,6 +19,7 @@ on:
       - feature/studio-acoustic-atlas-s1
       - 'feature/studio-native-spatial-*'
       - feature/studio-acoustics-interface-c91
+      - feature/studio-unified-acoustics-c92
       - feature/studio-complete-algorithmic-stage
       - feature/studio-stage-interface-s2
       - feature/studio-universal-articulation-catalog-m45
@@ -87,6 +88,7 @@ on:
       - feature/studio-acoustic-atlas-s1
       - 'feature/studio-native-spatial-*'
       - feature/studio-acoustics-interface-c91
+      - feature/studio-unified-acoustics-c92
       - integration/studio-0.2-m44-consolidated
       - feature/studio-universal-articulation-catalog-m45
       - feature/studio-instrument-designer-m46

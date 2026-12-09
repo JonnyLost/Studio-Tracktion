@@ -77,7 +77,7 @@ struct Preset
     double rate=0;
     RoomTransition::Settings room;
     Controls controls;
-    bool favorite=false;
+    bool favorite=false, preferHybrid=false;
     int revision=1;
 };
 struct Catalog
@@ -138,6 +138,7 @@ inline void encode(juce::XmlElement& x,const Preset& p)
     for(int i=0;i<4;++i)x.setAttribute("path"+String(i),p.room.mapping[size_t(i)]);
     x.setAttribute("preSeconds",double(p.room.preSeconds));x.setAttribute("mix",double(p.controls.mix));
     x.setAttribute("gain",double(p.controls.wetGain));x.setAttribute("width",double(p.controls.width));
+    if(p.preferHybrid)x.setAttribute("preferredEngine","hybrid");
     x.setAttribute("bypass",p.controls.bypass);x.setAttribute("favorite",p.favorite);x.setAttribute("revision",p.revision);
 }
 inline bool decode(const juce::XmlElement& x,Preset& p)
@@ -159,6 +160,9 @@ inline bool decode(const juce::XmlElement& x,Preset& p)
     p.room.preSeconds=float(x.getDoubleAttribute("preSeconds",-1));
     p.controls.mix=float(x.getDoubleAttribute("mix",-1));p.controls.wetGain=float(x.getDoubleAttribute("gain",-1));
     p.controls.width=float(x.getDoubleAttribute("width",-1));p.controls.bypass=x.getBoolAttribute("bypass");
+    auto preferred=x.getStringAttribute("preferredEngine","convolution");
+    if(preferred!="convolution"&&preferred!="hybrid")return false;
+    p.preferHybrid=preferred=="hybrid";
     p.favorite=x.getBoolAttribute("favorite");p.revision=x.getIntAttribute("revision",0);
     return validMetadata(p);
 }

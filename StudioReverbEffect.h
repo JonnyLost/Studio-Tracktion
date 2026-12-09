@@ -4,6 +4,7 @@
 #include <JuceHeader.h>
 #include "SpatialPublication.h"
 #include "SpatialReverb.h"
+#include "StageConvolution.h"
 
 namespace studio::spatial
 {
@@ -16,7 +17,7 @@ public:
     juce::String getName() const override { return "Studio Reverb"; }
     juce::String getPluginType() override { return xmlTypeName; }
     juce::String getVendor() override { return "Studio"; }
-    juce::String getSelectableDescription() override { return "Studio algorithmic stereo reverb"; }
+    juce::String getSelectableDescription() override { return "Studio acoustic space reverb"; }
     bool canBeAddedToRack() override { return false; }
     bool canBeAddedToClip() override { return false; }
     bool noTail() override { return false; }
@@ -31,12 +32,26 @@ public:
 
     Room room() const;
     void setRoom (Room);
+    juce::String space() const;
+    juce::String modeledName() const;
+    juce::Result chooseSpace(const juce::String&, std::optional<Room> modeled = {}, const juce::String& name = {});
+    acoustics::Controls recordedControls() const;
+    void setRecordedControls(acoustics::Controls);
+    bool recordedReady() const noexcept { return irReady.load(); }
     std::array<float, 2> levels() const noexcept;
 
 private:
     void publish();
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
-    RoomReverb dsp;
+    std::unique_ptr<RoomReverb> dsp;
+    std::unique_ptr<acoustics::Core> ir;
+    juce::AudioBuffer<float> monoScratch;
+    Publication<acoustics::Controls> wetPublication;
+    std::atomic<bool> irReady { false };
+    std::atomic<unsigned> spaceRevision { 0 };
+    unsigned preparedSpace = 0, wetAccepted = 0;
+    int maximumBlock = 1;
+    bool stoppedChange = false;
     Publication<RoomPlan> publication;
     std::atomic<float> input { 0 }, output { 0 };
     float meterFall = 14400;
@@ -58,6 +73,8 @@ private:
     class Field;
     std::vector<std::unique_ptr<Field>> fields;
     juce::ComboBox quality;
+    std::array<juce::ComboBox,3> surfaces;
+    bool composerKnobs = false;
     Room reference;
 };
 

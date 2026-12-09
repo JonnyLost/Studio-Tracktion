@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include "StageConvolution.h"
+#include "UnifiedAcousticSpace.h"
 #include "StudioUI.h"
 
 namespace studio::spatial
@@ -87,6 +87,12 @@ public:
         };
     }
 
+    void setModeled(std::vector<spaces::LocatedPreset> rows)
+    {
+        modeled = std::move(rows);
+        refresh();
+    }
+
     void refresh()
     {
         spaces::Registry registry;
@@ -94,6 +100,19 @@ public:
         error = result.getErrorMessage();
         juce::StringArray offline;
         catalog = result.wasOk() ? spaces::browse(registry, {}, {}, {}, false, &offline) : std::vector<spaces::LocatedPreset>();
+        catalog.insert(catalog.end(), modeled.begin(), modeled.end());
+        std::sort(catalog.begin(), catalog.end(), [](const auto& a, const auto& b)
+        {
+            const auto cmp = a.preset.name.compareNatural(b.preset.name);
+            return cmp != 0 ? cmp < 0 : std::tie(a.ref.libraryId, a.ref.presetId) < std::tie(b.ref.libraryId, b.ref.presetId);
+        });
+        const auto currentCategory = category.getText();
+        auto categories = spaces::categories();
+        for (const auto& item : catalog) categories.addIfNotAlreadyThere(item.preset.category);
+        category.clear(juce::dontSendNotification);
+        category.addItem("All categories", 1);
+        category.addItemList(categories, 2);
+        category.setSelectedId(juce::jmax(1,categories.indexOf(currentCategory)+2), juce::dontSendNotification);
         if (error.isEmpty() && !offline.isEmpty()) error = juce::String(offline.size()) + " acoustic libraries are offline.";
         artworkLoaded = false;
         filter();
@@ -137,7 +156,7 @@ private:
     juce::TextEditor search;
     juce::ComboBox category, collection, list;
     juce::Label details;
-    std::vector<spaces::LocatedPreset> catalog;
+    std::vector<spaces::LocatedPreset> catalog, modeled;
     std::vector<const spaces::LocatedPreset*> matches;
     spaces::Reference active, candidate;
     juce::String error;
@@ -165,7 +184,7 @@ private:
             const auto& item = *matches[i];
             const bool isActive = same(item.ref, active);
             list.addItem(convolution::displayName(item.preset) + (isActive ? " (active)" : ""), int(i+1));
-            if (double(item.preset.frames) / item.preset.rate > 4.) list.setItemEnabled(int(i+1), false);
+            if (item.ref.libraryId != acoustic::modeledLibrary && double(item.preset.frames) / item.preset.rate > 4.) list.setItemEnabled(int(i+1), false);
             if (same(item.ref, candidate)) list.setSelectedId(int(i+1), dontSendNotification);
         }
         list.setTextWhenNothingSelected(catalog.empty() ? "No registered spaces" : matches.empty() ? "No matching spaces" : "Choose an acoustic space");
@@ -192,8 +211,9 @@ private:
         if (item != nullptr)
         {
             const auto& p = item->preset;
-            text = String(double(p.frames)/p.rate, 2) + " s  |  " + spaces::layoutName(p.room.layout)
-                + "  |  " + spaces::originName(p.origin);
+            text = item->ref.libraryId == acoustic::modeledLibrary ? String("Algorithmic  |  ") + spaces::collectionName(p.collection)
+                : String(p.preferHybrid ? "Hybrid  |  " : "Convolution  |  ") + String(double(p.frames)/p.rate, 2)
+                    + " s  |  " + spaces::layoutName(p.room.layout);
             if (p.description.isNotEmpty()) text << "\n" << p.description;
             if (selected() == nullptr) text = "Active: " + p.name + "\n" + text;
         }

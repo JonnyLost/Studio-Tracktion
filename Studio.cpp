@@ -3811,46 +3811,47 @@ private:
     void showMasterEffects (Component& anchor)
     {
         if(edit==nullptr||busy)return;
-        PopupMenu menu;menu.addSectionHeader("Master - Convolution inserts");
+        PopupMenu menu;menu.addSectionHeader("Master Effects");
         const auto generation=projectGeneration;
         const SafePointer<StudioView> safe(this);
         for(auto* p:edit->getMasterPluginList().getPlugins())
         {
-            if(dynamic_cast<studio::spatial::ConvolutionPlugin*>(p)==nullptr)continue;
+            if(dynamic_cast<studio::spatial::ConvolutionPlugin*>(p)==nullptr
+                && dynamic_cast<studio::spatial::ReverbPlugin*>(p)==nullptr)continue;
             const auto id=p->itemID;
             PopupMenu actions;
             actions.addItem("Open editor",[safe,generation,id]
             {
                 if(safe==nullptr||safe->edit==nullptr||safe->projectGeneration!=generation)return;
                 for(auto* current:safe->edit->getMasterPluginList().getPlugins())
-                    if(current->itemID==id){safe->showConvolutionEffect(*current);break;}
+                    if(current->itemID==id){safe->showSpatialEffect(*current);break;}
             });
             actions.addItem("Remove",canInsertPlugin()&&!edit->getTransport().isPlaying(),false,[safe,generation,id]
             {
                 if(safe==nullptr||safe->edit==nullptr||safe->projectGeneration!=generation||!safe->canInsertPlugin()||
                    safe->edit->getTransport().isPlaying())return;
                 for(auto* current:safe->edit->getMasterPluginList().getPlugins())
-                    if(current->itemID==id&&dynamic_cast<studio::spatial::ConvolutionPlugin*>(current)!=nullptr)
+                    if(current->itemID==id)
                     {
-                        auto& undo=safe->edit->getUndoManager();undo.beginNewTransaction("Remove master convolution");
+                        auto& undo=safe->edit->getUndoManager();undo.beginNewTransaction("Remove master reverb");
                         current->deleteFromParent();undo.beginNewTransaction();break;
                     }
             });
             menu.addSubMenu(p->getName(),actions);
         }
-        menu.addItem("Add Studio Convolution",canInsertPlugin()&&!edit->getTransport().isPlaying(),false,[safe,generation]
+        menu.addItem("Add Studio Reverb",canInsertPlugin()&&!edit->getTransport().isPlaying(),false,[safe,generation]
         {
             if(safe==nullptr||safe->edit==nullptr||safe->projectGeneration!=generation||!safe->canInsertPlugin()||
                safe->edit->getTransport().isPlaying())return;
             auto& ed=*safe->edit;
-            auto p=ed.getPluginCache().createNewPlugin(studio::spatial::ConvolutionPlugin::xmlTypeName,{});
+            auto p=ed.getPluginCache().createNewPlugin(studio::spatial::ReverbPlugin::xmlTypeName,{});
             if(!p)return;
             auto& list=ed.getMasterPluginList();auto& undo=ed.getUndoManager();
-            undo.beginNewTransaction("Add master convolution");
+            undo.beginNewTransaction("Add master reverb");
             const auto volume=ed.getMasterVolumePlugin();
             list.insertPlugin(p,volume?list.indexOf(volume.get()):-1,nullptr);
             undo.beginNewTransaction();
-            if(list.indexOf(p.get())>=0)safe->showConvolutionEffect(*p);
+            if(list.indexOf(p.get())>=0)safe->showSpatialEffect(*p);
         });
         menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&anchor));
     }
@@ -3903,7 +3904,7 @@ private:
         for (const auto& effect : { std::pair { "EQ", te::EqualiserPlugin::xmlTypeName },
                                      { "Compressor", te::CompressorPlugin::xmlTypeName },
                                      { "Delay", te::DelayPlugin::xmlTypeName },
-                                     { "Studio Convolution", studio::spatial::ConvolutionPlugin::xmlTypeName } })
+                                     { "Studio Reverb", studio::spatial::ReverbPlugin::xmlTypeName } })
         {
             const String label (effect.first), kind (effect.second);
             add.addItem (label, canInsertPlugin() && ! edit->getTransport().isPlaying(), false,
@@ -3921,8 +3922,8 @@ private:
                     const int index = volume != nullptr ? folder->pluginList.indexOf (volume) : -1;
                     folder->pluginList.insertPlugin (effectPlugin, index, nullptr);
                     undo.beginNewTransaction();
-                    if(dynamic_cast<studio::spatial::ConvolutionPlugin*>(effectPlugin.get())!=nullptr)
-                        safe->showConvolutionEffect(*effectPlugin);
+                    if(dynamic_cast<studio::spatial::ReverbPlugin*>(effectPlugin.get())!=nullptr)
+                        safe->showSpatialEffect(*effectPlugin);
                 });
         }
         menu.addSubMenu ("Add Group Effect", add);
@@ -5439,60 +5440,35 @@ private:
         stageWindow->toFront (true);
     }
 
-    bool showConvolutionEffect (te::Plugin& plug)
-    {
-        if (edit == nullptr || &plug.edit != edit.get()) return false;
-        const auto pluginId=plug.itemID;
-        const auto generation=projectGeneration;
-        const auto trackId=plug.getOwnerTrack()!=nullptr?plug.getOwnerTrack()->itemID:te::EditItemID{};
-        const bool master=edit->getMasterPluginList().indexOf(&plug)>=0;
-        if(!master&&!trackId.isValid())return false;
-        auto resolve=[safe=SafePointer<StudioView>(this),generation,trackId,pluginId,master]() -> studio::spatial::ConvolutionPlugin*
-        {
-            if(safe==nullptr||safe->edit==nullptr||safe->projectGeneration!=generation||safe->busy||
-               safe->ariaReviewPending||safe->edit->getTransport().isRecording())return nullptr;
-            te::PluginList* list=nullptr;
-            if(master)list=&safe->edit->getMasterPluginList();
-            else if(auto* track=te::findTrackForID(*safe->edit,trackId);track!=nullptr&&!track->isFrozen(te::Track::anyFreeze))
-            {
-                if(auto* audio=dynamic_cast<te::AudioTrack*>(track))list=&audio->pluginList;
-                else if(auto* group=dynamic_cast<te::FolderTrack*>(track))list=&group->pluginList;
-            }
-            if(list!=nullptr)for(auto* p:list->getPlugins())
-                if(p->itemID==pluginId)return dynamic_cast<studio::spatial::ConvolutionPlugin*>(p);
-            return nullptr;
-        };
-        convolutionWindow=std::make_unique<studio::spatial::ConvolutionWindow>(resolve);
-        return true;
-    }
-
     bool showSpatialEffect (te::Plugin& plug)
     {
-        if (dynamic_cast<studio::spatial::ConvolutionPlugin*> (&plug) != nullptr)
-            return showConvolutionEffect (plug);
-        const bool isReverb = dynamic_cast<studio::spatial::ReverbPlugin*> (&plug) != nullptr;
+        using namespace studio::spatial;
+        const bool convolution = dynamic_cast<ConvolutionPlugin*>(&plug) != nullptr;
+        const bool reverb = dynamic_cast<ReverbPlugin*>(&plug) != nullptr;
         if (edit == nullptr || &plug.edit != edit.get()
-            || (! isReverb && dynamic_cast<studio::spatial::SourcePlugin*> (&plug) == nullptr)) return false;
-        auto* track = dynamic_cast<te::AudioTrack*> (plug.getOwnerTrack());
-        if (track == nullptr) return false;
-        const auto trackId = track->itemID, pluginId = plug.itemID;
-        const auto generation = projectGeneration;
-        auto resolve = [safe = SafePointer<StudioView> (this), generation, trackId, pluginId]() -> te::Plugin*
+            || (!convolution && !reverb && dynamic_cast<SourcePlugin*>(&plug) == nullptr)) return false;
+        const auto pluginId=plug.itemID;
+        const auto generation=projectGeneration;
+        const auto trackId=plug.getOwnerTrack()!=nullptr ? plug.getOwnerTrack()->itemID : te::EditItemID{};
+        const bool master=edit->getMasterPluginList().indexOf(&plug)>=0;
+        if (!master && !trackId.isValid()) return false;
+        auto resolve=[safe=SafePointer<StudioView>(this),generation,trackId,pluginId,master]() -> te::Plugin*
         {
-            if (safe == nullptr || safe->edit == nullptr || safe->projectGeneration != generation
-                || safe->busy || safe->ariaReviewPending || safe->edit->getTransport().isRecording()) return nullptr;
-            auto* target = safe->trackById (trackId);
-            if (target == nullptr || target->isFrozen (te::Track::anyFreeze)) return nullptr;
-            for (auto* p : target->pluginList.getPlugins())
-                if (p->itemID == pluginId) return p;
+            if (!safe || !safe->edit || safe->projectGeneration!=generation || safe->busy
+                || safe->ariaReviewPending || safe->edit->getTransport().isRecording()) return nullptr;
+            te::PluginList* list=nullptr;
+            if (master) list=&safe->edit->getMasterPluginList();
+            else if (auto* track=te::findTrackForID(*safe->edit,trackId); track && !track->isFrozen(te::Track::anyFreeze))
+            {
+                if (auto* audio=dynamic_cast<te::AudioTrack*>(track)) list=&audio->pluginList;
+                else if (auto* group=dynamic_cast<te::FolderTrack*>(track)) list=&group->pluginList;
+            }
+            if (list) for (auto* plugin:list->getPlugins()) if (plugin->itemID==pluginId) return plugin;
             return nullptr;
         };
-        if (isReverb)
-            reverbWindow = std::make_unique<studio::spatial::ReverbWindow> ([resolve]
-                { return dynamic_cast<studio::spatial::ReverbPlugin*> (resolve()); });
-        else
-            spatialEffectWindow = std::make_unique<studio::spatial::SourceWindow> ([resolve]
-                { return dynamic_cast<studio::spatial::SourcePlugin*> (resolve()); });
+        if (convolution) convolutionWindow=std::make_unique<ConvolutionWindow>([resolve]{return dynamic_cast<ConvolutionPlugin*>(resolve());});
+        else if (reverb) reverbWindow=std::make_unique<ReverbWindow>([resolve]{return dynamic_cast<ReverbPlugin*>(resolve());});
+        else spatialEffectWindow=std::make_unique<SourceWindow>([resolve]{return dynamic_cast<SourcePlugin*>(resolve());});
         return true;
     }
 
@@ -6537,6 +6513,9 @@ private:
         }
         else if (instrument && plugin->getName().containsIgnoreCase ("ARIA Player"))
             status << " Choose the patch in Channel > Open Instrument.";
+        if (studio::spatial::hasStageSource(*track) &&
+            (dynamic_cast<studio::spatial::SourcePlugin*>(plugin.get()) || dynamic_cast<studio::spatial::ReverbPlugin*>(plugin.get())))
+            status << " This insert adds processing to the shared Stage.";
         pluginStatus (status);
         if (dynamic_cast<studio::spatial::SourcePlugin*> (plugin.get()) != nullptr
             || dynamic_cast<studio::spatial::ReverbPlugin*> (plugin.get()) != nullptr
@@ -6755,17 +6734,16 @@ private:
             { "Compressor", te::CompressorPlugin::xmlTypeName },
             { "Delay", te::DelayPlugin::xmlTypeName },
             { "Studio Spatial", studio::spatial::SourcePlugin::xmlTypeName },
-            { "Studio Reverb", studio::spatial::ReverbPlugin::xmlTypeName },
-            { "Studio Convolution", studio::spatial::ConvolutionPlugin::xmlTypeName }
+            { "Studio Reverb", studio::spatial::ReverbPlugin::xmlTypeName }
         };
         for (const auto& [label, type] : builtIns)
             effects.addItem (label, String (type) != studio::spatial::SourcePlugin::xmlTypeName
-                                    || (! studio::spatial::isRoomReturn (track) && ! studio::spatial::hasStageSource (track)), false,
+                                    || (! studio::spatial::isRoomReturn (track)  ), false,
                 trackMenuAction (id, [type] (StudioView& studio, te::AudioTrack& target)
             {
                 if (! studio.canInsertPlugin()) return;
                 if (String (type) == studio::spatial::SourcePlugin::xmlTypeName
-                    && (studio::spatial::isRoomReturn (target) || studio::spatial::hasStageSource (target) || target.edit.getTransport().isPlaying()))
+                    && (studio::spatial::isRoomReturn (target) || target.edit.getTransport().isPlaying()))
                 {
                     studio.pluginStatus ("Stop playback and select a regular audio or instrument track.");
                     return;
@@ -7973,8 +7951,8 @@ int StudioView::runUnifiedStageReview (const File& output)
         auto insertEdit = te::createEmptyEdit (engine, folder.getChildFile ("Insert review.tracktionedit"));
         if (!demo || !insertEdit) return fail ("create the separate insert project");
         auto track = insertEdit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*insertEdit), nullptr);
-        auto plugin = insertEdit->getPluginCache().createNewPlugin (ConvolutionPlugin::xmlTypeName, {});
-        auto* effect = dynamic_cast<ConvolutionPlugin*> (plugin.get());
+        auto plugin = insertEdit->getPluginCache().createNewPlugin (ReverbPlugin::xmlTypeName, {});
+        auto* effect = dynamic_cast<ReverbPlugin*> (plugin.get());
         if (!track || !effect) return fail ("prepare insert review track");
         track->pluginList.insertPlugin (plugin, 0, nullptr);
         if (adoptPhysicalStage (*insertEdit).failed()
@@ -8012,10 +7990,10 @@ int StudioView::runUnifiedStageReview (const File& output)
         spatialWorkspace.setAcousticPanelForReview (1);
         if (!capture ("acoustic-space-hybrid-engineer.png")) return fail ("capture Hybrid controls");
 
-        if (effect->select (convolution::encode ({ { catalog.id, demoId }, *demo })).failed())
+        if (effect->chooseSpace (convolution::encode ({ { catalog.id, demoId }, *demo })).failed())
             return fail ("load synthetic insert space");
-        ConvolutionWindow insert ([effect] { return effect; });
-        if (!savePanel (*insert.getContentComponent(), "convolution-insert.png")) return fail ("capture convolution insert");
+        ReverbWindow insert ([effect] { return effect; });
+        if (!savePanel (*insert.getContentComponent(), "unified-reverb.png")) return fail ("capture unified reverb");
         insert.setVisible (false);
         WorkshopWindow workshop ([&] { return insertEdit.get(); });
         const std::array<const char*, 3> workshopCaptures {

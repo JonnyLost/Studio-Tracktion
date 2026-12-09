@@ -799,8 +799,19 @@ void SpatialWorkspace::syncStage()
     const auto signal = liveGain ? "Stage audio on | Room send " + String (*liveGain, 1) + " dB"
         : enabled ? String ("Stage audio | Room send bypassed")
                   : hasTrack && ! found->placed ? String ("Unplaced | Drag this track onto the stage") : String ("Stage audio off");
+    String ownership;
+    if (enabled && track)
+        for (auto* plugin : track->pluginList)
+        {
+            const auto type = plugin->getPluginType();
+            if (type == "studioSpatialSourceV1" || type == "studioReverbV1" || type == "studioConvolutionV1")
+            {
+                ownership = " / Additional spatial or reverb insert is active";
+                break;
+            }
+        }
     stageStatus.setText (edit == nullptr ? "Create or open a project to place instruments." : ! supported()
-        ? "This project uses a newer spatial state version." : statusMessage.isNotEmpty() ? statusMessage : signal, dontSendNotification);
+        ? "This project uses a newer spatial state version." : statusMessage.isNotEmpty() ? statusMessage : signal + ownership, dontSendNotification);
     stageStatus.setTooltip (stageStatus.getText());
     const auto placed = (int) std::count_if (tracks.begin(), tracks.end(), [] (const auto& row) { return row.placed; });
     stageSummary.setText (tracks.empty() ? String ("Stage | Open a project to place tracks")
@@ -1204,7 +1215,25 @@ void SpatialWorkspace::showAcousticSpaces (bool useHybrid)
         if (split) split->set (active.splitMs);
         use.setEnabled (browser.selected() != nullptr && active.hybrid != useHybrid);
     }
-    browser.refresh();
+    std::vector<convolution::lib::LocatedPreset> modeled;
+    const auto addSpace=[&](String name, String category, String description, bool custom)
+    {
+        convolution::lib::Preset preset;
+        preset.name=name;
+        preset.category=category;
+        preset.description=description;
+        preset.collection=custom ? convolution::lib::Collection::user : convolution::lib::Collection::factory;
+        modeled.push_back({{acoustic::modeledLibrary,(custom ? "user:" : "factory:")+name},{},std::move(preset)});
+    };
+    for(const auto& preset : factoryRooms) addSpace(preset.name,preset.category,preset.description,false);
+    for(const auto& preset : library()) addSpace(nameOf(preset),"User","Saved Stage geometry",true);
+    browser.setModeled(std::move(modeled));
+    if (active.ref.presetId.isEmpty())
+    {
+        const auto current = activeRoom().isValid() ? nameOf(activeRoom()) : String("Chamber Hall");
+        const bool factory = std::any_of(factoryRooms.begin(),factoryRooms.end(),[&](const auto& p){return current==p.name;});
+        browser.setActive({acoustic::modeledLibrary,(factory ? "factory:" : "user:")+current});
+    }
     use.setEnabled (browser.selected() != nullptr);
     auto& options = panel->make<TextButton> ("Library options");
     browser.onChoose = [&use] (const auto&) { use.setEnabled (true); };
@@ -1215,8 +1244,30 @@ void SpatialWorkspace::showAcousticSpaces (bool useHybrid)
         if (!safe || safe->edit != project || !safe->editable) return;
         const auto* item = browser.selected();
         if (item == nullptr) return;
+        if (item->ref.libraryId == acoustic::modeledLibrary)
+        {
+            std::optional<Room> modeledRoom;
+            if (item->ref.presetId.startsWith("factory:"))
+            {
+                for (const auto& p : factoryRooms) if (item->preset.name==p.name) {modeledRoom=p.room; break;}
+            }
+            else
+            {
+                const auto preset=namedChild(safe->library(),item->preset.name);
+                if (preset.isValid()) modeledRoom=readRoom(preset);
+            }
+            if (!modeledRoom) return;
+            if (convolution::selected(safe->scene()))
+            {
+                const auto result=setStageConvolution(*project,{});
+                if (result.failed()) {safe->setStatus(result.getErrorMessage()); return;}
+            }
+            safe->apply(*modeledRoom,item->preset.name);
+            panel->dismiss();
+            return;
+        }
         convolution::Selection selection {item->ref, item->preset};
-        selection.hybrid = useHybrid;
+        selection.hybrid = useHybrid || acoustic::preferredMode(item->preset)==acoustic::Mode::hybrid;
         selection.splitMs = split ? split->get() : active.splitMs;
         const auto result = setStageConvolution (*project, convolution::encode (selection));
         safe->setStatus (result.getErrorMessage());
@@ -1852,7 +1903,7 @@ void SpatialWorkspace::syncRooms()
     roomOptions.setEnabled (canIR && ! irMode);
     roomOptions.setButtonText ("Width, tone and quality");
     acousticSpaces.setEnabled (canIR);
-    acousticSpaces.setButtonText (irMode ? "Choose recorded space" : "Browse recorded spaces");
+    acousticSpaces.setButtonText ("Acoustic Spaces Library");
     applyRoom.setButtonText (irMode ? "Apply geometry / level" : "Apply Room");
     preDelay.setEnabled (! irMode);
     early.setEnabled (! irMode || hybridActive);
