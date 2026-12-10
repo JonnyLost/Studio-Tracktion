@@ -441,31 +441,64 @@ void draw (Graphics& g, const Scene& scene, Rectangle<int> crop, Rectangle<int> 
         g.reduceClipRegion (region.getSmallestIntegerContainer());
         const int count = jmin (snowRemaining, roundToInt (snowCap * layer.density));
         snowRemaining -= count;
-        const auto sample = [&] (float x, float y)
+        // All sizes are logical pixels, scaled with the Desk height. Use the
+        // same integer crop as the background, including the AA footprint.
+        Image::BitmapData mask (layer.image, Image::BitmapData::readOnly);
+        const float sx = float (crop.getWidth()) / destination.getWidth();
+        const float sy = float (crop.getHeight()) / destination.getHeight();
+        const float scale = jlimit (0.65f, 2.0f, destination.getHeight() / 720.0f);
+        const auto coverage = [&] (Point<float> p, float radius)
         {
-            const auto px = jlimit (0, layer.image.getWidth() - 1, int (x * layer.image.getWidth()));
-            const auto py = jlimit (0, layer.image.getHeight() - 1, int (y * layer.image.getHeight()));
-            return layer.image.getPixelAt (px, py).getFloatRed();
+            const auto left = int (std::floor (crop.getX() + (p.x - radius - 1.0f - destination.getX()) * sx));
+            const auto right = int (std::ceil (crop.getX() + (p.x + radius + 1.0f - destination.getX()) * sx));
+            const auto top = int (std::floor (crop.getY() + (p.y - radius - 1.0f - destination.getY()) * sy));
+            const auto bottom = int (std::ceil (crop.getY() + (p.y + radius + 1.0f - destination.getY()) * sy));
+            if (left < 0 || top < 0 || right >= mask.width || bottom >= mask.height) return 0.0f;
+            // Bound per-particle work even for very small destination sizes.
+            if (right - left > 64 || bottom - top > 64) return 0.0f;
+            int value = 255;
+            for (int y = top; y <= bottom; ++y)
+                for (int x = left; x <= right; ++x)
+                {
+                    value = jmin (value, int (mask.getPixelColour (x, y).getRed()));
+                    if (value == 0) return 0.0f;
+                }
+            return value / 255.0f;
         };
-        const float dx = 0.7f * crop.getWidth() / (destination.getWidth() * float (layer.image.getWidth()));
-        const float dy = 0.7f * crop.getHeight() / (destination.getHeight() * float (layer.image.getHeight()));
         Random random (layer.seed);
-        const auto initialPhase = float (elapsedMs * 0.00010 * layer.speed);
+        const double seconds = elapsedMs * 0.001;
+        const auto wrap = [] (double v) { return float (v - std::floor (v)); };
         for (int i = 0; i < count; ++i)
         {
             const float u = random.nextFloat();
             const float start = random.nextFloat();
-            const float fall = 0.55f + random.nextFloat();
-            const float t = start + initialPhase * fall;
-            const float v = t - std::floor (t);
-            const float x = layer.bounds.getX() + u * layer.bounds.getWidth();
+            const float variation = 0.75f + 0.5f * random.nextFloat();
+            const float phase = random.nextFloat() * MathConstants<float>::twoPi;
+            // Interleave depths so even Eco mode retains a mix of sizes.
+            const int depth = i % 5 < 2 ? 0 : (i % 5 < 4 ? 1 : 2);
+            constexpr float radii[] { 0.85f, 1.45f, 2.35f };
+            constexpr float speeds[] { 0.065f, 0.13f, 0.23f };
+            constexpr float alphas[] { 0.55f, 0.78f, 0.88f };
+            const double time = seconds * layer.speed;
+            const float radius = radii[depth] * scale * variation;
+            const float drift = wrap (u + time * (0.018 + 0.012 * depth)
+                                      + 0.035 * std::sin (time * 0.9 + phase)
+                                      - 0.035 * std::sin (phase));
+            const float v = wrap (start + time * speeds[depth] * variation);
+            const float x = layer.bounds.getX() + drift * layer.bounds.getWidth();
             const float y = layer.bounds.getY() + v * layer.bounds.getHeight();
-            const auto visible = jmin (sample (x, y), jmin (sample (x - dx, y - dy), sample (x + dx, y - dy)),
-                                       jmin (sample (x - dx, y + dy), sample (x + dx, y + dy)));
+            const auto point = map ({ x, y, 0, 0 }).getPosition();
+            const float visible = coverage (point, radius);
             if (visible <= 0.0f) continue;
-            auto point = map ({ x, y, 0, 0 }).getPosition();
-            g.setColour (Colours::white.withAlpha (0.65f * visible * layer.opacity));
-            g.fillEllipse (point.x - 0.7f, point.y - 0.7f, 1.4f, 1.4f);
+            const float alpha = alphas[depth] * visible * layer.opacity;
+            if (depth == 2)
+            {
+                g.setColour (Colours::white.withAlpha (alpha * 0.22f));
+                g.fillEllipse (point.x - radius, point.y - radius, 2 * radius, 2 * radius);
+            }
+            const float core = depth == 2 ? radius * 0.62f : radius;
+            g.setColour (Colours::white.withAlpha (alpha));
+            g.fillEllipse (point.x - core, point.y - core, 2 * core, 2 * core);
         }
     }
 }
