@@ -89,6 +89,51 @@ int main (int argc, char** argv)
                  && imports.findChildFiles (File::findDirectories, false, ".import-*").isEmpty(),
                  "cancelled import removes staging and preserves catalog");
 
+        // LE2.3: render a masked window with a narrow mullion, at a cropped
+        // aspect ratio. Compare distinct times and require exact repeatability.
+        Scene winter;
+        winter.base = Image (Image::RGB, 640, 360, true);
+        Layer snow;
+        snow.snow = true;
+        snow.bounds = { 0.1f, 0.1f, 0.8f, 0.8f };
+        snow.density = snow.speed = snow.opacity = 1.0f;
+        snow.seed = 1210;
+        snow.image = Image (Image::RGB, 640, 360, true);
+        {
+            Graphics g (snow.image);
+            g.fillAll (Colours::black);
+            g.setColour (Colours::white);
+            g.fillRect (64, 36, 255, 288);
+            g.fillRect (321, 36, 255, 288);
+        }
+        winter.layers.push_back (snow);
+        const Rectangle<int> crop (80, 0, 480, 360), dest (0, 0, 480, 360);
+        const auto renderSnow = [&] (double ms, int cap)
+        {
+            Image frame (Image::RGB, dest.getWidth(), dest.getHeight(), true);
+            Graphics g (frame);
+            g.fillAll (Colours::black);
+            draw (g, winter, crop, dest, ms, cap);
+            return frame;
+        };
+        const auto a = renderSnow (600, 96), b = renderSnow (1600, 96);
+        const auto repeat = renderSnow (600, 96), off = renderSnow (600, 0);
+        int visibleA = 0, visibleB = 0, changed = 0;
+        for (int y = 0; y < dest.getHeight(); ++y)
+            for (int x = 0; x < dest.getWidth(); ++x)
+            {
+                const auto ca = a.getPixelAt (x, y), cb = b.getPixelAt (x, y);
+                require (ca == repeat.getPixelAt (x, y), "snow deterministic at same time");
+                require (off.getPixelAt (x, y) == Colours::black, "snow off draws nothing");
+                if (ca != cb) ++changed;
+                if (ca != Colours::black || cb != Colours::black)
+                    require (snow.image.getPixelAt (x + crop.getX(), y).getRed() > 0,
+                             "layered flakes stay within window including mullion");
+                if (ca != Colours::black) ++visibleA;
+                if (cb != Colours::black) ++visibleB;
+            }
+        require (visibleA > 0 && visibleB > 0 && changed > 0, "snow visibly moves");
+
         if (argc > 1)
         {
             const File fixture (String::fromUTF8 (argv[1]));
