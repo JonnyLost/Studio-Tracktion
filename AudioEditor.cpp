@@ -5,6 +5,7 @@
 
 namespace te = tracktion;
 using namespace juce;
+using namespace tracktion::literals;
 using namespace studio::audio;
 
 namespace
