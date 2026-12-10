@@ -244,7 +244,21 @@ jobs:
       - name: Configure and build Studio
         id: studio-build
         run: |
-          brew install cmake pkg-config glib libsndfile
+          # Reuse runner-provided tools rather than rebuilding newer Homebrew
+          # releases on Intel or replacing the runner's existing Python links.
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1
+          missing=()
+          for formula in cmake pkgconf glib libsndfile; do
+            if ! brew list --versions "$formula" | grep -q .; then
+              missing+=("$formula")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            brew install "${missing[@]}"
+          fi
+          cmake --version
+          pkg-config --version
+          pkg-config --modversion glib-2.0 sndfile
           tools/soundfont/build-dependency.sh "$RUNNER_TEMP/soundfont" -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
           cmake -S . -B build -G Xcode \
             -DTRACKTION_ROOT="$RUNNER_TEMP/tracktion-engine" \
