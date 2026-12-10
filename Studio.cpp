@@ -3855,7 +3855,8 @@ private:
                 clip->setFadeOut (0_td);
                 if (command == Command::edgeFades)
                 {
-                    const auto edge = juce::jmin (0.03s, bounds.getLength() * 0.5);
+                    // Both operands must be Tracktion durations, not std::chrono seconds.
+                    const auto edge = juce::jmin (te::TimeDuration::fromSeconds (0.03), bounds.getLength() * 0.5);
                     clip->setFadeIn (edge);
                     clip->setFadeOut (edge);
                 }
