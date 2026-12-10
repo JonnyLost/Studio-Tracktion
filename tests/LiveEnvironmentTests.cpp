@@ -55,6 +55,7 @@ int main (int argc, char** argv)
         {
             Image target (Image::RGB, 20, 20, true);
             Graphics g (target);
+            g.fillAll (Colours::black);
             draw (g, scene, { 10, 0, 20, 20 }, target.getBounds(), elapsed, 16);
             require (target.getPixelAt (0, 0) == Colours::black, "clip to sprite bounds");
             return target.getPixelAt (10, 10);
@@ -102,6 +103,7 @@ int main (int argc, char** argv)
             snowfall.layers.erase (snowfall.layers.begin());
             Image snowFrame (Image::RGB, 547, 305, true);
             Graphics snowGraphics (snowFrame);
+            snowGraphics.fillAll (Colours::black);
             draw (snowGraphics, snowfall, snowFrame.getBounds(), snowFrame.getBounds(), 600, 48);
             int visible = 0;
             for (int y = 0; y < snowFrame.getHeight(); ++y)
