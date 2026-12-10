@@ -120,7 +120,7 @@ private:
         StudioEnvironmentWelcome& owner;
     } animationTimer { *this };
     double animationElapsed = 0, animationTick = 0;
-    int animationQuality = 1;
+    int animationQuality = 1, snowfallIntensity = 1;
     bool liveEnabled = true, pauseOnBattery = true, reduceMotion = true;
 
     juce::TextButton openProject { "Open Project..." }, continueButton { "Continue to Studio" },
