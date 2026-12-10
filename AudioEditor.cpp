@@ -618,7 +618,17 @@ bool StudioAudioEditor::keyPressed (const KeyPress& key)
 {
     const auto mods = key.getModifiers();
     const auto code = key.getKeyCode();
-    if (clip == nullptr || mods.isCommandDown() || mods.isAltDown() || mods.isCtrlDown()) return false;
+    if (clip == nullptr) return false;
+    if (mods.isCommandDown() && ! mods.isAltDown() && ! mods.isShiftDown())
+    {
+        if (! canUseTransport || clip->edit.getTransport().isPlaying()) return false;
+        const auto character = CharacterFunctions::toLowerCase (key.getTextCharacter());
+        if (mapped && overview.sampleRate > 0 && hasRange() && character == 'c') { send (Command::copyRange); return true; }
+        if (mapped && overview.sampleRate > 0 && hasRange() && character == 'x') { send (Command::cutRange); return true; }
+        if (character == 'v') { send (Command::pasteRange); return true; }
+        return false;
+    }
+    if (mods.isAltDown() || mods.isCtrlDown()) return false;
     if (code == KeyPress::deleteKey || code == KeyPress::backspaceKey)
     {
         // StudioView handles whole-region deletion when the arrangement has focus.
@@ -683,9 +693,27 @@ void StudioAudioEditor::showEditMenu()
     // Copy a source-aligned range into the shared arrangement clipboard.
     // Restrict this first version to unfaded regions: slicing an existing
     // fade needs an explicit envelope-preservation policy.
-    const bool plainRange = editable && hasRange() && rangeEnd - rangeStart >= 0.001
+    const bool plainSource = editable && clip->getNumTakes (true) == 0
         && clip->getFadeIn() == 0_td && clip->getFadeOut() == 0_td && ! clip->getAutoCrossfade();
-    add ("Copy range (paste in arrangement)", plainRange, Command::copyRange);
+    const bool plainRange = plainSource && hasRange() && rangeEnd - rangeStart >= 0.001;
+    add ("Copy audio range", plainRange, Command::copyRange);
+    add ("Cut audio range", plainRange && (!rangeInside || rangeStart == 0 || rangeEnd == mapping.duration || splitRange), Command::cutRange);
+    add ("Paste audio range at playhead (new region)", editable, Command::pasteRange);
+    PopupMenu slipMenu;
+    const auto slip = [&] (const char* label, bool enabled, Command command)
+    {
+        const SafePointer<StudioAudioEditor> safe (this);
+        slipMenu.addItem (label, enabled, false, [safe, id, edit, command]
+        {
+            if (safe != nullptr && safe->clip != nullptr && &safe->clip->edit == edit && safe->clip->itemID == id)
+                safe->send (command);
+        });
+    };
+    slip ("Earlier source - 1 sample", plainSource, Command::slipEarlier);
+    slip ("Later source + 1 sample", plainSource, Command::slipLater);
+    slip ("Earlier source - 10 ms", plainSource, Command::slipEarlier10ms);
+    slip ("Later source + 10 ms", plainSource, Command::slipLater10ms);
+    menu.addSubMenu ("Slip source (keep region position)", slipMenu, plainSource);
     menu.addSeparator();
     add ("Clip gain +3 dB", editable && clip->getGainDB() < 24.0f, Command::gainUp);
     add ("Clip gain -3 dB", editable && clip->getGainDB() > -100.0f, Command::gainDown);
@@ -697,6 +725,19 @@ void StudioAudioEditor::showEditMenu()
     add ("Fade out across selected trailing range", manualFades && hasRange() && rangeEnd == mapping.duration, Command::fadeOutRange);
     add ("Apply short edge fades", manualFades, Command::edgeFades);
     add ("Clear manual fades", manualFades, Command::clearFades);
+    PopupMenu curves;
+    for (const auto& [label, command] : std::initializer_list<std::pair<const char*, Command>> {
+         { "Linear", Command::fadeLinear }, { "Convex", Command::fadeConvex },
+         { "Concave", Command::fadeConcave }, { "S-curve", Command::fadeSCurve } })
+    {
+        const SafePointer<StudioAudioEditor> safe (this);
+        curves.addItem (label, manualFades, false, [safe, id, edit, command]
+        {
+            if (safe != nullptr && safe->clip != nullptr && &safe->clip->edit == edit && safe->clip->itemID == id)
+                safe->send (command);
+        });
+    }
+    menu.addSubMenu ("Fade curve (both edges)", curves, manualFades);
     menu.addSeparator();
 
     PopupMenu snapMenu;
@@ -739,7 +780,8 @@ void StudioAudioEditor::send (Command command)
     const auto point = timeline (hasRange() && command == Command::seek ? rangeStart : cursor);
     const bool useRange = command == Command::audition || command == Command::loop
         || command == Command::splitRange || command == Command::trimRange || command == Command::deleteRange
-        || command == Command::copyRange || command == Command::fadeInRange || command == Command::fadeOutRange;
+        || command == Command::copyRange || command == Command::cutRange
+        || command == Command::fadeInRange || command == Command::fadeOutRange;
     if (useRange && ! hasRange()) return;
     onCommand (command, clip->itemID,
                useRange ? te::TimeRange (timeline (rangeStart), timeline (rangeEnd)) : te::TimeRange (point, point));

@@ -3042,6 +3042,7 @@ private:
     };
     std::vector<RegionClipboardItem> regionClipboard;
     int clipboardBaseTrack = 0;
+    bool audioRangeClipboard = false;
 
 
     Label title, message, trackDetails, workspaceTitle,
@@ -3800,15 +3801,62 @@ private:
             return;
 
         auto& history = edit->getUndoManager();
-        if (command == Command::copyRange)
+        const bool simpleSource = ! clip->isLooping() && ! clip->getAutoTempo() && ! clip->getAutoPitch()
+            && ! clip->getWarpTime() && ! clip->getIsReversed() && ! clip->isUsingARA()
+            && clip->getPitchChange() == 0 && clip->getTransposeSemiTones (false) == 0
+            && clip->getClipEffects() == nullptr && clip->getNumTakes (true) == 0
+            && clip->getFadeInBehaviour() == te::AudioClipBase::gainFade
+            && clip->getFadeOutBehaviour() == te::AudioClipBase::gainFade
+            && std::isfinite (clip->getSpeedRatio()) && clip->getSpeedRatio() > 0.0;
+        const bool plainRange = simpleSource && clip->getFadeIn() == 0_td
+            && clip->getFadeOut() == 0_td && ! clip->getAutoCrossfade();
+        if (command == Command::pasteRange)
         {
-            if (range.getLength() < 0.001s || clip->getFadeIn() != 0_td
-                || clip->getFadeOut() != 0_td || clip->getAutoCrossfade()
-                || clip->isLooping() || clip->getAutoTempo() || clip->getAutoPitch()
-                || clip->getWarpTime() || clip->getIsReversed() || clip->isUsingARA()
-                || clip->getPitchChange() != 0 || clip->getTransposeSemiTones (false) != 0
-                || clip->getClipEffects() != nullptr)
+            if (! audioRangeClipboard || regionClipboard.size() != 1)
+            {
+                message.setText ("Copy or cut an audio range first.", dontSendNotification);
                 return;
+            }
+            if (auto* destination = dynamic_cast<te::AudioTrack*> (clip->getTrack()))
+                pasteRegions (destination);
+            return;
+        }
+        if (command == Command::slipEarlier || command == Command::slipLater
+            || command == Command::slipEarlier10ms || command == Command::slipLater10ms)
+        {
+            if (! plainRange || ! clip->getOriginalFile().existsAsFile()) return;
+            const auto rate = clip->getAudioFile().getInfo().sampleRate;
+            const auto speed = clip->getSpeedRatio();
+            const auto sourceSeconds = clip->getSourceLength().inSeconds();
+            if (! std::isfinite (rate) || rate <= 0 || ! std::isfinite (sourceSeconds) || sourceSeconds <= 0) return;
+            const auto maxOffset = sourceSeconds / speed - bounds.getLength().inSeconds();
+            if (maxOffset < 0) return;
+            const bool earlier = command == Command::slipEarlier || command == Command::slipEarlier10ms;
+            const bool coarse = command == Command::slipEarlier10ms || command == Command::slipLater10ms;
+            const auto frames = coarse ? std::max (1.0, std::round (rate * 0.010)) : 1.0;
+            const auto oldOffset = clip->getPosition().getOffset().inSeconds();
+            const auto nextFrame = std::round (oldOffset * rate * speed) + (earlier ? -frames : frames);
+            const auto next = std::clamp (nextFrame, 0.0, std::floor (maxOffset * rate * speed + 1e-7)) / (rate * speed);
+            if (std::abs (next - oldOffset) < 1e-12) return;
+            history.beginNewTransaction ("Slip audio source");
+            clip->setOffset (te::TimeDuration::fromSeconds (next));
+            history.beginNewTransaction();
+            return;
+        }
+
+        std::vector<RegionClipboardItem> pendingCut;
+        int pendingCutTrack = -1;
+        const auto publishCut = [&]
+        {
+            if (pendingCut.empty()) return;
+            regionClipboard = std::move (pendingCut);
+            clipboardBaseTrack = pendingCutTrack;
+            audioRangeClipboard = true;
+            message.setText ("Audio range cut. Paste at playhead to create a separate region.", dontSendNotification);
+        };
+        if (command == Command::copyRange || command == Command::cutRange)
+        {
+            if (range.getLength() < 0.001s || ! plainRange) return;
 
             const auto tracks = te::getAudioTracks (*edit);
             const int index = tracks.indexOf (dynamic_cast<te::AudioTrack*> (clip->getTrack()));
@@ -3820,11 +3868,29 @@ private:
             state.setProperty (te::IDs::length, range.getLength().inSeconds(), nullptr);
             state.setProperty (te::IDs::offset, (clip->getPosition().getOffset()
                                                  + (range.getStart() - bounds.getStart())).inSeconds(), nullptr);
-            regionClipboard = { { te::ClipCopy::fromClipboardState (state, original.wasInLauncher()), 0.0, 0 } };
-            clipboardBaseTrack = index;
-            message.setText ("Audio range copied. Select a destination track and seek, then use Paste in the arrangement.",
-                             dontSendNotification);
-            return;
+            if (command == Command::copyRange)
+            {
+                regionClipboard = { { te::ClipCopy::fromClipboardState (state, original.wasInLauncher()), 0.0, 0 } };
+                clipboardBaseTrack = index;
+                audioRangeClipboard = true;
+                message.setText ("Audio range copied. Paste at playhead to create a separate region.", dontSendNotification);
+                return;
+            }
+            pendingCut.push_back ({ te::ClipCopy::fromClipboardState (state, original.wasInLauncher()), 0.0, 0 });
+            pendingCutTrack = index;
+            if (range == bounds)
+            {
+                history.beginNewTransaction ("Cut audio range");
+                te::Clip::Ptr keepAlive = clip;
+                selection.deselectAll();
+                clip->removeFromParent();
+                history.beginNewTransaction();
+                publishCut();
+                return;
+            }
+            // Reuse the range deletion transaction. Publish the clipboard
+            // only after a successful edit; failed splits leave it untouched.
+            command = Command::deleteRange;
         }
 
         if (command == Command::gainUp || command == Command::gainDown || command == Command::gainReset)
@@ -3838,6 +3904,20 @@ private:
             return;
         }
 
+        if (command == Command::fadeLinear || command == Command::fadeConvex
+            || command == Command::fadeConcave || command == Command::fadeSCurve)
+        {
+            if (clip->getAutoCrossfade() || clip->getFadeInBehaviour() != te::AudioClipBase::gainFade
+                || clip->getFadeOutBehaviour() != te::AudioClipBase::gainFade) return;
+            const auto curve = command == Command::fadeLinear ? te::AudioFadeCurve::linear
+                : command == Command::fadeConvex ? te::AudioFadeCurve::convex
+                : command == Command::fadeConcave ? te::AudioFadeCurve::concave : te::AudioFadeCurve::sCurve;
+            history.beginNewTransaction ("Choose audio fade curve");
+            clip->setFadeInType (curve);
+            clip->setFadeOutType (curve);
+            history.beginNewTransaction();
+            return;
+        }
         if (command == Command::fadeInRange || command == Command::fadeOutRange
             || command == Command::edgeFades || command == Command::clearFades)
         {
@@ -3887,10 +3967,11 @@ private:
             if (range.isEmpty() || (atLeft && atRight)) return;
             if (atLeft || atRight)
             {
-                history.beginNewTransaction ("Delete audio range");
+                history.beginNewTransaction (pendingCut.empty() ? "Delete audio range" : "Cut audio range");
                 if (atLeft) clip->setStart (end, true, false);
                 else clip->setEnd (start, true);
                 history.beginNewTransaction();
+                publishCut();
                 return;
             }
         }
@@ -3905,7 +3986,7 @@ private:
         if ((! splitStart && ! splitEnd) || (splitStart && ! canSplit (start))
             || (splitEnd && ! canSplit (end)) || (splitStart && splitEnd && end - start < 0.001s)) return;
 
-        history.beginNewTransaction (removing ? "Delete audio range"
+        history.beginNewTransaction (removing ? (pendingCut.empty() ? "Delete audio range" : "Cut audio range")
                                               : command == Command::split ? "Split audio at cursor" : "Split audio at range");
         auto* right = splitEnd ? track->splitClip (*clip, end) : nullptr;
         if (splitEnd && right == nullptr)
@@ -3919,6 +4000,7 @@ private:
             {
                 if (removing) middle->removeFromParent();
                 selection.selectOnly (removing ? right : middle);
+                publishCut();
             }
             else if (splitEnd)
                 history.undoCurrentTransactionOnly();
@@ -4360,7 +4442,7 @@ private:
             message.setText ("Select one or more regions in the arrangement first.", dontSendNotification);
             return;
         }
-        regionClipboard.clear();
+        regionClipboard.clear(); audioRangeClipboard = false;
         const auto tracks = te::getAudioTracks (*edit);
         double earliest = std::numeric_limits<double>::max();
         int firstTrack = tracks.size();
@@ -4390,13 +4472,13 @@ private:
                          dontSendNotification);
     }
 
-    void pasteRegions()
+    void pasteRegions (te::AudioTrack* destination = nullptr)
     {
         if (edit == nullptr || regionClipboard.empty())
             return;
         const auto tracks = te::getAudioTracks (*edit);
         int baseTrack = clipboardBaseTrack;
-        if (auto* chosen = selectedTrack())
+        if (auto* chosen = destination != nullptr ? destination : selectedTrack())
             baseTrack = tracks.indexOf (chosen);
         if (! isPositiveAndBelow (baseTrack, tracks.size()))
             return;
@@ -4419,6 +4501,7 @@ private:
         }
         if (last != nullptr)
             selection.selectOnly (last.get());
+        if (destination != nullptr) edit->getUndoManager().beginNewTransaction();
         message.setText (String (pasted) + " region(s) pasted at the playhead.", dontSendNotification);
     }
 
@@ -5563,7 +5646,7 @@ private:
         dockedKeyboardTarget = {};
         audioEditor.setClip (nullptr);
         piano.setClip (nullptr);
-        regionClipboard.clear();
+        regionClipboard.clear(); audioRangeClipboard = false;
         rememberInstrumentWorkspace();
         instrumentWorkspace.setProject (document);
         dockMode = instrumentWorkspace.rememberedLayout();
@@ -10810,7 +10893,28 @@ int StudioView::runNativeProjectReview()
             || ! close (double (state[te::IDs::length]), (time (2999) - time (1001)).inSeconds()))
             return fail ("clipboard range preserves source alignment");
     }
-    regionClipboard.clear();
+    regionClipboard.clear(); audioRangeClipboard = false;
+    command (StudioAudioEditor::Command::cutRange, { time (1001), time (2999) });
+    if (! audioRangeClipboard || regionClipboard.size() != 1 || tracks[1]->getClips().size() != 2
+        || ! close (wave->getPosition().getEnd().inSeconds(), time (1001).inSeconds()))
+        return fail ("cut interior audio range and retain clipboard");
+    edit->undo();
+    if (tracks[1]->getClips().size() != 1 || ! close (wave->getPosition().getEnd().inSeconds(), 0.1))
+        return fail ("undo audio cut in one transaction");
+    openAudioEditor (waveId);
+    edit->getTransport().setPosition (time (4800));
+    command (StudioAudioEditor::Command::pasteRange, { time (0), time (0) });
+    auto* pastedRange = selection.getItemsOfType<te::WaveAudioClip>().getFirst();
+    if (tracks[1]->getClips().size() != 2 || pastedRange == nullptr || pastedRange == wave.get()
+        || ! close (pastedRange->getPosition().getStart().inSeconds(), 0.1)
+        || ! close (pastedRange->getPosition().getOffset().inSeconds(), time (1001).inSeconds())
+        || ! close (pastedRange->getPosition().getLength().inSeconds(), (time (2999)-time (1001)).inSeconds())
+        || pastedRange->getOriginalFile() != wavePath)
+        return fail ("paste audio range at playhead retains source alignment");
+    edit->undo();
+    if (tracks[1]->getClips().size() != 1) return fail ("undo audio range paste");
+    openAudioEditor (waveId);
+    regionClipboard.clear(); audioRangeClipboard = false;
     const float initialGain = wave->getGainDB();
     command (StudioAudioEditor::Command::gainDown, { time (0), time (0) });
     if (! close (wave->getGainDB(), juce::jmax (-100.0f, initialGain - 3.0f)))
@@ -10829,6 +10933,12 @@ int StudioView::runNativeProjectReview()
     command (StudioAudioEditor::Command::edgeFades, { time (0), time (0) });
     if (! close (wave->getFadeIn().inSeconds(), 0.03) || ! close (wave->getFadeOut().inSeconds(), 0.03))
         return fail ("short manual edge fades");
+    const auto originalCurve = wave->getFadeInType();
+    command (StudioAudioEditor::Command::fadeSCurve, { time (0), time (0) });
+    if (wave->getFadeInType() != te::AudioFadeCurve::sCurve || wave->getFadeOutType() != te::AudioFadeCurve::sCurve)
+        return fail ("native fade curves");
+    edit->undo();
+    if (wave->getFadeInType() != originalCurve) return fail ("undo fade curve");
     command (StudioAudioEditor::Command::clearFades, { time (0), time (0) });
     if (wave->getFadeIn() != 0_td || wave->getFadeOut() != 0_td || SHA256 (wavePath) != originalHash)
         return fail ("clear fades without changing source media");
@@ -10858,6 +10968,14 @@ int StudioView::runNativeProjectReview()
     command (StudioAudioEditor::Command::trimRange, { time (1001), time (2999) });
     if (! close (wave->getPosition().getOffset().inSeconds(), time (1001).inSeconds()))
         return fail ("trim preserves source alignment");
+    const auto beforeSlip = wave->getPosition();
+    command (StudioAudioEditor::Command::slipLater, { time (1001), time (1001) });
+    if (wave->getPosition().time != beforeSlip.time
+        || ! close (wave->getPosition().getOffset().inSeconds(), time (1002).inSeconds()))
+        return fail ("sample slip preserves region placement");
+    edit->undo();
+    if (! close (wave->getPosition().getOffset().inSeconds(), time (1001).inSeconds()))
+        return fail ("undo sample slip");
     edit->undo();
     if (! close (wave->getPosition().getEnd().inSeconds(), 0.1)) return fail ("undo audio trim");
     edit->redo();
