@@ -1,9 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#if defined(__APPLE__)
-#include <IOKit/ps/IOPowerSources.h>
-#include <IOKit/ps/IOPSKeys.h>
-#endif
-
 #include "StudioEnvironments.h"
 #include "StudioProjectTemplates.h"
 #include "DailyPreludeCatalog.h"
@@ -14,11 +9,11 @@
 #include <algorithm>
 #include <array>
 
-
 namespace studio
 {
 #if JUCE_MAC
 bool deskMotionAllowed();
+bool deskOnACPower();
 #endif
 using namespace juce;
 
@@ -856,13 +851,7 @@ void StudioEnvironmentWelcome::reconcileAnimation()
     else allowed = false;
    #if JUCE_MAC
     if (allowed && reduceMotion) allowed = deskMotionAllowed();
-    if (allowed && pauseOnBattery)
-    {
-        auto info = IOPSCopyPowerSourcesInfo();
-        auto type = info != nullptr ? IOPSGetProvidingPowerSourceType (info) : nullptr;
-        allowed = type != nullptr && CFEqual (type, CFSTR (kIOPSACPowerValue));
-        if (info != nullptr) CFRelease (info);
-    }
+    if (allowed && pauseOnBattery) allowed = deskOnACPower();
    #else
     if (reduceMotion || pauseOnBattery) allowed = false;
    #endif
