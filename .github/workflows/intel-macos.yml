@@ -257,8 +257,15 @@ jobs:
           git -C "$RUNNER_TEMP/tracktion-engine" -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1
       - name: Configure and build Studio
         id: studio-build
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_UPGRADE: 1
         run: |
-          brew install cmake pkg-config glib libsndfile
+          for dependency in cmake pkg-config glib libsndfile; do
+            if [[ -z "$(brew list --versions "$dependency" 2>/dev/null)" ]]; then
+              brew install "$dependency"
+            fi
+          done
           tools/soundfont/build-dependency.sh "$RUNNER_TEMP/soundfont" -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
           cmake -S . -B build -G Xcode \
             -DTRACKTION_ROOT="$RUNNER_TEMP/tracktion-engine" -DSTUDIO_OPTIMIZE_PROJECT_XML=ON -DSTUDIO_LIFECYCLE_PROBES=ON \
