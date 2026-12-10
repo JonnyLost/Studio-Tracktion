@@ -3800,6 +3800,72 @@ private:
             return;
 
         auto& history = edit->getUndoManager();
+        if (command == Command::copyRange)
+        {
+            if (range.getLength() < 0.001s || clip->getFadeIn() != 0_td
+                || clip->getFadeOut() != 0_td || clip->getAutoCrossfade()
+                || clip->isLooping() || clip->getAutoTempo() || clip->getAutoPitch()
+                || clip->getWarpTime() || clip->getIsReversed() || clip->isUsingARA()
+                || clip->getPitchChange() != 0 || clip->getTransposeSemiTones (false) != 0
+                || clip->getClipEffects() != nullptr)
+                return;
+
+            const auto tracks = te::getAudioTracks (*edit);
+            const int index = tracks.indexOf (dynamic_cast<te::AudioTrack*> (clip->getTrack()));
+            if (index < 0) return;
+            // Snapshot only: no temporary live clip and no undoable source mutation.
+            const auto original = te::ClipCopy::fromClip (*clip);
+            auto state = original.getState().createCopy();
+            state.setProperty (te::IDs::start, range.getStart().inSeconds(), nullptr);
+            state.setProperty (te::IDs::length, range.getLength().inSeconds(), nullptr);
+            state.setProperty (te::IDs::offset, (clip->getPosition().getOffset()
+                                                 + (range.getStart() - bounds.getStart())).inSeconds(), nullptr);
+            regionClipboard = { { te::ClipCopy::fromClipboardState (state, original.wasInLauncher()), 0.0, 0 } };
+            clipboardBaseTrack = index;
+            message.setText ("Audio range copied. Select a destination track and seek, then use Paste in the arrangement.",
+                             dontSendNotification);
+            return;
+        }
+
+        if (command == Command::gainUp || command == Command::gainDown || command == Command::gainReset)
+        {
+            const float value = command == Command::gainReset ? 0.0f
+                : juce::jlimit (-100.0f, 24.0f, clip->getGainDB() + (command == Command::gainUp ? 3.0f : -3.0f));
+            if (value == clip->getGainDB()) return;
+            history.beginNewTransaction ("Adjust audio clip gain");
+            clip->setGainDB (value);
+            history.beginNewTransaction();
+            return;
+        }
+
+        if (command == Command::fadeInRange || command == Command::fadeOutRange
+            || command == Command::edgeFades || command == Command::clearFades)
+        {
+            if (clip->getAutoCrossfade() || clip->getFadeInBehaviour() != te::AudioClipBase::gainFade
+                || clip->getFadeOutBehaviour() != te::AudioClipBase::gainFade)
+                return;
+            if (command == Command::fadeInRange && (range.isEmpty() || range.getStart() != bounds.getStart())) return;
+            if (command == Command::fadeOutRange && (range.isEmpty() || range.getEnd() != bounds.getEnd())) return;
+            history.beginNewTransaction ("Edit audio clip fades");
+            if (command == Command::fadeInRange) clip->setFadeIn (range.getLength());
+            else if (command == Command::fadeOutRange) clip->setFadeOut (range.getLength());
+            else
+            {
+                clip->setFadeIn (0_td);
+                clip->setFadeOut (0_td);
+                if (command == Command::edgeFades)
+                {
+                    const auto edge = juce::jmin (0.03s, bounds.getLength() * 0.5);
+                    clip->setFadeIn (edge);
+                    clip->setFadeOut (edge);
+                }
+            }
+            history.beginNewTransaction();
+            return;
+        }
+        if (command != Command::trimRange && command != Command::split
+            && command != Command::splitRange && command != Command::deleteRange) return;
+
         if (command == Command::trimRange)
         {
             if (range.isEmpty() || bounds == range) return;
@@ -10733,6 +10799,38 @@ int StudioView::runNativeProjectReview()
     command (StudioAudioEditor::Command::seek, { time (1001), time (1001) });
     if (! close (edit->getTransport().getPosition().inSeconds(), time (1001).inSeconds()))
         return fail ("sample-accurate seek from Audio Editor");
+    command (StudioAudioEditor::Command::copyRange, { time (1001), time (2999) });
+    if (regionClipboard.size() != 1 || tracks[1]->getClips().size() != 1)
+        return fail ("copy range without modifying source region");
+    {
+        const auto& state = regionClipboard.front().copy.getState();
+        if (! close (double (state[te::IDs::start]), time (1001).inSeconds())
+            || ! close (double (state[te::IDs::offset]), time (1001).inSeconds())
+            || ! close (double (state[te::IDs::length]), (time (2999) - time (1001)).inSeconds()))
+            return fail ("clipboard range preserves source alignment");
+    }
+    regionClipboard.clear();
+    const float initialGain = wave->getGainDB();
+    command (StudioAudioEditor::Command::gainDown, { time (0), time (0) });
+    if (! close (wave->getGainDB(), juce::jmax (-100.0f, initialGain - 3.0f)))
+        return fail ("audio clip gain");
+    edit->undo();
+    if (! close (wave->getGainDB(), initialGain)) return fail ("undo audio clip gain");
+    edit->redo();
+    if (! close (wave->getGainDB(), juce::jmax (-100.0f, initialGain - 3.0f)))
+        return fail ("redo audio clip gain");
+    edit->undo();
+    command (StudioAudioEditor::Command::fadeInRange, { time (0), time (1001) });
+    if (! close (wave->getFadeIn().inSeconds(), time (1001).inSeconds()))
+        return fail ("range based fade in");
+    edit->undo();
+    if (wave->getFadeIn() != 0_td) return fail ("undo audio fade");
+    command (StudioAudioEditor::Command::edgeFades, { time (0), time (0) });
+    if (! close (wave->getFadeIn().inSeconds(), 0.03) || ! close (wave->getFadeOut().inSeconds(), 0.03))
+        return fail ("short manual edge fades");
+    command (StudioAudioEditor::Command::clearFades, { time (0), time (0) });
+    if (wave->getFadeIn() != 0_td || wave->getFadeOut() != 0_td || SHA256 (wavePath) != originalHash)
+        return fail ("clear fades without changing source media");
     command (StudioAudioEditor::Command::splitRange, { time (1001), time (2999) });
     if (tracks[1]->getClips().size() != 3) return fail ("split at both sample boundaries");
     const auto* middle = selection.getItemsOfType<te::WaveAudioClip>().getFirst();

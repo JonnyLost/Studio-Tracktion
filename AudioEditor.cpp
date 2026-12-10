@@ -247,6 +247,7 @@ void StudioAudioEditor::updateLabels()
                         + String (overview.bits) + "-bit " + overview.format
                         + "  |  " + String (overview.channels) + " ch  |  Region " + timeText (mapping.duration)
                         + "  |  Offset " + timeText (mapping.offset);
+        description += "  |  Gain " + String (clip->getGainDB(), 1) + " dB";
         if (source == File {} || overview.status == Status::missing)
             description += "  |  Missing media. Use the project's audio relink command.";
         else if (overview.status == Status::unreadable)
@@ -678,6 +679,25 @@ void StudioAudioEditor::showEditMenu()
     add ("Delete range", editable && rangeInside
          && (rangeStart == 0 || rangeEnd == mapping.duration || splitRange), Command::deleteRange);
 
+    // Copy a source-aligned range into the shared arrangement clipboard.
+    // Restrict this first version to unfaded regions: slicing an existing
+    // fade needs an explicit envelope-preservation policy.
+    const bool plainRange = editable && hasRange() && rangeEnd - rangeStart >= 0.001
+        && clip->getFadeIn() == 0_td && clip->getFadeOut() == 0_td && ! clip->getAutoCrossfade();
+    add ("Copy range (paste in arrangement)", plainRange, Command::copyRange);
+    menu.addSeparator();
+    add ("Clip gain +3 dB", editable && clip->getGainDB() < 24.0f, Command::gainUp);
+    add ("Clip gain -3 dB", editable && clip->getGainDB() > -100.0f, Command::gainDown);
+    add ("Reset clip gain (0 dB)", editable && clip->getGainDB() != 0.0f, Command::gainReset);
+    const bool manualFades = editable && ! clip->getAutoCrossfade()
+        && clip->getFadeInBehaviour() == te::AudioClipBase::gainFade
+        && clip->getFadeOutBehaviour() == te::AudioClipBase::gainFade;
+    add ("Fade in across selected leading range", manualFades && hasRange() && rangeStart == 0, Command::fadeInRange);
+    add ("Fade out across selected trailing range", manualFades && hasRange() && rangeEnd == mapping.duration, Command::fadeOutRange);
+    add ("Apply short edge fades", manualFades, Command::edgeFades);
+    add ("Clear manual fades", manualFades, Command::clearFades);
+    menu.addSeparator();
+
     PopupMenu snapMenu;
     for (const auto& [label, mode] : std::initializer_list<std::pair<const char*, Snap>> {
          { "Samples", Snap::samples }, { "Arrangement grid", Snap::musical }, { "10 milliseconds", Snap::milliseconds } })
@@ -717,7 +737,8 @@ void StudioAudioEditor::send (Command command)
     };
     const auto point = timeline (hasRange() && command == Command::seek ? rangeStart : cursor);
     const bool useRange = command == Command::audition || command == Command::loop
-        || command == Command::splitRange || command == Command::trimRange || command == Command::deleteRange;
+        || command == Command::splitRange || command == Command::trimRange || command == Command::deleteRange
+        || command == Command::copyRange || command == Command::fadeInRange || command == Command::fadeOutRange;
     if (useRange && ! hasRange()) return;
     onCommand (command, clip->itemID,
                useRange ? te::TimeRange (timeline (rangeStart), timeline (rangeEnd)) : te::TimeRange (point, point));

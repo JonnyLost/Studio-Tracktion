@@ -8,7 +8,7 @@
 class StudioAudioEditor final : public juce::Component, private juce::ScrollBar::Listener
 {
 public:
-    enum class Command { seek, audition, loop, split, splitRange, trimRange, deleteRange, undo, redo, relink };
+    enum class Command { seek, audition, loop, split, splitRange, trimRange, deleteRange, copyRange, gainUp, gainDown, gainReset, fadeInRange, fadeOutRange, edgeFades, clearFades, undo, redo, relink };
 
     StudioAudioEditor();
     ~StudioAudioEditor() override;
