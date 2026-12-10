@@ -37,6 +37,7 @@ constexpr auto selectionKey = "studio.environments.selectionV2";
 constexpr auto favoriteIdsKey = "studio.environments.favoritesV2";
 constexpr auto liveKey = "studio.environments.liveEnabled";
 constexpr auto qualityKey = "studio.environments.animationQuality";
+constexpr auto snowfallKey = "studio.environments.snowfallIntensity";
 constexpr auto batteryKey = "studio.environments.pauseOnBattery";
 constexpr auto motionKey = "studio.environments.followReduceMotion";
 constexpr auto recentKey = "studio.projects.recent";
@@ -205,6 +206,7 @@ StudioEnvironmentWelcome::StudioEnvironmentWelcome (PropertiesFile& prefs) : pre
     }
     liveEnabled = preferences.getBoolValue (liveKey, true);
     animationQuality = jlimit (0, 2, preferences.getIntValue (qualityKey, 1));
+    snowfallIntensity = jlimit (0, 3, preferences.getIntValue (snowfallKey, 1));
     pauseOnBattery = preferences.getBoolValue (batteryKey, true);
     reduceMotion = preferences.getBoolValue (motionKey, true);
     launchEnabled = preferences.getBoolValue (showKey, true);
@@ -693,6 +695,17 @@ void StudioEnvironmentWelcome::showBackgroundSettings()
             safe->reconcileAnimation();
         });
     menu.addSubMenu ("Animation Quality", quality);
+    PopupMenu snowfall;
+    const char* snowfallNames[] { "Light", "Normal", "Heavy", "Off" };
+    for (int i = 0; i < 4; ++i)
+        snowfall.addItem (snowfallNames[i], true, snowfallIntensity == i, [safe, i]
+        {
+            if (safe == nullptr) return;
+            safe->snowfallIntensity = i;
+            safe->persistPreferences();
+            safe->repaint();
+        });
+    menu.addSubMenu ("Snowfall Intensity", snowfall);
     menu.addItem ("Pause on Battery", true, pauseOnBattery, [safe]
     {
         if (safe == nullptr) return;
@@ -797,6 +810,7 @@ void StudioEnvironmentWelcome::persistPreferences()
     preferences.setValue (favoriteIdsKey, favourites.joinIntoString (","));
     preferences.setValue (liveKey, liveEnabled);
     preferences.setValue (qualityKey, animationQuality);
+    preferences.setValue (snowfallKey, snowfallIntensity);
     preferences.setValue (batteryKey, pauseOnBattery);
     preferences.setValue (motionKey, reduceMotion);
     preferences.saveIfNeeded();
@@ -1100,8 +1114,9 @@ void StudioEnvironmentWelcome::paint (Graphics& g)
     if (animationTimer.isTimerRunning())
     {
         constexpr int caps[] { 16, 48, 96 };
+        constexpr float density[] { 0.35f, 0.75f, 1.0f, 0.0f };
         live::draw (g, liveScene, cropToFill (artwork, bounds.toFloat()).getSmallestIntegerContainer(),
-                    bounds, animationElapsed, caps[animationQuality]);
+                    bounds, animationElapsed, roundToInt (caps[animationQuality] * density[snowfallIntensity]));
     }
     for (auto panel : { identityPanel, recentPanel, preludePanel, listeningMini.getBounds(), journal.getBounds() })
     {
