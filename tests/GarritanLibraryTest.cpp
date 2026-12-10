@@ -350,7 +350,7 @@ int runLibraryTest()
         const auto nested=defs.getChildFile("Nested");
         if(nested.createDirectory().failed()
             ||!nested.getChildFile("Part.sfz").replaceWithText("#include \"Leaf.sfz\"\n")
-            ||!defs.getChildFile("Leaf.sfz").replaceWithText("<region> sample=$B_one.audio key=C4 offset_oncc64=128\n")
+            ||!defs.getChildFile("Leaf.sfz").replaceWithText("<region> sample=$B_one.audio key=C4 offset_oncc64=128 volume=22.1\n")
             ||!defs.getChildFile("Gpo5.sfz").replaceWithText("#define $B Tone\n<control> default_path=$sample_dir set_cc64=32\n#include \"Nested/Part.sfz\"\n")
             ||!wav.copyFileTo(wavs.getChildFile("Tone_one.wav"))
             ||!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Personal Orchestra 5">
@@ -375,7 +375,10 @@ int runLibraryTest()
             ||gpo5Loaded.sourceLibrary!="GPO5 Standard - NL7.4 review"
             ||!gpo5Loaded.sourceInstrument.endsWith(":Standard/Test/Native GPO5")
             ||gpo5Loaded.zones.size()!=1||gpo5Loaded.zones[0].mapping.offsetController!=64
-            ||gpo5Loaded.zones[0].mapping.offsetDepth!=128||gpo5Loaded.zones[0].mapping.offsetDefault!=32)
+            ||gpo5Loaded.zones[0].mapping.offsetDepth!=128||gpo5Loaded.zones[0].mapping.offsetDefault!=32
+            ||std::abs(gpo5Loaded.zones[0].mapping.gainDb-12.f)>.001f
+            ||std::abs(gpo5Loaded.zones[0].mapping.sfz.sourceGainDb-10.1f)>.001f
+            ||std::abs(gpo5Loaded.settings.gainDb+10.1f)>.001f)
             return fail("NL7.4 preset identity and offset round trip");
         std::puts("NL7.4: scoped GPO5 review, nested include fallback, filename prefix, receipt lookup and blocked-program inventory.");
     }

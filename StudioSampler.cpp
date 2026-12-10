@@ -1406,7 +1406,14 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 const auto controller=sfz::integer(key.substr(key.starts_with("offset_oncc")?11:9));
                 const auto depth=sfz::integer(value);
                 if(!controller||*controller<0||*controller>127||!depth||offsetController>=0)
-                    return Result::fail(String(prefix+"Unsupported sample offset route. Expected one integer MIDI CC depth."));
+                {
+                    std::string routes;
+                    for(const auto& [route,depthValue]:o)
+                        if(route.starts_with("offset_oncc")||route.starts_with("offset_cc")
+                            ||route.starts_with("offset_curvecc")||route.starts_with("offset_stepcc")||route.starts_with("offset_smoothcc"))
+                            routes+=" "+route+"="+depthValue;
+                    return Result::fail(String(prefix+"Unsupported sample offset route. Expected one integer MIDI CC depth. Authored routes:"+routes));
+                }
                 offsetController=*controller;offsetDepth=*depth;
                 if(recovery)classifications[key]="trigger-time native sample offset";
                 continue;
@@ -1512,7 +1519,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         z.root = note ("pitch_keycenter", 60);
         z.low = note ("lokey", 0); z.high = note ("hikey", 127);
         z.soft = std::max (1, integer ("lovel", 1, 0, 127)); z.hard = integer ("hivel", 127, 1, 127);
-        z.gainDb = number ("volume", 0, -60, 12); z.cents = number ("tune", 0, recovery?-2400:-100, recovery?2400:100);
+        const bool extendedVolume=recovery&&recovery->extendedSourceVolume;
+        z.gainDb = number ("volume", 0, -60, extendedVolume?24:12); z.cents = number ("tune", 0, recovery?-2400:-100, recovery?2400:100);
         x.transpose = integer ("transpose", 0, -48, 48); x.keyTrack = integer ("pitch_keytrack", 100, 0, 200);
         if(recovery&&std::abs(z.cents)>100){const int semis=int(z.cents/100);x.transpose+=semis;z.cents-=100*semis;}
         x.pan = number ("pan", 0, -100, 100); x.velocityTrack = number ("amp_veltrack", 100, -100, 100);
@@ -1553,6 +1561,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             z.gainDb=std::clamp(authored,-60.f,12.f);
             x.sourceGainDb=std::max(0.f,authored-12.f);
             extraHeadroom=std::max(extraHeadroom,x.sourceGainDb);
+            if(extendedVolume&&authored>12)
+                warnings.insert("GPO5 authored positive source gain preserved in native source headroom; common attenuation protects relative gain. Compare level with ARIA.");
             x.hold=number("ampeg_hold",0,0,100);
             if(!x.timbre.lowpass&&sfz::lower(get("fil_type"))=="lpf_1p")x.lowpassHz=number("cutoff",20000,20,20000);
             else if(!x.timbre.lowpass&&has("cutoff")){
@@ -1688,7 +1698,15 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             }
             else if (z.loopEnd == 0) z.loopEnd = frames;
             if (!validStartRange(z))
-                return Result::fail(String(prefix+"Controller offset range exceeds sample, loop, or resident stream preload."));
+            {
+                const auto low=std::int64_t(z.start)+std::min(0,z.offsetDepth);
+                const auto high=std::int64_t(z.start)+std::max(0,z.offsetDepth);
+                return Result::fail(String(prefix+"Controller offset range exceeds sample, loop, or resident stream preload. ")
+                    +"CC="+String(z.offsetController)+" depth="+String(z.offsetDepth)
+                    +" start="+String(z.start)+" range="+String(static_cast<juce::int64>(low))+".."+String(static_cast<juce::int64>(high))
+                    +" frames="+String(frames)+" end="+String(z.end)+" loopEnd="+String(z.loop?z.loopEnd:0)
+                    +" residentFrames="+String(static_cast<juce::int64>(z.sample->left.size())));
+            }
             if (primeZone (z)) { ++playable; if (z.sample->stream) ++streamed; }
             else { entry.problem = "Could not preload streamed start or loop"; z.sample.reset(); }
         }

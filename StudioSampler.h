@@ -174,6 +174,7 @@ public:
         std::function<juce::Result(studio::sfz::Document&)> reviewSourceRepair; // Local evidence only; no source mutation.
         const studio::sfz::SourceSyntax* sourceSyntax = nullptr;
         bool controllerOffsets = false;
+        bool extendedSourceVolume = false; // GPO5 review: retain authored gain using existing source headroom.
     };
     static juce::Result prepareSfz (const juce::File&, const Instrument& cache, Instrument&, juce::String& report,
                                    std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr,
