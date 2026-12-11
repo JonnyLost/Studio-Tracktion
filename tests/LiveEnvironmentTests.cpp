@@ -89,6 +89,28 @@ int main (int argc, char** argv)
                  && imports.findChildFiles (File::findDirectories, false, ".import-*").isEmpty(),
                  "cancelled import removes staging and preserves catalog");
 
+        root.getChildFile ("link.png").deleteFile();
+        // LE2.10: parse local video metadata without invoking any platform decoder.
+        // Fake ftyp fixture intentionally only tests parser; AVFoundation rejects it.
+        const unsigned char mp4Header[] { 0,0,0,16,'f','t','y','p','i','s','o','m',0,0,0,0 };
+        require (root.getChildFile ("fire.mp4").replaceWithData (mp4Header, sizeof (mp4Header)), "write video fixture");
+        const String videoManifest = R"({"schemaVersion":1,"id":"test.video","name":"Video",
+            "background":"base.png","referenceSize":[40,20],"layers":[
+            {"id":"fire","type":"videoLoop","file":"fire.mp4","bounds":[0,0,1,1],"opacity":1},
+            {"id":"duplicate","type":"videoLoop","file":"fire.mp4","bounds":[0,0,1,1],"opacity":1},
+            {"id":"escape","type":"videoLoop","file":"../fire.mp4","bounds":[0,0,1,1],"opacity":1}]})";
+        require (manifest.replaceWithText (videoManifest), "write video manifest");
+        const auto videoScene = load (root);
+        require (videoScene.base.isValid() && videoScene.layers.size() == 1
+                 && videoScene.layers.front().videoResource == "fire.mp4", "one local video layer only");
+        Image fallback (Image::RGB, 40, 20, true);
+        Graphics fallbackGraphics (fallback);
+        fallbackGraphics.fillAll (Colours::black);
+        draw (fallbackGraphics, videoScene, fallback.getBounds(), fallback.getBounds(), 100, 0);
+        require (fallback.getPixelAt (20, 10) == Colours::black, "video without frame leaves static artwork");
+        require (manifest.replaceWithText (videoManifest.replace ("fire.mp4", "missing.mp4")), "write missing video");
+        require (load (root).base.isValid() && load (root).layers.empty(), "missing video falls back");
+
         // LE2.3: render a masked window with a narrow mullion, at a cropped
         // aspect ratio. Compare distinct times and require exact repeatability.
         Scene winter;

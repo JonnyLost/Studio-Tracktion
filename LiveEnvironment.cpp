@@ -200,7 +200,7 @@ Layer readLayer (const var& spec, const File& folder, const Image& base, int64& 
     Layer layer;
     const auto type = spec["type"].toString();
     layer.snow = type == "snow";
-    if (type != "spriteLoop" && ! layer.snow) return {};
+    if (type != "spriteLoop" && type != "videoLoop" && ! layer.snow) return {};
     const auto* bounds = spec["bounds"].getArray();
     if (bounds == nullptr || bounds->size() != 4 || ! unit (spec["opacity"])
         || ! std::all_of (bounds->begin(), bounds->end(), unit)) return {};
@@ -208,6 +208,18 @@ Layer readLayer (const var& spec, const File& folder, const Image& base, int64& 
     if (w <= 0 || h <= 0 || x + w > 1 || y + h > 1) return {};
     layer.bounds = { float (x), float (y), float (w), float (h) };
     layer.opacity = float (spec["opacity"]);
+    if (type == "videoLoop")
+    {
+        const auto file = resource (folder, spec["file"]);
+        if (! file.hasFileExtension ("mp4") || ! file.existsAsFile() || file.getSize() < 16
+            || file.getSize() > 32 * 1024 * 1024) return {};
+        FileInputStream stream (file);
+        char header[12] {};
+        if (! stream.openedOk() || stream.read (header, 12) != 12
+            || std::memcmp (header + 4, "ftyp", 4) != 0) return {};
+        layer.videoResource = spec["file"].toString();
+        return layer; // AVFoundation validates the actual tracks before playback.
+    }
     if (layer.snow)
     {
         if (! integer (spec["seed"], 0, 0xffffffffLL) || ! unit (spec["density"]) || ! unit (spec["speed"])) return {};
@@ -309,14 +321,17 @@ Scene load (const File& folder)
     if (! result.thumbnail.isValid()) result.thumbnail = smallPreview (result.base);
     int64 budget = maxAnimation;
     std::set<String> ids;
+    bool hasVideo = false;
     for (const auto& spec : *json["layers"].getArray())
     {
         const auto id = spec["id"].toString();
         if (spec.isObject() && spec["id"].isString() && validId (id) && ids.insert (id).second)
         {
             auto layer = readLayer (spec, folder, result.base, budget);
-            if (layer.image.isValid() && ! layer.bounds.isEmpty())
+            const bool video = layer.videoResource.isNotEmpty();
+            if ((layer.image.isValid() || (video && ! hasVideo)) && ! layer.bounds.isEmpty())
             {
+                hasVideo = hasVideo || video;
                 result.layers.push_back (std::move (layer));
                 continue;
             }
@@ -427,6 +442,15 @@ void draw (Graphics& g, const Scene& scene, Rectangle<int> crop, Rectangle<int> 
     {
         const auto region = map (layer.bounds);
         if (! g.clipRegionIntersects (region.getSmallestIntegerContainer())) continue;
+        if (layer.videoResource.isNotEmpty())
+        {
+            if (layer.image.isValid())
+            {
+                g.setOpacity (layer.opacity);
+                g.drawImage (layer.image, region, RectanglePlacement::stretchToFit);
+            }
+            continue;
+        }
         if (! layer.snow)
         {
             const int frame = int (std::fmod (elapsedMs / layer.duration, layer.frames));
