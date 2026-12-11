@@ -275,6 +275,14 @@ jobs:
           cmake -DTEST_ROOT="$RUNNER_TEMP/studio-notice-tests" -P tests/DependencyNoticesTests.cmake
           pkg-config --modversion glib-2.0 ogg vorbis vorbisenc flac opus
           tools/soundfont/build-dependency.sh "$RUNNER_TEMP/soundfont" -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+          # Exercise the installed, unbundled runtime before the full build.
+          # This must work without DYLD_LIBRARY_PATH or fallback to Homebrew.
+          cmake -S . -B "$RUNNER_TEMP/soundfont-smoke" \
+            -DSTUDIO_SOUNDFONT_ENGINE_ONLY=ON -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/soundfont/install" \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+          cmake --build "$RUNNER_TEMP/soundfont-smoke" --target StudioSoundFontTests --parallel 3
+          ctest --test-dir "$RUNNER_TEMP/soundfont-smoke" --output-on-failure --no-tests=error
           cmake -S . -B build -G Xcode \
             -DTRACKTION_ROOT="$RUNNER_TEMP/tracktion-engine" -DSTUDIO_OPTIMIZE_PROJECT_XML=ON -DSTUDIO_LIFECYCLE_PROBES=ON \
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/soundfont/install" \

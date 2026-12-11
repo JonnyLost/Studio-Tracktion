@@ -10,7 +10,10 @@ if [ "$(uname -s)" = Darwin ]; then
     # FluidSynth tries SndFile's CMake config before pkg-config. Pin both
     # discovery paths so a runner's Homebrew libsndfile cannot win selection.
     export PKG_CONFIG_PATH="$base/install/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-    set -- "$@" "-DSndFile_DIR=$base/install/lib/cmake/SndFile"
+    # libsndfile's shared install name uses @rpath. Unbundled test/benchmark
+    # clients must resolve it beside FluidSynth, without DYLD environment
+    # overrides. BundleUtilities later rewrites the application closure.
+    set -- "$@" "-DSndFile_DIR=$base/install/lib/cmake/SndFile" "-DCMAKE_INSTALL_RPATH=@loader_path"
 fi
 sh "$(dirname "$0")/fetch-pinned.sh" "$base/source" https://github.com/FluidSynth/fluidsynth.git 8a76c4f8c1cfa1476bbb3106dbfae5a6fc047fff
 cmake -S "$base/source" -B "$base/build" -DCMAKE_BUILD_TYPE=Release \
