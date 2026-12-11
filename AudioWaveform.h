@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <vector>
 
 namespace studio::audio
@@ -34,6 +35,42 @@ struct SourceMapping
 };
 
 inline constexpr Frame maxBins = 8192;
+
+// Unweighted source-sample statistics. These are neither true peak nor LUFS.
+struct ChannelLevels
+{
+    Frame samples = 0, nonFinite = 0, fullScaleSamples = 0;
+    double peak = 0, sumSquares = 0;
+
+    void add (float sample)
+    {
+        if (! std::isfinite (sample)) { ++nonFinite; return; }
+        const auto value = static_cast<double> (sample);
+        ++samples;
+        peak = std::max (peak, std::abs (value));
+        sumSquares += value * value;
+        if (std::abs (value) >= 1.0) ++fullScaleSamples;
+    }
+
+    double rms() const { return samples > 0 ? std::sqrt (sumSquares / double (samples)) : 0; }
+    static double decibels (double amplitude)
+    {
+        return amplitude > 0 ? 20.0 * std::log10 (amplitude)
+                             : -std::numeric_limits<double>::infinity();
+    }
+};
+
+struct LevelAnalysis
+{
+    explicit LevelAnalysis (int channels) : channels (static_cast<std::size_t> (channels)) {}
+    void append (int count, const float* const* input)
+    {
+        for (std::size_t channel = 0; channel < channels.size(); ++channel)
+            for (int frame = 0; frame < count; ++frame)
+                channels[channel].add (input[channel][frame]);
+    }
+    std::vector<ChannelLevels> channels;
+};
 
 struct Peak
 {
@@ -102,4 +139,31 @@ public:
 private:
     std::vector<Peak> peaks;
 };
+
+// Sample-aligned crossings in an already decoded detail tile only. Never use
+// overview extrema as samples or perform file I/O from a pointer gesture.
+inline std::optional<Frame> nearestZeroCrossing (const Envelope& detail, int channel,
+                                                Frame target, FrameRange search)
+{
+    if (detail.stride != 1 || channel < 0 || channel >= detail.channelCount) return {};
+    search.start = std::max (search.start, detail.frames.start + 1);
+    search.end = std::min (search.end, detail.frames.end);
+    if (search.length() <= 0) return {};
+    std::optional<Frame> best;
+    auto previous = detail.query (channel, { search.start - 1, search.start }).low;
+    for (auto frame = search.start; frame < search.end; ++frame)
+    {
+        const auto sample = detail.query (channel, { frame, frame + 1 }).low;
+        if (std::isfinite (previous) && std::isfinite (sample)
+            && (sample == 0 || (previous < 0 && sample > 0) || (previous > 0 && sample < 0)))
+        {
+            // Ties resolve to the earlier source boundary, consistently for
+            // every channel in an interleaved recording.
+            if (! best || std::abs (double (frame) - double (target))
+                        < std::abs (double (*best) - double (target))) best = frame;
+        }
+        previous = sample;
+    }
+    return best;
+}
 }

@@ -9,6 +9,12 @@
 
 namespace studio::audio
 {
+struct SourceIdentity
+{
+    juce::int64 bytes = -1, modifiedMillis = 0;
+    bool operator== (const SourceIdentity&) const = default;
+};
+
 struct WaveformResult
 {
     enum class Status { loading, ready, missing, unreadable, unsupported };
@@ -18,6 +24,9 @@ struct WaveformResult
     int channels = 0, bits = 0, percent = 0;
     juce::String format;
     std::shared_ptr<const Envelope> envelope;
+    std::shared_ptr<const LevelAnalysis> levels;
+    FrameRange analysedRange;
+    SourceIdentity sourceIdentity;
 };
 
 // Jobs own a read-only source descriptor and a result slot. They never access
@@ -25,10 +34,12 @@ struct WaveformResult
 class WaveformRequest
 {
 public:
+    enum class Purpose { waveform, levels };
     ~WaveformRequest() { clear(); }
 
     void clear();
-    void start (juce::ThreadPool&, juce::File, FrameRange requested = {});
+    void start (juce::ThreadPool&, juce::File, FrameRange requested = {}, Purpose = Purpose::waveform,
+                std::optional<SourceIdentity> expectedSource = {});
     WaveformResult result() const;
 
     static constexpr Frame maxDetailFrames = 262144;
@@ -39,7 +50,7 @@ private:
         std::atomic<bool> cancelled { false };
         std::mutex mutex;
         WaveformResult result;
-        void decode (const juce::File&, FrameRange);
+        void decode (const juce::File&, FrameRange, Purpose, std::optional<SourceIdentity>);
         void publish (WaveformResult);
     };
     std::shared_ptr<State> state;

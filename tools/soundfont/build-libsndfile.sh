@@ -32,3 +32,16 @@ fi
 mkdir -p "$base/install/share/doc/libsndfile"
 cp "$source_dir/COPYING" "$base/install/share/doc/libsndfile/COPYING"
 cp "$source_dir/AUTHORS" "$base/install/share/doc/libsndfile/AUTHORS"
+cp "$source_dir/src/ALAC/LICENSE" "$base/install/share/doc/libsndfile/ALAC-LICENSE.txt"
+cp "$source_dir/src/GSM610/COPYRIGHT" "$base/install/share/doc/libsndfile/GSM610-COPYRIGHT.txt"
+# Preserve embedded codec attributions, including the Xiph BSD notice.
+for codec in ALAC/ag_dec.c G72x/g72x.c ogg.c; do
+    notice=$(printf '%s' "$codec" | tr / _)
+    sed '/^#include/,$d' "$source_dir/src/$codec" > "$base/install/share/doc/libsndfile/$notice-NOTICES.txt"
+done
+# Ship the exact corresponding source and recipes with this shared decoder.
+git -C "$source_dir" archive --format=tar.gz --prefix=libsndfile-1.2.2/ \
+    72f6af15e8f85157bd622ed45b979025828b7001 \
+    > "$base/install/share/doc/libsndfile/libsndfile-1.2.2-source.tar.gz"
+cp "$(dirname "$0")/build-libsndfile.sh" "$(dirname "$0")/fetch-pinned.sh" \
+    "$base/install/share/doc/libsndfile/"

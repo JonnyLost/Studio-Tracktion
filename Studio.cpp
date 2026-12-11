@@ -3904,17 +3904,24 @@ private:
             return;
         }
 
+        const bool inCurve = command == Command::fadeInLinear || command == Command::fadeInConvex
+            || command == Command::fadeInConcave || command == Command::fadeInSCurve;
+        const bool outCurve = command == Command::fadeOutLinear || command == Command::fadeOutConvex
+            || command == Command::fadeOutConcave || command == Command::fadeOutSCurve;
         if (command == Command::fadeLinear || command == Command::fadeConvex
-            || command == Command::fadeConcave || command == Command::fadeSCurve)
+            || command == Command::fadeConcave || command == Command::fadeSCurve || inCurve || outCurve)
         {
             if (clip->getAutoCrossfade() || clip->getFadeInBehaviour() != te::AudioClipBase::gainFade
                 || clip->getFadeOutBehaviour() != te::AudioClipBase::gainFade) return;
-            const auto curve = command == Command::fadeLinear ? te::AudioFadeCurve::linear
-                : command == Command::fadeConvex ? te::AudioFadeCurve::convex
-                : command == Command::fadeConcave ? te::AudioFadeCurve::concave : te::AudioFadeCurve::sCurve;
+            const auto curve = command == Command::fadeLinear || command == Command::fadeInLinear || command == Command::fadeOutLinear
+                ? te::AudioFadeCurve::linear
+                : command == Command::fadeConvex || command == Command::fadeInConvex || command == Command::fadeOutConvex
+                ? te::AudioFadeCurve::convex
+                : command == Command::fadeConcave || command == Command::fadeInConcave || command == Command::fadeOutConcave
+                ? te::AudioFadeCurve::concave : te::AudioFadeCurve::sCurve;
             history.beginNewTransaction ("Choose audio fade curve");
-            clip->setFadeInType (curve);
-            clip->setFadeOutType (curve);
+            if (! outCurve) clip->setFadeInType (curve);
+            if (! inCurve) clip->setFadeOutType (curve);
             history.beginNewTransaction();
             return;
         }
@@ -10939,6 +10946,21 @@ int StudioView::runNativeProjectReview()
         return fail ("native fade curves");
     edit->undo();
     if (wave->getFadeInType() != originalCurve) return fail ("undo fade curve");
+    const auto originalOutCurve = wave->getFadeOutType();
+    command (StudioAudioEditor::Command::fadeInConcave, { time (0), time (0) });
+    if (wave->getFadeInType() != te::AudioFadeCurve::concave || wave->getFadeOutType() != originalOutCurve)
+        return fail ("fade-in curve leaves fade-out unchanged");
+    command (StudioAudioEditor::Command::fadeOutConvex, { time (0), time (0) });
+    if (wave->getFadeOutType() != te::AudioFadeCurve::convex || wave->getFadeInType() != te::AudioFadeCurve::concave)
+        return fail ("independent native edge curves");
+    edit->undo();
+    if (wave->getFadeOutType() != originalOutCurve || wave->getFadeInType() != te::AudioFadeCurve::concave)
+        return fail ("undo one fade edge independently");
+    edit->redo();
+    if (wave->getFadeOutType() != te::AudioFadeCurve::convex) return fail ("redo fade-out curve");
+    edit->undo();
+    edit->undo();
+    if (wave->getFadeInType() != originalCurve) return fail ("undo independent fade-in curve");
     command (StudioAudioEditor::Command::clearFades, { time (0), time (0) });
     if (wave->getFadeIn() != 0_td || wave->getFadeOut() != 0_td || SHA256 (wavePath) != originalHash)
         return fail ("clear fades without changing source media");
@@ -10982,6 +11004,8 @@ int StudioView::runNativeProjectReview()
     if (! close (wave->getPosition().getEnd().inSeconds(), time (2999).inSeconds())
         || SHA256 (wavePath) != originalHash)
         return fail ("redo audio trim without writing to the source");
+    command (StudioAudioEditor::Command::fadeInConcave, { time (1001), time (1001) });
+    command (StudioAudioEditor::Command::fadeOutConvex, { time (1001), time (1001) });
     for (int i = 0; i < 3; ++i)
     {
         auto saved = std::make_shared<std::optional<bool>>();
@@ -11003,7 +11027,9 @@ int StudioView::runNativeProjectReview()
     if (! notes || notes->getSequence().getNotes().size() != 1 || ! audio || audio->getOriginalFile() != media
         || ! close (audio->getPosition().getStart().inSeconds(), time (1001).inSeconds())
         || ! close (audio->getPosition().getEnd().inSeconds(), time (2999).inSeconds())
-        || ! close (audio->getPosition().getOffset().inSeconds(), time (1001).inSeconds()))
+        || ! close (audio->getPosition().getOffset().inSeconds(), time (1001).inSeconds())
+        || audio->getFadeInType() != te::AudioFadeCurve::concave
+        || audio->getFadeOutType() != te::AudioFadeCurve::convex)
         return fail ("MIDI and edited audio timing persisted");
 
     {
@@ -11048,7 +11074,41 @@ int StudioView::runNativeProjectReview()
             if (std::abs (peak.high - samples[channel]) > 1e-6f || peak.high != peak.low)
                 return fail ("exact decoded sample in each channel");
         }
+        const auto fixtureHash = SHA256 (fixture);
+        waveformRequest.start (pool, fixture, { 95, 105 }, WaveformRequest::Purpose::levels);
+        const auto analysed = awaitResult();
+        if (analysed.status != WaveformResult::Status::ready || analysed.levels == nullptr
+            || analysed.envelope != nullptr || analysed.analysedRange != FrameRange { 95, 105 }
+            || analysed.levels->channels.size() != 4)
+            return fail ("bounded source range level analysis without waveform allocation");
+        for (int channel = 0; channel < 4; ++channel)
+        {
+            constexpr double peaks[] { 0.25, 0.5, 0.625, 0.875 };
+            const auto& levels = analysed.levels->channels[(std::size_t) channel];
+            if (levels.samples != 10 || levels.nonFinite != 0
+                || std::abs (levels.peak - peaks[channel]) > 1e-6
+                || std::abs (levels.rms() - peaks[channel] / std::sqrt (10.0)) > 1e-6)
+                return fail ("per-channel decoded peak/RMS calibration and half-open range");
+        }
+        waveformRequest.start (pool, fixture, { 200, 400 }, WaveformRequest::Purpose::levels);
+        const auto silence = awaitResult();
+        if (silence.levels == nullptr || silence.levels->channels[0].peak != 0)
+            return fail ("level analysis excludes samples outside its range");
+        waveformRequest.start (pool, fixture, { 1000, 2000 }, WaveformRequest::Purpose::levels);
+        if (awaitResult().status != WaveformResult::Status::unreadable)
+            return fail ("empty source analysis fails rather than analysing another range");
+        if (! fixture.setLastModificationTime (fixture.getLastModificationTime() + RelativeTime::seconds (2)))
+            return fail ("change fixture identity for stale analysis regression");
+        waveformRequest.start (pool, fixture, { 95, 105 }, WaveformRequest::Purpose::levels, analysed.sourceIdentity);
+        if (awaitResult().status != WaveformResult::Status::unreadable)
+            return fail ("analysis rejects a source changed since waveform mapping was decoded");
         waveformRequest.start (pool, fixture);
+        const auto overviewAfterAnalysis = awaitResult();
+        if (overviewAfterAnalysis.envelope == nullptr || overviewAfterAnalysis.levels != nullptr
+            || overviewAfterAnalysis.envelope->frames != FrameRange { 0, 960 }
+            || SHA256 (fixture) != fixtureHash)
+            return fail ("analysis keeps source immutable and waveform cache isolated");
+        waveformRequest.start (pool, fixture, {}, WaveformRequest::Purpose::levels);
         waveformRequest.start (pool, root.getChildFile ("Missing.wav"));
         if (awaitResult().status != WaveformResult::Status::missing)
             return fail ("missing media result survives cancellation of the previous job");

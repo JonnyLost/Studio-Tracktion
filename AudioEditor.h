@@ -8,7 +8,15 @@
 class StudioAudioEditor final : public juce::Component, private juce::ScrollBar::Listener
 {
 public:
-    enum class Command { seek, audition, loop, split, splitRange, trimRange, deleteRange, copyRange, cutRange, pasteRange, slipEarlier, slipLater, slipEarlier10ms, slipLater10ms, fadeLinear, fadeConvex, fadeConcave, fadeSCurve, gainUp, gainDown, gainReset, fadeInRange, fadeOutRange, edgeFades, clearFades, undo, redo, relink };
+    enum class Command
+    {
+        seek, audition, loop, split, splitRange, trimRange, deleteRange, copyRange, cutRange, pasteRange,
+        slipEarlier, slipLater, slipEarlier10ms, slipLater10ms,
+        fadeLinear, fadeConvex, fadeConcave, fadeSCurve,
+        fadeInLinear, fadeInConvex, fadeInConcave, fadeInSCurve,
+        fadeOutLinear, fadeOutConvex, fadeOutConcave, fadeOutSCurve,
+        gainUp, gainDown, gainReset, fadeInRange, fadeOutRange, edgeFades, clearFades, undo, redo, relink
+    };
 
     StudioAudioEditor();
     ~StudioAudioEditor() override;
@@ -41,12 +49,14 @@ private:
     void updateDetail();
     void updateLabels();
     void updateControls();
+    void startLevelAnalysis();
+    void updateLevelAnalysis();
     bool hasRange() const { return rangeEnd > rangeStart; }
     void paintRuler (juce::Graphics&) const;
     void paintWaveform (juce::Graphics&) const;
     double timeAtX (float x) const;
     double snapPointer (const juce::MouseEvent&) const;
-    enum class Snap { samples, musical, milliseconds };
+    enum class Snap { samples, musical, milliseconds, zeroCrossing };
     Snap snap = Snap::samples;
     float xAtTime (double time) const;
     double viewStart = 0, viewLength = 0;
@@ -68,8 +78,11 @@ private:
                      audition { "Play Range" }, loop { "Cycle Range" }, editMenu { "Edit..." };
     juce::ComboBox rulerMode, channelPage;
     std::unique_ptr<juce::ThreadPool> pool;
-    studio::audio::WaveformRequest overviewRequest, detailRequest;
+    studio::audio::WaveformRequest overviewRequest, detailRequest, levelRequest;
     studio::audio::WaveformResult overview, detail;
     FrameRange requestedDetail;
     double nextDetailRequest = 0;
+    bool levelPending = false;
+    Mapping levelMapping;
+    double levelRangeStart = 0, levelRangeEnd = 0;
 };

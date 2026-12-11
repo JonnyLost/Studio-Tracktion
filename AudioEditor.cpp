@@ -2,6 +2,7 @@
 #include "AudioEditor.h"
 #include "StudioUI.h"
 #include "MusicalRuler.h"
+#include <array>
 
 namespace te = tracktion;
 using namespace juce;
@@ -96,6 +97,7 @@ StudioAudioEditor::~StudioAudioEditor()
 {
     overviewRequest.clear();
     detailRequest.clear();
+    levelRequest.clear();
     scroll.removeListener (this);
 }
 
@@ -138,6 +140,8 @@ void StudioAudioEditor::resized()
 void StudioAudioEditor::setClip (te::WaveAudioClip* next)
 {
     if (clip.get() == next) return;
+    levelRequest.clear();
+    levelPending = false;
     clip = next;
     if (next == nullptr) waveformImage = {};
     cursor = anchor = rangeStart = rangeEnd = 0;
@@ -156,6 +160,8 @@ void StudioAudioEditor::updateSource (bool force)
     source = file;
     overviewRequest.clear();
     detailRequest.clear();
+    levelRequest.clear();
+    levelPending = false;
     overview = detail = {};
     requestedDetail = {};
     nextDetailRequest = 0;
@@ -225,6 +231,7 @@ void StudioAudioEditor::refresh (bool transportReady)
     }
 
     updateDetail();
+    updateLevelAnalysis();
     updateLabels();
     updateControls();
     if (mapping != oldMapping || mapped != wasMapped || overview.status != oldStatus
@@ -280,6 +287,11 @@ void StudioAudioEditor::updateLabels()
                 info += "  |  Source frame " + String ((int64) std::llround (mapping.frameAt (start)));
         }
     }
+    if (levelPending)
+        info += "  |  Analysing source samples: " + String (levelRequest.result().percent) + "%";
+    if (snap == Snap::zeroCrossing)
+        info += "  |  Zero-cross snap: Ch " + String (firstChannel + 1)
+            + " in sample detail; sample snap elsewhere (Alt: samples)";
     rangeLabel.setText (info, dontSendNotification);
     rangeLabel.setTooltip (info);
 }
@@ -296,6 +308,78 @@ void StudioAudioEditor::updateControls()
     loop.setEnabled (canPlayRange && rangeEnd - rangeStart >= minCycleSeconds);
     editMenu.setEnabled (hasAudio && canUseTransport);
     rulerMode.setEnabled (hasAudio);
+}
+
+void StudioAudioEditor::startLevelAnalysis()
+{
+    if (clip == nullptr || ! mapped || overview.status != WaveformResult::Status::ready
+        || mapping.sampleRate <= 0 || pool == nullptr) return;
+    const auto start = hasRange() ? rangeStart : 0.0;
+    const auto end = hasRange() ? rangeEnd : mapping.duration;
+    // Source-sample half-open boundaries, shared by all channels. Never infer
+    // region/output loudness from source levels, clip gain, fades or routing.
+    const FrameRange frames {
+        static_cast<Frame> (std::clamp (std::round (mapping.frameAt (start)), 0.0, double (overview.frames))),
+        static_cast<Frame> (std::clamp (std::round (mapping.frameAt (end)), 0.0, double (overview.frames))) };
+    if (frames.length() <= 0) return;
+    levelMapping = mapping;
+    levelRangeStart = rangeStart;
+    levelRangeEnd = rangeEnd;
+    levelPending = true;
+    levelRequest.start (*pool, source, frames, WaveformRequest::Purpose::levels, overview.sourceIdentity);
+    updateLabels();
+}
+
+void StudioAudioEditor::updateLevelAnalysis()
+{
+    if (! levelPending) return;
+    if (clip == nullptr || ! mapped || mapping != levelMapping
+        || rangeStart != levelRangeStart || rangeEnd != levelRangeEnd)
+    {
+        levelRequest.clear();
+        levelPending = false;
+        return;
+    }
+    const auto result = levelRequest.result();
+    if (result.status == WaveformResult::Status::loading) return;
+    levelPending = false;
+    levelRequest.clear();
+    if (result.status != WaveformResult::Status::ready || result.levels == nullptr)
+    {
+        AlertWindow::showMessageBoxAsync (AlertWindow::WarningIcon, "Source sample analysis",
+            "The source range could not be read or changed during analysis. Reload the waveform and try again.", "OK", this);
+        return;
+    }
+    const auto db = [] (double value)
+    {
+        return std::isfinite (value) ? String (value, 2) : String ("-inf");
+    };
+    String report = source.getFileName() + "\nSource frames ["
+        + String ((int64) result.analysedRange.start) + ", " + String ((int64) result.analysedRange.end)
+        + ") at " + String (result.sampleRate, 0) + " Hz\n";
+    const auto lastChannel = jmin (result.channels, firstChannel + visibleChannels);
+    report += "Showing channels " + String (firstChannel + 1) + "-" + String (lastChannel)
+        + " of " + String (result.channels) + ". All channels were measured independently.\n";
+    for (int channel = firstChannel; channel < lastChannel; ++channel)
+    {
+        const auto& levels = result.levels->channels[(std::size_t) channel];
+        report += "\nCh " + String (channel + 1) + ": ";
+        if (levels.nonFinite > 0)
+            report += "Invalid source samples: " + String ((int64) levels.nonFinite) + "; measurement unavailable.";
+        else
+        {
+            const auto peakDB = ChannelLevels::decibels (levels.peak);
+            report += "Sample peak " + db (peakDB) + " dBFS; RMS "
+                + db (ChannelLevels::decibels (levels.rms())) + " dBFS; "
+                + (levels.peak == 0 ? String ("unbounded sample headroom (silence)")
+                                   : String (-peakDB, 2) + " dB sample headroom")
+                + "; at/above full scale: " + String ((int64) levels.fullScaleSamples);
+        }
+    }
+    report += "\n\nSource samples before clip gain, fades, effects and mixing. RMS is unweighted"
+              " (full-scale sine = -3.01 dBFS). This does not measure true peak, LUFS or downstream clipping."
+              " Full-scale samples indicate possible source clipping; they do not prove clipping.";
+    AlertWindow::showMessageBoxAsync (AlertWindow::InfoIcon, "Source sample analysis", report, "OK", this);
 }
 
 void StudioAudioEditor::setView (double start, double length)
@@ -381,6 +465,18 @@ double StudioAudioEditor::snapPointer (const MouseEvent& event) const
         }
         else if (snap == Snap::milliseconds)
             time = std::round (absolute * 100.0) / 100.0 - mapping.timelineStart;
+        else if (snap == Snap::zeroCrossing && mapped && mapping.sampleRate > 0
+                 && detail.status == WaveformResult::Status::ready && detail.envelope != nullptr)
+        {
+            const auto frame = static_cast<Frame> (std::llround (mapping.frameAt (time)));
+            // At most 5 ms on each side, bounded by the clip and cached tile.
+            const auto radius = static_cast<Frame> (jlimit (1.0, 4096.0, std::round (mapping.sampleRate * 0.005)));
+            const FrameRange search {
+                jmax (frame - radius, static_cast<Frame> (std::ceil (mapping.frameAt (0)))),
+                jmin (frame + radius + 1, static_cast<Frame> (std::floor (mapping.frameAt (mapping.duration)))) };
+            if (const auto crossing = nearestZeroCrossing (*detail.envelope, firstChannel, frame, search))
+                time = mapping.timeAt (double (*crossing));
+        }
     }
     return mapped ? mapping.snap (time) : jlimit (0.0, mapping.duration, time);
 }
@@ -738,14 +834,61 @@ void StudioAudioEditor::showEditMenu()
         });
     }
     menu.addSubMenu ("Fade curve (both edges)", curves, manualFades);
+    for (bool fadeIn : { true, false })
+    {
+        PopupMenu edgeCurves;
+        const auto current = fadeIn ? clip->getFadeInType() : clip->getFadeOutType();
+        const std::array<const char*, 4> labels { "Linear", "Convex", "Concave", "S-curve" };
+        const std::array<Command, 4> commands = fadeIn
+            ? std::array { Command::fadeInLinear, Command::fadeInConvex, Command::fadeInConcave, Command::fadeInSCurve }
+            : std::array { Command::fadeOutLinear, Command::fadeOutConvex, Command::fadeOutConcave, Command::fadeOutSCurve };
+        const std::array<te::AudioFadeCurve::Type, 4> types {
+            te::AudioFadeCurve::linear, te::AudioFadeCurve::convex, te::AudioFadeCurve::concave, te::AudioFadeCurve::sCurve };
+        for (std::size_t curve = 0; curve < labels.size(); ++curve)
+        {
+            const SafePointer<StudioAudioEditor> safe (this);
+            edgeCurves.addItem (labels[curve], manualFades, current == types[curve],
+                [safe, id, edit, command = commands[curve]]
+                {
+                    if (safe != nullptr && safe->clip != nullptr && &safe->clip->edit == edit && safe->clip->itemID == id)
+                        safe->send (command);
+                });
+        }
+        menu.addSubMenu (fadeIn ? "Fade-in curve" : "Fade-out curve", edgeCurves, manualFades);
+    }
+    menu.addSeparator();
+
+    const SafePointer<StudioAudioEditor> analysisSafe (this);
+    menu.addItem (hasRange() ? "Analyse selected source samples (peak/RMS)..."
+                            : "Analyse region source samples (peak/RMS)...",
+        mapped && overview.status == WaveformResult::Status::ready && ! levelPending, false,
+        [analysisSafe, id, edit]
+        {
+            if (analysisSafe != nullptr && analysisSafe->clip != nullptr
+                && &analysisSafe->clip->edit == edit && analysisSafe->clip->itemID == id)
+                analysisSafe->startLevelAnalysis();
+        });
+    menu.addItem ("Cancel source analysis", levelPending, false, [analysisSafe]
+    {
+        if (analysisSafe == nullptr) return;
+        analysisSafe->levelRequest.clear();
+        analysisSafe->levelPending = false;
+        analysisSafe->updateLabels();
+    });
     menu.addSeparator();
 
     PopupMenu snapMenu;
     for (const auto& [label, mode] : std::initializer_list<std::pair<const char*, Snap>> {
-         { "Samples", Snap::samples }, { "Arrangement grid", Snap::musical }, { "10 milliseconds", Snap::milliseconds } })
+         { "Samples", Snap::samples }, { "Arrangement grid", Snap::musical }, { "10 milliseconds", Snap::milliseconds },
+         { "Zero crossings in sample detail (first visible channel)", Snap::zeroCrossing } })
     {
         const SafePointer<StudioAudioEditor> safe (this);
-        snapMenu.addItem (label, true, mode == snap, [safe, mode] { if (safe != nullptr) safe->snap = mode; });
+        snapMenu.addItem (label, true, mode == snap, [safe, mode]
+        {
+            if (safe == nullptr) return;
+            safe->snap = mode;
+            safe->updateLabels();
+        });
     }
     menu.addSubMenu ("Snap", snapMenu);
     if (source == File {} || overview.status == WaveformResult::Status::missing)

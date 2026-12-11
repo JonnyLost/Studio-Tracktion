@@ -63,11 +63,15 @@ void WaveformRequest::clear()
     state.reset();
 }
 
-void WaveformRequest::start (juce::ThreadPool& pool, juce::File file, FrameRange requested)
+void WaveformRequest::start (juce::ThreadPool& pool, juce::File file, FrameRange requested, Purpose purpose,
+                             std::optional<SourceIdentity> expectedSource)
 {
     clear();
     state = std::make_shared<State>();
-    pool.addJob ([job = state, file = std::move (file), requested] { job->decode (file, requested); });
+    pool.addJob ([job = state, file = std::move (file), requested, purpose, expectedSource]
+    {
+        job->decode (file, requested, purpose, expectedSource);
+    });
 }
 
 WaveformResult WaveformRequest::result() const
@@ -84,7 +88,8 @@ void WaveformRequest::State::publish (WaveformResult next)
     result = std::move (next);
 }
 
-void WaveformRequest::State::decode (const juce::File& file, FrameRange requested)
+void WaveformRequest::State::decode (const juce::File& file, FrameRange requested, Purpose purpose,
+                                    std::optional<SourceIdentity> expectedSource)
 {
     if (cancelled.load (std::memory_order_relaxed)) return;
 
@@ -98,8 +103,16 @@ void WaveformRequest::State::decode (const juce::File& file, FrameRange requeste
     }
 
     const SourceStamp source { file };
+    next.sourceIdentity = { source.bytes, source.modified.toMilliseconds() };
+    if (expectedSource && *expectedSource != next.sourceIdentity)
+    {
+        next.status = Status::unreadable;
+        publish (next);
+        return;
+    }
     const bool entireFile = requested.length() <= 0;
-    if (entireFile)
+    const bool measureLevels = purpose == Purpose::levels;
+    if (entireFile && ! measureLevels)
     {
         if (auto cached = overviewCache().find (source); cached.envelope != nullptr)
         {
@@ -135,7 +148,14 @@ void WaveformRequest::State::decode (const juce::File& file, FrameRange requeste
         ? FrameRange { std::clamp (requested.start, Frame {}, next.frames),
                        std::clamp (requested.end, Frame {}, next.frames) }
         : FrameRange { 0, next.frames };
-    auto envelope = std::make_shared<Envelope> (range, next.channels);
+    if (range.length() <= 0)
+    {
+        next.status = Status::unreadable;
+        publish (next);
+        return;
+    }
+    auto envelope = measureLevels ? nullptr : std::make_shared<Envelope> (range, next.channels);
+    auto levels = measureLevels ? std::make_shared<LevelAnalysis> (next.channels) : nullptr;
     constexpr int blockSize = 4096;
     juce::AudioBuffer<float> block (next.channels, blockSize);
     for (auto frame = range.start; frame < range.end;)
@@ -148,7 +168,8 @@ void WaveformRequest::State::decode (const juce::File& file, FrameRange requeste
             publish (next);
             return;
         }
-        envelope->append (frame, count, block.getArrayOfReadPointers());
+        if (envelope != nullptr) envelope->append (frame, count, block.getArrayOfReadPointers());
+        if (levels != nullptr) levels->append (count, block.getArrayOfReadPointers());
         frame += count;
         const auto percent = static_cast<int> (100.0 * double (frame - range.start) / double (range.length()));
         if (percent >= next.percent + 5 && percent < 100)
@@ -167,7 +188,9 @@ void WaveformRequest::State::decode (const juce::File& file, FrameRange requeste
     next.percent = 100;
     next.status = Status::ready;
     next.envelope = std::move (envelope);
-    if (entireFile) overviewCache().add (source, next);
+    next.levels = std::move (levels);
+    next.analysedRange = range;
+    if (entireFile && ! measureLevels) overviewCache().add (source, next);
     publish (std::move (next));
 }
 }
