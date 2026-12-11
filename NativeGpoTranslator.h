@@ -153,7 +153,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
         XmlElement report(gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope","Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gpo5?"NL7.4.3":"NL4.3");report.setAttribute("conversionReportSha256",reportHash);
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gpo5?"NL7.4.4":"NL4.3");report.setAttribute("conversionReportSha256",reportHash);
         report.setAttribute("sourceRoot",in.installation.getFullPathName());report.setAttribute("wavRoot",in.wavs.getFullPathName());
         report.setAttribute("bankCount",summary.banks);report.setAttribute("programCount",summary.programs);
         report.setAttribute("reviewCandidatesApproved",allowReviewCandidates);
@@ -213,6 +213,20 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                         return Result::ok();
                     };
                 }
+                const bool nl744=gpo5&&allowReviewCandidates&&p.bankHash=="5d2220afc7aa1ded9a1052edddf799ed85d42a53d4b37d0eb467abe3025e65f5";
+                if(nl744&&(definitionHash=="e0e5a2d1065075b79a3d9cc2fc363d69ca52ac5b8ebc4014092d6a1a19640235"
+                    ||definitionHash=="cb77dabf632dd3d33765b9ea604daebc4824c24efa08bebc959478997019917e"))
+                    recovery.compactStreaming=true;
+                const bool organEffect=nl744&&definitionHash=="749a49240697f3f85f3f5315c0a1145c9aba1a724340bfb0c4036844dfe8bd95"
+                    &&p.entry.name=="Standard/06 Pipe Organ/Full Organ 2"&&!macros.count("$custom_effect");
+                if(organEffect){
+                    macros.emplace("$custom_effect"," ");
+                    recovery.reviewSourceRepair=[&](sfz::Document& d)->Result{
+                        d.warnings.insert("NL7.4.4 review-only Full Organ 2: undefined standalone custom_effect insertion left empty; original effect selection unknown. No vendor DSP reproduced.");
+                        row->setAttribute("sourceRepair","Missing optional custom_effect insertion left empty; review only");
+                        return Result::ok();
+                    };
+                }
                 recovery.installationMacros=macros;
                 recovery.fluteDynamicsFallback=!gpo5&&p.entry.name=="Standard/1. Woodwinds/1. Flutes/Flute Solo Vib"&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")&&p.definition.getFileName().equalsIgnoreCase("Flute Solo V.sfz");
                 std::map<File,String> dependencies;
@@ -266,6 +280,74 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                             d.curves.emplace(12,*sharedCurve);
                             d.warnings.insert("NL4.2 review-only repair: missing alto flute portamento curve 12 recovered from identical, checksum-verified local Plr1 and Plr3 definitions. Inferred intended association; compare with original player.");
                             row->setAttribute("sourceRepair","Missing curve 12 from matching local alto flute companions");
+                            return Result::ok();
+                        }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
+                    };
+                }
+                const bool tubaLength=nl744&&definitionHash=="26fcb4ad71c08f576955c957fab3d1150e855afa6712c9e4cbf23d0b5bda43f2"
+                    &&p.entry.name=="Standard/02 Brass/04 Tubas/SAM Tuba Solo KS";
+                const bool gpo5Alto=nl744&&(definitionHash=="b914956515d6443682bed156d3d34d9ac69594b156bca1d193d44be7c548d0cb"
+                    ||definitionHash=="9744abf7782a037df28ee8c11595b3cfc96dc5514a857b74fc1175f8e440326c");
+                const bool gpo5Piccolo=nl744&&definitionHash=="a5dafb23d010b91c7c8243d1c6dbfa50ea9a9db35920263323a4fe9abc422d0f";
+                if(tubaLength||gpo5Alto||gpo5Piccolo){
+                    recovery.reviewSourceRepair=[&](sfz::Document& d)->Result{
+                        try{
+                            const auto parseDonor=[&](const char* name,const char* hash){
+                                const auto donor=recovery.resolveDefinition(p.definition.getSiblingFile(name));
+                                require(recovery.permits(donor)&&studio::recovery::checksum(donor,cancelled)==hash,"NL7.4.4 companion differs from inspected source.");
+                                const auto parsed=sfz::Parser().parse(studio::recovery::localPath(donor),
+                                    [&](const sfz::Path& path)->std::optional<std::string>{
+                                        const auto file=studio::recovery::localFile(path);
+                                        if(cancelled.load()||!recovery.permits(file)||file.getSize()>8*1024*1024)return {};
+                                        MemoryBlock bytes;if(!file.loadFileAsData(bytes))return {};
+                                        return std::string(static_cast<const char*>(bytes.getData()),bytes.getSize());
+                                    },sampler::maxZones,true,[&](const sfz::Path& path){
+                                        const auto resolved=recovery.resolveDefinition(studio::recovery::localFile(path));
+                                        return resolved==File()?sfz::Path{}:studio::recovery::localPath(resolved);
+                                    },macros,syntax);
+                                require(parsed.error.empty(),"NL7.4.4 companion could not be parsed.");
+                                return parsed;
+                            };
+                            if(tubaLength){
+                                const auto donor=parseDonor("SAM Tuba Solo Staccato.sfz","8609b75387183d840af67f8fa605cee5557c14ab744540250ca96e6d6d08afce10f3d");
+                                std::set<std::pair<std::string,int>> expected;
+                                for(const auto& region:donor.regions){
+                                    const auto& o=region.ops;
+                                    const auto position=sfz::integer(sfz::get(o,"seq_position"));
+                                    if(sfz::get(o,"seq_length")=="2"&&position&&(*position==1||*position==2))
+                                        expected.emplace(sfz::get(o,"sample"),*position);
+                                }
+                                std::set<std::pair<std::string,int>> repaired;
+                                for(auto& region:d.regions){
+                                    auto& o=region.ops;
+                                    if(!o.count("seq_position")||o.count("seq_length"))continue;
+                                    const auto position=sfz::integer(sfz::get(o,"seq_position"));
+                                    require(position&&expected.count({sfz::get(o,"sample"),*position})&&sfz::get(o,"sw_label")=="Staccato","Unexpected tuba sequence region.");
+                                    o.emplace("seq_length","2");repaired.emplace(sfz::get(o,"sample"),*position);
+                                }
+                                require(!expected.empty()&&repaired==expected,"Tuba staccato sample/position inventory differs from companion.");
+                                d.warnings.insert("NL7.4.4 review-only tuba staccato: missing seq_length=2 recovered from checksum-verified standalone staccato companion with identical recording and position inventory.");
+                                row->setAttribute("sourceRepair","Tuba staccato length 2 from companion");
+                                return Result::ok();
+                            }
+                            const int curveId=gpo5Alto?12:13;
+                            require(!d.curves.count(curveId)&&!d.ambiguousCurves.count(curveId),"Expected missing curve, not conflicting curve.");
+                            const auto donor=gpo5Alto?parseDonor("Alto Flute Plr1.sfz","3164275134d910ac97eed08de5a8111b1f794537590c47839d6c8161488be5d7")
+                                :parseDonor("Tpt Piccolo Solo NV.sfz","853739c8739fe6a47379fce9fb245d6192a5169b21bda311c2f513c5e6bf3c83");
+                            require(donor.curves.count(curveId)&&!donor.ambiguousCurves.count(curveId),"Companion curve unavailable.");
+                            const auto& curve=donor.curves.at(curveId);
+                            require(curve.size()==129,"Companion curve does not contain 128 points.");
+                            if(gpo5Alto){
+                                const auto second=parseDonor("Alto Flute Plr3.sfz","1ac136846578c1cff83e3a0b4be7c1b800de95676c07f287f0d24df737763fba");
+                                require(second.curves.count(curveId)&&!second.ambiguousCurves.count(curveId)&&second.curves.at(curveId)==curve,"Alto flute companions disagree.");
+                            }else{
+                                require(d.curves.count(12)&&!d.ambiguousCurves.count(12),"Piccolo existing companion curve missing.");
+                                auto alias=d.curves.at(12);alias["curve_index"]="13";
+                                require(alias==curve,"Piccolo curve 12 does not match companion curve 13.");
+                            }
+                            d.curves.emplace(curveId,curve);
+                            d.warnings.insert("NL7.4.4 review-only missing curve restored from checksum-verified original companion; compare musical response against ARIA.");
+                            row->setAttribute("sourceRepair","Missing curve "+String(curveId)+" from matching local source");
                             return Result::ok();
                         }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
                     };

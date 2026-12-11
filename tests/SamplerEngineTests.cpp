@@ -416,6 +416,15 @@ int main()
     }
     {
         Harness h;
+        Zone a;a.sample=tone(.125f);a.group=513;a.sequenceLength=2;a.sequencePosition=1;
+        auto b=a;b.sample=tone(.5f);b.sequencePosition=2;
+        h.bank.zones={a,b};h.bank.buildIndex();h.use();h.on();
+        require(h.render(64).back()<.2f,"expanded RR first position");
+        h.on(61);
+        require(h.render(64).back()>.4f,"expanded RR advances to second position");
+    }
+    {
+        Harness h;
         Group first;first.id=1;first.trigger=GroupTrigger::controller;first.controller=70;first.ccLow=1;
         first.extraCcCount=1;first.extraCc[0]={50,3,8};
         auto second=first;second.id=431;second.controller=71;

@@ -520,6 +520,22 @@ int runLibraryTest()
         if(sampler::readInstrumentDocument(xml->toString(),{},invalid).wasOk())
             return fail("NL7.3.3 reject live layer policy in legacy schema");
     }
+    // Schema 19 preserves larger RR IDs and explicit compact streaming.
+    {
+        sampler::Instrument model;
+        model.compactStreaming=true;
+        sampler::SampleZone zone;zone.file=sample;
+        zone.mapping.group=513;zone.mapping.sequenceLength=2;zone.mapping.sequencePosition=1;
+        model.zones.push_back(zone);zone.mapping.sequencePosition=2;model.zones.push_back(zone);
+        auto xml=XmlDocument::parse(sampler::instrumentDocument(model,{}));
+        sampler::Instrument reopened;
+        if(!xml||xml->getIntAttribute("version")!=19
+            ||sampler::readInstrumentDocument(xml->toString(),{},reopened).failed()
+            ||!reopened.compactStreaming||reopened.zones.size()!=2||reopened.zones[1].mapping.group!=513
+            ||reopened.zones[1].mapping.sequencePosition!=2)return fail("NL7.4.4 expanded sequence and layout roundtrip");
+        xml->setAttribute("version",18);
+        if(sampler::readInstrumentDocument(xml->toString(),{},reopened).wasOk())return fail("NL7.4.4 reject schema downgrade");
+    }
     // Exercise expanded presets at both representative source region counts.
     for(const int count : {2223,6916})
     {

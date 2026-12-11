@@ -20,7 +20,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 18;
+constexpr int version = 19;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 constexpr auto legacyPresetBytes = 40 * 1024 * 1024;
@@ -68,10 +68,12 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         });
     const bool randomOffsets=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.randomOffsetDepth!=0;});
     const bool sourceOffsets=model.settings.sourceOffsetOverride>=0||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sourceOffsetDepth!=0;});
-    xml.setAttribute ("version", sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool expandedSequences=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.group>previousSequenceCapacity;});
+    xml.setAttribute ("version", (expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
+    if(model.compactStreaming)xml.setAttribute("compactStreaming",true);
     if (model.sourceLibrary.isNotEmpty()) xml.setAttribute ("sourceLibrary", model.sourceLibrary);
     if (model.sourceInstrument.isNotEmpty()) xml.setAttribute ("sourceInstrument", model.sourceInstrument);
     if(model.sourceStageHint){xml.setAttribute("sourceStageX",(*model.sourceStageHint)[0]);xml.setAttribute("sourceStageDepth",(*model.sourceStageHint)[1]);}
@@ -240,6 +242,10 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
             return Result::fail("Invalid native sampler pedal mode.");
         s.pedalMode=static_cast<PedalMode>(*mode);
     }
+    if(xml->hasAttribute("compactStreaming")){
+        if(xml->getIntAttribute("version")<19)return Result::fail("Compact streaming preference requires schema 19.");
+        model.compactStreaming=xml->getBoolAttribute("compactStreaming");
+    }
     const int groupCapacity=xml->getIntAttribute("version")>=14?maxGroups:previousGroupCapacity;
     if (xml->getChildByName ("GROUP")) model.groups.clear();
     for (auto* child : xml->getChildIterator())
@@ -331,6 +337,7 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
         z.loopStart = child->getIntAttribute ("loopStart");
         z.loopEnd = child->getIntAttribute ("loopEnd");
         z.group = child->getIntAttribute ("group");
+        if(z.group>(xml->getIntAttribute("version")>=19?maxSequences:previousSequenceCapacity))return Result::fail("Round-robin group exceeds preset schema capacity.");
         if(child->hasAttribute("sequenceLength")||child->hasAttribute("sequencePosition")){
             const auto length=sfz::integer(child->getStringAttribute("sequenceLength").toStdString());
             const auto position=sfz::integer(child->getStringAttribute("sequencePosition").toStdString());
@@ -701,7 +708,7 @@ bool currentSample (const SampleZone& z, const File& file, std::optional<SoundFo
 void prepareSamples (Instrument& next, const Instrument& current, std::atomic<bool>* cancelled = nullptr,
                      std::atomic<int>* regionsCompleted = nullptr)
 {
-    const auto layout=next.zones.size()>previousZoneCapacity?StreamLayout::compact:StreamLayout::standard;
+    const auto layout=(next.compactStreaming||next.zones.size()>previousZoneCapacity)?StreamLayout::compact:StreamLayout::standard;
     // Index candidates by file once instead of scanning every unrelated
     // region for each sample. Keep the existing identity checks, ordering,
     // memory accounting and per-region stream priming.
@@ -1364,6 +1371,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     std::map<int,int> sourceGroupLimits;
     bool scopedPolyphony=false;
     converted.name = definition.getFileNameWithoutExtension().substring (0, 120);
+    converted.compactStreaming=recovery&&recovery->compactStreaming;
     converted.settings.gainDb = 0;
     converted.groups.clear();
     std::set<std::string> warnings = std::move (document.warnings);
@@ -1743,7 +1751,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         else if (! entry.file.hasFileExtension ("wav;wave;aif;aiff;aifc;caf;flac"))
             entry.problem = "Unsupported sample encoding (WAV/AIFF or supported macOS CAF required)";
         else if (auto result = readSample (entry.file, maxBankBytes - sampleBytes (converted), z.sample, cancelled,
-                 document.regions.size()>previousZoneCapacity?StreamLayout::compact:StreamLayout::standard,required); result.failed())
+                 (converted.compactStreaming||document.regions.size()>previousZoneCapacity)?StreamLayout::compact:StreamLayout::standard,required); result.failed())
             entry.problem = result.getErrorMessage();
         if (aborted()) return Result::fail ("Import cancelled.");
         if (z.sample)
@@ -1868,7 +1876,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         }
     }
     if (sequences.size() > maxSequences)
-        return Result::fail ("SFZ exceeds Studio's 128 independent round-robin sequences.");
+        return Result::fail ("SFZ exceeds Studio's "+String(maxSequences)+" independent round-robin sequences.");
     // Preserve seq_position order regardless of the source text ordering.
     // The native counter is per sequence group (not a complete SFZ state machine).
     int rr = 0;
@@ -2211,7 +2219,7 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         for(const auto& w:warnings)report+=String(w)+"\n";
         return Result::fail(report);
     }
-    if(sequences.size()>maxSequences)return Result::fail("EXS exceeds native 128 round-robin sequence limit.");
+    if(sequences.size()>maxSequences)return Result::fail("EXS exceeds native "+String(maxSequences)+" round-robin sequence limit.");
     if(!sequences.empty())
     {
         std::vector<SampleZone> ordered;
