@@ -258,7 +258,21 @@ jobs:
       - name: Configure and build Studio
         id: studio-build
         run: |
-          brew install cmake pkg-config glib libsndfile
+          # Reuse the runner's installed tools and libraries. Upgrading glib
+          # on Sonoma can pull a Python upgrade that conflicts with the
+          # runner's preinstalled framework and aborts before compilation.
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1
+          if ! command -v cmake >/dev/null; then brew install cmake; fi
+          if ! command -v pkg-config >/dev/null; then brew install pkg-config; fi
+          for formula in glib libsndfile; do
+            if ! brew list --versions "$formula" >/dev/null 2>&1; then
+              brew install "$formula"
+            fi
+            prefix="$(brew --prefix "$formula")"
+            export PKG_CONFIG_PATH="$prefix/lib/pkgconfig:$prefix/share/pkgconfig:${PKG_CONFIG_PATH:-}"
+          done
+          cmake --version
+          pkg-config --modversion glib-2.0 sndfile
           tools/soundfont/build-dependency.sh "$RUNNER_TEMP/soundfont" -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
           cmake -S . -B build -G Xcode \
             -DTRACKTION_ROOT="$RUNNER_TEMP/tracktion-engine" -DSTUDIO_OPTIMIZE_PROJECT_XML=ON -DSTUDIO_LIFECYCLE_PROBES=ON \
