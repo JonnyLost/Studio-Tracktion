@@ -6,6 +6,7 @@ if(NOT EXISTS "${STUDIO_APP}/Contents/MacOS/Studio")
     message(FATAL_ERROR "Set STUDIO_APP to the built Studio.app")
 endif()
 include(BundleUtilities)
+include("${CMAKE_CURRENT_LIST_DIR}/DependencyNotices.cmake")
 # Homebrew's PCRE2 bottle may require a newer OS than GLib and Studio. Resolve
 # its public ABI to our pinned source build, before copying/fixing the closure.
 find_file(STUDIO_PCRE2_RUNTIME NAMES libpcre2-8.0.dylib
@@ -37,13 +38,8 @@ foreach(dependency IN LISTS studio_dependencies)
     if(real_dependency MATCHES "^(.*/Cellar/([^/]+)/[^/]+)/")
         set(formula_root "${CMAKE_MATCH_1}")
         set(formula_name "${CMAKE_MATCH_2}")
-        file(GLOB notices "${formula_root}/COPYING*" "${formula_root}/LICENSE*"
-            "${formula_root}/LICENCE*" "${formula_root}/NOTICE*" "${formula_root}/AUTHORS*")
-        if(NOT notices)
-            message(FATAL_ERROR "Missing redistribution notices for ${real_dependency}")
-        endif()
-        file(COPY ${notices}
-            DESTINATION "${STUDIO_APP}/Contents/Resources/Licenses/${formula_name}")
+        studio_copy_dependency_notices("${formula_root}"
+            "${STUDIO_APP}/Contents/Resources/Licenses/${formula_name}")
     endif()
 endforeach()
 fixup_bundle("${STUDIO_APP}" "" "${SOUNDFONT_LIBRARY_DIRS}")

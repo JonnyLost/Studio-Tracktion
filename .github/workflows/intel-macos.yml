@@ -272,6 +272,7 @@ jobs:
             export PKG_CONFIG_PATH="$prefix/lib/pkgconfig:$prefix/share/pkgconfig:${PKG_CONFIG_PATH:-}"
           done
           cmake --version
+          cmake -DTEST_ROOT="$RUNNER_TEMP/studio-notice-tests" -P tests/DependencyNoticesTests.cmake
           pkg-config --modversion glib-2.0 ogg vorbis vorbisenc flac opus
           tools/soundfont/build-dependency.sh "$RUNNER_TEMP/soundfont" -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
           cmake -S . -B build -G Xcode \
