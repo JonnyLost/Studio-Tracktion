@@ -20,6 +20,7 @@ struct Layer
     float opacity = 1, density = 0, speed = 0;
     uint32_t seed = 0;
     bool snow = false;
+    juce::String videoResource; // relative to the published package, never a URL
 };
 
 struct Scene

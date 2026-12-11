@@ -67,6 +67,8 @@ private:
     void applyScene (int, juce::Image, live::Scene, bool);
     int nextScene (int previous) const;
     void reconcileAnimation();
+    void stopDeskVideo();
+    void tickDeskVideo();
     void selectScene (int, bool persist);
     void advanceScene();
     void showBackgroundSettings();
@@ -105,6 +107,8 @@ private:
     juce::StringArray favourites;
     std::vector<live::Entry> personalScenes;
     live::Scene liveScene;
+    void* deskVideo = nullptr;
+    bool videoAttempted = false;
     juce::String preferredScene;
     juce::String sceneId (int) const;
     juce::String sceneName (int) const;

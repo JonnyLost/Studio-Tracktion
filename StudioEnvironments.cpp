@@ -14,6 +14,9 @@ namespace studio
 #if JUCE_MAC
 bool deskMotionAllowed();
 bool deskOnACPower();
+extern "C" void* studioDeskVideoCreate (const char*);
+extern "C" void studioDeskVideoDestroy (void*);
+extern "C" int studioDeskVideoPoll (void*, void*, void (*)(void*, int, int, const unsigned char*, size_t));
 #endif
 using namespace juce;
 
@@ -272,6 +275,7 @@ StudioEnvironmentWelcome::~StudioEnvironmentWelcome()
 {
     stopTimer();
     animationTimer.stopTimer();
+    stopDeskVideo();
     environmentChooser.reset();
     ++(*environmentRequest);
     environmentWorker.removeAllJobs (true, -1);
@@ -340,6 +344,7 @@ void StudioEnvironmentWelcome::dismiss()
     const bool wasVisible = isVisible();
     stopTimer();
     animationTimer.stopTimer();
+    stopDeskVideo();
     environmentChooser.reset();
     ++(*environmentRequest);
     loadingEnvironment = false;
@@ -475,6 +480,7 @@ void StudioEnvironmentWelcome::applyScene (int next, Image decoded, live::Scene 
     fadeStarted = Time::getMillisecondCounterHiRes();
     softenedArtwork = soften (decoded);
     artwork = std::move (decoded);
+    stopDeskVideo();
     liveScene = std::move (animated);
     scene = next;
     updateRotationTimer();
@@ -871,6 +877,7 @@ void StudioEnvironmentWelcome::reconcileAnimation()
    #endif
     if (! allowed)
     {
+        stopDeskVideo();
         if (animationTimer.isTimerRunning())
         {
             animationTimer.stopTimer();
@@ -888,8 +895,64 @@ void StudioEnvironmentWelcome::reconcileAnimation()
     if (animationTimer.getTimerInterval() != interval) animationTimer.startTimer (interval);
 }
 
+void StudioEnvironmentWelcome::stopDeskVideo()
+{
+   #if JUCE_MAC
+    if (deskVideo != nullptr) studioDeskVideoDestroy (deskVideo);
+   #endif
+    deskVideo = nullptr;
+    videoAttempted = false;
+    for (auto& layer : liveScene.layers)
+        if (layer.videoResource.isNotEmpty()) layer.image = Image();
+}
+
+void StudioEnvironmentWelcome::tickDeskVideo()
+{
+   #if JUCE_MAC
+    for (auto& layer : liveScene.layers)
+    {
+        if (layer.videoResource.isEmpty()) continue;
+        if (! videoAttempted)
+        {
+            videoAttempted = true;
+            deskVideo = studioDeskVideoCreate (liveScene.entry.folder.getChildFile (layer.videoResource)
+                                                .getFullPathName().toRawUTF8());
+        }
+        if (deskVideo != nullptr)
+        {
+            const auto status = studioDeskVideoPoll (deskVideo, &layer,
+                [] (void* context, int w, int h, const unsigned char* bytes, size_t stride)
+                {
+                    auto& output = static_cast<live::Layer*> (context)->image;
+                    if (! output.isValid() || output.getWidth() != w || output.getHeight() != h)
+                        output = Image (Image::ARGB, w, h, true, SoftwareImageType());
+                    Image::BitmapData target (output, Image::BitmapData::writeOnly);
+                    for (int y = 0; y < h; ++y)
+                    {
+                        auto* row = reinterpret_cast<PixelARGB*> (target.getLinePointer (y));
+                        const auto* src = bytes + size_t (y) * stride;
+                        for (int x = 0; x < w; ++x, src += 4)
+                            row[x].setARGB (255, src[2], src[1], src[0]);
+                    }
+                });
+            if (status < 0)
+            {
+                studioDeskVideoDestroy (deskVideo);
+                deskVideo = nullptr;
+                layer.image = Image();
+                Logger::writeToLog ("Studio environment video rejected or failed: " + layer.videoResource);
+            }
+        }
+        break;
+    }
+   #endif
+}
+
 void StudioEnvironmentWelcome::AnimationTimer::timerCallback()
 {
+    owner.reconcileAnimation();
+    if (! isTimerRunning()) return;
+    owner.tickDeskVideo();
     const auto now = Time::getMillisecondCounterHiRes();
     owner.animationElapsed += jlimit (0.0, 100.0, now - owner.animationTick);
     owner.animationTick = now;
