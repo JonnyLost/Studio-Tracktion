@@ -1,0 +1,13 @@
+backend	channels	duration_ratio	pitch_semitones	output_frames	output_delay	processing_ms	duplicate_channel_max_error	interior_duplicate_max_error	late_tone_duplicate_max_error	worst_error_frame	steady_hz
+signalsmith-default	2	1	0	149760	5760	37.8293	4.57615e-05	5.96046e-08	5.96046e-08	149276	440
+soundtouch-better	2	1	0	144000	0	10.1887	0	0	0	0	440
+signalsmith-default	2	1.5	0	223200	7200	61.1624	0.000292242	0.000292242	3.23653e-05	50304	440
+soundtouch-better	2	1.5	0	216000	0	13.7024	0	0	0	0	440
+signalsmith-default	2	1	7	149760	5760	41.6575	0.000225306	0.00020057	0.000177711	6239	659.2
+soundtouch-better	2	1	7	144000	0	13.9953	0	0	0	0	659.2
+signalsmith-default	8	1	0	149760	5760	109.128	4.57615e-05	5.96046e-08	5.96046e-08	149276	440
+soundtouch-better	8	1	0	144000	0	88.8926	0	0	0	0	440
+signalsmith-default	8	1.5	0	223200	7200	197.747	0.000292242	0.000292242	3.23653e-05	50304	440
+soundtouch-better	8	1.5	0	216000	0	119.171	0	0	0	0	440
+signalsmith-default	8	1	7	149760	5760	113.611	0.000225306	0.00020057	0.000169575	6239	659.2
+soundtouch-better	8	1	7	144000	0	125.273	0	0	0	0	659.2
