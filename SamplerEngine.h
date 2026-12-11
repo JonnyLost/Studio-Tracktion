@@ -96,6 +96,7 @@ struct Zone
     int folder = 0, loopCrossfade = -1; // -1 preserves legacy 64-frame smoothing.
     int fadeIn = 0, fadeOut = 0; // Velocity steps inside the zone range.
     int offsetController = -1, offsetDepth = 0, offsetDefault = 0; // Trigger-time linear MIDI CC, in frames.
+    int randomOffsetDepth = 0; // SFZ extended source 135: signed unipolar random offset at trigger.
     int chokeGroup=0, offBy=0; // Independent of articulation folder and sequence.
     float chokeSeconds=.01f; // Native timed linear fade; zero uses a one-frame cutoff.
     std::shared_ptr<const Sample> sample;
@@ -164,6 +165,8 @@ struct Bank
 
 bool validMapping (const Zone&) noexcept;
 bool validStartRange (const Zone&) noexcept;
+std::int64_t minimumOffsetStart (const Zone&) noexcept;
+std::int64_t maximumOffsetStart (const Zone&) noexcept;
 bool validLoop (const Zone&, int frames) noexcept;
 
 class Engine
@@ -235,6 +238,7 @@ private:
     std::atomic<unsigned> active { 0 };
     const Bank* bank = nullptr; // Borrowed only during the current render call.
     std::uint64_t age = 0, revision = 0;
+    std::uint32_t offsetRng = 0x9e3779b9u;
     double outputRate = 44100, vibratoPhase = 0;
     float instrumentGain = 0;
     Settings settings;

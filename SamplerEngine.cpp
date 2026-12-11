@@ -264,12 +264,22 @@ bool Engine::controlNote (int channel, int note, bool on) noexcept
     return false;
 }
 
+std::int64_t minimumOffsetStart(const Zone& zone) noexcept
+{
+    return std::int64_t(zone.start)+std::min(0,zone.offsetDepth)+std::min(0,zone.randomOffsetDepth);
+}
+std::int64_t maximumOffsetStart(const Zone& zone) noexcept
+{
+    return std::int64_t(zone.start)+std::max(0,zone.offsetDepth)+std::max(0,zone.randomOffsetDepth);
+}
 bool validStartRange (const Zone& zone) noexcept
 {
-    if (zone.offsetController < 0) return zone.offsetController == -1;
-    if (zone.offsetController > 127 || zone.offsetDefault < 0 || zone.offsetDefault > 127) return false;
-    const auto low = std::int64_t(zone.start) + std::min(0, zone.offsetDepth);
-    const auto high = std::int64_t(zone.start) + std::max(0, zone.offsetDepth);
+    if (zone.offsetController < -1 || zone.offsetController > 127
+        || (zone.offsetController < 0 && zone.offsetDepth != 0)
+        || zone.offsetDefault < 0 || zone.offsetDefault > 127) return false;
+    if (zone.offsetController < 0 && zone.randomOffsetDepth == 0) return true;
+    const auto low = minimumOffsetStart(zone);
+    const auto high = maximumOffsetStart(zone);
     if (low < 0 || high >= std::numeric_limits<int>::max()
         || (zone.end && high >= zone.end) || (zone.loop && high >= zone.loopEnd)) return false;
     if (! zone.sample) return true;
@@ -312,6 +322,7 @@ void Engine::prepare (double rate) noexcept
 {
     outputRate = rate > 0 ? rate : 44100;
     revision = 0;
+    offsetRng = 0x9e3779b9u;
     panic();
     publishMeters();
 }
@@ -462,6 +473,13 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
         const int value = source == 0 && state.received.test(cc) ? state.cc[cc] : zone.offsetDefault;
         startFrame += static_cast<int>(std::int64_t(zone.offsetDepth) * value / 127);
     }
+    if (!direct && zone.randomOffsetDepth != 0)
+    {
+        // Bounded, allocation-free per-voice random draw; a repeatable seed
+        // keeps a fresh render reproducible. Never index the MIDI CC array.
+        offsetRng ^= offsetRng << 13; offsetRng ^= offsetRng >> 17; offsetRng ^= offsetRng << 5;
+        startFrame += static_cast<int>(std::int64_t(zone.randomOffsetDepth) * offsetRng / 4294967295LL);
+    }
     voice->position = startFrame;
     voice->end = zone.end > 0 ? std::clamp (zone.end, zone.start + 1, frames) : frames;
     voice->channel = channel;
@@ -525,7 +543,9 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     // monophonic choke. Limit the offset to the actual playable range and
     // avoid skipping across a loop boundary; retain a short anti-click ramp.
     if(legato && zone.offsetController < 0 && !voice->authoredLegato && !releasing && !voice->oneShot && voice->sfz.enabled){
-        const auto limit=voice->loop?std::min(voice->end,voice->loopEnd):voice->end;
+        auto limit=voice->loop?std::min(voice->end,voice->loopEnd):voice->end;
+        if(zone.randomOffsetDepth && zone.sample->stream)
+            limit=std::min(limit,static_cast<int>(zone.sample->left.size()));
         const auto available=std::max(0,limit-static_cast<int>(voice->position)-2);
         const auto skip=std::min(available/4,int(std::clamp(zone.sample->rate*.020,0.0,15360.0)));
         voice->position+=skip;

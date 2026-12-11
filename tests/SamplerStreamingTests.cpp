@@ -304,6 +304,20 @@ int main()
     compare (true, true, true, 6 * streamPageFrames + 177, 67);
     compare (true, false, false, 0, 60, StreamLayout::compact);
     compare (true, true, true, 6 * streamPageFrames + 177, 67, StreamLayout::compact);
+    // A combined signed physical and random route must validate the full
+    // range, not just the default start. Prefix validation is fail-closed.
+    {
+        std::atomic<unsigned> decodes{0};
+        auto sample=makeSample(true,false,decodes);
+        Zone z;z.sample=sample;z.start=1000;z.offsetController=119;z.offsetDepth=12000;z.randomOffsetDepth=8000;
+        assert(minimumOffsetStart(z)==1000&&maximumOffsetStart(z)==21000&&validStartRange(z));
+        z.randomOffsetDepth=50000;assert(!validStartRange(z));
+        z.randomOffsetDepth=-1001;assert(!validStartRange(z));
+        z.randomOffsetDepth=-1000;assert(validStartRange(z));
+        z.offsetController=135;assert(!validStartRange(z));
+        z.offsetController=119;z.offsetDepth=0;z.randomOffsetDepth=10000;
+        z.loop=true;z.loopEnd=11000;assert(!validStartRange(z));
+    }
     workerDiskTest();
     requestQueueTest();
     pairedReadTest();

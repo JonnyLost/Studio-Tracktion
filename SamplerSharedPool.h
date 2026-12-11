@@ -19,8 +19,9 @@ public:
         std::string path;
         std::int64_t size=0,time=0;
         StreamLayout layout=StreamLayout::standard;
+        int preloadFrames=0;
         bool operator<(const Key& other) const
-        {return std::tie(path,size,time,layout)<std::tie(other.path,other.size,other.time,other.layout);}
+        {return std::tie(path,size,time,layout,preloadFrames)<std::tie(other.path,other.size,other.time,other.layout,other.preloadFrames);}
     };
     enum class Outcome { ready, budgetExceeded, failed };
     struct Snapshot {std::size_t bytes=0,count=0;};

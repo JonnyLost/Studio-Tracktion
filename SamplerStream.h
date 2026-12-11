@@ -40,8 +40,8 @@ class StreamCache
     };
 public:
     using Decoder = std::function<bool(int, int, float*, float*)>;
-    StreamCache (int length, bool stereo, Decoder decoder, StreamLayout layout = StreamLayout::standard)
-        : frames (length), pageFrames (pageFramesFor(layout)), pageShift (layout==StreamLayout::compact?12:14), preloadFrames (2 * pageFrames),
+    StreamCache (int length, bool stereo, Decoder decoder, StreamLayout layout = StreamLayout::standard, int immutableFrames=0)
+        : frames (length), pageFrames (pageFramesFor(layout)), pageShift (layout==StreamLayout::compact?12:14), preloadFrames (std::max(2 * pageFrames,immutableFrames)),
           slotCount (pageCount(length,layout)), twoChannels (stereo), decode (std::move (decoder))
     {
         for (int i=0;i<slotCount;++i)

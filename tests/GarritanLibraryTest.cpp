@@ -408,6 +408,35 @@ int runLibraryTest()
             ||offsetInstrument.zones[0].mapping.offsetDepth!=128
             ||offsetInstrument.zones[0].mapping.offsetDefault!=32)
             return fail("NL7.3 authored SFZ offset");
+        // Synthetic long recording: combined physical CC and random source,
+        // including a trigger start beyond the legacy 32,768-frame prefix.
+        const auto longWav=sandbox.getChildFile("LongOffset.wav");
+        {
+            std::unique_ptr<OutputStream> stream=longWav.createOutputStream();
+            WavAudioFormat format;
+            auto writer=format.createWriterFor(stream,AudioFormatWriterOptions().withSampleRate(48000).withNumChannels(1).withBitsPerSample(16));
+            AudioBuffer<float> audio(1,200000);audio.clear();
+            if(!writer||!writer->writeFromAudioSampleBuffer(audio,0,audio.getNumSamples()))return fail("NL7.4.2 long fixture");
+        }
+        const auto combined=String("<region> key=60 offset=16 offset_oncc119=20000 offset_cc135=50000 sample=")+longWav.getFileName()+"\n";
+        sampler::Instrument expanded;
+        if(!offsetSource.replaceWithText(combined)||sampler::Plugin::prepareSfz(offsetSource,{},expanded,report).failed()
+            ||expanded.zones.size()!=1)return fail("NL7.4.2 combined offset import");
+        const auto& mapping=expanded.zones[0].mapping;
+        if(mapping.offsetController!=119||mapping.offsetDepth!=20000||mapping.randomOffsetDepth!=50000
+            ||!mapping.sample||!mapping.sample->stream||mapping.sample->left.size()<70017
+            ||mapping.sample->left.size()>=200000||!sampler::validStartRange(mapping))
+            return fail("NL7.4.2 immutable offset prefix");
+        const auto native=sandbox.getChildFile("OffsetReview.studiosampler");
+        sampler::Instrument roundtrip;
+        if(sampler::Plugin::writeConvertedPreset(expanded,native).failed()
+            ||sampler::Plugin::preparePreset(native,{},roundtrip).failed()||roundtrip.zones.size()!=1
+            ||roundtrip.zones[0].mapping.randomOffsetDepth!=50000
+            ||!roundtrip.zones[0].mapping.sample||roundtrip.zones[0].mapping.sample->left.size()<70017)
+            return fail("NL7.4.2 random offset and preload roundtrip");
+        if(!offsetSource.replaceWithText(combined.replace("50000","200000"))
+            ||sampler::Plugin::prepareSfz(offsetSource,{},expanded,report).wasOk())
+            return fail("NL7.4.2 reject out of recording range");
         if(!offsetSource.replaceWithText(region.replace("offset_oncc64","offset_oncc260"))
             ||sampler::Plugin::prepareSfz(offsetSource,{},offsetInstrument,report).wasOk())
             return fail("NL7.3 reject virtual offset mapping");

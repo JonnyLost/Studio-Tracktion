@@ -20,7 +20,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 16;
+constexpr int version = 17;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 constexpr auto legacyPresetBytes = 40 * 1024 * 1024;
@@ -66,7 +66,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         || std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){
             return e.mapping.offsetController>=0||e.folder>=previousGroupCapacity;
         });
-    xml.setAttribute ("version", model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool randomOffsets=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.randomOffsetDepth!=0;});
+    xml.setAttribute ("version", randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -129,6 +130,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
             node.setAttribute("offsetDepth",z.offsetDepth);
             node.setAttribute("offsetDefault",z.offsetDefault);
         }
+        if(z.randomOffsetDepth!=0)node.setAttribute("randomOffsetDepth",z.randomOffsetDepth);
         node.setAttribute ("start", z.start);
         node.setAttribute ("end", z.end);
         node.setAttribute ("root", z.root);
@@ -432,6 +434,12 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
                 return Result::fail("Invalid trigger-time sample offset.");
             z.offsetController=*cc;z.offsetDepth=*depth;z.offsetDefault=*initial;
         }
+        if(child->hasAttribute("randomOffsetDepth"))
+        {
+            const auto depth=sfz::integer(child->getStringAttribute("randomOffsetDepth").toStdString());
+            if(xml->getIntAttribute("version")<17||!depth)return Result::fail("Invalid random sample offset.");
+            z.randomOffsetDepth=*depth;
+        }
         if (! validMapping (z) || z.loopStart < 0 || z.loopEnd < z.loopStart
             || (z.loop && ! validLoop (z, std::numeric_limits<int>::max())))
             return Result::fail ("A sample zone has an invalid key, velocity or loop range.");
@@ -521,8 +529,19 @@ private:
     std::vector<Entry> entries;
 };
 
+// Immutable prefix must cover every authored trigger start. Round up to
+// complete pages so the first streamed page has the usual alignment.
+int requiredOffsetPreload(const Zone& z)
+{
+    if(z.offsetController<0 && !z.randomOffsetDepth)return 0;
+    return static_cast<int>(std::clamp(maximumOffsetStart(z)+1,std::int64_t(0),std::int64_t(std::numeric_limits<int>::max())));
+}
+bool coversOffsetPreload(const Sample& s,int required)
+{
+    return required<=s.frameCount() && (!s.stream || std::size_t(required)<=s.left.size());
+}
 Result readSample (const File& file, std::size_t budget, std::shared_ptr<const Sample>& output, std::atomic<bool>* cancelled = nullptr,
-                   StreamLayout layout = StreamLayout::standard)
+                   StreamLayout layout = StreamLayout::standard,int requiredPreload=0)
 {
     if (! file.existsAsFile()) return Result::fail ("Missing sample");
     const auto sizeBefore=file.getSize(), timeBefore=file.getLastModificationTime().toMilliseconds();
@@ -537,16 +556,18 @@ Result readSample (const File& file, std::size_t budget, std::shared_ptr<const S
     const auto fullBytes = static_cast<std::uint64_t> (frames) * floatFrameBytes;
     const bool stereo = reader->numChannels == 2;
     const auto pageFrames=pageFramesFor(layout);
-    const auto preloadLimit=2*pageFrames;
-    const auto residentLimit=layout==StreamLayout::compact?preloadLimit:residentSampleFrames;
-    const bool streamed = frames > residentLimit || fullBytes > std::min (budget, maxSampleBytes);
-    const auto preload = streamed ? std::min (frames, preloadLimit) : frames;
+    if(requiredPreload<0||requiredPreload>frames)return Result::fail("Controller offset exceeds recording length.");
+    const auto preloadLimit=static_cast<int>(std::min<std::int64_t>(frames,std::max<std::int64_t>(2*pageFrames,
+        ((std::int64_t(requiredPreload)+pageFrames-1)/pageFrames)*pageFrames)));
+    const auto residentLimit=layout==StreamLayout::compact?2*pageFrames:residentSampleFrames;
+    const bool streamed = preloadLimit<frames && (frames > residentLimit || fullBytes > std::min (budget, maxSampleBytes));
+    const auto preload = streamed ? preloadLimit : frames;
     const auto memory = static_cast<std::size_t> (preload) * floatFrameBytes
         + (streamed ? StreamCache::capacityBytes (stereo, frames, layout) : 0);
-    if (streamed && frames <= preloadLimit)
+    if(memory>maxSampleBytes||memory>budget)
         return Result::fail ("Sample exceeds Studio's resident/preload memory budget.");
 
-    const SharedSamplePool::Key key{file.getFullPathName().toStdString(),sizeBefore,timeBefore,layout};
+    const SharedSamplePool::Key key{file.getFullPathName().toStdString(),sizeBefore,timeBefore,layout,preload};
     String failure;
     const auto outcome=sharedSamples().acquire(key,budget,memory,output,[&]() -> std::shared_ptr<const Sample>
     {
@@ -587,10 +608,10 @@ Result readSample (const File& file, std::size_t budget, std::shared_ptr<const S
         const auto size = sample->sourceBytes, modified = sample->sourceTime;
         sample->stream = std::make_shared<StreamCache> (frames, stereo,
             [sharedPool, file, size, modified] (int first, int count, float* left, float* right)
-            { return sharedPool->read (file, size, modified, first, count, left, right); },layout);
+            { return sharedPool->read (file, size, modified, first, count, left, right); },layout,preload);
         if (! sample->stream->prime (preload))
             return reject ("Could not read the first streaming page.");
-        if (preload + pageFrames < frames && ! sample->stream->prime (preload + pageFrames))
+        if (preload < frames-pageFrames && ! sample->stream->prime (preload + pageFrames))
             return reject ("Could not read the second streaming page.");
         StreamWorker::instance().add (sample->stream);
     }
@@ -618,8 +639,10 @@ bool primeZone (const Zone& z)
         return stream.prime (frame)
             && (frame > z.sample->frameCount() - pageFrames - 1 || stream.prime (frame + pageFrames));
     };
+    const auto boundary=static_cast<int>(z.sample->left.size());
     return prime (z.start) && (! z.loop || (prime (z.loopStart)
-        && stream.prime (std::max (z.loopStart, z.loopEnd - 1))));
+        && stream.prime (std::max (z.loopStart, z.loopEnd - 1))))
+        && (requiredOffsetPreload(z)==0 || boundary>=z.sample->frameCount() || prime(boundary));
 }
 
 Result readEmbeddedSample (const SampleZone& entry, std::size_t budget, std::shared_ptr<const Sample>& output,
@@ -669,7 +692,12 @@ void prepareSamples (Instrument& next, const Instrument& current, std::atomic<bo
     // region for each sample. Keep the existing identity checks, ordering,
     // memory accounting and per-region stream priming.
     std::map<String,std::vector<const SampleZone*>> nextByFile,currentByFile;
-    for(const auto& entry:next.zones)nextByFile[entry.file.getFullPathName()].push_back(&entry);
+    std::map<String,int> requiredByFile;
+    for(const auto& entry:next.zones){
+        const auto key=entry.file.getFullPathName();
+        nextByFile[key].push_back(&entry);
+        requiredByFile[key]=std::max(requiredByFile[key],requiredOffsetPreload(entry.mapping));
+    }
     for(const auto& entry:current.zones)currentByFile[entry.file.getFullPathName()].push_back(&entry);
     int processed=0;
     for (auto& entry : next.zones)
@@ -678,11 +706,12 @@ void prepareSamples (Instrument& next, const Instrument& current, std::atomic<bo
         const ScopeGuard count{[&]{if(regionsCompleted)regionsCompleted->store(++processed);}};
         auto& sample = entry.mapping.sample;
         const auto key=entry.file.getFullPathName();
+        const auto required=requiredByFile[key];
         const auto find=[&](const auto& index)->const SampleZone*{
             const auto candidates=index.find(key);
             if(candidates==index.end())return nullptr;
             for(const auto* zone:candidates->second)
-                if(currentSample(*zone,entry.file,entry.soundFont))return zone;
+                if(currentSample(*zone,entry.file,entry.soundFont)&&coversOffsetPreload(*zone->mapping.sample,required))return zone;
             return nullptr;
         };
         if(auto* loaded=find(nextByFile))
@@ -695,7 +724,7 @@ void prepareSamples (Instrument& next, const Instrument& current, std::atomic<bo
         {
             const auto budget = maxBankBytes - sampleBytes (next);
             entry.problem = (entry.soundFont ? readEmbeddedSample (entry, budget, sample, cancelled)
-                                            : readSample (entry.file, budget, sample, cancelled, layout)).getErrorMessage();
+                                            : readSample (entry.file, budget, sample, cancelled, layout,required)).getErrorMessage();
         }
 
         if (! sample) continue;
@@ -1396,7 +1425,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
         for(const auto& message:modulation.warnings){warn(message);limitedHeader=true;}
         const bool mapOffsets=!recovery||recovery->controllerOffsets;
-        int offsetController=-1, offsetDepth=0;
+        int offsetController=-1, offsetDepth=0,randomOffsetDepth=0;
+        bool randomOffsetSeen=false;
         std::set<int> controllers;
         bool unsupportedCondition = false;
         for (const auto& [key, value] : o)
@@ -1405,6 +1435,12 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             {
                 const auto controller=sfz::integer(key.substr(key.starts_with("offset_oncc")?11:9));
                 const auto depth=sfz::integer(value);
+                if(controller&&*controller==135&&depth&&!randomOffsetSeen)
+                {
+                    randomOffsetSeen=true;randomOffsetDepth=*depth;
+                    if(recovery)classifications[key]="native trigger-time unipolar random sample offset (per voice)";
+                    continue;
+                }
                 if(!controller||*controller<0||*controller>127||!depth||offsetController>=0)
                 {
                     std::string routes;
@@ -1412,7 +1448,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                         if(route.starts_with("offset_oncc")||route.starts_with("offset_cc")
                             ||route.starts_with("offset_curvecc")||route.starts_with("offset_stepcc")||route.starts_with("offset_smoothcc"))
                             routes+=" "+route+"="+depthValue;
-                    return Result::fail(String(prefix+"Unsupported sample offset route. Expected one integer MIDI CC depth. Authored routes:"+routes));
+                    return Result::fail(String(prefix+"Unsupported sample offset route. Expected at most one MIDI CC plus one unipolar random source 135. Authored routes:"+routes));
                 }
                 offsetController=*controller;offsetDepth=*depth;
                 if(recovery)classifications[key]="trigger-time native sample offset";
@@ -1580,6 +1616,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         if (curve != "power" && curve != "gain") invalid = "xf_velcurve=" + curve;
         z.offsetController=offsetController;
         z.offsetDepth=offsetDepth;
+        z.randomOffsetDepth=randomOffsetDepth;
         if(offsetController>=0) z.offsetDefault=integer("set_cc"+std::to_string(offsetController),0,0,127);
         z.start = integer ("offset", 0, 0, std::numeric_limits<int>::max() - 2);
         if (has ("end")) z.end = integer ("end", 0, 0, std::numeric_limits<int>::max() - 2) + 1;
@@ -1669,7 +1706,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 return Result::fail (String (prefix) + result.getErrorMessage());
             entry.file = installed;
         }
-        const auto reuse = [&] (const auto& e) { return currentSample (e, entry.file); };
+        const auto required=requiredOffsetPreload(z);
+        const auto reuse = [&] (const auto& e) { return currentSample (e, entry.file)&&coversOffsetPreload(*e.mapping.sample,required); };
         auto found = std::find_if (converted.zones.begin(), converted.zones.end(), reuse);
         if (found != converted.zones.end()) z.sample = found->mapping.sample;
         else if (auto old = std::find_if (cache.zones.begin(), cache.zones.end(), reuse);
@@ -1678,7 +1716,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         else if (! entry.file.hasFileExtension ("wav;wave;aif;aiff;aifc;caf;flac"))
             entry.problem = "Unsupported sample encoding (WAV/AIFF or supported macOS CAF required)";
         else if (auto result = readSample (entry.file, maxBankBytes - sampleBytes (converted), z.sample, cancelled,
-                 document.regions.size()>previousZoneCapacity?StreamLayout::compact:StreamLayout::standard); result.failed())
+                 document.regions.size()>previousZoneCapacity?StreamLayout::compact:StreamLayout::standard,required); result.failed())
             entry.problem = result.getErrorMessage();
         if (aborted()) return Result::fail ("Import cancelled.");
         if (z.sample)
@@ -1699,13 +1737,18 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             else if (z.loopEnd == 0) z.loopEnd = frames;
             if (!validStartRange(z))
             {
-                const auto low=std::int64_t(z.start)+std::min(0,z.offsetDepth);
-                const auto high=std::int64_t(z.start)+std::max(0,z.offsetDepth);
+                const auto low=minimumOffsetStart(z);
+                const auto high=maximumOffsetStart(z);
                 return Result::fail(String(prefix+"Controller offset range exceeds sample, loop, or resident stream preload. ")
-                    +"CC="+String(z.offsetController)+" depth="+String(z.offsetDepth)
+                    +"CC="+String(z.offsetController)+" depth="+String(z.offsetDepth)+" randomDepth="+String(z.randomOffsetDepth)
                     +" start="+String(z.start)+" range="+String(static_cast<juce::int64>(low))+".."+String(static_cast<juce::int64>(high))
                     +" frames="+String(frames)+" end="+String(z.end)+" loopEnd="+String(z.loop?z.loopEnd:0)
                     +" residentFrames="+String(static_cast<juce::int64>(z.sample->left.size())));
+            }
+            if(randomOffsetSeen)
+            {
+                limitedHeader=true;
+                warnings.insert("SFZ source 135 uses native uniform per-voice trigger randomization; exact ARIA random sequence and cross-layer correlation are not reproduced.");
             }
             if (primeZone (z)) { ++playable; if (z.sample->stream) ++streamed; }
             else { entry.problem = "Could not preload streamed start or loop"; z.sample.reset(); }
