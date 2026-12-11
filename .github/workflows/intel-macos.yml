@@ -264,7 +264,7 @@ jobs:
           export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1
           if ! command -v cmake >/dev/null; then brew install cmake; fi
           if ! command -v pkg-config >/dev/null; then brew install pkg-config; fi
-          for formula in glib libsndfile; do
+          for formula in glib libogg libvorbis flac opus; do
             if ! brew list --versions "$formula" >/dev/null 2>&1; then
               brew install "$formula"
             fi
@@ -272,7 +272,7 @@ jobs:
             export PKG_CONFIG_PATH="$prefix/lib/pkgconfig:$prefix/share/pkgconfig:${PKG_CONFIG_PATH:-}"
           done
           cmake --version
-          pkg-config --modversion glib-2.0 sndfile
+          pkg-config --modversion glib-2.0 ogg vorbis vorbisenc flac opus
           tools/soundfont/build-dependency.sh "$RUNNER_TEMP/soundfont" -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
           cmake -S . -B build -G Xcode \
             -DTRACKTION_ROOT="$RUNNER_TEMP/tracktion-engine" -DSTUDIO_OPTIMIZE_PROJECT_XML=ON -DSTUDIO_LIFECYCLE_PROBES=ON \
