@@ -309,7 +309,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                                 return parsed;
                             };
                             if(tubaLength){
-                                const auto donor=parseDonor("SAM Tuba Solo Staccato.sfz","8609b75387183d840af67f8fa605cee5557c14ab744540250ca96e6d6d08afce10f3d");
+                                const auto donor=parseDonor("SAM Tuba Solo Staccato.sfz","8609b75387183d840af67f8fa605cee5557c14ab744540250ca96e6c7a52d343");
                                 std::set<std::pair<std::string,int>> expected;
                                 for(const auto& region:donor.regions){
                                     const auto& o=region.ops;
