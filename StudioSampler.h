@@ -175,6 +175,7 @@ public:
         const studio::sfz::SourceSyntax* sourceSyntax = nullptr;
         bool controllerOffsets = false;
         bool extendedSourceVolume = false; // GPO5 review: retain authored gain using existing source headroom.
+        bool gpo5OffsetControl = false; // Scoped vendor GUI parameter 260 mapping.
     };
     static juce::Result prepareSfz (const juce::File&, const Instrument& cache, Instrument&, juce::String& report,
                                    std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr,

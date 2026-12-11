@@ -169,7 +169,7 @@ private:
     void refreshPerformance();
     juce::TextButton load { "Load Sample" }, locate { "Locate Sample" }, remove { "Remove Zone" }, audition { "Audition" };
     Control attack, decay, sustain, release, gain, tune, root, low, high, soft, hard, zoneGain, cents,
-            mapZoom, mapPosition, keySwitch, ccNumber, ccLow, ccHigh, fadeIn, fadeOut, loopFade, zoom, position, sampleStart, sampleEnd, loopStart, loopEnd, voices, bend, group;
+            mapZoom, mapPosition, keySwitch, ccNumber, ccLow, ccHigh, fadeIn, fadeOut, loopFade, zoom, position, sampleStart, sampleEnd, loopStart, loopEnd, voices, bend, group, sourceOffset;
     juce::OwnedArray<juce::Component> owned;
     std::unique_ptr<juce::FileChooser> chooser;
 

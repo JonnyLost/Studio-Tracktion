@@ -459,6 +459,10 @@ Editor::Editor (Plugin& p) : plugin (p)
     setup (tune, "Tune", -24, 24, 0.1, " st", setSetting (&Settings::semitones));
     setup (voices, "Maximum voices", 1, maxVoices, 1, {}, setSetting (&Settings::polyphony));
     setup (bend, "Pitch-bend range", 0, 24, 1, " st", setSetting (&Settings::bendRange));
+    setup (sourceOffset, "Source Offset", -1, 127, 1, {}, setSetting (&Settings::sourceOffsetOverride));
+    sourceOffset.slider.textFromValueFunction=[](double n){return n<0?String("Source"):String(roundToInt(n));};
+    sourceOffset.slider.valueFromTextFunction=[](const String& t){return t.trim().equalsIgnoreCase("Source")?-1.0:t.getDoubleValue();};
+    sourceOffset.slider.setTooltip("GPO5 Offset control (0–127). Source restores each region's original or review default. Changes apply to new notes.");
 
     const auto editZone = [this] (auto change)
     {
@@ -742,6 +746,9 @@ void Editor::refresh()
     value (voices, s.polyphony);
     pedalBehavior.setSelectedId (static_cast<int>(s.pedalMode)+1, dontSendNotification);
     value (bend, s.bendRange);
+    value (sourceOffset, s.sourceOffsetOverride);
+    const bool hasSourceOffset=std::any_of(plugin.instrument().zones.begin(),plugin.instrument().zones.end(),[](const auto& e){return e.mapping.sourceOffsetDepth!=0;});
+    sourceOffset.slider.setEnabled(hasSourceOffset);
     value (fadeIn, z.fadeIn); value (fadeOut, z.fadeOut); value (loopFade, z.loopCrossfade);
     value (root, z.root);
     value (low, z.low);
@@ -821,11 +828,11 @@ void Editor::refresh()
     pedalBehavior.setVisible (page == Page::advanced);
     pedalBehaviorLabel.setVisible (page == Page::advanced);
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
-                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group })
+                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset })
     {
         const bool show = main ? c == &attack || c == &decay || c == &sustain || c == &release || c == &gain || c == &root
             : map ? (grouping ? (c == &keySwitch && triggerMode.getSelectedId() == 2) || ((c == &ccNumber || c == &ccLow || c == &ccHigh) && triggerMode.getSelectedId() == 3) : c == &root || c == &low || c == &high || c == &soft || c == &hard || c == &zoneGain || c == &fadeIn || c == &fadeOut) || c == &mapZoom || c == &mapPosition
-            : loop ? c == &loopFade || c == &zoom || c == &position || c == &sampleStart || c == &sampleEnd || c == &loopStart || c == &loopEnd : c == &voices || c == &bend || c == &tune || c == &group || c == &cents;
+            : loop ? c == &loopFade || c == &zoom || c == &position || c == &sampleStart || c == &sampleEnd || c == &loopStart || c == &loopEnd : c == &voices || c == &bend || c == &tune || c == &group || c == &cents || (c == &sourceOffset && hasSourceOffset);
         c->label.setVisible (show);
         c->slider.setVisible (show);
     }
@@ -905,7 +912,7 @@ void Editor::refreshPerformance()
     for (auto* c : std::initializer_list<Component*> { &display, &samples, &filename, &mode, &loopEnabled, &envelope, &load, &locate, &remove, &editMapping, &meter, &audition, &pedalBehavior, &pedalBehaviorLabel })
         c->setVisible (false);
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
-                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group })
+                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset })
     { c->label.setVisible (c == &gain); c->slider.setVisible (c == &gain); }
 }
 
@@ -915,7 +922,7 @@ void Editor::appearanceChanged()
     for (auto* label : { &preset, &filename, &status, &meter, &playSummary, &playHelp, &articulationLabel, &soundScope, &pedalBehaviorLabel })
         label->setFont (FontOptions (12));
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
-                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group })
+                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset })
     {
         c->label.setFont (FontOptions (12));
         const bool note=c==&root||c==&low||c==&high||c==&keySwitch;
@@ -1077,7 +1084,7 @@ void Editor::resized()
     const int dialHeight = m.px (74) + line;
     const int gridColumns = page == Page::mapping ? (width < m.span (495) ? 3 : 4)
         : page == Page::loops ? (width >= m.span (720) ? 3 : 2) : (width < m.span (500) ? 2 : 3);
-    const int cells = page == Page::mapping || page == Page::groups ? 8 : page == Page::loops ? 7 : page == Page::basic ? 2 : 5;
+    const int cells = page == Page::mapping || page == Page::groups ? 8 : page == Page::loops ? 7 : page == Page::basic ? 2 : (sourceOffset.slider.isVisible()?6:5);
     const int rows = (cells + gridColumns - 1) / gridColumns;
     const int actionMinimum = m.span (132);
     const int actionColumns = jlimit (1, 4, (width + gap) / (actionMinimum + gap));
@@ -1191,7 +1198,8 @@ void Editor::resized()
     }
     else
     {
-        placeGrid ({ &voices, &bend, &tune, &group, &cents }, gridColumns);
+        if(sourceOffset.slider.isVisible())placeGrid ({ &voices, &bend, &tune, &group, &cents, &sourceOffset }, gridColumns);
+        else placeGrid ({ &voices, &bend, &tune, &group, &cents }, gridColumns);
         pedalBehaviorLabel.setBounds (content.removeFromTop (line));
         pedalBehavior.setBounds (content.removeFromTop (button));
         content.removeFromTop (gap);

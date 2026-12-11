@@ -350,8 +350,8 @@ int runLibraryTest()
         const auto nested=defs.getChildFile("Nested");
         if(nested.createDirectory().failed()
             ||!nested.getChildFile("Part.sfz").replaceWithText("#include \"Leaf.sfz\"\n")
-            ||!defs.getChildFile("Leaf.sfz").replaceWithText("<region> sample=$B_one.audio key=C4 offset_oncc64=128 volume=22.1\n")
-            ||!defs.getChildFile("Gpo5.sfz").replaceWithText("#define $B Tone\n<control> default_path=$sample_dir set_cc64=32\n#include \"Nested/Part.sfz\"\n")
+            ||!defs.getChildFile("Leaf.sfz").replaceWithText("<region> sample=$B_one.audio key=C4 offset_oncc64=128 offset_cc135=16 offset_oncc260=256 volume=22.1\n")
+            ||!defs.getChildFile("Gpo5.sfz").replaceWithText("#define $B Tone\n<control> default_path=$sample_dir set_cc64=32 set_cc260=48\n#include \"Nested/Part.sfz\"\n")
             ||!wav.copyFileTo(wavs.getChildFile("Tone_one.wav"))
             ||!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Personal Orchestra 5">
 <Define name="$sample_dir" value="$Banks/Standard/sample_dir"/>
@@ -376,11 +376,18 @@ int runLibraryTest()
             ||!gpo5Loaded.sourceInstrument.endsWith(":Standard/Test/Native GPO5")
             ||gpo5Loaded.zones.size()!=1||gpo5Loaded.zones[0].mapping.offsetController!=64
             ||gpo5Loaded.zones[0].mapping.offsetDepth!=128||gpo5Loaded.zones[0].mapping.offsetDefault!=32
+            ||gpo5Loaded.zones[0].mapping.randomOffsetDepth!=16||gpo5Loaded.zones[0].mapping.sourceOffsetDepth!=256
+            ||gpo5Loaded.zones[0].mapping.sourceOffsetDefault!=48||gpo5Loaded.settings.sourceOffsetOverride!=-1
             ||std::abs(gpo5Loaded.zones[0].mapping.gainDb-12.f)>.001f
             ||std::abs(gpo5Loaded.zones[0].mapping.sfz.sourceGainDb-10.1f)>.001f
             ||std::abs(gpo5Loaded.settings.gainDb+10.1f)>.001f)
             return fail("NL7.4 preset identity and offset round trip");
-        std::puts("NL7.4: scoped GPO5 review, nested include fallback, filename prefix, receipt lookup and blocked-program inventory.");
+        gpo5Loaded.settings.sourceOffsetOverride=100;
+        sampler::Instrument offsetReopened;
+        if(sampler::readInstrumentDocument(sampler::instrumentDocument(gpo5Loaded,{}),{},offsetReopened).failed()
+            ||offsetReopened.settings.sourceOffsetOverride!=100||offsetReopened.zones[0].mapping.sourceOffsetDefault!=48)
+            return fail("NL7.4.3 instrument Offset override roundtrip");
+        std::puts("NL7.4.3: scoped GPO5 review, nested includes, triple offset routes and preset roundtrip.");
     }
     {
         const auto bank=sandbox.getChildFile("Synthetic ordered bank.xml");

@@ -20,7 +20,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 17;
+constexpr int version = 18;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 constexpr auto legacyPresetBytes = 40 * 1024 * 1024;
@@ -67,7 +67,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
             return e.mapping.offsetController>=0||e.folder>=previousGroupCapacity;
         });
     const bool randomOffsets=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.randomOffsetDepth!=0;});
-    xml.setAttribute ("version", randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool sourceOffsets=model.settings.sourceOffsetOverride>=0||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sourceOffsetDepth!=0;});
+    xml.setAttribute ("version", sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -83,6 +84,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     xml.setAttribute ("tune", s.semitones);
     xml.setAttribute ("bend", s.bendRange);
     xml.setAttribute ("voices", s.polyphony);
+    if(s.sourceOffsetOverride>=0)xml.setAttribute("sourceOffsetOverride",s.sourceOffsetOverride);
     if(s.pedalMode!=PedalMode::sustain)xml.setAttribute("pedalMode",static_cast<int>(s.pedalMode));
     for (const auto& group : model.groups)
     {
@@ -131,6 +133,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
             node.setAttribute("offsetDefault",z.offsetDefault);
         }
         if(z.randomOffsetDepth!=0)node.setAttribute("randomOffsetDepth",z.randomOffsetDepth);
+        if(z.sourceOffsetDepth!=0){node.setAttribute("sourceOffsetDepth",z.sourceOffsetDepth);node.setAttribute("sourceOffsetDefault",z.sourceOffsetDefault);}
         node.setAttribute ("start", z.start);
         node.setAttribute ("end", z.end);
         node.setAttribute ("root", z.root);
@@ -224,6 +227,11 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
     s.semitones = bounded (*xml, "tune", s.semitones, -24, 24);
     s.bendRange = bounded (*xml, "bend", s.bendRange, 0, 24);
     s.polyphony = jlimit (1, maxVoices, xml->getIntAttribute ("voices", s.polyphony));
+    if(xml->hasAttribute("sourceOffsetOverride")){
+        const auto value=sfz::integer(xml->getStringAttribute("sourceOffsetOverride").toStdString());
+        if(xml->getIntAttribute("version")<18||!value||*value<0||*value>127)return Result::fail("Invalid instrument Offset control.");
+        s.sourceOffsetOverride=*value;
+    }
     if(xml->hasAttribute("pedalMode")){
         auto mode=sfz::integer(xml->getStringAttribute("pedalMode").toStdString());
         if(xml->getIntAttribute("version")<7||!mode||*mode<0||*mode>4
@@ -440,6 +448,12 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
             if(xml->getIntAttribute("version")<17||!depth)return Result::fail("Invalid random sample offset.");
             z.randomOffsetDepth=*depth;
         }
+        if(child->hasAttribute("sourceOffsetDepth")||child->hasAttribute("sourceOffsetDefault")){
+            const auto depth=sfz::integer(child->getStringAttribute("sourceOffsetDepth").toStdString());
+            const auto initial=sfz::integer(child->getStringAttribute("sourceOffsetDefault").toStdString());
+            if(xml->getIntAttribute("version")<18||!depth||!initial||*initial<0||*initial>127)return Result::fail("Invalid source Offset route.");
+            z.sourceOffsetDepth=*depth;z.sourceOffsetDefault=*initial;
+        }
         if (! validMapping (z) || z.loopStart < 0 || z.loopEnd < z.loopStart
             || (z.loop && ! validLoop (z, std::numeric_limits<int>::max())))
             return Result::fail ("A sample zone has an invalid key, velocity or loop range.");
@@ -533,7 +547,7 @@ private:
 // complete pages so the first streamed page has the usual alignment.
 int requiredOffsetPreload(const Zone& z)
 {
-    if(z.offsetController<0 && !z.randomOffsetDepth)return 0;
+    if(z.offsetController<0 && !z.randomOffsetDepth && !z.sourceOffsetDepth)return 0;
     return static_cast<int>(std::clamp(maximumOffsetStart(z)+1,std::int64_t(0),std::int64_t(std::numeric_limits<int>::max())));
 }
 bool coversOffsetPreload(const Sample& s,int required)
@@ -1425,8 +1439,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
         for(const auto& message:modulation.warnings){warn(message);limitedHeader=true;}
         const bool mapOffsets=!recovery||recovery->controllerOffsets;
-        int offsetController=-1, offsetDepth=0,randomOffsetDepth=0;
-        bool randomOffsetSeen=false;
+        int offsetController=-1, offsetDepth=0,randomOffsetDepth=0,sourceOffsetDepth=0;
+        bool randomOffsetSeen=false,sourceOffsetSeen=false;
         std::set<int> controllers;
         bool unsupportedCondition = false;
         for (const auto& [key, value] : o)
@@ -1441,6 +1455,12 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                     if(recovery)classifications[key]="native trigger-time unipolar random sample offset (per voice)";
                     continue;
                 }
+                if(recovery&&recovery->gpo5OffsetControl&&controller&&*controller==260&&depth&&!sourceOffsetSeen)
+                {
+                    sourceOffsetSeen=true;sourceOffsetDepth=*depth;
+                    classifications[key]="native instrument Offset parameter (260), independent of MIDI";
+                    continue;
+                }
                 if(!controller||*controller<0||*controller>127||!depth||offsetController>=0)
                 {
                     std::string routes;
@@ -1448,7 +1468,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                         if(route.starts_with("offset_oncc")||route.starts_with("offset_cc")
                             ||route.starts_with("offset_curvecc")||route.starts_with("offset_stepcc")||route.starts_with("offset_smoothcc"))
                             routes+=" "+route+"="+depthValue;
-                    return Result::fail(String(prefix+"Unsupported sample offset route. Expected at most one MIDI CC plus one unipolar random source 135. Authored routes:"+routes));
+                    return Result::fail(String(prefix+"Unsupported sample offset route. Expected one MIDI CC, optional random source 135 and (GPO5 review only) one Offset parameter 260. Authored routes:"+routes));
                 }
                 offsetController=*controller;offsetDepth=*depth;
                 if(recovery)classifications[key]="trigger-time native sample offset";
@@ -1617,6 +1637,13 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         z.offsetController=offsetController;
         z.offsetDepth=offsetDepth;
         z.randomOffsetDepth=randomOffsetDepth;
+        z.sourceOffsetDepth=sourceOffsetDepth;
+        if(sourceOffsetSeen){
+            z.sourceOffsetDefault=integer("set_cc260",64,0,127);
+            limitedHeader=true;
+            warnings.insert("GPO5 parameter 260 mapped to native instrument Offset control; source legato group gating retained. Exact ARIA envelope and portamento behavior require audition.");
+            if(!has("set_cc260"))warnings.insert("Parameter 260 has no authored initial value in this region; review fallback 64/127 based on explicit GPO5 long-string controls. Change Offset in Build > Advanced.");
+        }
         if(offsetController>=0) z.offsetDefault=integer("set_cc"+std::to_string(offsetController),0,0,127);
         z.start = integer ("offset", 0, 0, std::numeric_limits<int>::max() - 2);
         if (has ("end")) z.end = integer ("end", 0, 0, std::numeric_limits<int>::max() - 2) + 1;
@@ -1740,7 +1767,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 const auto low=minimumOffsetStart(z);
                 const auto high=maximumOffsetStart(z);
                 return Result::fail(String(prefix+"Controller offset range exceeds sample, loop, or resident stream preload. ")
-                    +"CC="+String(z.offsetController)+" depth="+String(z.offsetDepth)+" randomDepth="+String(z.randomOffsetDepth)
+                    +"CC="+String(z.offsetController)+" depth="+String(z.offsetDepth)+" randomDepth="+String(z.randomOffsetDepth)+" sourceOffsetDepth="+String(z.sourceOffsetDepth)
                     +" start="+String(z.start)+" range="+String(static_cast<juce::int64>(low))+".."+String(static_cast<juce::int64>(high))
                     +" frames="+String(frames)+" end="+String(z.end)+" loopEnd="+String(z.loop?z.loopEnd:0)
                     +" residentFrames="+String(static_cast<juce::int64>(z.sample->left.size())));

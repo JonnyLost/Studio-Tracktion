@@ -266,18 +266,19 @@ bool Engine::controlNote (int channel, int note, bool on) noexcept
 
 std::int64_t minimumOffsetStart(const Zone& zone) noexcept
 {
-    return std::int64_t(zone.start)+std::min(0,zone.offsetDepth)+std::min(0,zone.randomOffsetDepth);
+    return std::int64_t(zone.start)+std::min(0,zone.offsetDepth)+std::min(0,zone.randomOffsetDepth)+std::min(0,zone.sourceOffsetDepth);
 }
 std::int64_t maximumOffsetStart(const Zone& zone) noexcept
 {
-    return std::int64_t(zone.start)+std::max(0,zone.offsetDepth)+std::max(0,zone.randomOffsetDepth);
+    return std::int64_t(zone.start)+std::max(0,zone.offsetDepth)+std::max(0,zone.randomOffsetDepth)+std::max(0,zone.sourceOffsetDepth);
 }
 bool validStartRange (const Zone& zone) noexcept
 {
     if (zone.offsetController < -1 || zone.offsetController > 127
         || (zone.offsetController < 0 && zone.offsetDepth != 0)
-        || zone.offsetDefault < 0 || zone.offsetDefault > 127) return false;
-    if (zone.offsetController < 0 && zone.randomOffsetDepth == 0) return true;
+        || zone.offsetDefault < 0 || zone.offsetDefault > 127
+        || zone.sourceOffsetDefault < 0 || zone.sourceOffsetDefault > 127) return false;
+    if (zone.offsetController < 0 && zone.randomOffsetDepth == 0 && zone.sourceOffsetDepth == 0) return true;
     const auto low = minimumOffsetStart(zone);
     const auto high = maximumOffsetStart(zone);
     if (low < 0 || high >= std::numeric_limits<int>::max()
@@ -480,6 +481,11 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
         offsetRng ^= offsetRng << 13; offsetRng ^= offsetRng >> 17; offsetRng ^= offsetRng << 5;
         startFrame += static_cast<int>(std::int64_t(zone.randomOffsetDepth) * offsetRng / 4294967295LL);
     }
+    if (!direct && zone.sourceOffsetDepth != 0)
+    {
+        const int value=settings.sourceOffsetOverride<0?zone.sourceOffsetDefault:std::clamp(settings.sourceOffsetOverride,0,127);
+        startFrame += static_cast<int>(std::int64_t(zone.sourceOffsetDepth)*value/127);
+    }
     voice->position = startFrame;
     voice->end = zone.end > 0 ? std::clamp (zone.end, zone.start + 1, frames) : frames;
     voice->channel = channel;
@@ -542,7 +548,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     // Manual legato is an attack approximation, not a sustain latch or
     // monophonic choke. Limit the offset to the actual playable range and
     // avoid skipping across a loop boundary; retain a short anti-click ramp.
-    if(legato && zone.offsetController < 0 && !voice->authoredLegato && !releasing && !voice->oneShot && voice->sfz.enabled){
+    if(legato && zone.offsetController < 0 && !zone.sourceOffsetDepth && !voice->authoredLegato && !releasing && !voice->oneShot && voice->sfz.enabled){
         auto limit=voice->loop?std::min(voice->end,voice->loopEnd):voice->end;
         if(zone.randomOffsetDepth && zone.sample->stream)
             limit=std::min(limit,static_cast<int>(zone.sample->left.size()));

@@ -404,6 +404,18 @@ int main()
     }
     {
         Harness h;
+        auto sample=tone(0.25f);
+        std::fill(sample->left.begin()+128,sample->left.end(),0.5f);
+        Zone zone;zone.sample=sample;zone.sourceOffsetDepth=128;zone.sourceOffsetDefault=0;
+        h.bank.zones={zone};h.bank.settings.sourceOffsetOverride=127;h.bank.buildIndex();h.use();h.on();
+        require(h.render(16).back()>.26f,"native instrument Offset selects authored frame");
+        h.engine.panic();h.bank.settings.sourceOffsetOverride=0;h.use();h.on();
+        require(h.render(16).back()<.26f,"zero Offset override restores attack");
+        auto bad=zone;bad.offsetController=119;bad.offsetDepth=64;bad.randomOffsetDepth=64;bad.end=256;
+        require(!validStartRange(bad),"combined three-route exclusive end rejected");
+    }
+    {
+        Harness h;
         Group first;first.id=1;first.trigger=GroupTrigger::controller;first.controller=70;first.ccLow=1;
         first.extraCcCount=1;first.extraCc[0]={50,3,8};
         auto second=first;second.id=431;second.controller=71;

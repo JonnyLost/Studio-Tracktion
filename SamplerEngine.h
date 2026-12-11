@@ -97,6 +97,7 @@ struct Zone
     int fadeIn = 0, fadeOut = 0; // Velocity steps inside the zone range.
     int offsetController = -1, offsetDepth = 0, offsetDefault = 0; // Trigger-time linear MIDI CC, in frames.
     int randomOffsetDepth = 0; // SFZ extended source 135: signed unipolar random offset at trigger.
+    int sourceOffsetDepth = 0, sourceOffsetDefault = 64; // GPO5 GUI Offset (260); not an external MIDI CC.
     int chokeGroup=0, offBy=0; // Independent of articulation folder and sequence.
     float chokeSeconds=.01f; // Native timed linear fade; zero uses a one-frame cutoff.
     std::shared_ptr<const Sample> sample;
@@ -136,6 +137,7 @@ struct Settings
     float gainDb = -9, semitones = 0, bendRange = 2;
     int polyphony = 32;
     PedalMode pedalMode = PedalMode::sustain;
+    int sourceOffsetOverride = -1; // -1 restores each zone's authored default, 0..127 overrides.
 };
 
 enum class ZoneEvent { attack, release, keyRelease };
