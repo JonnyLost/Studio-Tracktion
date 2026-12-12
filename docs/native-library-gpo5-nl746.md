@@ -33,3 +33,7 @@ and rejection of a changed gate. Expected candidate sizes 30/68/590,
 subject to actual owner translation and audition. Three concert
 pianos remain blocked; no assertion of complete musical fidelity.
 No merge or factory registration.
+
+CI correction: match the parser's normalized pitch_keycenter/lokey/hikey
+rather than the consumed key shorthand. Preserve exact note-58 coverage.
+Print the underlying importer error on synthetic choir failure.

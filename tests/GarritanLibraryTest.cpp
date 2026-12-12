@@ -492,10 +492,12 @@ int runLibraryTest()
                 return nativegpo::restoreReviewedChoirRegion(d,recovery::localPath(offsetSource),
                     recovery::localPath(longWav),longWav.getFileName().toStdString(),58,10000,100000,128);
             };
-            if(sampler::Plugin::prepareSfz(offsetSource,{},repaired,report,nullptr,nullptr,&choir).failed()
-                ||repaired.zones.size()!=4||repaired.settings.polyphony!=128
-                ||!report.contains("0 unavailable | 0 omitted"))
+            const auto choirResult=sampler::Plugin::prepareSfz(offsetSource,{},repaired,report,nullptr,nullptr,&choir);
+            if(choirResult.failed()||repaired.zones.size()!=4||repaired.settings.polyphony!=128
+                ||!report.contains("0 unavailable | 0 omitted")){
+                std::fprintf(stderr,"NL7.4.6 choir result: %s\n%s\n",choirResult.getErrorMessage().toRawUTF8(),report.toRawUTF8());
                 return fail("NL7.4.6 repaired choir and uniform polyphony");
+            }
             int restored=0;
             for(const auto& entry:repaired.zones){
                 const auto& z=entry.mapping;

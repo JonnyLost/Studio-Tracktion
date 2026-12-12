@@ -120,12 +120,16 @@ inline Result restoreReviewedChoirRegion(sfz::Document& document,const sfz::Path
     for(auto& region:document.regions){
         auto& o=region.ops;
         if(!sfz::get(o,"sample").empty())continue;
-        const auto note=sfz::note(sfz::get(o,"key"));
+        // Parser expands key= into three inherited fields during assignment.
+        const auto note=sfz::note(sfz::get(o,"pitch_keycenter"));
+        const auto loKey=sfz::note(sfz::get(o,"lokey"));
+        const auto hiKey=sfz::note(sfz::get(o,"hikey"));
         const auto start=sfz::integer(sfz::get(o,"loop_start"));
         const auto voices=sfz::integer(sfz::get(o,"polyphony"));
         const auto low=sfz::integer(sfz::get(o,"locc64"));
         const auto high=sfz::integer(sfz::get(o,"hicc64"));
-        if(!note||*note!=root||!start||*start!=loopStart||o.count("loop_end")
+        if(!note||*note!=root||!loKey||*loKey!=root||!hiKey||*hiKey!=root
+            ||!start||*start!=loopStart||o.count("loop_end")
             ||sfz::get(o,"loop_mode")!="loop_continuous"
             ||sfz::get(o,"trigger","attack")!="attack"||sfz::get(o,"group","0")!="0"
             ||!voices||*voices!=polyphony||!low||!high
