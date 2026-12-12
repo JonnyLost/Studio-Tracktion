@@ -180,6 +180,7 @@ public:
         bool compactStreaming = false; // Review-only dense sample collection.
         bool planOffsetPreloads = false; // One immutable maximum prefix per recording during import.
         bool mergeCompleteSequenceScopes = false; // Review-only fallback, still require complete equal coverage.
+        bool reviewedPiano = false; // Exact local attack-only piano mapping, native damper policy.
     };
     static juce::Result prepareSfz (const juce::File&, const Instrument& cache, Instrument&, juce::String& report,
                                    std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr,

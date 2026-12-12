@@ -517,6 +517,50 @@ int runLibraryTest()
                 ||sampler::Plugin::prepareSfz(offsetSource,{},repaired,report,nullptr,nullptr,&choir).wasOk())
                 return fail("NL7.4.6 reject altered gate");
         }
+        // One synthetic velocity layer across all 88 keys exercises the
+        // same normalized envelope/velocity route as the nine-layer pianos.
+        {
+            sampler::Plugin::SfzRecovery piano;
+            piano.allowPartial=true;piano.compactStreaming=true;piano.reviewedPiano=true;
+            piano.permits=[](const File&){return true;};
+            piano.installSample=[](const File& f,File& installed){installed=f;return Result::ok();};
+            piano.reviewSourceRepair=[](sfz::Document& d){return nativegpo::prepareReviewedPiano(d,88);};
+            String source="<curve> curve_index=8 v0=-36 v127=0\n<curve> curve_index=9 v000=0.67 v127=1.33\n"
+                "<control> hint_max_speed=1.5 set_cc258=63.5 set_cc259=63.5\n"
+                "<global> group=0 off_mode=fast note_polyphony=3 note_selfmask=on sustain_lo=64 amp_veltrack=0 global_volume=0.0 "
+                "var01_mod=mult var01_volume=1 var01_curvecc131=8 var01_oncc131=1 var01_curvecc259=9 var01_oncc259=1 "
+                "eg01_ampeg=100 eg01_sustain=3 eg01_level0=0 eg01_time0=0 eg01_shape0=0 "
+                "eg01_level1=1 eg01_time1=0.002 eg01_shape1=0 eg01_level2=1 eg01_time2=0.015 eg01_shape2=0 "
+                "eg01_level3=0.0 eg01_time3=120 eg01_shape3=-11 eg01_level4=0 eg01_time4_curvecc258=1 "
+                "eg01_time4=1.5 eg01_time4_oncc258=1 eg01_shape4=-4 "
+                "trigger=attack lovel=2 hivel=127 loop_mode=loop_continuous loop_start=10000 loop_end=100000\n";
+            for(int note=21;note<=108;++note)source+="<region> key="+String(note)+" sample="+longWav.getFileName()+"\n";
+            sampler::Instrument convertedPiano;
+            if(!offsetSource.replaceWithText(source))return fail("NL7.4.7 piano fixture");
+            const auto result=sampler::Plugin::prepareSfz(offsetSource,{},convertedPiano,report,nullptr,nullptr,&piano);
+            if(result.failed()||convertedPiano.zones.size()!=88||convertedPiano.settings.pedalMode!=sampler::PedalMode::piano
+                ||convertedPiano.settings.polyphony!=128||!report.contains("0 unavailable | 0 omitted")){
+                std::fprintf(stderr,"NL7.4.7: %s\n%s\n",result.getErrorMessage().toRawUTF8(),report.toRawUTF8());
+                return fail("NL7.4.7 native piano import");
+            }
+            const auto& z=convertedPiano.zones.front().mapping;
+            if(!z.sample||!z.loop||z.loopEnd!=100001||z.sfz.sourceNotePolyphony!=3
+                ||z.sfz.release!=1.5f||z.sfz.decay!=100.f||z.sfz.mod.count!=1
+                ||z.sfz.mod.routes[0].source!=131||z.sfz.mod.routes[0].target!=sampler::modVolume
+                ||std::abs(sampler::modCurve(z.sfz.mod.routes[0],0)+36.f)>.01f
+                ||std::abs(sampler::modCurve(z.sfz.mod.routes[0],127))>.01f)
+                return fail("NL7.4.7 piano velocity and envelope mapping");
+            const auto pianoPreset=sandbox.getChildFile("PianoReview.studiosampler");
+            sampler::Instrument reopenedPiano;
+            if(sampler::Plugin::writeConvertedPreset(convertedPiano,pianoPreset).failed()
+                ||sampler::Plugin::preparePreset(pianoPreset,{},reopenedPiano).failed()
+                ||reopenedPiano.zones.size()!=88||reopenedPiano.settings.pedalMode!=sampler::PedalMode::piano
+                ||!reopenedPiano.compactStreaming||reopenedPiano.zones.front().mapping.sfz.mod.count!=1)
+                return fail("NL7.4.7 piano preset reopen");
+            if(!offsetSource.replaceWithText(source.replace("note_selfmask=on","note_selfmask=off"))
+                ||sampler::Plugin::prepareSfz(offsetSource,{},convertedPiano,report,nullptr,nullptr,&piano).wasOk())
+                return fail("NL7.4.7 reject unexpected source policy");
+        }
         const auto native=sandbox.getChildFile("OffsetReview.studiosampler");
         sampler::Instrument roundtrip;
         if(sampler::Plugin::writeConvertedPreset(expanded,native).failed()

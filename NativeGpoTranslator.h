@@ -149,6 +149,106 @@ inline Result restoreReviewedChoirRegion(sfz::Document& document,const sfz::Path
     }
     return Result::ok();
 }
+// Attack-only concert piano review adaptation. The two inspected definitions
+// have nine velocity layers, one attack event per key/layer, the same five
+// point amplitude envelope shape and fixed GUI defaults. Retain every
+// sample, velocity range, key, loop and authored release duration.
+// Do not use on the Concert D release engine or arbitrary SFZ patches.
+inline Result prepareReviewedPiano(sfz::Document& d,int expectedRegions)
+{
+    try{
+        require(int(d.regions.size())==expectedRegions,"Unexpected piano region inventory.");
+        require(d.curves.count(8)&&!d.ambiguousCurves.count(8)&&d.curves.count(9)&&!d.ambiguousCurves.count(9),"Missing or conflicting piano curves.");
+        auto curve=d.curves.at(8);
+        std::map<int,double> points;
+        for(auto& [k,v]:curve){
+            if(k=="curve_index")continue;
+            const auto index=k.starts_with("v")?sfz::integer(std::string_view(k).substr(1)):std::nullopt;
+            const auto db=sfz::number(v);
+            require(index&&*index>=0&&*index<=127&&db&&*db>=-60&&*db<=0&&points.emplace(*index,*db).second,"Invalid piano velocity curve.");
+            v=std::to_string(*db/60.);
+        }
+        require(points.size()>=2&&points.count(0)&&points.count(127)&&points.at(127)==0,"Piano velocity curve endpoints differ.");
+        bool approximate=false;
+        const auto& dynamic=d.curves.at(9);
+        require(dynamic.size()==3&&sfz::number(sfz::get(dynamic,"v000"))==std::optional<double>(.67)
+            &&sfz::number(sfz::get(dynamic,"v127"))==std::optional<double>(1.33),"Unexpected dynamic range curve.");
+        (void)approximate;
+        auto regions=d.regions; // All or nothing; never mutate a partially validated document.
+        std::set<std::tuple<int,int,int>> coverage;
+        for(auto& region:regions){
+            auto& o=region.ops;
+            const auto exact=[&](const char* k,const char* v){
+                require(sfz::get(o,k)==v,"Unexpected authored piano policy.");
+            };
+            const auto numeric=[&](const char* k,double lo,double hi){
+                const auto value=sfz::number(sfz::get(o,k));
+                require(value&&*value>=lo&&*value<=hi,"Missing or invalid authored piano envelope.");
+                return *value;
+            };
+            exact("trigger","attack");exact("group","0");exact("off_mode","fast");
+            exact("note_polyphony","3");exact("note_selfmask","on");exact("sustain_lo","64");
+            exact("amp_veltrack","0");exact("hint_max_speed","1.5");
+            require(numeric("global_volume",0,0)==0,"Unexpected piano global gain.");
+            exact("var01_mod","mult");exact("var01_volume","1");
+            exact("var01_curvecc131","8");exact("var01_oncc131","1");
+            exact("var01_curvecc259","9");exact("var01_oncc259","1");
+            require(numeric("set_cc258",63.5,63.5)==63.5&&numeric("set_cc259",63.5,63.5)==63.5,"Unexpected piano GUI defaults.");
+            exact("eg01_ampeg","100");exact("eg01_sustain","3");
+            numeric("eg01_level0",0,0);numeric("eg01_time0",0,0);numeric("eg01_shape0",0,0);
+            numeric("eg01_level1",1,1);numeric("eg01_time1",.002,.002);numeric("eg01_shape1",0,0);
+            numeric("eg01_level2",1,1);numeric("eg01_shape2",0,0);
+            numeric("eg01_level4",0,0);numeric("eg01_shape3",-11,-11);
+            exact("eg01_time4_curvecc258","1");
+            const auto level=numeric("eg01_level3",0,1);
+            require(level==0||level==1,"Unsupported piano sustain level.");
+            const auto hold=numeric("eg01_time2",0,10);
+            const auto decay=numeric("eg01_time3",0,150);
+            const auto mode=sfz::get(o,"loop_mode");
+            require(mode=="loop_continuous"||mode=="one_shot","Unexpected piano sample loop mode.");
+            double release=.001;
+            if(o.count("eg01_time4")){
+                release=numeric("eg01_time4",0,4);
+                numeric("eg01_time4_oncc258",0,2);numeric("eg01_shape4",-20,20);
+            }else require(mode=="one_shot"&&!o.count("eg01_time4_oncc258")&&!o.count("eg01_shape4"),"Missing piano release envelope.");
+            const auto lo=sfz::note(sfz::get(o,"lokey")),hi=sfz::note(sfz::get(o,"hikey"));
+            const auto vl=sfz::integer(sfz::get(o,"lovel")),vh=sfz::integer(sfz::get(o,"hivel"));
+            require(lo&&hi&&*lo==*hi&&*lo>=21&&*lo<=108&&vl&&vh&&*vl>=2&&*vh<=127&&*vl<=*vh
+                &&coverage.emplace(*lo,*vl,*vh).second&&!sfz::get(o,"sample").empty(),"Unexpected piano key/velocity coverage.");
+            require(!o.count("volume_oncc131")&&!o.count("ampeg_attack")&&!o.count("ampeg_release"),"Conflicting piano native mapping.");
+            // Only the exact inspected opcode family can be removed. Unknown
+            // variants fail closed rather than silently changing behavior.
+            static const std::set<std::string> mapped{
+                "note_selfmask","sustain_lo","hint_max_speed","global_volume","var01_mod","var01_volume",
+                "var01_curvecc131","var01_oncc131","var01_curvecc259","var01_oncc259","set_cc258","set_cc259",
+                "eg01_ampeg","eg01_sustain","eg01_level0","eg01_time0","eg01_shape0","eg01_level1","eg01_time1","eg01_shape1",
+                "eg01_level2","eg01_time2","eg01_shape2","eg01_level3","eg01_time3","eg01_shape3",
+                "eg01_level4","eg01_time4","eg01_time4_curvecc258","eg01_time4_oncc258","eg01_shape4"};
+            for(const auto& [k,v]:o)
+                require(!(k.starts_with("eg01_")||k.starts_with("var01_"))||mapped.count(k),"Unsupported piano envelope/variable opcode.");
+            for(const auto& k:mapped)o.erase(k);
+            o["volume_oncc131"]="60";o["volume_curvecc131"]="8";
+            o["ampeg_attack"]="0.002";o["ampeg_hold"]=std::to_string(hold);
+            o["ampeg_decay"]=std::to_string(std::min(decay,100.));
+            o["ampeg_sustain"]=level==0?"0":"100";
+            o["ampeg_release"]=std::to_string(release);
+            o["polyphony"]="128";
+        }
+        // Verify each of the 88 keys has the authored contiguous 2..127
+        // velocity coverage; 1 is intentionally not invented.
+        for(int note=21;note<=108;++note){
+            int next=2,layers=0;
+            for(const auto& [k,lo,hi]:coverage)if(k==note){
+                require(lo==next,"Piano velocity gap or overlap.");next=hi+1;++layers;
+            }
+            require(next==128&&layers==expectedRegions/88,"Unexpected piano velocity layer count.");
+        }
+        d.regions=std::move(regions);d.curves[8]=std::move(curve);
+        d.warnings.insert("NL7.4.7 review: source dB velocity curve mapped to native strike-velocity modulation. Dynamic Range and Release Length fixed at authored midpoint; controls 258/259 are not yet adjustable.");
+        d.warnings.insert("NL7.4.7 review: piano amplitude envelope approximated by native attack/hold/linear decay/sustain/release; decay above 100 seconds capped; original segment shapes and exact selfmask not reproduced. Three-voice per-note quota and native piano restrike retained.");
+        return Result::ok();
+    }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
+}
 struct Program { File bank,definition; recovery::BankProgram entry; String bankHash,problem; };
 inline std::vector<Program> programs(const File& root,const std::atomic<bool>& cancelled,int& bankCount,bool gpo5=false){
     const auto definitions=canonicalDirectory(root.getChildFile("Instruments"));
@@ -195,7 +295,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
         XmlElement report(gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope","Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gpo5?"NL7.4.6":"NL4.3");report.setAttribute("conversionReportSha256",reportHash);
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gpo5?"NL7.4.7":"NL4.3");report.setAttribute("conversionReportSha256",reportHash);
         report.setAttribute("sourceRoot",in.installation.getFullPathName());report.setAttribute("wavRoot",in.wavs.getFullPathName());
         report.setAttribute("bankCount",summary.banks);report.setAttribute("programCount",summary.programs);
         report.setAttribute("reviewCandidatesApproved",allowReviewCandidates);
@@ -446,6 +546,26 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                         recovery.compactStreaming=true;
                         recovery.planOffsetPreloads=true;
                     }
+                }
+                const bool pianoReview=nl744&&(
+                    (definitionHash=="ee28a0a5a2e9231e95787937a9d45051d12593964d0c951e7d6ff611516ed7ec"
+                        &&p.entry.name=="Standard/05 Keyboards/Concert Pianos/Intimate D")
+                    ||(definitionHash=="007418a97a330fd0531ebfc15f298384476fb98add9cc1bf7d1142831155d556"
+                        &&p.entry.name=="Standard/05 Keyboards/Concert Pianos/Resonant B"));
+                if(pianoReview){
+                    recovery.reviewedPiano=true;
+                    recovery.compactStreaming=true;
+                    recovery.reviewSourceRepair=[&](sfz::Document& d){
+                        auto result=prepareReviewedPiano(d,792);
+                        if(result.wasOk())row->setAttribute("sourceRepair","NL7.4.7 native piano review at authored control defaults; envelope shape approximate");
+                        return result;
+                    };
+                }
+                if(gpo5&&definitionHash=="fbaf51f501b42e33e5ede710316fd738a8a05876bf2c5f338a8be6426879b4b7"
+                    &&p.entry.name=="Standard/05 Keyboards/Concert Pianos/Concert D Grand Piano"){
+                    recovery.reviewSourceRepair=[](sfz::Document&)->Result{
+                        return Result::fail("Concert D remains blocked: 639 release-trigger regions require native note-duration-dependent decay, virtual release controls and release crossfade. Attack-only conversion would omit authored layers.");
+                    };
                 }
                 std::set<String> programRecordings;
                 recovery.installSample=[&](const File& requested,File& installed)->Result{

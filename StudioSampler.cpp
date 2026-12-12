@@ -1377,7 +1377,12 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     std::set<std::string> warnings = std::move (document.warnings);
     bool limitedHeader = false;
     if(recovery){
-        const auto pedal=sfz::pedalMapping(document,recovery->installationMacros,recovery->fluteDynamicsFallback);
+        const auto pedal=recovery->reviewedPiano?sfz::PedalMapping{3,false,true}
+            :sfz::pedalMapping(document,recovery->installationMacros,recovery->fluteDynamicsFallback);
+        if(recovery->reviewedPiano){
+            limitedHeader=true;
+            warnings.insert("NL7.4.7 native piano damper/restrike policy; source per-note quota retained. No orchestral CC64 legato offset.");
+        }
         converted.settings.pedalMode=static_cast<PedalMode>(pedal.mode);
         if(pedal.mixed){
             limitedHeader=true;
