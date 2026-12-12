@@ -469,6 +469,52 @@ int runLibraryTest()
         if(!offsetSource.replaceWithText(rrLine(1,60,60)+rrLine(2,60,60)+rrLine(1,60,63)+rrLine(2,61,62))
             ||sampler::Plugin::prepareSfz(offsetSource,{},dense,report,nullptr,nullptr,&planned).wasOk())
             return fail("NL7.4.5 genuine coverage gap remains blocked");
+        // Synthetic equivalent of the choir comment defect. The authored
+        // polyphony is uniform; omitted sampleless regions previously made
+        // the count look mixed. Restore precisely two complementary regions.
+        {
+            sampler::Plugin::SfzRecovery choir;
+            choir.allowPartial=true;choir.controllerOffsets=true;
+            choir.permits=[](const File&){return true;};
+            choir.installSample=[](const File& f,File& installed){installed=f;return Result::ok();};
+            const auto incomplete=String("<global> polyphony=128\n")
+                +"<group> locc64=0 hicc64=64\n"
+                +"<region> key=58 loop_mode=loop_continuous loop_start=10000 // hidden synthetic fields\n"
+                +"<region> key=59 sample="+longWav.getFileName()+"\n"
+                +"<group> locc64=65 hicc64=127\n"
+                +"<region> key=58 loop_mode=loop_continuous loop_start=10000 // hidden synthetic fields\n"
+                +"<region> key=59 sample="+longWav.getFileName()+"\n";
+            sampler::Instrument repaired;
+            if(!offsetSource.replaceWithText(incomplete)
+                ||sampler::Plugin::prepareSfz(offsetSource,{},repaired,report,nullptr,nullptr,&choir).wasOk())
+                return fail("NL7.4.6 unverified sampleless regions remain blocked");
+            choir.reviewSourceRepair=[&](sfz::Document& d){
+                return nativegpo::restoreReviewedChoirRegion(d,recovery::localPath(offsetSource),
+                    recovery::localPath(longWav),longWav.getFileName().toStdString(),58,10000,100000,128);
+            };
+            if(sampler::Plugin::prepareSfz(offsetSource,{},repaired,report,nullptr,nullptr,&choir).failed()
+                ||repaired.zones.size()!=4||repaired.settings.polyphony!=128
+                ||!report.contains("0 unavailable | 0 omitted"))
+                return fail("NL7.4.6 repaired choir and uniform polyphony");
+            int restored=0;
+            for(const auto& entry:repaired.zones){
+                const auto& z=entry.mapping;
+                if(z.root!=58)continue;
+                if(!z.sample||!z.loop||z.loopStart!=10000||z.loopEnd!=100001)
+                    return fail("NL7.4.6 exact loop bounds");
+                ++restored;
+            }
+            if(restored!=2)return fail("NL7.4.6 restore both regions");
+            sampler::Instrument choirReopened;
+            const auto choirPreset=sandbox.getChildFile("ChoirReview.studiosampler");
+            if(sampler::Plugin::writeConvertedPreset(repaired,choirPreset).failed()
+                ||sampler::Plugin::preparePreset(choirPreset,{},choirReopened).failed()
+                ||choirReopened.zones.size()!=4||choirReopened.settings.polyphony!=128)
+                return fail("NL7.4.6 choir preset reload");
+            if(!offsetSource.replaceWithText(incomplete.replace("hicc64=127","hicc64=126"))
+                ||sampler::Plugin::prepareSfz(offsetSource,{},repaired,report,nullptr,nullptr,&choir).wasOk())
+                return fail("NL7.4.6 reject altered gate");
+        }
         const auto native=sandbox.getChildFile("OffsetReview.studiosampler");
         sampler::Instrument roundtrip;
         if(sampler::Plugin::writeConvertedPreset(expanded,native).failed()

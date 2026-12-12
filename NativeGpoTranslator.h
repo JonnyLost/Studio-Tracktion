@@ -107,6 +107,44 @@ inline Verified verifyRecording(const File& root,const Recording& rec,const std:
     require(file.getSize()==bytes&&file.getLastModificationTime()==time,"WAV changed during verification.");
     return {file,bytes,time};
 }
+// Review-only repair for an inspected mapping whose active region contains
+// a comment before its final two authored opcodes. Do not generalize to
+// arbitrary missing samples, change other regions or weaken polyphony rules.
+// Caller must verify the exact bank, entry, dependency and receipt evidence.
+inline Result restoreReviewedChoirRegion(sfz::Document& document,const sfz::Path& definition,
+                                          const sfz::Path& expectedRecording,const std::string& sample,
+                                          int root,int loopStart,int loopEnd,int polyphony)
+{
+    std::vector<sfz::Opcodes*> targets;
+    std::set<std::pair<int,int>> gates;
+    for(auto& region:document.regions){
+        auto& o=region.ops;
+        if(!sfz::get(o,"sample").empty())continue;
+        const auto note=sfz::note(sfz::get(o,"key"));
+        const auto start=sfz::integer(sfz::get(o,"loop_start"));
+        const auto voices=sfz::integer(sfz::get(o,"polyphony"));
+        const auto low=sfz::integer(sfz::get(o,"locc64"));
+        const auto high=sfz::integer(sfz::get(o,"hicc64"));
+        if(!note||*note!=root||!start||*start!=loopStart||o.count("loop_end")
+            ||sfz::get(o,"loop_mode")!="loop_continuous"
+            ||sfz::get(o,"trigger","attack")!="attack"||sfz::get(o,"group","0")!="0"
+            ||!voices||*voices!=polyphony||!low||!high
+            ||!((*low==0&&*high==64)||(*low==65&&*high==127))
+            ||!gates.emplace(*low,*high).second)
+            return Result::fail("NL7.4.6 unexpected sampleless choir region; no repair applied.");
+        auto proposed=o;proposed["sample"]=sample;
+        if(key(sfz::samplePath(definition,proposed))!=key(expectedRecording.lexically_normal()))
+            return Result::fail("NL7.4.6 choir recording path differs from inspected mapping.");
+        targets.push_back(&o);
+    }
+    if(targets.size()!=2||gates.size()!=2||loopEnd<=loopStart)
+        return Result::fail("NL7.4.6 expected exactly two complementary choir regions; no repair applied.");
+    for(auto* o:targets){
+        (*o)["sample"]=sample;
+        (*o)["loop_end"]=std::to_string(loopEnd);
+    }
+    return Result::ok();
+}
 struct Program { File bank,definition; recovery::BankProgram entry; String bankHash,problem; };
 inline std::vector<Program> programs(const File& root,const std::atomic<bool>& cancelled,int& bankCount,bool gpo5=false){
     const auto definitions=canonicalDirectory(root.getChildFile("Instruments"));
@@ -153,7 +191,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
         XmlElement report(gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope","Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gpo5?"NL7.4.5":"NL4.3");report.setAttribute("conversionReportSha256",reportHash);
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gpo5?"NL7.4.6":"NL4.3");report.setAttribute("conversionReportSha256",reportHash);
         report.setAttribute("sourceRoot",in.installation.getFullPathName());report.setAttribute("wavRoot",in.wavs.getFullPathName());
         report.setAttribute("bankCount",summary.banks);report.setAttribute("programCount",summary.programs);
         report.setAttribute("reviewCandidatesApproved",allowReviewCandidates);
@@ -363,6 +401,47 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                             return Result::ok();
                         }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
                     };
+                }
+                const bool tenorCommentRepair=nl744&&(
+                    (definitionHash=="72aa034ce90555cdd30afb441bddf8151234edf333b456941f7541ad55f9dab3"
+                        &&p.entry.name=="Standard/09 Choir/03 Tenors/01 Tenors KS")
+                    ||(definitionHash=="f5f7001de1251d2b8a3356b5019336fd170964654fdede85a4d701264b7a14ab"
+                        &&p.entry.name=="Standard/09 Choir/03 Tenors/02 Tenors Aah")
+                    ||(definitionHash=="e0e5a2d1065075b79a3d9cc2fc363d69ca52ac5b8ebc4014092d6a1a19640235"
+                        &&p.entry.name=="Standard/09 Choir/07 Full Choir/Full Choir KS"));
+                if(tenorCommentRepair){
+                    // All three definitions include the same local mapping
+                    // twice: normal attack and pedal-selected legato.
+                    // No new recording, loop inference or global voice policy.
+                    recovery.reviewSourceRepair=[&](sfz::Document& d)->Result{
+                        try{
+                            const auto mapping=recovery.resolveDefinition(p.definition.getSiblingFile("Choir Mappings/Tenor_Aah_Map.sfz"));
+                            const auto found=dependencies.find(mapping);
+                            require(found!=dependencies.end()&&found->second=="f92060f4fab0a787a12b286d195e2e6a03cbb5c38f23e761ce4b2193ce432449",
+                                "NL7.4.6 tenor mapping differs from inspected included source.");
+                            require(studio::recovery::checksum(mapping,cancelled)==found->second,"Tenor mapping changed during preparation.");
+                            const auto ext=macros.find("$EXT");
+                            require(ext!=macros.end()&&ext->second=="_0002102C.audio","Unexpected tenor sample suffix.");
+                            const auto source=sfz::path("Choir/Tenors Aah/Tenor003_0002102C.audio");
+                            const auto recording=recordings.find(key(source));
+                            require(recording!=recordings.end()
+                                &&recording->second.sourceSha=="94cbbbb438c62246acd5933cbdcaef0c60e291a0bb79283e3b012ceb1b63b0a9"
+                                &&recording->second.wavSha=="864d6af15a0931d8615919c1f2811d2ad5d674884a94fd458095f36ab1ccff55"
+                                &&recording->second.pcm.frames==148070
+                                &&recording->second.pcm.channels==2&&recording->second.pcm.bits==16&&recording->second.pcm.rate==44100,
+                                "NL7.4.6 tenor recording differs from inspected verified receipt.");
+                            const auto result=restoreReviewedChoirRegion(d,studio::recovery::localPath(p.definition),
+                                studio::recovery::localPath(in.wavs)/source,"Tenor003"+ext->second,58,36180,142709,128);
+                            if(result.failed())return result;
+                            d.warnings.insert("NL7.4.6 review-only repair: two active tenor Aah regions for MIDI 58 had sample and loop endpoint hidden by an inline comment. Restored those exact local authored values; recording verified against conversion receipt. Original note-58 overlap with adjacent tenor mapping retained. Audition against ARIA; intended audible behavior is not independently verified.");
+                            row->setAttribute("sourceRepair","Two tenor Aah regions: recover commented recording and loop endpoint; review only");
+                            return Result::ok();
+                        }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
+                    };
+                    if(p.entry.name.endsWith("/Full Choir KS")){
+                        recovery.compactStreaming=true;
+                        recovery.planOffsetPreloads=true;
+                    }
                 }
                 std::set<String> programRecordings;
                 recovery.installSample=[&](const File& requested,File& installed)->Result{
