@@ -27,3 +27,9 @@ audio-engine tests and real-library audition. Candidate target 506/507,
 not yet verified. Synthetic import tests cover 88 keys, source curve,
 piano policy, quota, loop, native reopen and refusal on changed policy.
 No merge, source mutation, factory registration or new schema.
+
+CI correction: compare parsed decimal constants with 1e-9 tolerance.
+Exact owner definitions include non-looping attack samples (83 Intimate,
+18 Resonant) and release shape values down to -25; accept those audited
+variants while preserving their native loop modes. Synthetic fixture
+exercises both. No change to envelope approximation or memory ceiling.

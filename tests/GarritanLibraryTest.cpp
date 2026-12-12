@@ -534,7 +534,11 @@ int runLibraryTest()
                 "eg01_level3=0.0 eg01_time3=120 eg01_shape3=-11 eg01_level4=0 eg01_time4_curvecc258=1 "
                 "eg01_time4=1.5 eg01_time4_oncc258=1 eg01_shape4=-4 "
                 "trigger=attack lovel=2 hivel=127 loop_mode=loop_continuous loop_start=10000 loop_end=100000\n";
-            for(int note=21;note<=108;++note)source+="<region> key="+String(note)+" sample="+longWav.getFileName()+"\n";
+            for(int note=21;note<=108;++note){
+                source+="<region> key="+String(note)+" sample="+longWav.getFileName();
+                if(note==107)source+=" loop_mode=no_loop eg01_shape4=-25";
+                source+="\n";
+            }
             sampler::Instrument convertedPiano;
             if(!offsetSource.replaceWithText(source))return fail("NL7.4.7 piano fixture");
             const auto result=sampler::Plugin::prepareSfz(offsetSource,{},convertedPiano,report,nullptr,nullptr,&piano);

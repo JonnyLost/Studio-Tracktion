@@ -169,11 +169,12 @@ inline Result prepareReviewedPiano(sfz::Document& d,int expectedRegions)
             v=std::to_string(*db/60.);
         }
         require(points.size()>=2&&points.count(0)&&points.count(127)&&points.at(127)==0,"Piano velocity curve endpoints differ.");
-        bool approximate=false;
         const auto& dynamic=d.curves.at(9);
-        require(dynamic.size()==3&&sfz::number(sfz::get(dynamic,"v000"))==std::optional<double>(.67)
-            &&sfz::number(sfz::get(dynamic,"v127"))==std::optional<double>(1.33),"Unexpected dynamic range curve.");
-        (void)approximate;
+        const auto near=[](const std::optional<double>& v,double expected){
+            return v&&std::abs(*v-expected)<=1e-9;
+        };
+        require(dynamic.size()==3&&near(sfz::number(sfz::get(dynamic,"v000")),.67)
+            &&near(sfz::number(sfz::get(dynamic,"v127")),1.33),"Unexpected dynamic range curve.");
         auto regions=d.regions; // All or nothing; never mutate a partially validated document.
         std::set<std::tuple<int,int,int>> coverage;
         for(auto& region:regions){
@@ -183,7 +184,8 @@ inline Result prepareReviewedPiano(sfz::Document& d,int expectedRegions)
             };
             const auto numeric=[&](const char* k,double lo,double hi){
                 const auto value=sfz::number(sfz::get(o,k));
-                require(value&&*value>=lo&&*value<=hi,"Missing or invalid authored piano envelope.");
+                if(!value||*value<lo-1e-9||*value>hi+1e-9)
+                    throw std::runtime_error(std::string("Missing or invalid authored piano envelope: ")+k+"="+sfz::get(o,k));
                 return *value;
             };
             exact("trigger","attack");exact("group","0");exact("off_mode","fast");
@@ -205,11 +207,11 @@ inline Result prepareReviewedPiano(sfz::Document& d,int expectedRegions)
             const auto hold=numeric("eg01_time2",0,10);
             const auto decay=numeric("eg01_time3",0,150);
             const auto mode=sfz::get(o,"loop_mode");
-            require(mode=="loop_continuous"||mode=="one_shot","Unexpected piano sample loop mode.");
+            require(mode=="loop_continuous"||mode=="one_shot"||mode=="no_loop","Unexpected piano sample loop mode.");
             double release=.001;
             if(o.count("eg01_time4")){
                 release=numeric("eg01_time4",0,4);
-                numeric("eg01_time4_oncc258",0,2);numeric("eg01_shape4",-20,20);
+                numeric("eg01_time4_oncc258",0,2);numeric("eg01_shape4",-25,0);
             }else require(mode=="one_shot"&&!o.count("eg01_time4_oncc258")&&!o.count("eg01_shape4"),"Missing piano release envelope.");
             const auto lo=sfz::note(sfz::get(o,"lokey")),hi=sfz::note(sfz::get(o,"hikey"));
             const auto vl=sfz::integer(sfz::get(o,"lovel")),vh=sfz::integer(sfz::get(o,"hivel"));
