@@ -178,6 +178,8 @@ public:
         bool extendedSourceVolume = false; // GPO5 review: retain authored gain using existing source headroom.
         bool gpo5OffsetControl = false; // Scoped vendor GUI parameter 260 mapping.
         bool compactStreaming = false; // Review-only dense sample collection.
+        bool planOffsetPreloads = false; // One immutable maximum prefix per recording during import.
+        bool mergeCompleteSequenceScopes = false; // Review-only fallback, still require complete equal coverage.
     };
     static juce::Result prepareSfz (const juce::File&, const Instrument& cache, Instrument&, juce::String& report,
                                    std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr,

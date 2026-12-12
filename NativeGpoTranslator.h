@@ -153,7 +153,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
         XmlElement report(gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope","Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gpo5?"NL7.4.4":"NL4.3");report.setAttribute("conversionReportSha256",reportHash);
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gpo5?"NL7.4.5":"NL4.3");report.setAttribute("conversionReportSha256",reportHash);
         report.setAttribute("sourceRoot",in.installation.getFullPathName());report.setAttribute("wavRoot",in.wavs.getFullPathName());
         report.setAttribute("bankCount",summary.banks);report.setAttribute("programCount",summary.programs);
         report.setAttribute("reviewCandidatesApproved",allowReviewCandidates);
@@ -217,6 +217,18 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 if(nl744&&(definitionHash=="e0e5a2d1065075b79a3d9cc2fc363d69ca52ac5b8ebc4014092d6a1a19640235"
                     ||definitionHash=="cb77dabf632dd3d33765b9ea604daebc4824c24efa08bebc959478997019917e"))
                     recovery.compactStreaming=true;
+                const bool denseKS=nl744&&(definitionHash=="c319e988bcb07786e18927e35affd59b0e618268b3210899fb653e3e1d59f669"
+                    ||definitionHash=="576dd7e16a8d079daa8817cd6bd10a285471e4feeb42720da601566523bc9138"
+                    ||definitionHash=="e9cd83703d9742dd4ad8c0289643d2d152e019da7121aef083e5d0cdc14de85d"
+                    ||definitionHash=="5fc532d76763e99f1dd89b6443403ad9707508c5e1894fc991acc421d6b32c23"
+                    ||definitionHash=="19fda717af4259bbe58462c1593b87923d18d05a74227a090c8cb6697fb1dd02");
+                if(denseKS){
+                    recovery.compactStreaming=true;
+                    recovery.planOffsetPreloads=true;
+                }
+                recovery.mergeCompleteSequenceScopes=denseKS||(nl744&&(
+                    definitionHash=="4d0fea9a4bea62bbaa2812b94ee3faff7e2262690c40b48c063e3c4992d4cc45"
+                    ||definitionHash=="d49cfd0e4ce20061c6c90139be1699d9226e188285baffe482a0e307fcb2bf29"));
                 const bool organEffect=nl744&&definitionHash=="749a49240697f3f85f3f5315c0a1145c9aba1a724340bfb0c4036844dfe8bd95"
                     &&p.entry.name=="Standard/06 Pipe Organ/Full Organ 2"&&!macros.count("$custom_effect");
                 if(organEffect){

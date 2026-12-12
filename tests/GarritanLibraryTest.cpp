@@ -434,6 +434,41 @@ int runLibraryTest()
             ||!mapping.sample||!mapping.sample->stream||mapping.sample->left.size()<70017
             ||mapping.sample->left.size()>=200000||!sampler::validStartRange(mapping))
             return fail("NL7.4.2 immutable offset prefix");
+        // Same sample, different maximum offsets: the planned import uses
+        // a single immutable prefix, not two charged sample objects.
+        sampler::Plugin::SfzRecovery planned;
+        planned.allowPartial=true;planned.controllerOffsets=true;
+        planned.planOffsetPreloads=true;planned.compactStreaming=true;
+        planned.permits=[](const File&){return true;};
+        planned.installSample=[](const File& f,File& installed){installed=f;return Result::ok();};
+        sampler::Instrument dense;
+        const auto small=String("<region> key=61 offset_oncc119=128 sample=")+longWav.getFileName()+"\n";
+        if(!offsetSource.replaceWithText(small+combined)
+            ||sampler::Plugin::prepareSfz(offsetSource,{},dense,report,nullptr,nullptr,&planned).failed()
+            ||dense.zones.size()!=2||!dense.zones[0].mapping.sample||!dense.zones[1].mapping.sample
+            ||dense.zones[0].mapping.sample!=dense.zones[1].mapping.sample
+            ||dense.zones[0].mapping.sample->left.size()<70017||!dense.compactStreaming)
+            return fail("NL7.4.5 shared maximum prefix");
+        // Exact common range plus different overlapping splits: the entire
+        // scope covers the same keys in both positions. Nothing is deleted.
+        const auto rrLine=[&](int position,int low,int high){
+            return String("<region> seq_length=2 seq_position=")+String(position)
+                +" lokey="+String(low)+" hikey="+String(high)+" sample="+longWav.getFileName()+"\n";
+        };
+        const auto rr=rrLine(1,60,60)+rrLine(2,60,60)+rrLine(1,60,62)+rrLine(2,61,62);
+        if(!offsetSource.replaceWithText(rr)
+            ||sampler::Plugin::prepareSfz(offsetSource,{},dense,report,nullptr,nullptr,&planned).wasOk())
+            return fail("NL7.4.5 legacy coverage policy remains strict");
+        planned.mergeCompleteSequenceScopes=true;
+        if(sampler::Plugin::prepareSfz(offsetSource,{},dense,report,nullptr,nullptr,&planned).failed()
+            ||dense.zones.size()!=4||!report.contains("overlapping complete and fragmented"))
+            return fail("NL7.4.5 whole sequence scope coverage");
+        for(const auto& entry:dense.zones)
+            if(entry.mapping.group!=dense.zones.front().mapping.group||entry.mapping.sequenceLength!=2)
+                return fail("NL7.4.5 preserve sequence position mapping");
+        if(!offsetSource.replaceWithText(rrLine(1,60,60)+rrLine(2,60,60)+rrLine(1,60,63)+rrLine(2,61,62))
+            ||sampler::Plugin::prepareSfz(offsetSource,{},dense,report,nullptr,nullptr,&planned).wasOk())
+            return fail("NL7.4.5 genuine coverage gap remains blocked");
         const auto native=sandbox.getChildFile("OffsetReview.studiosampler");
         sampler::Instrument roundtrip;
         if(sampler::Plugin::writeConvertedPreset(expanded,native).failed()

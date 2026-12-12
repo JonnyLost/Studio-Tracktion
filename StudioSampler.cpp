@@ -1411,6 +1411,38 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     std::map<std::string, Sequence> sequences;
     int playable = 0, missing = 0, omitted = 0, streamed = 0;
     const auto& supported = sfz::translatedOpcodes();
+    // GPO5 dense KS review: plan maximum immutable prefix across every
+    // reference to a recording before decoding the first region. The real
+    // mapping parser below remains authoritative and rejects unsupported
+    // routes. This pass never replaces its boundary/loop validation.
+    std::map<String,int> plannedPreloads;
+    const auto preloadKey=[](const File& file){return file.getFullPathName().toLowerCase();};
+    if(recovery&&recovery->planOffsetPreloads&&recovery->controllerOffsets){
+        for(const auto& region:document.regions){
+            if(aborted())return Result::fail("Import cancelled.");
+            const auto& o=region.ops;
+            const auto sample=sfz::get(o,"sample");
+            if(sample.empty()||sample.front()=='*')continue;
+            const auto start=sfz::integer(sfz::get(o,"offset","0"));
+            if(!start||*start<0)continue;
+            std::int64_t high=*start;
+            bool any=false;
+            for(const auto& [key,value]:o){
+                if(!key.starts_with("offset_oncc")&&!key.starts_with("offset_cc"))continue;
+                const auto cc=sfz::integer(key.substr(key.starts_with("offset_oncc")?11:9));
+                const auto depth=sfz::integer(value);
+                if(!cc||!depth||!((*cc>=0&&*cc<=127)||*cc==135||(*cc==260&&recovery->gpo5OffsetControl)))continue;
+                any=true;high+=std::max(0,*depth);
+            }
+            if(!any)continue;
+            try{
+                const auto requested=pathToFile(sfz::samplePath(sfz::path(definition.getFullPathName().toStdString()),o));
+                auto& planned=plannedPreloads[preloadKey(requested)];
+                planned=std::max(planned,static_cast<int>(std::min<std::int64_t>(high+1,std::numeric_limits<int>::max())));
+            }catch(const std::exception&){ /* Actual region parser reports the invalid path. */ }
+        }
+    }
+    if(!plannedPreloads.empty())warnings.insert("NL7.4.5: maximum authored offset preload planned per source recording before decoding; shared immutable PCM avoids duplicate prefixes.");
     for (std::size_t n = 0; n < document.regions.size(); ++n)
     {
         if (aborted()) return Result::fail ("Import cancelled.");
@@ -1734,6 +1766,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             entry.file = pathToFile (sfz::samplePath (sfz::path (definition.getFullPathName().toStdString()), o));
         }
         catch (const std::exception&) { return Result::fail (String (prefix + "invalid sample path.")); }
+        const auto planned=plannedPreloads.find(preloadKey(entry.file));
         if (recovery)
         {
             File installed;
@@ -1741,7 +1774,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 return Result::fail (String (prefix) + result.getErrorMessage());
             entry.file = installed;
         }
-        const auto required=requiredOffsetPreload(z);
+        const auto required=std::max(requiredOffsetPreload(z),planned==plannedPreloads.end()?0:planned->second);
         const auto reuse = [&] (const auto& e) { return currentSample (e, entry.file)&&coversOffsetPreload(*e.mapping.sample,required); };
         auto found = std::find_if (converted.zones.begin(), converted.zones.end(), reuse);
         if (found != converted.zones.end()) z.sample = found->mapping.sample;
@@ -1845,27 +1878,50 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             }
             it = sequences.erase(it);
         }
+        const auto equalCoverage=[&](const Sequence& sequence){
+            if(!sequence.complete())return false;
+            std::bitset<128 * 128> expected;
+            for(const auto& [position,indices]:sequence.positions){
+                std::bitset<128 * 128> coverage;
+                for(const auto index:indices){
+                    const auto& zone=converted.zones[static_cast<std::size_t>(index)].mapping;
+                    for(int note=zone.low;note<=zone.high;++note)
+                        for(int velocity=zone.soft;velocity<=zone.hard;++velocity)
+                            coverage.set(static_cast<std::size_t>(note*128+velocity));
+                }
+                if(position==1)expected=coverage;
+                else if(coverage!=expected)return false;
+            }
+            return true;
+        };
         for (auto& [scope, sequence] : fragments)
         {
-            if (!sequence.complete())
-                return Result::fail("Incomplete SFZ round-robin sequence. No instrument was replaced.");
-
-            std::bitset<128 * 128> expected;
-            for (auto& [position, indices] : sequence.positions)
-            {
-                std::sort(indices.begin(), indices.end());
-                std::bitset<128 * 128> coverage;
-                for (const auto index : indices)
-                {
-                    const auto& zone = converted.zones[static_cast<std::size_t>(index)].mapping;
-                    for (int note = zone.low; note <= zone.high; ++note)
-                        for (int velocity = zone.soft; velocity <= zone.hard; ++velocity)
-                            coverage.set(static_cast<std::size_t>(note * 128 + velocity));
+            if(!equalCoverage(sequence)&&recovery->mergeCompleteSequenceScopes){
+                // Exact-range sequences may overlap the fragmented ranges.
+                // Removing them before comparing the fragment masks can
+                // produce a false gap. Recombine only the same articulation
+                // folder (all trigger gates) and authored length, and only
+                // accept if the full original union agrees at EVERY position.
+                auto combined=sequence;
+                std::vector<std::string> consumed;
+                for(const auto& [key,other]:sequences){
+                    if(other.folder!=scope.first||other.length!=scope.second)continue;
+                    for(const auto& [position,indices]:other.positions){
+                        auto& target=combined.positions[position];
+                        target.insert(target.end(),indices.begin(),indices.end());
+                    }
+                    consumed.push_back(key);
                 }
-                if (position == 1) expected = coverage;
-                else if (coverage != expected)
-                    return Result::fail("Incomplete SFZ round-robin sequence: position coverage differs. No instrument was replaced.");
+                if(!consumed.empty()&&equalCoverage(combined)){
+                    for(const auto& key:consumed)sequences.erase(key);
+                    sequence=std::move(combined);
+                    limitedHeader=true;
+                    warnings.insert("NL7.4.5 review: overlapping complete and fragmented round-robin ranges combined within the original articulation/length; identical full note/velocity coverage proven for every position. All layers and positions retained; shared counter scope requires audition.");
+                }
             }
+            if(!sequence.complete())return Result::fail("Incomplete SFZ round-robin sequence. No instrument was replaced.");
+            if(!equalCoverage(sequence))return Result::fail("Incomplete SFZ round-robin sequence: position coverage differs. No instrument was replaced.");
+            for(auto& [position,indices]:sequence.positions)std::sort(indices.begin(),indices.end());
             sequences.emplace("remapped:" + std::to_string(scope.first) + ":" + std::to_string(scope.second),
                               std::move(sequence));
         }
@@ -1894,7 +1950,10 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         {
             auto& entry = converted.zones[static_cast<std::size_t> (index)];
             if (! entry.mapping.sample)
-                return Result::fail ("Round-robin sequence contains an unavailable sample. Relink the source before importing.");
+                return Result::fail ("Round-robin sequence contains an unavailable sample: "+entry.file.getFileName()
+                    +" | "+(entry.problem.isNotEmpty()?entry.problem:String("No decoded sample"))
+                    +" | required start prefix "+String(requiredOffsetPreload(entry.mapping))
+                    +" frames. No instrument was replaced.");
             entry.mapping.group = rr;
             if(explicitPositions){entry.mapping.sequenceLength=sequence.length;entry.mapping.sequencePosition=position;}
             sequenced.insert (index);
