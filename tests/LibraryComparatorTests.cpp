@@ -4,12 +4,12 @@
 #include <cassert>
 #include <chrono>
 using namespace studio::compare;
-static void wav(const fs::path& file,int bits,int scale,bool metadata=false,int length=1024){
+static void wav(const fs::path& file,int bits,int scale,bool metadata=false,int length=1024,int format=1){
     std::ofstream o(file,std::ios::binary);
     const unsigned bytes=unsigned(length)*unsigned(bits/8),extra=metadata?12:0;
     using studio::recovery::writeLittle;
     o.write("RIFF",4);writeLittle(o,36+bytes+extra,4);o.write("WAVEfmt ",8);
-    writeLittle(o,16,4);writeLittle(o,1,2);writeLittle(o,1,2);writeLittle(o,44100,4);
+    writeLittle(o,16,4);writeLittle(o,format,2);writeLittle(o,1,2);writeLittle(o,44100,4);
     writeLittle(o,44100*(bits/8),4);writeLittle(o,bits/8,2);writeLittle(o,bits,2);
     if(metadata){o.write("JUNK",4);writeLittle(o,4,4);o.write("test",4);}
     o.write("data",4);writeLittle(o,bytes,4);
@@ -25,7 +25,9 @@ int main(){
         wav(a/"gain.wav",16,3);wav(b/"gain_0001102C.wav",16,6);
         wav(a/"reverse.wav",16,4);wav(b/"reverse.wav",16,-4);
         wav(a/"trim.wav",16,5,false,1024);wav(b/"trim.wav",16,5,false,512);
-        wav(a/"unique.wav",16,7);std::ofstream(a/"bad.wav")<<"not wav";
+        wav(a/"unique.wav",16,7,false,1234);std::ofstream(a/"bad.wav")<<"not wav";
+        wav(a/"newname.wav",16,2,false,2048);wav(b/"othername.wav",16,4,false,2048);
+        wav(a/"unsupported.wav",16,1,false,1024,3);
         Cancel c=false;auto result=run(a,b,c);
         std::map<std::string,const Row*> rows;
         for(std::size_t i=0;i<result.a.size();++i)rows[result.a[i].relative.string()]=&result.ab[i];
@@ -37,6 +39,15 @@ int main(){
         assert(rows.at("trim.wav")->matches[0].type=="different_length_aligned_comparison");
         assert(rows.at("unique.wav")->status=="no_exact_or_name_match");
         assert(rows.at("bad.wav")->status=="unreadable");
+        assert(rows.at("newname.wav")->status=="renamed_waveform_candidates");
+        assert(rows.at("newname.wav")->matches[0].basis=="same_format_and_frame_count");
+        assert(std::abs(rows.at("newname.wav")->matches[0].metrics.gain-2)<1e-9);
+        const auto& m=rows.at("gain.wav")->matches[0].metrics;
+        assert(m.highFrequencyValid&&std::abs(m.highFrequencyRatio-1)<1e-9&&std::abs(m.crestRatio-1)<1e-9);
+        for(int k=0;k<3;++k)assert(m.sectionValid[k]&&std::abs(m.sectionGain[k]-2)<1e-9);
+        const auto& bad=*std::find_if(result.a.begin(),result.a.end(),[](const auto& e){return e.relative=="unsupported.wav";});
+        assert(!bad.error.empty()&&bad.header.complete&&bad.header.tag==3&&bad.header.bits==16&&bad.header.rate==44100);
+        assert(bad.header.dataBytes==2048&&bad.pcm.frames==0);
         // A forged index collision must not establish a false exact match.
         auto x=analyze(a,a/"gain.wav",c),y=analyze(b,b/"gain_0001102C.wav",c);
         y.fingerprint=x.fingerprint;assert(!samePCM(x,y,c));

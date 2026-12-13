@@ -1,4 +1,4 @@
-name: Studio Library Comparator GOS1
+name: Studio Library Comparator GOS2
 on:
   workflow_dispatch:
   push:
@@ -36,9 +36,9 @@ jobs:
           test "$(lipo -archs "$app/Contents/MacOS/StudioLibraryComparator")" = x86_64
           codesign --force --sign - "$app"
           codesign --verify --strict "$app"
-          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/Studio-Library-Comparator-GOS1-Intel.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/Studio-Library-Comparator-GOS2-Intel.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: Studio-Library-Comparator-GOS1-Intel
-          path: ${{ runner.temp }}/Studio-Library-Comparator-GOS1-Intel.zip
+          name: Studio-Library-Comparator-GOS2-Intel
+          path: ${{ runner.temp }}/Studio-Library-Comparator-GOS2-Intel.zip
           if-no-files-found: error
