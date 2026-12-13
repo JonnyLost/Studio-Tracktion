@@ -573,7 +573,7 @@ int runLibraryTest()
             piano.permits=[](const File&){return true;};
             piano.installSample=[](const File& f,File& installed){installed=f;return Result::ok();};
             const auto source=String("<global> amp_veltrack=0\n<group> trigger=attack polyphony=128\n<region> key=60 sample=")
-                +longWav.getFileName()+"\n<group> trigger=release group=1 note_polyphony=1 rt_decay1=1 rt_decay2=6 rt_decay3=3 rt_decay1_time=0.1 rt_decay2_time=2\n<region> key=60 sample="+longWav.getFileName()+"\n";
+                +longWav.getFileName()+"\n<group> trigger=release group=1 note_polyphony=1 hint_load_method=1 rt_decay1=1 rt_decay2=6 rt_decay3=3 rt_decay1_time=0.1 rt_decay2_time=2\n<region> key=60 sample="+longWav.getFileName()+"\n";
             sampler::Instrument released;
             if(!offsetSource.replaceWithText(source)||sampler::Plugin::prepareSfz(offsetSource,{},released,report,nullptr,nullptr,&piano).failed()
                 ||released.zones.size()!=2||released.zones[1].mapping.sfz.releaseDecay!=std::array<float,5>{1,6,3,.1f,2})
@@ -587,6 +587,13 @@ int runLibraryTest()
             if(!offsetSource.replaceWithText(source.replace("rt_decay3=3",""))
                 ||sampler::Plugin::prepareSfz(offsetSource,{},released,report,nullptr,nullptr,&piano).wasOk())
                 return fail("NL7.4.8 incomplete release decay rejected");
+            if(!offsetSource.replaceWithText(source.replace("hint_load_method=1","hint_load_method=2"))
+                ||sampler::Plugin::prepareSfz(offsetSource,{},released,report,nullptr,nullptr,&piano).wasOk())
+                return fail("NL7.4.8.1 unreviewed release loading hint rejected");
+            if(!offsetSource.replaceWithText(source.replace("hint_load_method=1","hifakegate=1"))
+                ||sampler::Plugin::prepareSfz(offsetSource,{},released,report,nullptr,nullptr,&piano).failed()
+                ||released.zones.size()!=1||!report.contains("1 omitted"))
+                return fail("NL7.4.8.1 unknown trigger conditions remain blocked");
         }
         const auto native=sandbox.getChildFile("OffsetReview.studiosampler");
         sampler::Instrument roundtrip;

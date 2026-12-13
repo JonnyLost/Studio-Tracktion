@@ -1538,6 +1538,15 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 if(recovery)classifications[key]="native modulation mapping; event/curve semantics require playback validation";
                 continue;
             }
+            // Concert D's release-only loading preference is not a hi* gate.
+            // Scope this exception to the reviewed native piano release policy
+            // and the audited value; the native streaming budget remains binding.
+            if(recovery&&recovery->reviewedPiano&&key=="hint_load_method"&&get("trigger")=="release"){
+                if(sfz::integer(value)!=std::optional<int>(1))
+                    return Result::fail("Unsupported reviewed piano release loading hint.");
+                classifications[key]="source loading preference; native bounded streaming";
+                continue;
+            }
             if(recovery&&recovery->reviewedPiano&&(key=="rt_decay1"||key=="rt_decay2"||key=="rt_decay3"||key=="rt_decay1_time"||key=="rt_decay2_time")){
                 const auto v=sfz::number(value);
                 if(!v||*v<0||*v>200||get("trigger")!="release")return Result::fail("Invalid piano release decay segment.");

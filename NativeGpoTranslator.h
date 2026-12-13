@@ -285,6 +285,7 @@ inline Result prepareReviewedConcertD(sfz::Document& d,int layers=9)
                 continue;
             }
             exact("trigger","release");exact("group","1");exact("note_polyphony","1");exact("note_selfmask","off");
+            exact("hint_load_method","1");
             exact("off_mode","time");n("off_time",1.4,1.4);n("off_shape",2.7,2.7);
             exact("loop_mode","no_loop");exact("locc256","1");exact("hicc256","127");
             exact("volume_oncc256","-15");exact("volume_curvecc256","2");
@@ -384,7 +385,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
         XmlElement report(gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope","Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gpo5?"NL7.4.8":"NL4.3");report.setAttribute("conversionReportSha256",reportHash);
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gpo5?"NL7.4.8.1":"NL4.3");report.setAttribute("conversionReportSha256",reportHash);
         report.setAttribute("sourceRoot",in.installation.getFullPathName());report.setAttribute("wavRoot",in.wavs.getFullPathName());
         report.setAttribute("bankCount",summary.banks);report.setAttribute("programCount",summary.programs);
         report.setAttribute("reviewCandidatesApproved",allowReviewCandidates);
