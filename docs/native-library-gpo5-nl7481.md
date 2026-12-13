@@ -14,3 +14,9 @@ with negative tests. Source hash gate, region inventory, release decay,
 voice scope, loop boundaries and memory budgets unchanged.
 Target remains 2223 playable regions, zero omitted/unavailable,
 507/507 candidates. Actual owner translation and audition pending.
+
+CI correction: the negative unknown-gate fixture must fail atomically,
+not succeed as a partial import. Assert the incomplete-instrument error,
+exact omission diagnostic, and unchanged prior instrument. The positive
+release-hint import, preset roundtrip and invalid-hint refusal passed
+before this assertion in both initial builds. Production code unchanged.

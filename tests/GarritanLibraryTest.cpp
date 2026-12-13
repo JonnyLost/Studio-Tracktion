@@ -590,10 +590,16 @@ int runLibraryTest()
             if(!offsetSource.replaceWithText(source.replace("hint_load_method=1","hint_load_method=2"))
                 ||sampler::Plugin::prepareSfz(offsetSource,{},released,report,nullptr,nullptr,&piano).wasOk())
                 return fail("NL7.4.8.1 unreviewed release loading hint rejected");
-            if(!offsetSource.replaceWithText(source.replace("hint_load_method=1","hifakegate=1"))
-                ||sampler::Plugin::prepareSfz(offsetSource,{},released,report,nullptr,nullptr,&piano).failed()
-                ||released.zones.size()!=1||!report.contains("1 omitted"))
-                return fail("NL7.4.8.1 unknown trigger conditions remain blocked");
+            if(!offsetSource.replaceWithText(source.replace("hint_load_method=1","hifakegate=1")))
+                return fail("NL7.4.8.1 unknown trigger fixture");
+            const auto rejected=sampler::Plugin::prepareSfz(offsetSource,{},released,report,nullptr,nullptr,&piano);
+            if(rejected.wasOk()||!rejected.getErrorMessage().contains("Incomplete instrument; no preset installed.")
+                ||!report.contains("1 playable regions")||!report.contains("1 omitted")
+                ||!report.contains("omitted: unsupported or combined trigger/condition")
+                ||released.zones.size()!=2||released.zones[1].mapping.sfz.releaseDecay!=std::array<float,5>{1,6,3,.1f,2}){
+                std::fprintf(stderr,"NL7.4.8.1 negative gate: %s\n%s\n",rejected.getErrorMessage().toRawUTF8(),report.toRawUTF8());
+                return fail("NL7.4.8.1 unknown trigger conditions remain blocked and previous instrument intact");
+            }
         }
         const auto native=sandbox.getChildFile("OffsetReview.studiosampler");
         sampler::Instrument roundtrip;
