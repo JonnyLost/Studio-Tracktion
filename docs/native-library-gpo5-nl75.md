@@ -1,0 +1,40 @@
+# NL7.5 — GPO5 Standard portable library assembly
+
+Baseline b6f8987 (NL7.4.8.1 verified Intel and Linux). Owner's complete
+Standard translation report: 507/507, 60,777 regions, 14,342 referenced
+recording paths, 14,193 distinct WAV SHA-256 values; no omitted or
+unavailable regions. Exact report SHA-256
+4d25cc46a66df46bb28b970b9a8fc8fbcc9494445dd8533561f913187bd2e4aa.
+Aggregate conversion SHA-256
+9e4c3cd65fa626aeb4aa87d224a0e0d32a2397134604ad35fd0cb1a36b0f8e7e.
+All recording hashes reconcile with the aggregate receipt.
+Estimated PCM 11,432,440,850 bytes in deduplicated pool (10.65 GiB),
+126,549,818 PCM bytes saved; actual WAV and preset bytes measured locally.
+
+Use Import Instruments > Assemble GPO4 / GPO5 Library.
+Choose the complete NL7.4.8.1 review directory (Translation Report.xml
+and all 507 candidate presets), converted WAV root, verified conversion
+JSON, and separate existing destination parent. The report determines
+the profile. GPO4's existing NL4.3 workflow remains supported.
+
+Verify complete accepted GPO5 inventory, exact bank hash, approved
+review, aggregate receipt and media/preset checksums. Copy full WAV
+bytes into a SHA-256-named pool. Preserve all preset zone attributes
+except path relocation, library identity and portable display preset
+name. Reopen every staged preset with native streaming and validate
+all sample dependencies before publishing GPO5 Standard. Do not replace
+an existing library. Retain original inputs. No cross-library dedup or
+deletion in this milestone. Manifest includes review provenance,
+counts, storage and musicalReview=pending. GPO5 family fallback uses
+authored ordered bank hierarchy; separate GOS browser family retained.
+
+Actual assembly runs on the owner's Mac, not GitHub CI; review presets
+and WAVs not uploaded. Validate actual manifest, 507 portable presets,
+14,193 unique WAV files and elapsed/storage report before NL7.6.
+Registration infrastructure is reused but owner registration/relocation
+and musical audition are later acceptance gates. Four original string
+body impulses remain unrecovered. No claim of exact ARIA emulation.
+
+Synthetic tests cover GPO5 aggregate receipt/profile selection,
+production inventory rejection, approval gate, portable deduplication,
+integrity and bank hierarchy. Existing GPO4 regression tests remain.

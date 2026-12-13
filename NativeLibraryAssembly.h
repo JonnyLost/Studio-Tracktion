@@ -12,10 +12,14 @@ struct Profile
     const char* id;
     const char* name;
     int banks, programs, regions, recordings;
+    bool isGpo5=false;
 };
 inline constexpr Profile gpo4{"studio.garritan.gpo4.standard", "GPO4 Standard", 27, 295, 25568, 3282};
+inline constexpr Profile gpo5{"studio.garritan.gpo5.standard", "GPO5 Standard", 1, 507, 60777, 14342, true};
+inline constexpr int gpo5UniqueRecordings=14193;
+inline constexpr const char* gpo5BankHash="5d2220afc7aa1ded9a1052edddf799ed85d42a53d4b37d0eb467abe3025e65f5";
 struct AssemblyInputs { File review, report, wavs, conversion, destination; };
-struct AssemblyResult { File root; int recordings = 0; int64 before = 0, after = 0, packageBytes = 0; };
+struct AssemblyResult { File root; int recordings = 0; int64 before = 0, after = 0, packageBytes = 0; int programs=0, regions=0, sourceRecordings=0; };
 
 inline std::unique_ptr<XmlElement> readXml(const File& file, int64 maxBytes)
 {
@@ -38,6 +42,27 @@ inline String familyFor(const String& name, const String& category)
     return "Unpitched Percussion";
 }
 
+// GPO5 Standard bank category fields can be blank or inconsistent.
+// The ordered authored hierarchy is the authoritative top-level family.
+inline String gpo5Family(const String& name,const String& category)
+{
+    const auto folder=name.fromFirstOccurrenceOf("/",false,false).upToFirstOccurrenceOf("/",false,false);
+    if(folder=="01 Woodwinds")return "Woodwinds";
+    if(folder=="02 Brass")return "Brass";
+    if(folder=="03 Percussion"){
+        if(category=="Pitched Percussion"||category=="Unpitched Percussion")return category;
+        return familyFor(name,"Percussion");
+    }
+    if(folder=="04 Harps")return "Harps";
+    if(folder=="05 Keyboards")return "Keyboards";
+    if(folder=="06 Pipe Organ")return "Pipe Organs";
+    if(folder=="07 Solo Strings")return "Solo Strings";
+    if(folder=="08 Section Strings")return "Section Strings";
+    if(folder=="09 Choir")return "Choir";
+    if(folder=="10 Garritan Orchestral Strings")return "Garritan Orchestral Strings";
+    return familyFor(name,category);
+}
+
 inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bool>& cancel,
                        std::atomic<int>& progress, AssemblyResult& summary)
 {
@@ -45,6 +70,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
     const auto started = Time::getMillisecondCounterHiRes();
     try
     {
+        summary={};
         const auto checkCancel = [&] { require(!cancel.load(), "Library assembly cancelled."); };
         checkCancel();
         in.review = canonicalDirectory(in.review);
@@ -56,8 +82,8 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         require(!target.exists() && !target.isSymbolicLink(), "A library already exists at this destination.");
         require(safeFile(in.review, in.report), "Choose the report inside the review directory.");
         const auto report = readXml(in.report, 32ll * 1024 * 1024);
-        require(report->hasTagName("STUDIO_NL4_REPORT") && report->getIntAttribute("version") == 1
-                && report->getStringAttribute("translatorRevision") == "NL4.3"
+        require(report->hasTagName(profile.isGpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT") && report->getIntAttribute("version") == 1
+                && report->getStringAttribute("translatorRevision") == (profile.isGpo5?"NL7.4.8.1":"NL4.3")
                 && report->getStringAttribute("scope") == "Standard only"
                 && report->getStringAttribute("state") == "review-complete"
                 && report->getIntAttribute("bankCount") == profile.banks
@@ -66,9 +92,13 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
                 && report->getStringAttribute("blocked") == "0"
                 && report->getStringAttribute("unprocessed") == "0"
                 && report->getIntAttribute("verifiedRecordings") == profile.recordings,
-                "A complete NL4.3 Standard review report is required.");
+                profile.isGpo5?"A complete NL7.4.8.1 GPO5 Standard review report is required.":"A complete NL4.3 Standard review report is required.");
+        if(profile.isGpo5)require(report->getStringAttribute("reviewCandidatesApproved")=="1",
+                "GPO5 review candidates must be explicitly approved.");
         const auto conversionHash = report->getStringAttribute("conversionReportSha256");
-        const auto conversion = readReport(in.conversion);
+        bool conversionIsGpo5=false;
+        const auto conversion = readReport(in.conversion,&conversionIsGpo5);
+        require(conversionIsGpo5==profile.isGpo5,"Conversion receipt belongs to a different library profile.");
         require(sha(conversionHash) && recovery::checksum(in.conversion, cancel) == conversionHash,
                 "Conversion JSON checksum differs from the review report.");
         const auto* rows = report->getChildByName("PROGRAMS");
@@ -83,6 +113,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         manifest.setAttribute("id", profile.id);
         manifest.setAttribute("name", profile.name);
         manifest.setAttribute("musicalReview", "pending");
+        manifest.setAttribute("translatorRevision",report->getStringAttribute("translatorRevision"));
         manifest.setAttribute("conversionReportSha256", conversionHash);
         manifest.setAttribute("translationReportSha256", recovery::checksum(in.report, cancel));
         auto* media = manifest.createNewChildElement("RECORDINGS");
@@ -104,7 +135,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
                     && row->getStringAttribute("sourceSha256") == rec.sourceSha,
                     "Recording provenance differs from the conversion JSON.");
             const auto wav = verifyRecording(in.wavs, rec, cancel);
-            outputs.emplace(key(rec.output), source);
+            require(outputs.emplace(key(rec.output), source).second,"Duplicate recording output path.");
             summary.before += wav.bytes;
             if (unique.emplace(rec.wavSha, wav.file).second) summary.after += wav.bytes;
             auto* entry = media->createNewChildElement("RECORDING");
@@ -119,6 +150,8 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             ++progress;
         }
         summary.recordings = static_cast<int>(unique.size());
+        if(String(profile.id)==gpo5.id)
+            require(summary.recordings==gpo5UniqueRecordings,"GPO5 unique WAV inventory differs from accepted review.");
 
         struct Preset { File input; String hash, path; };
         std::vector<Preset> presets;
@@ -142,6 +175,9 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
                     && row->getStringAttribute("status") == "review-candidate"
                     && preset == recovery::digest(id).substring(0, 16) + ".studiosampler" && sha(hash),
                     "Invalid or duplicate Standard program identity.");
+            if(String(profile.id)==gpo5.id)
+                require(bank=="Banks/Standard/Personal Orchestra 5.bank.xml"&&row->getStringAttribute("bankSha256")==gpo5BankHash,
+                        "GPO5 Standard bank identity differs from accepted review.");
             const auto input = in.review.getChildFile(preset);
             require(safeFile(in.review, input) && input.getSize() <= 40ll * 1024 * 1024
                     && recovery::checksum(input, cancel) == hash, "Candidate preset checksum mismatch.");
@@ -199,7 +235,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             entry->setAttribute("sourceId", id);
             entry->setAttribute("name", name.fromLastOccurrenceOf("/", false, false));
             entry->setAttribute("hierarchy", name.fromFirstOccurrenceOf("/", false, false));
-            entry->setAttribute("family", familyFor(name, row->getStringAttribute("category")));
+            entry->setAttribute("family", profile.isGpo5?gpo5Family(name,row->getStringAttribute("category")):familyFor(name,row->getStringAttribute("category")));
             entry->setAttribute("path", relative);
             entry->setAttribute("regions", count);
             entry->setAttribute("reviewPresetSha256", hash);
@@ -277,6 +313,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         require(!target.exists() && !target.isSymbolicLink(), "Destination is already occupied.");
         fs::rename(recovery::localPath(staging), recovery::localPath(target));
         summary.root = target;
+        summary.programs=profile.programs;summary.regions=regions;summary.sourceRecordings=profile.recordings;
         return Result::ok();
     }
     catch (const std::exception& e)
@@ -285,6 +322,19 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         if (staging != File() && !staging.deleteRecursively()) message += "\nRemove abandoned staging folder: " + staging.getFullPathName();
         return Result::fail(message);
     }
+}
+
+// Determine the profile from the actual selected report, never its folder name.
+inline Result assembleSelected(AssemblyInputs in,std::atomic<bool>& cancel,std::atomic<int>& progress,AssemblyResult& summary)
+{
+    try{
+        const auto review=canonicalDirectory(in.review);
+        require(safeFile(review,in.report),"Choose the report inside the review directory.");
+        auto report=readXml(in.report,32ll*1024*1024);
+        if(report->hasTagName("STUDIO_NL74_REPORT"))return assemble(in,gpo5,cancel,progress,summary);
+        if(report->hasTagName("STUDIO_NL4_REPORT"))return assemble(in,gpo4,cancel,progress,summary);
+        return Result::fail("Select a complete GPO4 or GPO5 Standard review folder.");
+    }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
 }
 
 // Registration and rescan verify the complete package before publishing catalog entries.
@@ -310,6 +360,12 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
         require(media->getNumChildElements() == gpo4.recordings && programs->getNumChildElements() == gpo4.programs
                 && manifest->getIntAttribute("regions") == gpo4.regions,
                 "GPO4 package is missing part of its accepted Standard inventory.");
+    if(id==gpo5.id)
+        require(media->getNumChildElements()==gpo5.recordings&&programs->getNumChildElements()==gpo5.programs
+            &&manifest->getIntAttribute("regions")==gpo5.regions
+            &&manifest->getIntAttribute("uniqueRecordings")==gpo5UniqueRecordings
+            &&manifest->getStringAttribute("translatorRevision")=="NL7.4.8.1",
+            "GPO5 package is missing part of its accepted Standard inventory.");
     std::map<String, String> recordings;
     std::set<String> hashes, paths, ids, used;
     int64 bytes = 0;

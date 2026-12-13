@@ -24,7 +24,7 @@ struct Entry
 };
 inline StringArray families()
 {
-    return {"Strings","Woodwinds","Brass","Percussion","Keyboards","Guitars & plucked","Voices","Electronic","Other","Unclassified","Solo Strings","Section Strings","Harps","Pitched Percussion","Unpitched Percussion","Pipe Organs","Choir"};
+    return {"Strings","Woodwinds","Brass","Percussion","Keyboards","Guitars & plucked","Voices","Electronic","Other","Unclassified","Solo Strings","Section Strings","Harps","Pitched Percussion","Unpitched Percussion","Pipe Organs","Choir","Garritan Orchestral Strings"};
 }
 inline String normalizedFamily(const String& name)
 {

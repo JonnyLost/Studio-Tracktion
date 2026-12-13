@@ -380,24 +380,24 @@ void ImportWindow::chooseNativeGpo()
 void ImportWindow::chooseNativeAssembly()
 {
     if(task||chooser)return;
-    choosePath("Choose the complete NL4.3 review folder",true,[this](File review){
-        choosePath("Choose recovered GPO4 WAV folder",true,[this,review](File wavs){
-            choosePath("Choose the NL1.2 Sample Conversion JSON",false,[this,review,wavs](File conversion){
-                choosePath("Choose where to create the GPO4 Standard library folder",true,[this,review,wavs,conversion](File destination){
+    choosePath("Choose the complete GPO4 or GPO5 review folder",true,[this](File review){
+        choosePath("Choose recovered or converted WAV folder",true,[this,review](File wavs){
+            choosePath("Choose the verified Sample Conversion JSON",false,[this,review,wavs](File conversion){
+                choosePath("Choose a separate parent folder for the native library",true,[this,review,wavs,conversion](File destination){
                     if(task)return;
                     inventory={};instruments.clear(dontSendNotification);report=File();results.clear();
                     task=std::make_unique<Task>();auto* job=task.get();job->kind=Task::Kind::nativeAssembly;
                     job->worker=std::thread([job,review,wavs,conversion,destination]{
                         const auto start=Time::getMillisecondCounterHiRes();
                         nativeLibrary::AssemblyResult summary;
-                        const auto result=nativeLibrary::assemble({review,review.getChildFile("Translation Report.xml"),wavs,conversion,destination},
-                            nativeLibrary::gpo4,job->progress.cancelled,job->progress.completed,summary);
+                        const auto result=nativeLibrary::assembleSelected({review,review.getChildFile("Translation Report.xml"),wavs,conversion,destination},
+                            job->progress.cancelled,job->progress.completed,summary);
                         job->error=result.getErrorMessage();
                         if(result.wasOk())
                         {
                             job->report=summary.root.getChildFile("Library.xml");
                             job->installed.add(summary.root.getFullPathName()
-                                +"\n295 instruments | 25,568 regions | 3,282 recording paths | "+String(summary.recordings)+" unique WAV contents"
+                                +"\n"+String(summary.programs)+" instruments | "+String(summary.regions)+" regions | "+String(summary.sourceRecordings)+" recording paths | "+String(summary.recordings)+" unique WAV contents"
                                 +"\nRecording pool: "+String(summary.after)+" bytes | Savings: "+String(summary.before-summary.after)+" bytes"
                                 +"\nTotal library: "+String(summary.packageBytes)+" bytes"
                                 +"\nElapsed: "+String((Time::getMillisecondCounterHiRes()-start)*.001,1)+" seconds"
@@ -405,7 +405,7 @@ void ImportWindow::chooseNativeAssembly()
                         }
                         job->done.store(true,std::memory_order_release);
                     });
-                    status.setText("Validating GPO4 review and recording inventory…",dontSendNotification);
+                    status.setText("Validating Standard review and recording inventory…",dontSendNotification);
                     refreshButtons();startTimer(100);
                 });
             });
@@ -635,7 +635,7 @@ void ImportWindow::timerCallback()
     {
         const auto completed = String (task->progress.completed.load());
         status.setText (task->progress.cancelled.load() ? "Cancelling..."
-            : task->kind == Task::Kind::nativeAssembly ? "NL5 assembly checks and copies: "+completed
+            : task->kind == Task::Kind::nativeAssembly ? "Native library assembly checks and copies: "+completed
             : task->kind == Task::Kind::nativeGpo ? "Native translation: processed "+completed+" Standard programs"
             : task->kind == Task::Kind::scan ? "Scanned " + completed + " entries"
             : task->kind == Task::Kind::relink ? "Checking relocated samples..."

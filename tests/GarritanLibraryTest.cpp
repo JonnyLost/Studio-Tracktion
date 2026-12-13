@@ -258,6 +258,54 @@ int runLibraryTest()
         nativeLibrary::AssemblyResult retry;
         if(nativeLibrary::assemble(inputs,fixture,cancelled,done,retry).wasOk())
             return fail("NL5 refuse overwrite");
+        // GPO5 assembly uses the identical portable preset path, but a
+        // separately validated aggregate receipt and report schema.
+        {
+            const auto g5root=sandbox.getChildFile("NL75 fixture review");
+            const auto g5dest=sandbox.getChildFile("NL75 destination");
+            const auto g5json=sandbox.getChildFile("NL75 aggregate.json");
+            if(!portable.directory.copyDirectoryTo(g5root)||g5dest.createDirectory().failed()
+                ||!g5json.replaceWithText("{\"operation\":\"convert\",\"cancelled\":false,\"library_profile\":\"GPO5\","
+                    "\"receipt_schema\":\"studio.gpo5.nl72.aggregate.v1\",\"verified_recordings\":2,\"recordings\":["
+                    +firstRow+","+firstRow.replace("Tone","Alias")+"]}"))
+                return fail("NL7.5 synthetic aggregate fixture");
+            const auto g5report=g5root.getChildFile("Translation Report.xml");
+            auto report=XmlDocument::parse(g5report);
+            if(!report)return fail("NL7.5 review fixture");
+            report->setTagName("STUDIO_NL74_REPORT");
+            report->setAttribute("translatorRevision","NL7.4.8.1");
+            report->setAttribute("reviewCandidatesApproved",1);
+            report->setAttribute("conversionReportSha256",recovery::checksum(g5json,cancelled));
+            if(!report->writeTo(g5report))return fail("NL7.5 review write");
+            const nativeLibrary::Profile g5fixture{"studio.synthetic.gpo5","Portable GPO5 test",1,1,2,2,true};
+            const nativeLibrary::AssemblyInputs g5inputs{g5root,g5report,wavs,g5json,g5dest};
+            nativeLibrary::AssemblyResult g5summary;
+            if(nativeLibrary::assembleSelected(g5inputs,cancelled,done,g5summary).wasOk())
+                return fail("NL7.5 production gate rejects incomplete Standard inventory");
+            if(nativeLibrary::assemble(g5inputs,fixture,cancelled,done,g5summary).wasOk())
+                return fail("NL7.5 GPO4 profile cannot accept GPO5 report");
+            report->setAttribute("reviewCandidatesApproved",0);
+            if(!report->writeTo(g5report)||nativeLibrary::assemble(g5inputs,g5fixture,cancelled,done,g5summary).wasOk())
+                return fail("NL7.5 rejects unapproved review");
+            report->setAttribute("reviewCandidatesApproved",1);
+            if(!report->writeTo(g5report))return fail("NL7.5 restore review");
+            auto g5result=nativeLibrary::assemble(g5inputs,g5fixture,cancelled,done,g5summary);
+            if(g5result.failed()){
+                std::fprintf(stderr,"%s\n",g5result.getErrorMessage().toRawUTF8());
+                return fail("NL7.5 GPO5 portable assembly");
+            }
+            if(g5summary.recordings!=1||g5summary.programs!=1||g5summary.regions!=2||g5summary.sourceRecordings!=2
+                ||g5summary.before!=2*g5summary.after
+                ||!nativeLibrary::verify(g5summary.root,cancelled,done))
+                return fail("NL7.5 portable GPO5 integrity and deduplication");
+            if(nativeLibrary::gpo5Family("Standard/05 Keyboards/Concert Pianos/Concert D Grand Piano","")!="Keyboards"
+                ||nativeLibrary::gpo5Family("Standard/10 Garritan Orchestral Strings/Violins","")!="Garritan Orchestral Strings"
+                ||nativeLibrary::gpo5Family("Standard/09 Choir/Tenors","")!="Choir"
+                ||nativeLibrary::gpo5Family("Standard/06 Pipe Organ/Full Organ","")!="Pipe Organs"
+                ||!library::families().contains("Garritan Orchestral Strings"))
+                return fail("NL7.5 authored family hierarchy");
+            std::puts("NL7.5 GPO5 review gate, aggregate receipt, portable pool and hierarchy passed.");
+        }
         const auto closedInputs = sandbox.getChildFile("NL5 archived inputs");
         if(closedInputs.createDirectory().failed()
             || !wavs.moveFileTo(closedInputs.getChildFile("wav"))
