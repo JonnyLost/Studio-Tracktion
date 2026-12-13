@@ -82,6 +82,9 @@ struct SfzRegion
     int bendUpCents=200,bendDownCents=-200;
     float sourceGainDb=0; // Imported gain above legacy zone slider range.
     int sourcePolyGroup=0,sourcePolyphony=0,sourceNotePolyphony=0; // Source group, not articulation or RR.
+    // NL7.4.8 release-trigger decay: three dB/second rates and two
+    // successive segment durations (seconds). Default is inert.
+    std::array<float,5> releaseDecay{};
     ModProgram mod;
     TimbreSpec timbre;
 };
@@ -229,7 +232,7 @@ private:
         enum Stage { attack, hold, decay, sustain, release } stage = attack;
     };
 
-    struct Held { GroupMask mask {}; unsigned char velocity = 0; bool pending = false, keyReleased = false; };
+    struct Held { GroupMask mask {}; unsigned char velocity = 0; bool pending = false, keyReleased = false; double started = 0; };
     using HeldNotes = std::array<std::array<std::array<Held, 128>, 16>, 4>;
     // Engine construction is off-thread. Large release masks stay off the callback stack.
     std::unique_ptr<HeldNotes> held = std::make_unique<HeldNotes>();
@@ -242,7 +245,7 @@ private:
     const Bank* bank = nullptr; // Borrowed only during the current render call.
     std::uint64_t age = 0, revision = 0;
     std::uint32_t offsetRng = 0x9e3779b9u;
-    double outputRate = 44100, vibratoPhase = 0;
+    double outputRate = 44100, vibratoPhase = 0, renderedSeconds = 0;
     float instrumentGain = 0;
     Settings settings;
     std::array<const Group*,maxGroups> groupLookup {};
@@ -256,11 +259,11 @@ private:
     void updateLiveLayers (int channel, const GroupMask& before, const GroupMask& after) noexcept;
     bool controlNote (int channel, int note, bool on) noexcept;
     void releaseSamples (int source, int channel, int note, bool keyOnly = false) noexcept;
-    void playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato = false, float inheritedReleaseGain = -1, bool keyOnly = false) noexcept;
+    void playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato = false, float inheritedReleaseGain = -1, bool keyOnly = false, double releaseAge = 0) noexcept;
     void start (int source, int channel, int note, int velocity) noexcept;
     void stop (int source, int channel, int note) noexcept;
     float modulationValue(const ModRoute&,const Voice&,const Channel&) const noexcept;
     void release (Voice&) noexcept;
-    void trigger (const Zone&, int source, int channel, int note, int velocity, bool releasing = false, int first = -1, int end = -1, bool direct = false, bool legato = false, float inheritedReleaseGain = -1, bool liveLayerStart = false) noexcept;
+    void trigger (const Zone&, int source, int channel, int note, int velocity, bool releasing = false, int first = -1, int end = -1, bool direct = false, bool legato = false, float inheritedReleaseGain = -1, bool liveLayerStart = false, double releaseAge = 0) noexcept;
 };
 }

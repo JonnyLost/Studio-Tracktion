@@ -565,6 +565,29 @@ int runLibraryTest()
                 ||sampler::Plugin::prepareSfz(offsetSource,{},convertedPiano,report,nullptr,nullptr,&piano).wasOk())
                 return fail("NL7.4.7 reject unexpected source policy");
         }
+        // Synthetic release decay mapping persists the five segment values
+        // and rejects an incomplete or downgraded mapping.
+        {
+            sampler::Plugin::SfzRecovery piano;
+            piano.allowPartial=true;piano.reviewedPiano=true;piano.compactStreaming=true;
+            piano.permits=[](const File&){return true;};
+            piano.installSample=[](const File& f,File& installed){installed=f;return Result::ok();};
+            const auto source=String("<global> amp_veltrack=0\n<group> trigger=attack polyphony=128\n<region> key=60 sample=")
+                +longWav.getFileName()+"\n<group> trigger=release group=1 note_polyphony=1 rt_decay1=1 rt_decay2=6 rt_decay3=3 rt_decay1_time=0.1 rt_decay2_time=2\n<region> key=60 sample="+longWav.getFileName()+"\n";
+            sampler::Instrument released;
+            if(!offsetSource.replaceWithText(source)||sampler::Plugin::prepareSfz(offsetSource,{},released,report,nullptr,nullptr,&piano).failed()
+                ||released.zones.size()!=2||released.zones[1].mapping.sfz.releaseDecay!=std::array<float,5>{1,6,3,.1f,2})
+                return fail("NL7.4.8 release decay import");
+            const auto preset=sandbox.getChildFile("ReleaseDecay.studiosampler");
+            sampler::Instrument reopened;
+            if(sampler::Plugin::writeConvertedPreset(released,preset).failed()
+                ||sampler::Plugin::preparePreset(preset,{},reopened).failed()
+                ||reopened.zones.size()!=2||reopened.zones[1].mapping.sfz.releaseDecay!=released.zones[1].mapping.sfz.releaseDecay)
+                return fail("NL7.4.8 release decay preset roundtrip");
+            if(!offsetSource.replaceWithText(source.replace("rt_decay3=3",""))
+                ||sampler::Plugin::prepareSfz(offsetSource,{},released,report,nullptr,nullptr,&piano).wasOk())
+                return fail("NL7.4.8 incomplete release decay rejected");
+        }
         const auto native=sandbox.getChildFile("OffsetReview.studiosampler");
         sampler::Instrument roundtrip;
         if(sampler::Plugin::writeConvertedPreset(expanded,native).failed()

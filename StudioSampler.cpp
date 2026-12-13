@@ -20,7 +20,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 19;
+constexpr int version = 20;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 constexpr auto legacyPresetBytes = 40 * 1024 * 1024;
@@ -69,7 +69,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     const bool randomOffsets=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.randomOffsetDepth!=0;});
     const bool sourceOffsets=model.settings.sourceOffsetOverride>=0||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sourceOffsetDepth!=0;});
     const bool expandedSequences=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.group>previousSequenceCapacity;});
-    xml.setAttribute ("version", (expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool releaseDecay=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.releaseDecay!=std::array<float,5>{};});
+    xml.setAttribute ("version", releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -160,6 +161,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         {
             const auto& f = z.sfz;
             node.setAttribute ("sfz", true);
+            if(f.releaseDecay!=std::array<float,5>{})
+                for(int i=0;i<5;++i)node.setAttribute("rtDecay"+String(i),double(f.releaseDecay[static_cast<std::size_t>(i)]));
             if(f.sourcePolyGroup||f.sourcePolyphony||f.sourceNotePolyphony){
                 node.setAttribute("sourcePolyGroup",f.sourcePolyGroup);
                 node.setAttribute("sourcePolyphony",f.sourcePolyphony);
@@ -358,6 +361,16 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
         if (child->getBoolAttribute ("sfz"))
         {
             auto& f = z.sfz; f.enabled = true;
+            bool hasRt=false;
+            for(int i=0;i<5;++i)hasRt|=child->hasAttribute("rtDecay"+String(i));
+            if(hasRt){
+                if(xml->getIntAttribute("version")<20)return Result::fail("Release decay requires schema 20.");
+                for(int i=0;i<5;++i){
+                    const auto v=sfz::number(child->getStringAttribute("rtDecay"+String(i)).toStdString());
+                    if(!v||*v<0||*v>200)return Result::fail("Invalid native release decay.");
+                    f.releaseDecay[static_cast<std::size_t>(i)]=float(*v);
+                }
+            }
             if(child->hasAttribute("sourcePolyGroup")||child->hasAttribute("sourcePolyphony")||child->hasAttribute("sourceNotePolyphony")){
                 const auto group=sfz::integer(child->getStringAttribute("sourcePolyGroup").toStdString());
                 const auto count=sfz::integer(child->getStringAttribute("sourcePolyphony").toStdString());
@@ -1525,6 +1538,12 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 if(recovery)classifications[key]="native modulation mapping; event/curve semantics require playback validation";
                 continue;
             }
+            if(recovery&&recovery->reviewedPiano&&(key=="rt_decay1"||key=="rt_decay2"||key=="rt_decay3"||key=="rt_decay1_time"||key=="rt_decay2_time")){
+                const auto v=sfz::number(value);
+                if(!v||*v<0||*v>200||get("trigger")!="release")return Result::fail("Invalid piano release decay segment.");
+                classifications[key]="native note-age-dependent release attenuation";
+                continue;
+            }
             if(recovery&&key=="note_polyphony"){
                 const auto count=sfz::integer(value);
                 if(!count||*count<1||*count>maxVoices)return Result::fail("Invalid source per-note polyphony.");
@@ -1613,6 +1632,13 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             if(x.sourcePolyGroup==0)++ungroupedRegions;
             if(x.sourcePolyGroup>0&&has("polyphony"))x.sourcePolyphony=integer("polyphony",0,1,maxVoices);
             if(has("note_polyphony")){x.sourceNotePolyphony=integer("note_polyphony",0,1,maxVoices);scopedPolyphony=true;}
+            if(recovery->reviewedPiano&&(has("rt_decay1")||has("rt_decay2")||has("rt_decay3")||has("rt_decay1_time")||has("rt_decay2_time"))){
+                const std::array<const char*,5> keys{"rt_decay1","rt_decay2","rt_decay3","rt_decay1_time","rt_decay2_time"};
+                for(std::size_t i=0;i<keys.size();++i){
+                    if(!has(keys[i]))return Result::fail("Incomplete piano release decay segments.");
+                    x.releaseDecay[i]=number(keys[i],0,0,200);
+                }
+            }
         }
         x.mod=std::move(modulation.program);
         x.timbre=modulation.timbre;

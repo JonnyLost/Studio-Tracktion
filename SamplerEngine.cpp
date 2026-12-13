@@ -290,6 +290,7 @@ bool validStartRange (const Zone& zone) noexcept
 
 bool validMapping (const Zone& z) noexcept
 {
+    if(!std::all_of(z.sfz.releaseDecay.begin(),z.sfz.releaseDecay.end(),[](float v){return std::isfinite(v)&&v>=0&&v<=200;}))return false;
     return validStartRange(z) && z.root >= 0 && z.root <= 127 && z.low >= 0 && z.low <= z.high && z.high <= 127
         && z.soft >= 1 && z.soft <= z.hard && z.hard <= 127 && z.group >= 0 && z.group <= maxSequences
         && ((z.sequenceLength==0&&z.sequencePosition==0)||(z.group>0&&z.sequenceLength>=2&&z.sequenceLength<=100&&z.sequencePosition>=1&&z.sequencePosition<=z.sequenceLength))
@@ -371,6 +372,7 @@ void Engine::panic() noexcept
     channels.fill ({});
     roundRobin.fill (0);
     vibratoPhase = 0;
+    renderedSeconds = 0;
 }
 
 float Engine::modulationValue(const ModRoute& r,const Voice& v,const Channel& c) const noexcept
@@ -418,7 +420,7 @@ void Engine::release (Voice& voice) noexcept
     }
 }
 
-void Engine::trigger (const Zone& zone, int source, int channel, int note, int velocity, bool releasing, int firstOverride, int endOverride, bool direct, bool legato, float inheritedReleaseGain, bool liveLayerStart) noexcept
+void Engine::trigger (const Zone& zone, int source, int channel, int note, int velocity, bool releasing, int firstOverride, int endOverride, bool direct, bool legato, float inheritedReleaseGain, bool liveLayerStart, double releaseAge) noexcept
 {
     if (! zone.sample || !validStartRange(zone) || zone.sample->frameCount() < 2 || zone.start < 0 || zone.start >= zone.sample->frameCount()
         || zone.end < 0 || (zone.end && (zone.end <= zone.start || zone.end > zone.sample->frameCount()))) return;
@@ -528,6 +530,18 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
         velocityGain = 1.0f - std::abs (track) + std::abs (track) * scaled * scaled;
     }
     voice->velocityGain = amplitude (zone.gainDb + (zone.sfz.enabled?zone.sfz.sourceGainDb:0.f)) * velocityGain * (direct ? 1.0f : velocityWeight (zone, velocity));
+    // SFZ rt_decayN: cumulative dB attenuation for elapsed time since
+    // this note's attack, not the last note played on the channel.
+    // Evaluate only at release trigger; no per-sample work or allocation.
+    if(releasing&&zone.sfz.enabled){
+        const auto& d=zone.sfz.releaseDecay;
+        const auto t=std::max(0.,releaseAge);
+        const auto first=std::min(t,double(d[3]));
+        const auto second=std::min(std::max(0.,t-first),double(d[4]));
+        const auto third=std::max(0.,t-first-second);
+        const auto db=std::clamp(first*d[0]+second*d[1]+third*d[2],0.,120.);
+        if(db>0)voice->velocityGain*=amplitude(-float(db));
+    }
     // A source-authored release CC1 curve always wins. For an unmapped
     // orchestral release sample only, inherit an unambiguous sounding-note
     // CC1 gain at note-off; preserve the recorded tail's own velocity/gain.
@@ -608,7 +622,7 @@ void Engine::start (int source, int channel, int note, int velocity) noexcept
         }
 
     auto& strike = (*held)[static_cast<std::size_t> (source)][static_cast<std::size_t> (channel)][static_cast<std::size_t> (note)];
-    strike = {}; strike.velocity = static_cast<unsigned char> (velocity);
+    strike = {}; strike.velocity = static_cast<unsigned char> (velocity); strike.started=renderedSeconds;
     const auto enableRelease=[&](const Group& g)
     {
         // Latch non-pedal articulation conditions at strike time. In native
@@ -624,7 +638,7 @@ void Engine::start (int source, int channel, int note, int velocity) noexcept
     playZones (source, channel, note, velocity, false, strike.mask, legato);
 }
 
-void Engine::playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato, float inheritedReleaseGain, bool keyOnly) noexcept
+void Engine::playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato, float inheritedReleaseGain, bool keyOnly, double releaseAge) noexcept
 {
     std::array<unsigned, maxSequences + 1> count {}, index {};
     // Cache the articulation decision for each folder during this one event.
@@ -703,7 +717,7 @@ void Engine::playZones (int source, int channel, int note, int velocity, bool re
     visit([&](const Zone& z)
     {
         if (selected(z))
-            trigger(z,source,channel,note,velocity,releasing,-1,-1,false,legato,inheritedReleaseGain);
+            trigger(z,source,channel,note,velocity,releasing,-1,-1,false,legato,inheritedReleaseGain,false,releaseAge);
     });
 
     for (std::size_t group = 1; group < roundRobin.size(); ++group)
@@ -716,6 +730,7 @@ void Engine::releaseSamples (int source, int channel, int note, bool keyOnly) no
     auto& strike = (*held)[static_cast<std::size_t> (source)][static_cast<std::size_t> (channel)][static_cast<std::size_t> (note)];
     if (! strike.velocity || (keyOnly && strike.keyReleased)) return;
     const auto velocity = strike.velocity; const auto mask = strike.mask;
+    const double releaseAge=std::max(0.,renderedSeconds-strike.started);
     if(keyOnly)strike.keyReleased=true;else strike = {};
     float inherited=-1;
     if(source==0&&settings.pedalMode==PedalMode::legato){
@@ -728,7 +743,7 @@ void Engine::releaseSamples (int source, int channel, int note, bool keyOnly) no
         }
         if(ambiguous)inherited=-1;
     }
-    playZones (source, channel, note, velocity, true, mask, false, inherited, keyOnly);
+    playZones (source, channel, note, velocity, true, mask, false, inherited, keyOnly, releaseAge);
 }
 void Engine::stop (int source, int channel, int note) noexcept
 {
@@ -1077,6 +1092,7 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
     if(frames>0)for(std::size_t ch=0;ch<channels.size();++ch)
         channels[ch].overlapGain=overlapAt(ch,frames-1);
     vibratoPhase = std::fmod (basePhase + frames * phaseStep, 2 * std::numbers::pi);
+    if(frames>0)renderedSeconds+=frames/outputRate;
 }
 
 void Engine::publishMeters() noexcept

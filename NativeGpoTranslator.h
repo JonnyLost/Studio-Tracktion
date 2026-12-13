@@ -251,6 +251,93 @@ inline Result prepareReviewedPiano(sfz::Document& d,int expectedRegions)
         return Result::ok();
     }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
 }
+// Concert D: retain both complete strike cohorts and every authored
+// release mapping. The original virtual controls are evaluated at their
+// exact source defaults, not exposed as fabricated MIDI controller IDs.
+inline Result prepareReviewedConcertD(sfz::Document& d,int layers=9)
+{
+    try{
+        require(layers>0&&layers<=9&&int(d.regions.size())==(176+71)*layers,"Unexpected Concert D region inventory.");
+        require(d.curves.count(10)&&!d.ambiguousCurves.count(10),"Missing Concert D release decay control curve.");
+        const auto& curve=d.curves.at(10);
+        const auto near=[](const std::optional<double>& v,double x){return v&&std::abs(*v-x)<1e-9;};
+        require(near(sfz::number(sfz::get(curve,"v040")),2.7)&&near(sfz::number(sfz::get(curve,"v060")),4.4),"Unexpected Concert D release decay defaults.");
+        const double releaseDecayTime=.01+2.7+(44.-40.)/20.*(4.4-2.7);
+        auto up=d,down=d;up.regions.clear();down.regions.clear();
+        std::vector<sfz::Region> tails;
+        std::set<std::tuple<int,int,int>> coverage;
+        for(auto region:d.regions){
+            auto& o=region.ops;
+            const auto exact=[&](const char* k,const char* v){require(sfz::get(o,k)==v,"Unexpected Concert D policy.");};
+            const auto n=[&](const char* k,double lo,double hi){
+                auto v=sfz::number(sfz::get(o,k));
+                if(!v||*v<lo-1e-9||*v>hi+1e-9)throw std::runtime_error(std::string("Invalid Concert D opcode ")+k+"="+sfz::get(o,k));
+                return *v;
+            };
+            exact("set_cc256","127");exact("set_cc257","44");exact("set_cc258","63.5");exact("set_cc259","63.5");
+            // These are control labels/defaults; review uses the original
+            // defaults. Preserve the MIDI CC64 gating on attack regions.
+            for(const auto* k:{"set_cc256","set_cc257","label_cc256","label_cc257","label_cc258","label_cc259"})o.erase(k);
+            if(sfz::get(o,"trigger")=="attack"){
+                if(sfz::get(o,"locc64")=="0"&&sfz::get(o,"hicc64")=="63")up.regions.push_back(std::move(region));
+                else if(sfz::get(o,"locc64")=="64"&&sfz::get(o,"hicc64")=="127")down.regions.push_back(std::move(region));
+                else throw std::runtime_error("Unexpected Concert D attack pedal gate.");
+                continue;
+            }
+            exact("trigger","release");exact("group","1");exact("note_polyphony","1");exact("note_selfmask","off");
+            exact("off_mode","time");n("off_time",1.4,1.4);n("off_shape",2.7,2.7);
+            exact("loop_mode","no_loop");exact("locc256","1");exact("hicc256","127");
+            exact("volume_oncc256","-15");exact("volume_curvecc256","2");
+            exact("amp_veltrack","0");exact("sustain_lo","64");n("global_volume",0,0);
+            exact("var01_mod","mult");exact("var01_volume","1");
+            exact("var01_curvecc131","8");exact("var01_oncc131","1");
+            exact("var01_curvecc259","9");exact("var01_oncc259","1");
+            exact("eg06_ampeg","100");exact("eg06_sustain","2");
+            n("eg06_time0",0,0);n("eg06_level0",0,0);n("eg06_shape0",0,0);
+            n("eg06_level1",1,1);n("eg06_shape1",0,0);n("eg06_level2",0,0);
+            n("eg06_shape2",-11,-11);n("eg06_time2",.01,.01);
+            exact("eg06_time1_curvecc258","1");exact("eg06_time2_curvecc257","10");exact("eg06_time2_oncc257","1");
+            const double attack=n("eg06_time1",.001,1);
+            n("eg06_time1_oncc258",0,1);
+            n("rt_decay1",0,200);n("rt_decay2",0,200);n("rt_decay3",0,200);
+            n("rt_decay1_time",0,200);n("rt_decay2_time",0,200);
+            const auto lo=sfz::note(sfz::get(o,"lokey")),hi=sfz::note(sfz::get(o,"hikey"));
+            const auto vl=sfz::integer(sfz::get(o,"lovel")),vh=sfz::integer(sfz::get(o,"hivel"));
+            require(lo&&hi&&*lo==*hi&&*lo>=21&&*lo<=91&&vl&&vh&&*vl>=2&&*vh<=127&&*vl<=*vh
+                &&coverage.emplace(*lo,*vl,*vh).second&&!sfz::get(o,"sample").empty(),"Unexpected Concert D release coverage.");
+            static const std::set<std::string> mapped{"note_selfmask","sustain_lo","hint_max_speed","global_volume",
+                "var01_mod","var01_volume","var01_curvecc131","var01_oncc131","var01_curvecc259","var01_oncc259",
+                "set_cc258","set_cc259","volume_oncc256","volume_curvecc256","locc256","hicc256","off_mode","off_time","off_shape",
+                "eg06_ampeg","eg06_sustain","eg06_time0","eg06_level0","eg06_shape0","eg06_level1","eg06_shape1","eg06_level2",
+                "eg06_shape2","eg06_time2","eg06_time1","eg06_time1_curvecc258","eg06_time1_oncc258",
+                "eg06_time2_curvecc257","eg06_time2_oncc257"};
+            for(const auto& [k,v]:o)require(!(k.starts_with("eg")||k.starts_with("var01_"))||mapped.count(k),"Unsupported Concert D release envelope opcode.");
+            for(const auto& k:mapped)o.erase(k);
+            // No off_by relationship exists. Keep source group 1 for
+            // one-release-per-note quota. Native release samples are one-shots.
+            o["volume_oncc131"]="60";o["volume_curvecc131"]="8";
+            o["ampeg_attack"]=std::to_string(attack);
+            o["ampeg_decay"]=std::to_string(releaseDecayTime);
+            o["ampeg_sustain"]="0";o["ampeg_release"]="0.005";
+            tails.push_back(std::move(region));
+        }
+        for(int note=21;note<=91;++note){
+            int next=2,count=0;
+            for(const auto& [k,lo,hi]:coverage)if(k==note){require(lo==next,"Concert D release velocity gap or overlap.");next=hi+1;++count;}
+            require(next==128&&count==layers,"Concert D release velocity coverage differs.");
+        }
+        auto result=prepareReviewedPiano(up,88*layers);if(result.failed())return result;
+        result=prepareReviewedPiano(down,88*layers);if(result.failed())return result;
+        require(int(tails.size())==71*layers,"Concert D release inventory differs.");
+        d.regions=std::move(up.regions);
+        d.regions.insert(d.regions.end(),std::make_move_iterator(down.regions.begin()),std::make_move_iterator(down.regions.end()));
+        d.regions.insert(d.regions.end(),std::make_move_iterator(tails.begin()),std::make_move_iterator(tails.end()));
+        d.curves[8]=std::move(up.curves[8]);
+        d.warnings.insert(up.warnings.begin(),up.warnings.end());
+        d.warnings.insert("NL7.4.8: both pedal attack cohorts and all release regions preserved. Release attenuation uses the three authored dB/sec segments and elapsed time from the latest strike to damper closure. Release Volume=127, Release Decay=44, Release Xfade=63.5 and Dynamic Range=63.5 fixed at source defaults; release envelope approximated with native linear attack/decay. Exact ARIA voice stealing and retrigger behavior require audition.");
+        return Result::ok();
+    }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
+}
 struct Program { File bank,definition; recovery::BankProgram entry; String bankHash,problem; };
 inline std::vector<Program> programs(const File& root,const std::atomic<bool>& cancelled,int& bankCount,bool gpo5=false){
     const auto definitions=canonicalDirectory(root.getChildFile("Instruments"));
@@ -297,7 +384,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
         XmlElement report(gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope","Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gpo5?"NL7.4.7":"NL4.3");report.setAttribute("conversionReportSha256",reportHash);
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gpo5?"NL7.4.8":"NL4.3");report.setAttribute("conversionReportSha256",reportHash);
         report.setAttribute("sourceRoot",in.installation.getFullPathName());report.setAttribute("wavRoot",in.wavs.getFullPathName());
         report.setAttribute("bankCount",summary.banks);report.setAttribute("programCount",summary.programs);
         report.setAttribute("reviewCandidatesApproved",allowReviewCandidates);
@@ -563,10 +650,14 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                         return result;
                     };
                 }
-                if(gpo5&&definitionHash=="fbaf51f501b42e33e5ede710316fd738a8a05876bf2c5f338a8be6426879b4b7"
+                if(nl744&&definitionHash=="fbaf51f501b42e33e5ede710316fd738a8a05876bf2c5f338a8be6426879b4b7"
                     &&p.entry.name=="Standard/05 Keyboards/Concert Pianos/Concert D Grand Piano"){
-                    recovery.reviewSourceRepair=[](sfz::Document&)->Result{
-                        return Result::fail("Concert D remains blocked: 639 release-trigger regions require native note-duration-dependent decay, virtual release controls and release crossfade. Attack-only conversion would omit authored layers.");
+                    recovery.reviewedPiano=true;
+                    recovery.compactStreaming=true;
+                    recovery.reviewSourceRepair=[&](sfz::Document& d){
+                        auto result=prepareReviewedConcertD(d);
+                        if(result.wasOk())row->setAttribute("sourceRepair","NL7.4.8 Concert D full region review; source defaults and native release decay");
+                        return result;
                     };
                 }
                 std::set<String> programRecordings;

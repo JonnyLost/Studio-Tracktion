@@ -461,5 +461,31 @@ int main()
         body.process(&dry,nullptr,1);
         require(dry==1 && BodyFilter::latencyFrames==0,"body settles to dry without an added delay");
     }
+    {
+        // Distinct pedal attack recordings and a release sample that
+        // decays by three authored slopes according to note age.
+        Harness h;
+        h.bank.settings.pedalMode=PedalMode::piano;
+        Group up;up.id=0;up.trigger=GroupTrigger::controller;up.controller=64;up.ccHigh=63;
+        auto down=up;down.id=1;down.ccLow=64;down.ccHigh=127;
+        Group tail;tail.id=2;tail.releaseTrigger=true;
+        h.bank.groups={up,down,tail};
+        Zone a;a.low=a.high=60;a.sample=tone(.25f);a.sfz.enabled=true;a.sfz.release=.001f;
+        auto b=a;b.folder=1;b.sample=tone(.5f);
+        auto r=a;r.folder=2;r.sample=tone(1.f);r.sfz.releaseDecay={0,6,3,.1f,.2f};
+        r.sfz.velocityTrack=0;
+        h.bank.zones={a,b,r};h.use();h.on();
+        require(std::abs(h.render(4800).back()-.25f)<.001f,"Concert D pedal-up cohort");
+        h.off();
+        const auto early=h.render(240).back();
+        require(std::abs(early-1.f)<.002f,"Concert D early release gain");
+        h.engine.panic();h.cc(64,127);h.on();
+        require(std::abs(h.render(4800).back()-.5f)<.001f,"Concert D pedal-down cohort");
+        h.off();h.render(14400);h.cc(64,0);
+        const auto late=h.render(240).back();
+        require(std::abs(late-std::pow(10.f,-1.5f/20.f))<.003f,"Concert D cumulative release decay at damper closure");
+        auto invalid=r;invalid.sfz.releaseDecay[0]=-1;
+        require(!validMapping(invalid),"invalid release decay rejected");
+    }
     std::cout << "Sampler playback, expression, mapping and offline render passed.\n";
 }
