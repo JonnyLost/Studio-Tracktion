@@ -63,6 +63,21 @@ inline String gpo5Family(const String& name,const String& category)
     return familyFor(name,category);
 }
 
+// macOS may expose a real selected directory via an ancestor alias
+// (e.g. /var versus /private/var). Rebase the approved relative report
+// path onto its canonical directory; never follow a symlink inside it.
+inline void canonicalReview(AssemblyInputs& in)
+{
+    const auto selected=in.review;
+    const auto root=canonicalDirectory(selected);
+    if(safeFile(selected,in.report)){
+        const auto relative=recovery::localPath(in.report).lexically_relative(recovery::localPath(selected));
+        in.report=child(root,relative);
+    }
+    require(safeFile(root,in.report),"Choose the report inside the review directory.");
+    in.review=root;
+}
+
 inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bool>& cancel,
                        std::atomic<int>& progress, AssemblyResult& summary)
 {
@@ -73,7 +88,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         summary={};
         const auto checkCancel = [&] { require(!cancel.load(), "Library assembly cancelled."); };
         checkCancel();
-        in.review = canonicalDirectory(in.review);
+        canonicalReview(in);
         in.wavs = canonicalDirectory(in.wavs);
         in.destination = canonicalDirectory(in.destination);
         require(recovery::separateDestination(in.review, in.destination)
@@ -328,8 +343,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
 inline Result assembleSelected(AssemblyInputs in,std::atomic<bool>& cancel,std::atomic<int>& progress,AssemblyResult& summary)
 {
     try{
-        const auto review=canonicalDirectory(in.review);
-        require(safeFile(review,in.report),"Choose the report inside the review directory.");
+        canonicalReview(in);
         auto report=readXml(in.report,32ll*1024*1024);
         if(report->hasTagName("STUDIO_NL74_REPORT"))return assemble(in,gpo5,cancel,progress,summary);
         if(report->hasTagName("STUDIO_NL4_REPORT"))return assemble(in,gpo4,cancel,progress,summary);

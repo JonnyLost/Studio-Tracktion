@@ -279,6 +279,26 @@ int runLibraryTest()
             if(!report->writeTo(g5report))return fail("NL7.5 review write");
             const nativeLibrary::Profile g5fixture{"studio.synthetic.gpo5","Portable GPO5 test",1,1,2,2,true};
             const nativeLibrary::AssemblyInputs g5inputs{g5root,g5report,wavs,g5json,g5dest};
+            // Explicit ancestor-alias regression, independent of whether
+            // the host's temporary directory is itself under /var.
+            const auto aliasParent=sandbox.getChildFile("NL75 parent alias");
+            std::error_code aliasError;
+            std::filesystem::create_directory_symlink(recovery::localPath(nativegpo::canonicalDirectory(sandbox)),
+                recovery::localPath(aliasParent),aliasError);
+            if(aliasError)return fail("NL7.5 ancestor alias fixture");
+            const auto viaAlias=aliasParent.getChildFile(g5root.getFileName());
+            auto aliasedInputs=g5inputs;
+            aliasedInputs.review=viaAlias;aliasedInputs.report=viaAlias.getChildFile(g5report.getFileName());
+            nativeLibrary::canonicalReview(aliasedInputs);
+            if(aliasedInputs.review!=nativegpo::canonicalDirectory(g5root)
+                ||aliasedInputs.report!=aliasedInputs.review.getChildFile(g5report.getFileName()))
+                return fail("NL7.5 canonical report path");
+            auto escapedInputs=g5inputs;escapedInputs.report=g5json;
+            bool rejectedOutside=false;
+            try{nativeLibrary::canonicalReview(escapedInputs);}catch(const std::exception&){rejectedOutside=true;}
+            if(!rejectedOutside)return fail("NL7.5 rejects report outside review");
+            std::filesystem::remove(recovery::localPath(aliasParent),aliasError);
+            if(aliasError)return fail("NL7.5 alias cleanup");
             nativeLibrary::AssemblyResult g5summary;
             if(nativeLibrary::assembleSelected(g5inputs,cancelled,done,g5summary).wasOk())
                 return fail("NL7.5 production gate rejects incomplete Standard inventory");

@@ -38,3 +38,8 @@ body impulses remain unrecovered. No claim of exact ARIA emulation.
 Synthetic tests cover GPO5 aggregate receipt/profile selection,
 production inventory rejection, approval gate, portable deduplication,
 integrity and bank hierarchy. Existing GPO4 regression tests remain.
+
+NL7.5.1: Intel CI exposed an ancestor-alias mismatch in review directory
+validation. Canonicalize the directory and rebase its already-validated
+relative report path together. Preserve rejection of reports outside the
+review and symlinks inside it. Added an explicit ancestor alias regression.
