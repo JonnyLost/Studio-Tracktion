@@ -1,0 +1,44 @@
+name: Studio Library Comparator GOS1
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/studio-library-comparator-gos1
+permissions:
+  contents: read
+concurrency:
+  group: library-comparator-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  linux-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test comparator core
+        run: |
+          c++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer tests/LibraryComparatorTests.cpp -o "$RUNNER_TEMP/comparator-tests"
+          "$RUNNER_TEMP/comparator-tests"
+  intel-app:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test comparator core
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra tests/LibraryComparatorTests.cpp -o "$RUNNER_TEMP/comparator-tests"
+          "$RUNNER_TEMP/comparator-tests"
+      - name: Build native comparator
+        run: |
+          app="$RUNNER_TEMP/Studio Library Comparator.app"
+          mkdir -p "$app/Contents/MacOS"
+          xcrun clang++ -std=c++20 -O2 -arch x86_64 -mmacosx-version-min=14.0 -fobjc-arc -framework Cocoa tools/library-comparator/main.mm -o "$app/Contents/MacOS/StudioLibraryComparator"
+          cp tools/library-comparator/Info.plist "$app/Contents/Info.plist"
+          plutil -lint "$app/Contents/Info.plist"
+          test "$(lipo -archs "$app/Contents/MacOS/StudioLibraryComparator")" = x86_64
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/Studio-Library-Comparator-GOS1-Intel.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Studio-Library-Comparator-GOS1-Intel
+          path: ${{ runner.temp }}/Studio-Library-Comparator-GOS1-Intel.zip
+          if-no-files-found: error
