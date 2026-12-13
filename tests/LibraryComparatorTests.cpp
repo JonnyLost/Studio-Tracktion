@@ -7,7 +7,7 @@ using namespace studio::compare;
 static void wav(const fs::path& file,int bits,int scale,bool metadata=false,int length=1024){
     std::ofstream o(file,std::ios::binary);
     const unsigned bytes=unsigned(length)*unsigned(bits/8),extra=metadata?12:0;
-    using recovery::writeLittle;
+    using studio::recovery::writeLittle;
     o.write("RIFF",4);writeLittle(o,36+bytes+extra,4);o.write("WAVEfmt ",8);
     writeLittle(o,16,4);writeLittle(o,1,2);writeLittle(o,1,2);writeLittle(o,44100,4);
     writeLittle(o,44100*(bits/8),4);writeLittle(o,bits/8,2);writeLittle(o,bits,2);
