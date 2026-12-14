@@ -21,6 +21,7 @@ on:
       - integration/studio-unified-u23
       - integration/studio-unified-u24
       - integration/studio-unified-u241
+      - integration/studio-unified-u25
       - feature/studio-native-library-gpo5-nl73
       - feature/studio-native-library-gpo5-nl731
       - feature/studio-native-library-gpo5-nl732
