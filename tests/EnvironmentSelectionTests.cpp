@@ -25,6 +25,13 @@ int main()
     static_assert (nextScene (3, allScenesMask, Rotation::fixed, 0) == 3);
     static_assert (nextScene (-1, allScenesMask, Rotation::fixed, 0) == 0);
     static_assert (nextScene (0, 1, Rotation::random, 123) == 0);
+    constexpr std::array<int, 3> mixedCatalogue { 0, 6, 12 };
+    static_assert (nextEligibleScene (12, 15, mixedCatalogue, Rotation::sequential, 0) == 0);
+    static_assert (nextEligibleScene (6, 15, mixedCatalogue, Rotation::random, 1) == 12);
+    static_assert (nextEligibleScene (9, 15, mixedCatalogue, Rotation::fixed, 0) == 9);
+    static_assert (nextEligibleScene (-1, 15, mixedCatalogue, Rotation::fixed, 0) == 0);
+    static_assert (nextEligibleScene (5, 9, {}, Rotation::sequential, 0) == 6);
+    static_assert (nextEligibleScene (0, 0, {}, Rotation::random, 0) == -1);
 
     for (int previous = 0; previous < sceneCount; ++previous)
         for (std::uint32_t draw = 0; draw < 100; ++draw)

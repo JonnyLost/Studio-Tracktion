@@ -5,6 +5,8 @@ on:
   push:
     branches:
       - feature/studio-listening-room
+      - feature/studio-live-environments-le1
+      - feature/studio-live-environments-le210
       - feature/studio-garritan-library-recovery-g1
       - feature/studio-garritan-library-recovery-g16
       - feature/studio-garritan-library-recovery-g17
@@ -20,6 +22,7 @@ on:
       - integration/studio-unified-u23
       - integration/studio-unified-u24
       - integration/studio-unified-u241
+      - integration/studio-unified-u25
       - feature/studio-native-library-gpo5-nl73
       - feature/studio-native-library-gpo5-nl731
       - feature/studio-native-library-gpo5-nl732
@@ -192,6 +195,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   seating-swift:
@@ -208,11 +212,25 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 55
     env:
-      STUDIO_CONFIG: ${{ (github.ref == 'refs/heads/integration/studio-unified-u241' || github.head_ref == 'integration/studio-unified-u241' || github.ref == 'refs/heads/integration/studio-unified-u24' || github.head_ref == 'integration/studio-unified-u24' || startsWith(github.ref, 'refs/heads/feature/studio-native-library-gpo5-') || startsWith(github.head_ref, 'feature/studio-native-library-gpo5-') || github.ref == 'refs/heads/integration/studio-unified-u23' || github.head_ref == 'integration/studio-unified-u23' || github.ref == 'refs/heads/feature/studio-acoustics-interface-c91' || github.head_ref == 'feature/studio-acoustics-interface-c91' || github.ref == 'refs/heads/feature/studio-unified-acoustics-c92' || github.head_ref == 'feature/studio-unified-acoustics-c92' || github.ref == 'refs/heads/feature/studio-native-effects-fx1' || github.head_ref == 'feature/studio-native-effects-fx1' || github.ref == 'refs/heads/integration/studio-unified-u22' || github.head_ref == 'integration/studio-unified-u22' || github.ref == 'refs/heads/feature/studio-adaptive-interface-c101' || github.ref == 'refs/heads/integration/studio-unified-u21' || github.head_ref == 'integration/studio-unified-u21' || startsWith(github.ref, 'refs/heads/feature/studio-native-library-gpo4-') || startsWith(github.head_ref, 'feature/studio-native-library-gpo4-') || startsWith(github.ref, 'refs/heads/feature/studio-garritan-library-recovery-') || startsWith(github.head_ref, 'feature/studio-garritan-library-recovery-') || github.ref == 'refs/heads/integration/studio-unified-u2' || github.head_ref == 'integration/studio-unified-u2' || startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-') || github.ref == 'refs/heads/integration/studio-unified-desk-g17' || github.head_ref == 'integration/studio-unified-desk-g17' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g1' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g17' || github.head_ref == 'feature/studio-garritan-library-recovery-g17' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g16' || github.head_ref == 'feature/studio-garritan-library-recovery-g16' || github.ref == 'refs/heads/integration/studio-0.2-m44-consolidated' || (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability' || github.ref == 'refs/heads/integration/studio-unified')) && 'Release' || 'Debug' }}
+      STUDIO_CONFIG: ${{ (github.ref == 'refs/heads/feature/studio-live-environments-le1' || github.head_ref == 'feature/studio-live-environments-le1' || github.ref == 'refs/heads/feature/studio-live-environments-le210' || github.head_ref == 'feature/studio-live-environments-le210' || github.ref == 'refs/heads/integration/studio-unified-u25' || github.head_ref == 'integration/studio-unified-u25' || github.ref == 'refs/heads/integration/studio-unified-u241' || github.head_ref == 'integration/studio-unified-u241' || github.ref == 'refs/heads/integration/studio-unified-u24' || github.head_ref == 'integration/studio-unified-u24' || startsWith(github.ref, 'refs/heads/feature/studio-native-library-gpo5-') || startsWith(github.head_ref, 'feature/studio-native-library-gpo5-') || github.ref == 'refs/heads/integration/studio-unified-u23' || github.head_ref == 'integration/studio-unified-u23' || github.ref == 'refs/heads/feature/studio-acoustics-interface-c91' || github.head_ref == 'feature/studio-acoustics-interface-c91' || github.ref == 'refs/heads/feature/studio-unified-acoustics-c92' || github.head_ref == 'feature/studio-unified-acoustics-c92' || github.ref == 'refs/heads/feature/studio-native-effects-fx1' || github.head_ref == 'feature/studio-native-effects-fx1' || github.ref == 'refs/heads/integration/studio-unified-u22' || github.head_ref == 'integration/studio-unified-u22' || github.ref == 'refs/heads/feature/studio-adaptive-interface-c101' || github.ref == 'refs/heads/integration/studio-unified-u21' || github.head_ref == 'integration/studio-unified-u21' || startsWith(github.ref, 'refs/heads/feature/studio-native-library-gpo4-') || startsWith(github.head_ref, 'feature/studio-native-library-gpo4-') || startsWith(github.ref, 'refs/heads/feature/studio-garritan-library-recovery-') || startsWith(github.head_ref, 'feature/studio-garritan-library-recovery-') || github.ref == 'refs/heads/integration/studio-unified-u2' || github.head_ref == 'integration/studio-unified-u2' || startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-') || github.ref == 'refs/heads/integration/studio-unified-desk-g17' || github.head_ref == 'integration/studio-unified-desk-g17' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g1' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g17' || github.head_ref == 'feature/studio-garritan-library-recovery-g17' || github.ref == 'refs/heads/feature/studio-garritan-library-recovery-g16' || github.head_ref == 'feature/studio-garritan-library-recovery-g16' || github.ref == 'refs/heads/integration/studio-0.2-m44-consolidated' || (github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability' || github.ref == 'refs/heads/integration/studio-unified')) && 'Release' || 'Debug' }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Retrieve the verified U2.4.1 Intel runtime
+        if: github.ref == 'refs/heads/feature/studio-live-environments-le1' || github.head_ref == 'feature/studio-live-environments-le1' || github.ref == 'refs/heads/feature/studio-live-environments-le210' || github.head_ref == 'feature/studio-live-environments-le210' || github.ref == 'refs/heads/integration/studio-unified-u25' || github.head_ref == 'integration/studio-unified-u25'
+        uses: actions/download-artifact@v4
+        with:
+          name: Studio-Unified-U2.4.1-Intel
+          run-id: 48378444739
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/studio-u241-runtime
+      - name: Verify the U2.4.1 runtime archive
+        if: github.ref == 'refs/heads/feature/studio-live-environments-le1' || github.head_ref == 'feature/studio-live-environments-le1' || github.ref == 'refs/heads/feature/studio-live-environments-le210' || github.head_ref == 'feature/studio-live-environments-le210' || github.ref == 'refs/heads/integration/studio-unified-u25' || github.head_ref == 'integration/studio-unified-u25'
+        working-directory: ${{ runner.temp }}/studio-u241-runtime
+        run: |
+          printf '%s  %s\n' 25ea88d53aef0f6ed1de54129d2ae82d1bc79a9fa2f7d9dad62ec8d1cb3581ba Studio-Unified-U2.4.1-Intel.zip | shasum -a 256 -c -
+          ditto -x -k Studio-Unified-U2.4.1-Intel.zip extracted
       - name: Test Studio appearance metrics
         run: |
           c++ -std=c++20 -Wall -Wextra -pedantic tests/AppearanceMetricsTests.cpp -o "$RUNNER_TEMP/studio-appearance-tests"
@@ -256,22 +274,42 @@ jobs:
           git -C "$RUNNER_TEMP/tracktion-engine" -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1
       - name: Configure and build Studio
         id: studio-build
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_UPGRADE: 1
         run: |
-          brew install cmake pkg-config glib libsndfile
+          for dependency in cmake pkg-config glib libsndfile; do
+            if [[ -z "$(brew list --versions "$dependency" 2>/dev/null)" ]]; then
+              brew install "$dependency"
+            fi
+          done
           tools/soundfont/build-dependency.sh "$RUNNER_TEMP/soundfont" -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
           cmake -S . -B build -G Xcode \
             -DTRACKTION_ROOT="$RUNNER_TEMP/tracktion-engine" -DSTUDIO_OPTIMIZE_PROJECT_XML=ON -DSTUDIO_LIFECYCLE_PROBES=ON \
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/soundfont/install" \
             -DCMAKE_OSX_ARCHITECTURES=x86_64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
-          cmake --build build --config "$STUDIO_CONFIG" --target Studio StudioFxCoreTests StudioProjectXmlTests StudioProjectPackageTests StudioSoundFontTests StudioUniversalInstrumentCatalogTests StudioInstrumentProfileTests StudioOstinatoCoreTests StudioAriaCatalogTests StudioEnvironmentTests StudioMidiFocusPolicyTests StudioKeyboardNoteStateTests StudioKeyboardPerformanceStateTests StudioGeneralMidiBankTests StudioMilestoneTests StudioSpatialTests StudioAcousticComparison StudioSamplerEngineTests StudioSamplerStreamingTests StudioSamplerPerformanceTests StudioSfzParserTests StudioSfzPlaybackTests StudioGarritanAudioTests StudioSoundBankTests StudioExsParserTests StudioSamplerArticulationTests StudioSamplerMappingTests StudioSynthValidation StudioObsidianTests StudioObsidianMotion StudioObsidianBench StudioSeatingModelTests StudioFilmScoringTests StudioFilmCueSheetTests StudioFilmPictureSyncTests StudioFilmCueDeliveryTests StudioFilmStemDeliveryTests --parallel 4
+          cmake --build build --config "$STUDIO_CONFIG" --target Studio StudioFxCoreTests StudioProjectXmlTests StudioProjectPackageTests StudioSoundFontTests StudioUniversalInstrumentCatalogTests StudioInstrumentProfileTests StudioOstinatoCoreTests StudioAriaCatalogTests StudioEnvironmentTests StudioLiveEnvironmentTests StudioMidiFocusPolicyTests StudioKeyboardNoteStateTests StudioKeyboardPerformanceStateTests StudioGeneralMidiBankTests StudioMilestoneTests StudioSpatialTests StudioAcousticComparison StudioSamplerEngineTests StudioSamplerStreamingTests StudioSamplerPerformanceTests StudioSfzParserTests StudioSfzPlaybackTests StudioGarritanAudioTests StudioSoundBankTests StudioExsParserTests StudioSamplerArticulationTests StudioSamplerMappingTests StudioSynthValidation StudioObsidianTests StudioObsidianMotion StudioObsidianBench StudioSeatingModelTests StudioFilmScoringTests StudioFilmCueSheetTests StudioFilmPictureSyncTests StudioFilmCueDeliveryTests StudioFilmStemDeliveryTests --parallel 4
           test "$(lipo -archs build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/MacOS/Studio)" = x86_64
       - name: Bundle native SoundFont playback dependency
         run: |
-          cmake -DSTUDIO_APP="$PWD/build/Studio_artefacts/$STUDIO_CONFIG/Studio.app" -DSOUNDFONT_LIBRARY_DIRS="$RUNNER_TEMP/soundfont/install/lib" -P cmake/BundleSoundFont.cmake
-          mkdir -p build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/Resources/Licenses
-          cp cmake/FluidSynth-LICENSE.txt build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/Resources/Licenses/
-          codesign --force --deep --sign - build/Studio_artefacts/$STUDIO_CONFIG/Studio.app
+          app="$PWD/build/Studio_artefacts/$STUDIO_CONFIG/Studio.app"
+          baseline="$RUNNER_TEMP/studio-u241-runtime/extracted/Studio.app"
+          if [[ -d "$baseline/Contents/Frameworks" ]]; then
+            # The verified baseline uses the same pinned FluidSynth build and
+            # provides a dylib closure whose deployment target is macOS 14.0.
+            ditto "$baseline/Contents/Frameworks" "$app/Contents/Frameworks"
+            ditto "$baseline/Contents/Resources/Licenses" "$app/Contents/Resources/Licenses"
+            executable="$app/Contents/MacOS/Studio"
+            linked_runtime="$(otool -L "$executable" | awk '$1 ~ /libfluidsynth\.3\.dylib$/ { print $1 }')"
+            test -n "$linked_runtime"
+            install_name_tool -change "$linked_runtime" @executable_path/../Frameworks/libfluidsynth.3.dylib "$executable"
+          else
+            cmake -DSTUDIO_APP="$app" -DSOUNDFONT_LIBRARY_DIRS="$RUNNER_TEMP/soundfont/install/lib" -P cmake/BundleSoundFont.cmake
+            mkdir -p "$app/Contents/Resources/Licenses"
+            cp cmake/FluidSynth-LICENSE.txt "$app/Contents/Resources/Licenses/"
+          fi
+          codesign --force --deep --sign - "$app"
       - name: Verify Studio native document bundle
         run: tools/verify-intel-studio.sh "build/Studio_artefacts/$STUDIO_CONFIG/Studio.app"
       - name: Test Studio and render interface review
@@ -394,10 +432,12 @@ jobs:
           if-no-files-found: error
       - name: Package complete Stage and Instrument Designer Intel Release
         id: complete-studio-package
-        if: (github.ref == 'refs/heads/feature/studio-adaptive-interface-c101' || github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability' || github.ref == 'refs/heads/integration/studio-unified' || github.ref == 'refs/heads/integration/studio-unified-u2' || github.head_ref == 'integration/studio-unified-u2' || github.ref == 'refs/heads/integration/studio-unified-u21' || github.head_ref == 'integration/studio-unified-u21' || github.ref == 'refs/heads/integration/studio-unified-u22' || github.head_ref == 'integration/studio-unified-u22' || github.ref == 'refs/heads/integration/studio-unified-u23' || github.head_ref == 'integration/studio-unified-u23' || github.ref == 'refs/heads/integration/studio-unified-u24' || github.head_ref == 'integration/studio-unified-u24' || github.ref == 'refs/heads/integration/studio-unified-u241' || github.head_ref == 'integration/studio-unified-u241')
+        if: (github.ref == 'refs/heads/feature/studio-adaptive-interface-c101' || github.ref == 'refs/heads/integration/studio-0.2-complete-stage-instruments' || github.ref == 'refs/heads/feature/studio-stage-designer-usability' || github.ref == 'refs/heads/integration/studio-unified' || github.ref == 'refs/heads/integration/studio-unified-u2' || github.head_ref == 'integration/studio-unified-u2' || github.ref == 'refs/heads/integration/studio-unified-u21' || github.head_ref == 'integration/studio-unified-u21' || github.ref == 'refs/heads/integration/studio-unified-u22' || github.head_ref == 'integration/studio-unified-u22' || github.ref == 'refs/heads/integration/studio-unified-u23' || github.head_ref == 'integration/studio-unified-u23' || github.ref == 'refs/heads/integration/studio-unified-u24' || github.head_ref == 'integration/studio-unified-u24' || github.ref == 'refs/heads/feature/studio-live-environments-le1' || github.head_ref == 'feature/studio-live-environments-le1' || github.ref == 'refs/heads/feature/studio-live-environments-le210' || github.head_ref == 'feature/studio-live-environments-le210' || github.ref == 'refs/heads/integration/studio-unified-u25' || github.head_ref == 'integration/studio-unified-u25' || github.ref == 'refs/heads/integration/studio-unified-u241' || github.head_ref == 'integration/studio-unified-u241')
         shell: bash
         run: |
           archive=Studio-0.2-Complete-Intel
+          if [[ "$GITHUB_REF_NAME" == "feature/studio-live-environments-le1" || "$GITHUB_HEAD_REF" == "feature/studio-live-environments-le1" ]]; then archive=Studio-LE1-Intel; fi
+          if [[ "$GITHUB_REF_NAME" == "feature/studio-live-environments-le210" || "$GITHUB_HEAD_REF" == "feature/studio-live-environments-le210" ]]; then archive=Studio-LE2.10-Intel; fi
           if [[ "$GITHUB_REF" == 'refs/heads/feature/studio-stage-designer-usability' ]]; then archive=Studio-0.2-Stage-Designer-Intel; fi
           if [[ "$GITHUB_REF" == 'refs/heads/integration/studio-unified' ]]; then archive=Studio-Unified-Intel; fi
           if [[ "$GITHUB_REF_NAME" == "integration/studio-unified-u2" || "$GITHUB_HEAD_REF" == "integration/studio-unified-u2" ]]; then archive=Studio-Unified-U2-Intel; fi
@@ -406,6 +446,7 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == "integration/studio-unified-u23" || "$GITHUB_HEAD_REF" == "integration/studio-unified-u23" ]]; then archive=Studio-Unified-U2.3-Intel; fi
           if [[ "$GITHUB_REF_NAME" == "integration/studio-unified-u24" || "$GITHUB_HEAD_REF" == "integration/studio-unified-u24" ]]; then archive=Studio-Unified-U2.4-Intel; fi
           if [[ "$GITHUB_REF_NAME" == "integration/studio-unified-u241" || "$GITHUB_HEAD_REF" == "integration/studio-unified-u241" ]]; then archive=Studio-Unified-U2.4.1-Intel; fi
+          if [[ "$GITHUB_REF_NAME" == "integration/studio-unified-u25" || "$GITHUB_HEAD_REF" == "integration/studio-unified-u25" ]]; then archive=Studio-Unified-U2.5-Intel; fi
           if [[ "$GITHUB_REF_NAME" == "feature/studio-adaptive-interface-c101" ]]; then archive=Studio-C10.1-Intel; fi
           test -s assets/Studio.png
           test -s build/StudioIcon/Studio.png
@@ -479,7 +520,7 @@ jobs:
           if-no-files-found: error
       - name: Package Intel Studio application
         id: intel-app-package
-        if: github.ref != 'refs/heads/feature/studio-adaptive-interface-c101' && github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability' && github.ref != 'refs/heads/integration/studio-unified' && !startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-') && github.ref != 'refs/heads/integration/studio-unified-u2' && github.head_ref != 'integration/studio-unified-u2' && github.ref != 'refs/heads/integration/studio-unified-u21' && github.head_ref != 'integration/studio-unified-u21' && github.ref != 'refs/heads/integration/studio-unified-u22' && github.head_ref != 'integration/studio-unified-u22' && github.ref != 'refs/heads/integration/studio-unified-u23' && github.head_ref != 'integration/studio-unified-u23' && github.ref != 'refs/heads/integration/studio-unified-u24' && github.head_ref != 'integration/studio-unified-u24' && github.ref != 'refs/heads/integration/studio-unified-u241' && github.head_ref != 'integration/studio-unified-u241' && github.ref != 'refs/heads/feature/studio-acoustics-interface-c91' && github.ref != 'refs/heads/feature/studio-unified-acoustics-c92' && github.ref != 'refs/heads/feature/studio-native-effects-fx1'
+        if: github.ref != 'refs/heads/feature/studio-adaptive-interface-c101' && github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability' && github.ref != 'refs/heads/integration/studio-unified' && !startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-') && github.ref != 'refs/heads/integration/studio-unified-u2' && github.head_ref != 'integration/studio-unified-u2' && github.ref != 'refs/heads/integration/studio-unified-u21' && github.head_ref != 'integration/studio-unified-u21' && github.ref != 'refs/heads/integration/studio-unified-u22' && github.head_ref != 'integration/studio-unified-u22' && github.ref != 'refs/heads/integration/studio-unified-u23' && github.head_ref != 'integration/studio-unified-u23' && github.ref != 'refs/heads/integration/studio-unified-u24' && github.head_ref != 'integration/studio-unified-u24' && github.ref != 'refs/heads/feature/studio-live-environments-le1' && github.head_ref != 'feature/studio-live-environments-le1' && github.ref != 'refs/heads/feature/studio-live-environments-le210' && github.head_ref != 'feature/studio-live-environments-le210' && github.ref != 'refs/heads/integration/studio-unified-u25' && github.head_ref != 'integration/studio-unified-u25' && github.ref != 'refs/heads/integration/studio-unified-u241' && github.head_ref != 'integration/studio-unified-u241' && github.ref != 'refs/heads/feature/studio-acoustics-interface-c91' && github.ref != 'refs/heads/feature/studio-unified-acoustics-c92' && github.ref != 'refs/heads/feature/studio-native-effects-fx1'
         run: |
           name=Studio-M13-Intel
           if [[ "$GITHUB_REF_NAME" == "feature/studio-garritan-library-recovery-g1" ]]; then
@@ -542,7 +583,7 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "build/Studio_artefacts/$STUDIO_CONFIG/Studio.app" "$RUNNER_TEMP/$name.zip"
           echo "name=$name" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: github.ref != 'refs/heads/feature/studio-adaptive-interface-c101' && github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability' && github.ref != 'refs/heads/integration/studio-unified' && !startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-') && github.ref != 'refs/heads/integration/studio-unified-u2' && github.head_ref != 'integration/studio-unified-u2' && github.ref != 'refs/heads/integration/studio-unified-u21' && github.head_ref != 'integration/studio-unified-u21' && github.ref != 'refs/heads/integration/studio-unified-u22' && github.head_ref != 'integration/studio-unified-u22' && github.ref != 'refs/heads/integration/studio-unified-u23' && github.head_ref != 'integration/studio-unified-u23' && github.ref != 'refs/heads/integration/studio-unified-u24' && github.head_ref != 'integration/studio-unified-u24' && github.ref != 'refs/heads/integration/studio-unified-u241' && github.head_ref != 'integration/studio-unified-u241' && github.ref != 'refs/heads/feature/studio-acoustics-interface-c91' && github.ref != 'refs/heads/feature/studio-unified-acoustics-c92' && github.ref != 'refs/heads/feature/studio-native-effects-fx1'
+        if: github.ref != 'refs/heads/feature/studio-adaptive-interface-c101' && github.ref != 'refs/heads/integration/studio-0.2-integrated-alpha' && github.ref != 'refs/heads/integration/studio-0.2-m44-consolidated' && github.ref != 'refs/heads/integration/studio-0.2-complete-stage-instruments' && github.ref != 'refs/heads/feature/studio-stage-designer-usability' && github.ref != 'refs/heads/integration/studio-unified' && !startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-') && github.ref != 'refs/heads/integration/studio-unified-u2' && github.head_ref != 'integration/studio-unified-u2' && github.ref != 'refs/heads/integration/studio-unified-u21' && github.head_ref != 'integration/studio-unified-u21' && github.ref != 'refs/heads/integration/studio-unified-u22' && github.head_ref != 'integration/studio-unified-u22' && github.ref != 'refs/heads/integration/studio-unified-u23' && github.head_ref != 'integration/studio-unified-u23' && github.ref != 'refs/heads/integration/studio-unified-u24' && github.head_ref != 'integration/studio-unified-u24' && github.ref != 'refs/heads/feature/studio-live-environments-le1' && github.head_ref != 'feature/studio-live-environments-le1' && github.ref != 'refs/heads/feature/studio-live-environments-le210' && github.head_ref != 'feature/studio-live-environments-le210' && github.ref != 'refs/heads/integration/studio-unified-u25' && github.head_ref != 'integration/studio-unified-u25' && github.ref != 'refs/heads/integration/studio-unified-u241' && github.head_ref != 'integration/studio-unified-u241' && github.ref != 'refs/heads/feature/studio-acoustics-interface-c91' && github.ref != 'refs/heads/feature/studio-unified-acoustics-c92' && github.ref != 'refs/heads/feature/studio-native-effects-fx1'
         with:
           name: ${{ steps.intel-app-package.outputs.name }}-app
           path: ${{ runner.temp }}/${{ steps.intel-app-package.outputs.name }}.zip

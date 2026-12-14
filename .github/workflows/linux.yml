@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feature/studio-listening-room
+      - feature/studio-live-environments-le1
       - feature/studio-garritan-library-recovery-g1
       - feature/studio-garritan-library-recovery-g16
       - feature/studio-garritan-library-recovery-g17
@@ -20,6 +21,7 @@ on:
       - integration/studio-unified-u23
       - integration/studio-unified-u24
       - integration/studio-unified-u241
+      - integration/studio-unified-u25
       - feature/studio-native-library-gpo5-nl73
       - feature/studio-native-library-gpo5-nl731
       - feature/studio-native-library-gpo5-nl732
