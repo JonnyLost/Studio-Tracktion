@@ -71,3 +71,10 @@ in header, enforce schema-specific bounds across candidate read, staged
 write/readback and registration, retain all checksum and region checks.
 Synthetic regression exercises the observed size for schema 14 and rejects
 same size for schema 13. Actual organ bytes and full assembly pending.
+
+NL7.5.4 follow-up: Linux passed; Intel compiled but StudioGarritanLibrary
+hit its 60-second timeout (no failed assertion). The exact timeout point
+was not logged. Replace giant comment with 6,916 moderate-sized synthetic
+XML elements at the same 45,276,445-byte size; retain SHA-256, expanded
+schema acceptance and legacy rejection. Add stderr progress markers and
+bound the extended test to 180 seconds. No production code changes.

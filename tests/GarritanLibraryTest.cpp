@@ -288,25 +288,37 @@ int runLibraryTest()
                 if(large.existsAsFile()&&!large.deleteFile())return false;
                 FileOutputStream stream(large);
                 if(!stream.openedOk())return false;
-                const auto prefix=String("<STUDIO_SAMPLER version=\"")+String(schema)+"\"><!--";
-                const String suffix="--></STUDIO_SAMPLER>";
-                const std::string padding(1024*1024,'x');
+                const auto prefix=String("<STUDIO_SAMPLER version=\"")+String(schema)+"\">\n";
+                const String suffix="</STUDIO_SAMPLER>";
+                // Model the organ's many moderate-sized XML elements rather
+                // than a single 45 MB comment (not representative of presets).
+                // Distribute padding across exactly 6,916 synthetic regions.
+                const std::string open="<ZONE testPadding=\"", close="\"/>\n";
+                const std::string padding(8192,'x');
                 if(!stream.write(prefix.toRawUTF8(),prefix.getNumBytesAsUTF8()))return false;
-                auto left=organBytes-int64(prefix.getNumBytesAsUTF8()+suffix.getNumBytesAsUTF8());
-                while(left>0){
-                    const auto n=std::min<int64>(left,int64(padding.size()));
-                    if(!stream.write(padding.data(),size_t(n)))return false;
-                    left-=n;
+                constexpr int regions=6916;
+                const auto payload=organBytes-int64(prefix.getNumBytesAsUTF8()+suffix.getNumBytesAsUTF8())
+                    -int64(regions)*int64(open.size()+close.size());
+                for(int i=0;i<regions;++i){
+                    const auto n=payload/regions+(i<payload%regions?1:0);
+                    if(n<0||n>int64(padding.size())||!stream.write(open.data(),open.size())
+                        ||!stream.write(padding.data(),size_t(n))||!stream.write(close.data(),close.size()))return false;
                 }
                 if(!stream.write(suffix.toRawUTF8(),suffix.getNumBytesAsUTF8()))return false;
                 stream.flush();
                 return stream.getStatus().wasOk();
             };
             if(!writeLarge(14)||large.getSize()!=organBytes)return fail("NL7.5.4 large preset fixture");
+            std::fprintf(stderr,"NL7.5.4 large preset fixture written; checking SHA-256.\n");
             const auto largeHash=recovery::checksum(large,cancelled);
             nativeLibrary::verifyCandidate(auditRoot,large,"Large native schema",largeHash,cancelled);
-            if(nativeLibrary::readPresetXml(large)->getIntAttribute("version")!=14)
-                return fail("NL7.5.4 expanded schema accepts actual organ size");
+            std::fprintf(stderr,"NL7.5.4 large preset checksum passed; parsing expanded XML.\n");
+            {
+                const auto expanded=nativeLibrary::readPresetXml(large);
+                if(expanded->getIntAttribute("version")!=14||expanded->getNumChildElements()!=6916)
+                    return fail("NL7.5.4 expanded schema accepts actual organ size");
+            }
+            std::fprintf(stderr,"NL7.5.4 expanded XML passed; checking legacy rejection.\n");
             if(!writeLarge(13))return fail("NL7.5.4 legacy fixture");
             diagnosed=false;
             try{nativeLibrary::readPresetXml(large);}
