@@ -136,6 +136,24 @@ inline Result preflightReport(const File& file,String& description)
     }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what())+"\n\nSelected: "+file.getFullPathName());}
 }
 
+// Identify failures separately; do not confuse missing/oversized files
+// with mismatched bytes. Verify all candidates before scanning WAVs.
+inline void verifyCandidate(const File& root,const File& input,const String& name,
+                            const String& hash,const std::atomic<bool>& cancel)
+{
+    const auto prefix=String("Candidate: ")+name+"\nFile: "+input.getFullPathName()+"\n";
+    const auto reject=[&](const String& reason){throw std::runtime_error((prefix+reason).toStdString());};
+    if(!safeFile(root,input))reject("Preset missing, inaccessible or unsafe.");
+    const auto bytes=input.getSize();
+    if(bytes<=0||bytes>40ll*1024*1024)
+        reject("Preset size outside supported range: "+String(bytes)+" bytes (maximum 41943040).");
+    if(!sha(hash))reject("Invalid expected SHA-256 in translation report.");
+    String actual;
+    try{actual=recovery::checksum(input,cancel);}
+    catch(const std::exception& e){reject(String("Could not read preset checksum: ")+String::fromUTF8(e.what()));}
+    if(actual!=hash)reject("Preset checksum mismatch.\nExpected SHA-256: "+hash+"\nActual SHA-256: "+actual
+        +"\nSize: "+String(bytes)+" bytes.\nOriginal review files must remain unchanged.");
+}
 inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bool>& cancel,
                        std::atomic<int>& progress, AssemblyResult& summary)
 {
@@ -166,6 +184,16 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         const auto* verified = report->getChildByName("VERIFIED_RECORDINGS");
         require(rows && verified && rows->getNumChildElements() == profile.programs
                 && verified->getNumChildElements() == profile.recordings, "Incomplete program or recording inventory.");
+        // Do not spend time hashing thousands of WAVs when a review
+        // preset already fails integrity. Keep the later recheck too.
+        for(auto* row:rows->getChildIterator()){
+            checkCancel();
+            const auto preset=row->getStringAttribute("preset");
+            require(preset==recovery::digest(row->getStringAttribute("id")).substring(0,16)+".studiosampler",
+                    "Invalid candidate preset filename in report.");
+            verifyCandidate(in.review,in.review.getChildFile(preset),row->getStringAttribute("name"),
+                row->getStringAttribute("presetSha256"),cancel);
+        }
         const auto originalWavs = path(report->getStringAttribute("wavRoot").toStdString());
         require(originalWavs.is_absolute(), "Missing original WAV root in report.");
 
@@ -240,8 +268,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
                 require(bank=="Banks/Standard/Personal Orchestra 5.bank.xml"&&row->getStringAttribute("bankSha256")==gpo5BankHash,
                         "GPO5 Standard bank identity differs from accepted review.");
             const auto input = in.review.getChildFile(preset);
-            require(safeFile(in.review, input) && input.getSize() <= 40ll * 1024 * 1024
-                    && recovery::checksum(input, cancel) == hash, "Candidate preset checksum mismatch.");
+            verifyCandidate(in.review,input,name,hash,cancel);
             auto xml = readXml(input, 40ll * 1024 * 1024);
             require(xml->hasTagName("STUDIO_SAMPLER") && xml->getStringAttribute("sourceInstrument") == id,
                     "Candidate preset identity differs from report.");
@@ -330,7 +357,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         {
             checkCancel();
             const auto& preset = presets[static_cast<std::size_t>(index++)];
-            require(recovery::checksum(preset.input, cancel) == preset.hash, "Candidate changed during assembly.");
+            verifyCandidate(in.review,preset.input,entry->getStringAttribute("name"),preset.hash,cancel);
             auto xml = readXml(preset.input, 40ll * 1024 * 1024);
             xml->setAttribute("sourceLibrary", profile.id);
             xml->setAttribute("preset", staging.getChildFile(preset.path).getFileNameWithoutExtension());

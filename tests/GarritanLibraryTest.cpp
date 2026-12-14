@@ -258,6 +258,29 @@ int runLibraryTest()
         nativeLibrary::AssemblyResult retry;
         if(nativeLibrary::assemble(inputs,fixture,cancelled,done,retry).wasOk())
             return fail("NL5 refuse overwrite");
+        // Verify precise checksum diagnostics without altering the real review.
+        {
+            const auto auditRoot=sandbox.getChildFile("NL75 checksum diagnostics");
+            if(auditRoot.createDirectory().failed())return fail("NL7.5.3 audit fixture directory");
+            const auto candidate=auditRoot.getChildFile("Candidate.studiosampler");
+            if(!candidate.replaceWithText("original review"))return fail("NL7.5.3 checksum fixture");
+            const auto expected=recovery::checksum(candidate,cancelled);
+            nativeLibrary::verifyCandidate(auditRoot,candidate,"Test instrument",expected,cancelled);
+            if(!candidate.replaceWithText("changed review"))return fail("NL7.5.3 changed fixture");
+            const auto actual=recovery::checksum(candidate,cancelled);
+            bool diagnosed=false;
+            try{nativeLibrary::verifyCandidate(auditRoot,candidate,"Test instrument",expected,cancelled);}
+            catch(const std::exception& e){
+                const auto message=String::fromUTF8(e.what());
+                diagnosed=message.contains("Test instrument")&&message.contains(candidate.getFullPathName())
+                    &&message.contains("Expected SHA-256: "+expected)&&message.contains("Actual SHA-256: "+actual);
+            }
+            if(!diagnosed)return fail("NL7.5.3 identify changed preset and both hashes");
+            diagnosed=false;
+            try{nativeLibrary::verifyCandidate(auditRoot,auditRoot.getChildFile("Missing.studiosampler"),"Missing",expected,cancelled);}
+            catch(const std::exception& e){diagnosed=String::fromUTF8(e.what()).contains("Preset missing, inaccessible or unsafe.");}
+            if(!diagnosed)return fail("NL7.5.3 distinguish missing file");
+        }
         // GPO5 assembly uses the identical portable preset path, but a
         // separately validated aggregate receipt and report schema.
         {

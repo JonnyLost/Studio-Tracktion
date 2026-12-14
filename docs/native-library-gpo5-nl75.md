@@ -53,3 +53,10 @@ rows and presence of candidate presets before asking for sample roots.
 Show every header mismatch and selected path. Keep all production gates,
 checksum verification and staging unchanged. Tests assert old revision
 and incomplete inventory diagnostics. No source files committed.
+
+NL7.5.3: owner passed report preflight but hit combined preset integrity
+error. Preserve all checks, identify the individual candidate, exact
+failure type, expected/actual SHA-256 and byte count. Validate candidates
+before WAV hashing, then recheck before rewriting. Synthetic tests verify
+changed and missing preset diagnostics. Actual owner file mismatch not yet
+identified; no automatic checksum replacement or source modifications.
