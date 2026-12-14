@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "StudioLibrary.h"
+#include "NativeLibraryComparison.h"
 #include "StudioUI.h"
 #include "StudioInstrumentHelp.h"
 #include <thread>
@@ -15,7 +16,7 @@ public:
     explicit Manager(Load callback,File catalogFile=directory().getChildFile("Catalog.xml")):onLoad(std::move(callback)),indexFile(std::move(catalogFile))
     {
         setLookAndFeel(&look);
-        for(Component* c:std::initializer_list<Component*>{&roots,&addRoot,&removeRoot,&rescan,&search,&format,&family,&favorites,&manage,&familyEdit,&favoriteEntry,&rows,&details,&art,&assignArt,&repairSelected,&convertSelected,&loadSelected,&cancel,&status,&helpButton})
+        for(Component* c:std::initializer_list<Component*>{&roots,&addRoot,&removeRoot,&rescan,&search,&format,&family,&favorites,&manage,&familyEdit,&favoriteEntry,&rows,&details,&art,&assignArt,&repairSelected,&comparePackages,&convertSelected,&loadSelected,&cancel,&status,&helpButton})
             addAndMakeVisible(*c);
         rows.setModel(this);rows.setMultipleSelectionEnabled(true);rows.setRowHeight(appearance.control(40,14));
         rows.setTitle("Instrument results");
@@ -72,6 +73,8 @@ public:
             status.setText("Folder registration removed. Presets and recordings remain on disk.",dontSendNotification);
         };
         rescan.onClick=[this]{startScan();};
+        comparePackages.setTooltip("Read-only GPO4/GPO5 comparison. Verify both packages and save an XML audit to Desktop.");
+        comparePackages.onClick=[this]{startComparison();};
         convertSelected.onClick=[this]{startBatch();};
         loadSelected.onClick=[this]{startLoad();};
         cancel.onClick=[this]{if(task)task->cancel.store(true);};
@@ -153,6 +156,7 @@ public:
             for(auto* button:{&rescan,&removeRoot,&addRoot})
                 button->setBounds(top.removeFromRight(jmin(m.span(100),top.getWidth()/3)).reduced(2));
             roots.setBounds(top.reduced(2));
+            top=a.removeFromTop(h);comparePackages.setBounds(top.reduced(2));
         }
         a.removeFromTop(gap);
         status.setBounds(a.removeFromBottom(h*2).reduced(2));
@@ -177,7 +181,7 @@ public:
 private:
     struct Task
     {
-        enum Kind{scanTask,batchTask,loadTask} kind=scanTask;
+        enum Kind{scanTask,batchTask,loadTask,comparisonTask} kind=scanTask;
         Catalog proposal;sampler::Instrument instrument;Presentation presentation;
         std::atomic<bool> cancel{false},done{false};std::atomic<int> progress{0};
         String message,error,entryKey;std::thread worker;
@@ -191,14 +195,14 @@ private:
     ListBox rows;
     TextButton addRoot{"Add folder"},removeRoot{"Remove folder"},rescan{"Rescan"},convertSelected{"Convert selected"},loadSelected{"Load as new track"},cancel{"Cancel"},assignArt{"Assign artwork"},repairSelected{"Repair sample paths"};
     ToggleButton favorites{"Favorites"},manage{"Manage library"};
-    TextButton favoriteEntry{"Favorite"},helpButton{"Help"};
+    TextButton favoriteEntry{"Favorite"},helpButton{"Help"},comparePackages{"Compare GPO4 / GPO5"};
     Component::SafePointer<DialogWindow> helpWindow;
     Label status;
     bool updating=false;
     void updateManagement()
     {
         const bool visible=manage.getToggleState();
-        for(Component* c:std::initializer_list<Component*>{&roots,&addRoot,&removeRoot,&rescan,&format,&assignArt,&repairSelected,&convertSelected})c->setVisible(visible);
+        for(Component* c:std::initializer_list<Component*>{&roots,&addRoot,&removeRoot,&rescan,&format,&assignArt,&repairSelected,&comparePackages,&convertSelected})c->setVisible(visible);
         if(!visible&&format.getSelectedId()>1){format.setSelectedId(1,dontSendNotification);filter();}
     }
     std::unique_ptr<FileChooser> chooser;
@@ -253,7 +257,7 @@ private:
         const auto state=e.converted!=File()?"Native":e.available?"Source":"Offline";
         g.drawFittedText((e.favorite?String("★ "):String())+e.name,8,1,jmax(0,width-104),height/2,Justification::centredLeft,1);
         g.setColour(colours::secondary);g.setFont(uiFont(11));
-        g.drawFittedText(e.family+(manage.getToggleState()?" | "+e.format.toUpperCase():String()),8,height/2,jmax(0,width-104),height/2,Justification::centredLeft,1);
+        g.drawFittedText((e.packageId.isNotEmpty()?packageLabel(e.packageId)+" | ":String())+e.family+(manage.getToggleState()?" | "+e.format.toUpperCase():String()),8,height/2,jmax(0,width-104),height/2,Justification::centredLeft,1);
         g.drawFittedText(state,jmax(8,width-96),0,88,height,Justification::centredRight,1);
     }
     void selectedRowsChanged(int) override{refreshSelection();}
@@ -279,6 +283,7 @@ private:
         auto selected=selectedIndices();
         addRoot.setEnabled(validCatalog&&!task);removeRoot.setEnabled(validCatalog&&!task&&!catalog.roots.isEmpty());
         rescan.setEnabled(validCatalog&&!task&&!catalog.roots.isEmpty());cancel.setEnabled(task!=nullptr);
+        comparePackages.setEnabled(validCatalog&&!task&&!catalog.roots.isEmpty());
         convertSelected.setEnabled(validCatalog&&!task&&!selected.empty()&&selected.size()<=128);
         assignArt.setEnabled(validCatalog&&!task&&selected.size()==1);
         repairSelected.setEnabled(validCatalog&&!task&&selected.size()==1&&(catalog.entries[selected.front()].converted!=File()||catalog.entries[selected.front()].source.hasFileExtension("studiosampler")));
@@ -387,6 +392,19 @@ private:
         });
         refreshSelection();
     }
+    void startComparison()
+    {
+        if(task||!validCatalog)return;
+        task=std::make_unique<Task>();auto* t=task.get();t->kind=Task::comparisonTask;t->proposal=catalog;
+        t->worker=std::thread([t]{
+            try{
+                const auto result=compareNativePackages(t->proposal,t->cancel,t->progress,t->message);
+                t->error=result.getErrorMessage();
+            }catch(const std::exception& e){t->error=String::fromUTF8(e.what());}
+            t->done.store(true,std::memory_order_release);
+        });
+        refreshSelection();
+    }
     void startBatch()
     {
         auto chosen=selectedIndices();if(task||chosen.empty()||chosen.size()>128)return;
@@ -442,10 +460,15 @@ private:
         if(!task)return;
         if(!task->done.load(std::memory_order_acquire))
         {
-            status.setText((task->kind==Task::scanTask?"Scanning files: ":task->kind==Task::batchTask?"Converting selected: ":"Preparing native instrument: ")+String(task->progress.load()),dontSendNotification);return;
+            status.setText((task->kind==Task::scanTask?"Scanning files: ":task->kind==Task::batchTask?"Converting selected: ":task->kind==Task::comparisonTask?"Verifying/comparing libraries: ":"Preparing native instrument: ")+String(task->progress.load()),dontSendNotification);return;
         }
         auto t=std::move(task);
         if(t->error.isNotEmpty()){status.setText(t->error,dontSendNotification);status.setTooltip(t->error);}
+        else if(t->kind==Task::comparisonTask)
+        {
+            status.setText(t->message,dontSendNotification);status.setTooltip(t->message);
+            details.setText(t->message,false);
+        }
         else if(t->kind==Task::loadTask)
         {
             if(!t->cancel.load()&&onLoad)

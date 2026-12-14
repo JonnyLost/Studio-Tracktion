@@ -22,6 +22,12 @@ struct Entry
     bool available=false;
     String key() const { return instrumentId.isNotEmpty() ? instrumentId : source.getFullPathName()+"|"+String(program); }
 };
+inline String packageLabel(const String& id)
+{
+    if(id==nativeLibrary::gpo4.id)return "GPO4";
+    if(id==nativeLibrary::gpo5.id)return "GPO5";
+    return id;
+}
 inline StringArray families()
 {
     return {"Strings","Woodwinds","Brass","Percussion","Keyboards","Guitars & plucked","Voices","Electronic","Other","Unclassified","Solo Strings","Section Strings","Harps","Pitched Percussion","Unpitched Percussion","Pipe Organs","Choir","Garritan Orchestral Strings"};
@@ -59,7 +65,7 @@ inline bool matches(const Entry& e,const String& query,const String& family,bool
     if(favorites&&!e.favorite)return false;
     if(family.isNotEmpty()&&e.family!=family)return false;
     if(format.isNotEmpty()&&e.format!=format)return false;
-    return query.isEmpty()||(e.name+" "+e.family+" "+e.format+" "+e.hierarchy+" "+e.source.getFullPathName()).containsIgnoreCase(query);
+    return query.isEmpty()||(e.name+" "+e.family+" "+e.format+" "+packageLabel(e.packageId)+" "+e.hierarchy+" "+e.source.getFullPathName()).containsIgnoreCase(query);
 }
 struct Catalog
 {

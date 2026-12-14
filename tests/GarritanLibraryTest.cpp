@@ -2,6 +2,7 @@
 #include "../InstrumentLibrary.h"
 #include "../GarritanRecovery.h"
 #include "../NativeLibraryAssembly.h"
+#include "../NativeLibraryComparison.h"
 #include "../StudioLibrary.h"
 #include "../InstrumentBrowser.h"
 #include <cstdio>
@@ -226,6 +227,18 @@ int runLibraryTest()
                 || zone.low != low[i] || zone.high != high[i] || zone.soft != 1 || zone.hard != 100
                 || zone.start != static_cast<int>(10*(i+1)) || !zone.sample)
                 return fail("NL4.3 original split mappings and explicit positions retained");
+        }
+        // Comparison classification must not hide different programming.
+        {
+            library::NativeComparison a,b;
+            a.signature=b.signature="same";
+            a.recordings=b.recordings={"Samples/a.wav"};
+            if(library::comparisonStatus(a,b)!="identical_native_definition_and_wav_dependencies")return fail("Native comparison exact");
+            b.signature="different";
+            if(library::comparisonStatus(a,b)!="same_wav_set_definition_differs")return fail("Native comparison programming");
+            b.recordings={"Samples/b.wav"};
+            if(library::comparisonStatus(a,b)!="wav_dependencies_differ")return fail("Native comparison WAV sets");
+            if(library::packageLabel(nativeLibrary::gpo4.id)!="GPO4"||library::packageLabel(nativeLibrary::gpo5.id)!="GPO5")return fail("Native comparison labels");
         }
         // Two independently named source paths with identical recovered bytes.
         const auto alias = wavs.getChildFile("Alias.wav");

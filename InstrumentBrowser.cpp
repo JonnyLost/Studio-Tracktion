@@ -71,13 +71,17 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
     libraryView.addItem ("Apple Effects", 3);
     libraryView.addItem ("Sample Library Manager...", 4);
     libraryView.addItem ("All Sources (Legacy)", 5);
+    libraryView.addSeparator();
+    libraryView.addItem ("GPO4 Standard", 6);
+    libraryView.addItem ("GPO5 Standard", 7);
+    libraryView.addItem ("Other Native Libraries", 8);
     libraryView.setSelectedId (1, dontSendNotification);
     libraryView.setTooltip ("Native Studio is the clean rebuild workspace. All Sources (Legacy) restores existing instruments; no files are removed.");
     libraryView.onChange = [this]
     {
         if (libraryView.getSelectedId() == 4)
         {
-            libraryView.setSelectedId(collection==Collection::instruments?(nativeOnly?1:5):static_cast<int>(collection)+1,dontSendNotification);
+            libraryView.setSelectedId(librarySelectionId(),dontSendNotification);
             if(libraryWindow){libraryWindow->toFront(true);return;}
             DialogWindow::LaunchOptions options;
             options.dialogTitle="Studio Universal Instrument Library";
@@ -93,7 +97,8 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
             libraryWindow=options.launchAsync();return;
         }
         const int id=libraryView.getSelectedId();
-        nativeOnly=id==1;
+        nativeOnly=id==1||id>=6;
+        packageFilter=id==6?String(nativeLibrary::gpo4.id):id==7?String(nativeLibrary::gpo5.id):id==8?String("other"):String();
         collection=id==2?Collection::appleSounds:id==3?Collection::appleEffects:Collection::instruments;
         // Preserve family/type filters inside each collection where possible.
         family = "All Instruments";
@@ -225,6 +230,20 @@ std::optional<aria::Patch> InstrumentBrowser::selectedAriaPatch() const
     return {};
 }
 
+int InstrumentBrowser::librarySelectionId() const
+{
+    if(collection!=Collection::instruments)return static_cast<int>(collection)+1;
+    if(packageFilter==nativeLibrary::gpo4.id)return 6;
+    if(packageFilter==nativeLibrary::gpo5.id)return 7;
+    if(packageFilter=="other")return 8;
+    return nativeOnly?1:5;
+}
+bool InstrumentBrowser::matchesPackage(const Entry& e) const
+{
+    if(packageFilter.isEmpty())return true;
+    if(packageFilter=="other")return e.packageId.isNotEmpty()&&e.packageId!=nativeLibrary::gpo4.id&&e.packageId!=nativeLibrary::gpo5.id;
+    return e.packageId==packageFilter;
+}
 void InstrumentBrowser::rebuildCatalog()
 {
     entries.clear();
@@ -400,20 +419,27 @@ void InstrumentBrowser::rebuildCatalog()
     library::Catalog registered;
     if(library::read(library::directory().getChildFile("Catalog.xml"),registered).wasOk())
         for(const auto& instrument:registered.entries)
-            if(instrument.packageId.isNotEmpty())
+            if(instrument.packageId.isNotEmpty()){
                 entries.push_back({"native-library:"+instrument.instrumentId,instrument.name,instrument.family,
                     "Studio Sampler",instrument.hierarchy,instrument.report,{},instrument.available,false,false,-1,instrument.source});
+                auto& added=entries.back();
+                added.packageId=instrument.packageId;added.libraryLabel=library::packageLabel(instrument.packageId);
+                added.vendor=added.libraryLabel+" | "+instrument.hierarchy;
+            }
     std::stable_sort (entries.begin(), entries.end(), [] (const Entry& a, const Entry& b)
     {
         if (a.available != b.available) return a.available;
-        return a.name.compareNatural (b.name) < 0;
+        const auto byName=a.name.compareNatural(b.name);
+        if(byName!=0)return byName<0;
+        if(a.packageId!=b.packageId)return a.packageId>b.packageId;
+        return a.key<b.key;
     });
     families.clear();
     families.add ("All Instruments");
     for (const auto& entry : entries)
         if ((collection == Collection::appleEffects) == entry.effect
             && (collection != Collection::appleSounds || entry.apple)
-            )
+            && matchesPackage(entry))
             families.addIfNotAlreadyThere (entry.family);
     families.sortNatural();
     if (! families.contains (family) || family.isEmpty()) family = "All Instruments";
@@ -436,7 +462,7 @@ void InstrumentBrowser::rebuildTypes()
     for (const auto& entry : entries)
         if ((collection == Collection::appleEffects) == entry.effect
             && (collection != Collection::appleSounds || entry.apple)
-            && (family == "All Instruments" || entry.family == family))
+            && (family == "All Instruments" || entry.family == family) && matchesPackage(entry))
             types.addIfNotAlreadyThere (entry.type);
     types.sortNatural();
     if (! types.contains (type) || type.isEmpty()) type = "All Types";
@@ -464,7 +490,7 @@ void InstrumentBrowser::rebuildResults()
             || (collection == Collection::appleSounds && ! e.apple)
             || (family != "All Instruments" && family != e.family)
             || (type != "All Types" && type != e.type)
-            || (favouritesOnly && ! favouriteKeys.contains (e.key)))
+            || (favouritesOnly && ! favouriteKeys.contains (e.key)) || !matchesPackage(e))
             continue;
         if (query.isNotEmpty() && ! (e.name + " " + e.family + " " + e.type + " " + e.vendor).containsIgnoreCase (query))
             continue;
@@ -510,7 +536,7 @@ void InstrumentBrowser::setLoadContext (bool ready, String name, String restrict
 
 void InstrumentBrowser::browseAppleEffects()
 {
-    nativeOnly = false;
+    nativeOnly = false; packageFilter.clear();
     collection = Collection::appleEffects;
     libraryView.setSelectedId (3, dontSendNotification);
     family = "All Instruments";
@@ -520,7 +546,7 @@ void InstrumentBrowser::browseAppleEffects()
 
 void InstrumentBrowser::browseGeneralMidi()
 {
-    nativeOnly = false;
+    nativeOnly = false; packageFilter.clear();
     collection = Collection::appleSounds;
     libraryView.setSelectedId (2, dontSendNotification);
     family = "All Instruments";
@@ -530,8 +556,8 @@ void InstrumentBrowser::browseGeneralMidi()
 
 void InstrumentBrowser::browseAllSounds()
 {
-    if (collection == Collection::instruments && nativeOnly) return;
-    nativeOnly = true;
+    if (collection == Collection::instruments && nativeOnly && packageFilter.isEmpty()) return;
+    nativeOnly = true; packageFilter.clear();
     collection = Collection::instruments;
     libraryView.setSelectedId (1, dontSendNotification);
     family = "All Instruments"; type = "All Types"; rebuildCatalog();
@@ -546,7 +572,8 @@ void InstrumentBrowser::syncLoadedSound (String key)
     family = found->family; type = "All Types"; selectedKey = key;
     search.setText ({}, false); favouritesOnly = false;
     favouritesFilter.setToggleState (false, dontSendNotification);
-    if (collection != Collection::instruments) { nativeOnly = false; collection = Collection::instruments; libraryView.setSelectedId (5, dontSendNotification); }
+    if (!matchesPackage(*found)) { packageFilter.clear(); libraryView.setSelectedId(librarySelectionId(),dontSendNotification); }
+    if (collection != Collection::instruments) { nativeOnly = false; packageFilter.clear(); collection = Collection::instruments; libraryView.setSelectedId (5, dontSendNotification); }
     rebuildCatalog();
 }
 
@@ -675,7 +702,7 @@ String InstrumentBrowser::Rows::getNameForRow (int row)
     if (entry.patch != nullptr)
         return entry.name + ", " + entry.vendor + ", " + entry.patchStatus;
     return (browser.favouriteKeys.contains (entry.key) ? "Favorite: " : String())
-             + entry.name + ", " + entry.type + ", " + (entry.available ? "available"
+             + entry.name + ", " + (entry.libraryLabel.isNotEmpty()?entry.libraryLabel+", ":String()) + entry.type + ", " + (entry.available ? "available"
              : entry.family == "Studio" ? "planned" : "unavailable");
 }
 
@@ -708,7 +735,7 @@ void InstrumentBrowser::Rows::paintListBoxItem (int row, Graphics& g, int w, int
         && entry.gmProgram == browser.currentGmProgram;
     g.setColour (activeGm ? colours::focus : entry.available ? colours::signal
                            : entry.family == "Studio" ? colours::secondary : colours::warning);
-    g.drawFittedText (entry.type + " | " + (activeGm ? "Selected on track"
+    g.drawFittedText ((entry.libraryLabel.isNotEmpty()?entry.libraryLabel:entry.type) + " | " + (activeGm ? "Selected on track"
                     : entry.patch != nullptr ? entry.patchStatus
                     : entry.effect ? "Insert Effect"
                     : entry.available ? "Available" : entry.family == "Studio" ? "Planned" : "Unavailable"),
