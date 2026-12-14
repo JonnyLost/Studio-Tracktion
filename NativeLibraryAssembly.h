@@ -78,6 +78,61 @@ inline void canonicalReview(AssemblyInputs& in)
     in.review=root;
 }
 
+// Use the same strict gate in preflight and assembly. Report each
+// discrepancy so selecting an older review never produces a generic error.
+inline void validateReviewHeader(const XmlElement& report,const Profile& profile,const File& file)
+{
+    StringArray differences;
+    const auto expect=[&](const String& field,const String& expected,const String& actual){
+        if(actual!=expected)differences.add(field+": expected "+expected+", found "+(actual.isEmpty()?String("(missing)"):actual));
+    };
+    expect("report type",profile.isGpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT",report.getTagName());
+    for(const auto& [field,value]:std::initializer_list<std::pair<const char*,String>>{
+        {"version","1"},{"translatorRevision",profile.isGpo5?"NL7.4.8.1":"NL4.3"},
+        {"scope","Standard only"},{"state","review-complete"},{"bankCount",String(profile.banks)},
+        {"programCount",String(profile.programs)},{"candidates",String(profile.programs)},
+        {"blocked","0"},{"unprocessed","0"},{"verifiedRecordings",String(profile.recordings)}})
+        expect(field,value,report.getStringAttribute(field));
+    if(profile.isGpo5)expect("reviewCandidatesApproved","1",report.getStringAttribute("reviewCandidatesApproved"));
+    require(differences.isEmpty(),String("Selected report: ")+file.getFullPathName()
+        +"\n\nA complete "+(profile.isGpo5?String("NL7.4.8.1 GPO5"):String("NL4.3 GPO4"))
+        +" Standard review report is required.\n"+differences.joinIntoString("\n")
+        +"\n\nSelect the successful review's original Translation Report.xml, alongside its native presets.");
+}
+inline const Profile& reviewProfile(const XmlElement& report)
+{
+    if(report.hasTagName("STUDIO_NL74_REPORT"))return gpo5;
+    if(report.hasTagName("STUDIO_NL4_REPORT"))return gpo4;
+    throw std::runtime_error("Select the original GPO4 or GPO5 Translation Report.xml, not a conversion receipt or library manifest.");
+}
+// Cheap, read-only preflight before asking for any other folders.
+// Full checksums, media and preset validation remain in assemble().
+inline Result preflightReport(const File& file,String& description)
+{
+    description={};
+    try{
+        AssemblyInputs in{file.getParentDirectory(),file,{},{},{}};
+        canonicalReview(in);
+        const auto report=readXml(in.report,32ll*1024*1024);
+        const auto& profile=reviewProfile(*report);
+        validateReviewHeader(*report,profile,in.report);
+        const auto* rows=report->getChildByName("PROGRAMS");
+        const auto* verified=report->getChildByName("VERIFIED_RECORDINGS");
+        require(rows&&verified&&rows->getNumChildElements()==profile.programs
+            &&verified->getNumChildElements()==profile.recordings,"Report inventory is incomplete.");
+        for(auto* row:rows->getChildIterator()){
+            const auto preset=row->getStringAttribute("preset");
+            require(preset.isNotEmpty()&&File::createLegalFileName(preset)==preset
+                &&preset.endsWith(".studiosampler")&&safeFile(in.review,in.review.getChildFile(preset)),
+                "Candidate preset missing or unsafe beside the report: "+preset);
+        }
+        description=String(profile.name)+" | "+report->getStringAttribute("translatorRevision")
+            +" | "+String(profile.programs)+" / "+String(profile.programs)+" instruments | "
+            +String(profile.recordings)+" recording paths\n"+in.report.getFullPathName();
+        return Result::ok();
+    }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what())+"\n\nSelected: "+file.getFullPathName());}
+}
+
 inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bool>& cancel,
                        std::atomic<int>& progress, AssemblyResult& summary)
 {
@@ -97,19 +152,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         require(!target.exists() && !target.isSymbolicLink(), "A library already exists at this destination.");
         require(safeFile(in.review, in.report), "Choose the report inside the review directory.");
         const auto report = readXml(in.report, 32ll * 1024 * 1024);
-        require(report->hasTagName(profile.isGpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT") && report->getIntAttribute("version") == 1
-                && report->getStringAttribute("translatorRevision") == (profile.isGpo5?"NL7.4.8.1":"NL4.3")
-                && report->getStringAttribute("scope") == "Standard only"
-                && report->getStringAttribute("state") == "review-complete"
-                && report->getIntAttribute("bankCount") == profile.banks
-                && report->getIntAttribute("programCount") == profile.programs
-                && report->getIntAttribute("candidates") == profile.programs
-                && report->getStringAttribute("blocked") == "0"
-                && report->getStringAttribute("unprocessed") == "0"
-                && report->getIntAttribute("verifiedRecordings") == profile.recordings,
-                profile.isGpo5?"A complete NL7.4.8.1 GPO5 Standard review report is required.":"A complete NL4.3 Standard review report is required.");
-        if(profile.isGpo5)require(report->getStringAttribute("reviewCandidatesApproved")=="1",
-                "GPO5 review candidates must be explicitly approved.");
+        validateReviewHeader(*report,profile,in.report);
         const auto conversionHash = report->getStringAttribute("conversionReportSha256");
         bool conversionIsGpo5=false;
         const auto conversion = readReport(in.conversion,&conversionIsGpo5);
@@ -345,9 +388,7 @@ inline Result assembleSelected(AssemblyInputs in,std::atomic<bool>& cancel,std::
     try{
         canonicalReview(in);
         auto report=readXml(in.report,32ll*1024*1024);
-        if(report->hasTagName("STUDIO_NL74_REPORT"))return assemble(in,gpo5,cancel,progress,summary);
-        if(report->hasTagName("STUDIO_NL4_REPORT"))return assemble(in,gpo4,cancel,progress,summary);
-        return Result::fail("Select a complete GPO4 or GPO5 Standard review folder.");
+        return assemble(in,reviewProfile(*report),cancel,progress,summary);
     }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
 }
 

@@ -43,3 +43,13 @@ NL7.5.1: Intel CI exposed an ancestor-alias mismatch in review directory
 validation. Canonicalize the directory and rebase its already-validated
 relative report path together. Preserve rejection of reports outside the
 review and symlinks inside it. Added an explicit ancestor alias regression.
+
+NL7.5.2: owner screenshot confirms report found but header gate failed.
+Rechecked actual accepted owner report SHA above: all header fields match,
+507 candidates, 0 blocked/unprocessed, 14342 verified recordings. Exact
+selected local report unknown; earlier reviews have the same folder naming.
+Choose the XML directly and preflight report revision, counts, approval,
+rows and presence of candidate presets before asking for sample roots.
+Show every header mismatch and selected path. Keep all production gates,
+checksum verification and staging unchanged. Tests assert old revision
+and incomplete inventory diagnostics. No source files committed.

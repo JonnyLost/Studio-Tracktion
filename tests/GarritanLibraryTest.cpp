@@ -300,6 +300,23 @@ int runLibraryTest()
             std::filesystem::remove(recovery::localPath(aliasParent),aliasError);
             if(aliasError)return fail("NL7.5 alias cleanup");
             nativeLibrary::AssemblyResult g5summary;
+            String preflightDescription;
+            const auto preflight=nativeLibrary::preflightReport(g5report,preflightDescription);
+            if(preflight.wasOk()||!preflight.getErrorMessage().contains("candidates: expected 507, found 1")
+                ||!preflight.getErrorMessage().contains("verifiedRecordings: expected 14342, found 2")
+                ||!preflight.getErrorMessage().contains(g5report.getFullPathName()))
+                return fail("NL7.5.2 preflight reports exact selected inventory mismatches");
+            auto oldReport=std::make_unique<XmlElement>(*report);
+            oldReport->setAttribute("translatorRevision","NL7.4.8");
+            oldReport->setAttribute("candidates",506);
+            bool rejectedOld=false;
+            try{nativeLibrary::validateReviewHeader(*oldReport,nativeLibrary::gpo5,g5report);}
+            catch(const std::exception& e){
+                const auto message=String::fromUTF8(e.what());
+                rejectedOld=message.contains("translatorRevision: expected NL7.4.8.1, found NL7.4.8")
+                    &&message.contains("candidates: expected 507, found 506");
+            }
+            if(!rejectedOld)return fail("NL7.5.2 older report diagnostic");
             if(nativeLibrary::assembleSelected(g5inputs,cancelled,done,g5summary).wasOk())
                 return fail("NL7.5 production gate rejects incomplete Standard inventory");
             if(nativeLibrary::assemble(g5inputs,fixture,cancelled,done,g5summary).wasOk())

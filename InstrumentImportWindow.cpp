@@ -380,17 +380,26 @@ void ImportWindow::chooseNativeGpo()
 void ImportWindow::chooseNativeAssembly()
 {
     if(task||chooser)return;
-    choosePath("Choose the complete GPO4 or GPO5 review folder",true,[this](File review){
-        choosePath("Choose recovered or converted WAV folder",true,[this,review](File wavs){
-            choosePath("Choose the verified Sample Conversion JSON",false,[this,review,wavs](File conversion){
-                choosePath("Choose a separate parent folder for the native library",true,[this,review,wavs,conversion](File destination){
+    choosePath("Choose the successful review's Translation Report.xml",false,[this](File selectedReport){
+        String description;
+        const auto preflight=nativeLibrary::preflightReport(selectedReport,description);
+        if(preflight.failed()){
+            status.setText("Review report rejected before assembly.",dontSendNotification);
+            results.setText(preflight.getErrorMessage(),false);refreshButtons();return;
+        }
+        const auto review=selectedReport.getParentDirectory();
+        status.setText("Review accepted. Choose the verified sample folder.",dontSendNotification);
+        results.setText(description,false);
+        choosePath("Choose recovered or converted WAV folder",true,[this,review,selectedReport](File wavs){
+            choosePath("Choose the verified Sample Conversion JSON",false,[this,review,selectedReport,wavs](File conversion){
+                choosePath("Choose a separate parent folder for the native library",true,[this,review,selectedReport,wavs,conversion](File destination){
                     if(task)return;
                     inventory={};instruments.clear(dontSendNotification);report=File();results.clear();
                     task=std::make_unique<Task>();auto* job=task.get();job->kind=Task::Kind::nativeAssembly;
-                    job->worker=std::thread([job,review,wavs,conversion,destination]{
+                    job->worker=std::thread([job,review,selectedReport,wavs,conversion,destination]{
                         const auto start=Time::getMillisecondCounterHiRes();
                         nativeLibrary::AssemblyResult summary;
-                        const auto result=nativeLibrary::assembleSelected({review,review.getChildFile("Translation Report.xml"),wavs,conversion,destination},
+                        const auto result=nativeLibrary::assembleSelected({review,selectedReport,wavs,conversion,destination},
                             job->progress.cancelled,job->progress.completed,summary);
                         job->error=result.getErrorMessage();
                         if(result.wasOk())
