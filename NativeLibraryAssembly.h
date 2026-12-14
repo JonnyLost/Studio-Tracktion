@@ -94,10 +94,13 @@ inline void validateReviewHeader(const XmlElement& report,const Profile& profile
         {"blocked","0"},{"unprocessed","0"},{"verifiedRecordings",String(profile.recordings)}})
         expect(field,value,report.getStringAttribute(field));
     if(profile.isGpo5)expect("reviewCandidatesApproved","1",report.getStringAttribute("reviewCandidatesApproved"));
-    require(differences.isEmpty(),String("Selected report: ")+file.getFullPathName()
-        +"\n\nA complete "+(profile.isGpo5?String("NL7.4.8.1 GPO5"):String("NL4.3 GPO4"))
-        +" Standard review report is required.\n"+differences.joinIntoString("\n")
-        +"\n\nSelect the successful review's original Translation Report.xml, alongside its native presets.");
+    if(!differences.isEmpty()){
+        const auto message=String("Selected report: ")+file.getFullPathName()
+            +"\n\nA complete "+(profile.isGpo5?String("NL7.4.8.1 GPO5"):String("NL4.3 GPO4"))
+            +" Standard review report is required.\n"+differences.joinIntoString("\n")
+            +"\n\nSelect the successful review's original Translation Report.xml, alongside its native presets.";
+        throw std::runtime_error(message.toStdString());
+    }
 }
 inline const Profile& reviewProfile(const XmlElement& report)
 {
@@ -122,9 +125,9 @@ inline Result preflightReport(const File& file,String& description)
             &&verified->getNumChildElements()==profile.recordings,"Report inventory is incomplete.");
         for(auto* row:rows->getChildIterator()){
             const auto preset=row->getStringAttribute("preset");
-            require(preset.isNotEmpty()&&File::createLegalFileName(preset)==preset
-                &&preset.endsWith(".studiosampler")&&safeFile(in.review,in.review.getChildFile(preset)),
-                "Candidate preset missing or unsafe beside the report: "+preset);
+            if(!(preset.isNotEmpty()&&File::createLegalFileName(preset)==preset
+                &&preset.endsWith(".studiosampler")&&safeFile(in.review,in.review.getChildFile(preset))))
+                throw std::runtime_error((String("Candidate preset missing or unsafe beside the report: ")+preset).toStdString());
         }
         description=String(profile.name)+" | "+report->getStringAttribute("translatorRevision")
             +" | "+String(profile.programs)+" / "+String(profile.programs)+" instruments | "
