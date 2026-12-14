@@ -32,6 +32,16 @@ inline std::unique_ptr<XmlElement> readXml(const File& file, int64 maxBytes)
     return xml;
 }
 
+// Reuse the native sampler's version-aware limits at every XML read.
+inline std::unique_ptr<XmlElement> readPresetXml(const File& file)
+{
+    auto xml=readXml(file,sampler::maxPresetBytes);
+    require(xml->hasTagName("STUDIO_SAMPLER"),"Invalid native sampler preset document.");
+    if(file.getSize()>sampler::presetByteLimit(*xml))
+        throw std::runtime_error((String("Preset exceeds schema-specific size limit: ")+file.getFullPathName()
+            +" | "+String(file.getSize())+" bytes | maximum "+String(sampler::presetByteLimit(*xml))).toStdString());
+    return xml;
+}
 inline String familyFor(const String& name, const String& category)
 {
     if (category == "Pipe Organ") return "Pipe Organs";
@@ -145,8 +155,8 @@ inline void verifyCandidate(const File& root,const File& input,const String& nam
     const auto reject=[&](const String& reason){throw std::runtime_error((prefix+reason).toStdString());};
     if(!safeFile(root,input))reject("Preset missing, inaccessible or unsafe.");
     const auto bytes=input.getSize();
-    if(bytes<=0||bytes>40ll*1024*1024)
-        reject("Preset size outside supported range: "+String(bytes)+" bytes (maximum 41943040).");
+    if(bytes<=0||bytes>sampler::maxPresetBytes)
+        reject("Preset size outside supported range: "+String(bytes)+" bytes (maximum "+String(sampler::maxPresetBytes)+").");
     if(!sha(hash))reject("Invalid expected SHA-256 in translation report.");
     String actual;
     try{actual=recovery::checksum(input,cancel);}
@@ -269,7 +279,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
                         "GPO5 Standard bank identity differs from accepted review.");
             const auto input = in.review.getChildFile(preset);
             verifyCandidate(in.review,input,name,hash,cancel);
-            auto xml = readXml(input, 40ll * 1024 * 1024);
+            auto xml = readPresetXml(input);
             require(xml->hasTagName("STUDIO_SAMPLER") && xml->getStringAttribute("sourceInstrument") == id,
                     "Candidate preset identity differs from report.");
             const auto detail = row->getChildByName("COMPATIBILITY");
@@ -358,7 +368,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             checkCancel();
             const auto& preset = presets[static_cast<std::size_t>(index++)];
             verifyCandidate(in.review,preset.input,entry->getStringAttribute("name"),preset.hash,cancel);
-            auto xml = readXml(preset.input, 40ll * 1024 * 1024);
+            auto xml = readPresetXml(preset.input);
             xml->setAttribute("sourceLibrary", profile.id);
             xml->setAttribute("preset", staging.getChildFile(preset.path).getFileNameWithoutExtension());
             std::vector<File> sampleFiles;
@@ -374,7 +384,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             }
             const auto out = staging.getChildFile(preset.path);
             require(xml->writeTo(out), "Could not write portable preset.");
-            const auto reopened = readXml(out, 40ll * 1024 * 1024);
+            const auto reopened = readPresetXml(out);
             require(xml->isEquivalentTo(reopened.get(), false), "Preset programming changed on write.");
             sampler::Instrument instrument;
             require(sampler::Plugin::preparePreset(out, {}, instrument, &cancel).wasOk()
@@ -489,10 +499,9 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
                 && !rel.containsAnyOf("/\\") && paths.insert(rel.toLowerCase()).second,
                 "Invalid library instrument identity or path.");
         const auto preset = canonical.getChildFile(rel);
-        require(preset.hasFileExtension("studiosampler") && safeFile(canonical, preset)
-                && sha(row->getStringAttribute("sha256"))
-                && recovery::checksum(preset, cancel) == row->getStringAttribute("sha256"), "Library preset missing or changed.");
-        const auto presetXml = readXml(preset, 40ll * 1024 * 1024);
+        require(preset.hasFileExtension("studiosampler"),"Invalid native library preset extension.");
+        verifyCandidate(canonical,preset,row->getStringAttribute("name"),row->getStringAttribute("sha256"),cancel);
+        const auto presetXml = readPresetXml(preset);
         require(presetXml->hasTagName("STUDIO_SAMPLER") && presetXml->getStringAttribute("sourceLibrary") == id
                 && presetXml->getStringAttribute("sourceInstrument") == sourceId, "Library preset identity mismatch.");
         std::set<String> expected, actual;

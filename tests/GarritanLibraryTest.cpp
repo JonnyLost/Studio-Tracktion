@@ -280,6 +280,39 @@ int runLibraryTest()
             try{nativeLibrary::verifyCandidate(auditRoot,auditRoot.getChildFile("Missing.studiosampler"),"Missing",expected,cancelled);}
             catch(const std::exception& e){diagnosed=String::fromUTF8(e.what()).contains("Preset missing, inaccessible or unsafe.");}
             if(!diagnosed)return fail("NL7.5.3 distinguish missing file");
+            // Exercise the actual observed 45,276,445-byte size with
+            // synthetic XML, no proprietary instrument data in CI.
+            const auto large=auditRoot.getChildFile("Large.studiosampler");
+            constexpr int64 organBytes=45276445;
+            const auto writeLarge=[&](int schema){
+                if(large.existsAsFile()&&!large.deleteFile())return false;
+                FileOutputStream stream(large);
+                if(!stream.openedOk())return false;
+                const auto prefix=String("<STUDIO_SAMPLER version=\"")+String(schema)+"\"><!--";
+                const String suffix="--></STUDIO_SAMPLER>";
+                const std::string padding(1024*1024,'x');
+                if(!stream.write(prefix.toRawUTF8(),prefix.getNumBytesAsUTF8()))return false;
+                auto left=organBytes-int64(prefix.getNumBytesAsUTF8()+suffix.getNumBytesAsUTF8());
+                while(left>0){
+                    const auto n=std::min<int64>(left,int64(padding.size()));
+                    if(!stream.write(padding.data(),size_t(n)))return false;
+                    left-=n;
+                }
+                if(!stream.write(suffix.toRawUTF8(),suffix.getNumBytesAsUTF8()))return false;
+                stream.flush();
+                return stream.getStatus().wasOk();
+            };
+            if(!writeLarge(14)||large.getSize()!=organBytes)return fail("NL7.5.4 large preset fixture");
+            const auto largeHash=recovery::checksum(large,cancelled);
+            nativeLibrary::verifyCandidate(auditRoot,large,"Large native schema",largeHash,cancelled);
+            if(nativeLibrary::readPresetXml(large)->getIntAttribute("version")!=14)
+                return fail("NL7.5.4 expanded schema accepts actual organ size");
+            if(!writeLarge(13))return fail("NL7.5.4 legacy fixture");
+            diagnosed=false;
+            try{nativeLibrary::readPresetXml(large);}
+            catch(const std::exception& e){diagnosed=String::fromUTF8(e.what()).contains("schema-specific size limit");}
+            if(!diagnosed)return fail("NL7.5.4 legacy schema limit retained");
+            if(!large.deleteFile())return fail("NL7.5.4 fixture cleanup");
         }
         // GPO5 assembly uses the identical portable preset path, but a
         // separately validated aggregate receipt and report schema.

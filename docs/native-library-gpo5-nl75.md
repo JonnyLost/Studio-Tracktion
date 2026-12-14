@@ -60,3 +60,14 @@ failure type, expected/actual SHA-256 and byte count. Validate candidates
 before WAV hashing, then recheck before rewriting. Synthetic tests verify
 changed and missing preset diagnostics. Actual owner file mismatch not yet
 identified; no automatic checksum replacement or source modifications.
+
+NL7.5.4: owner read-only audit confirmed 506 candidates passed, zero detected
+checksum mismatches, missing/unsafe or read failures; one size failure.
+Custom Organ Console is 45,276,445 bytes, 6,916 regions, 432 groups, 1,302
+recordings. Its SHA-256 was not checked by the audit because size failed
+first. Sampler already supports 128 MiB from schema 14; assembly and
+registration incorrectly used legacy 40 MiB. Share existing sampler limits
+in header, enforce schema-specific bounds across candidate read, staged
+write/readback and registration, retain all checksum and region checks.
+Synthetic regression exercises the observed size for schema 14 and rejects
+same size for schema 13. Actual organ bytes and full assembly pending.

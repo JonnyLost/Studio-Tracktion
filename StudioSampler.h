@@ -13,6 +13,13 @@ namespace studio::sfz { struct Document; struct SourceSyntax; }
 
 namespace studio::sampler
 {
+// Shared document limits: assembly, registration and playback must agree.
+inline constexpr int legacyPresetBytes = 40 * 1024 * 1024;
+inline constexpr int maxPresetBytes = 128 * 1024 * 1024; // Schema 14: 8,192 modulation-heavy regions.
+inline int presetByteLimit(const juce::XmlElement& xml)
+{
+    return xml.getIntAttribute("version") >= 14 ? maxPresetBytes : legacyPresetBytes;
+}
 struct SampleZone
 {
     juce::File file;

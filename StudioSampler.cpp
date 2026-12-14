@@ -23,13 +23,6 @@ constexpr auto documentTag = "STUDIO_SAMPLER";
 constexpr int version = 20;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
-constexpr auto legacyPresetBytes = 40 * 1024 * 1024;
-constexpr auto maxPresetBytes = 128 * 1024 * 1024; // Schema 14 allows up to 8,192 modulation-heavy regions.
-
-int presetByteLimit(const XmlElement& xml)
-{
-    return xml.getIntAttribute("version") >= 14 ? maxPresetBytes : legacyPresetBytes;
-}
 
 bool writeBoundedPreset(const XmlElement& xml, const File& file)
 {
