@@ -1,0 +1,12 @@
+DUPLICATE_CHANNEL_TOLERANCE_EXCEEDED: signalsmith-default, channels 2, ratio 1, pitch 0, error 4.57615e-05
+SoundTouch initial buffering: 2 channels, ratio 1, pitch 0: 4144 input frames
+DUPLICATE_CHANNEL_TOLERANCE_EXCEEDED: signalsmith-default, channels 2, ratio 1.5, pitch 0, error 0.000292242
+SoundTouch initial buffering: 2 channels, ratio 1.5, pitch 0: 4144 input frames
+DUPLICATE_CHANNEL_TOLERANCE_EXCEEDED: signalsmith-default, channels 2, ratio 1, pitch 7, error 0.000225306
+SoundTouch initial buffering: 2 channels, ratio 1, pitch 7: 4123 input frames
+DUPLICATE_CHANNEL_TOLERANCE_EXCEEDED: signalsmith-default, channels 8, ratio 1, pitch 0, error 4.57615e-05
+SoundTouch initial buffering: 8 channels, ratio 1, pitch 0: 4144 input frames
+DUPLICATE_CHANNEL_TOLERANCE_EXCEEDED: signalsmith-default, channels 8, ratio 1.5, pitch 0, error 0.000292242
+SoundTouch initial buffering: 8 channels, ratio 1.5, pitch 0: 4144 input frames
+DUPLICATE_CHANNEL_TOLERANCE_EXCEEDED: signalsmith-default, channels 8, ratio 1, pitch 7, error 0.000225306
+SoundTouch initial buffering: 8 channels, ratio 1, pitch 7: 4123 input frames
