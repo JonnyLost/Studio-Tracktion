@@ -1,0 +1,87 @@
+name: Retest a packaged Intel Studio Notation app
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Intel build run containing the experimental app
+        type: string
+  push:
+    branches: [research/studio-notation-engine-n0]
+    paths: [.github/workflows/notation-retest.yml]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  retest:
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - name: Locate the packaged app
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          RESEARCH_BRANCH: research/studio-notation-engine-n0
+        run: |
+          set -euo pipefail
+          if [[ -z "$SOURCE_RUN" ]]; then
+            SOURCE_RUN="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/notation-intel.yml/runs" \
+              -f branch="$RESEARCH_BRANCH" -f per_page=1 --jq '.workflow_runs[0].id')"
+          fi
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          read -r branch source workflow <<< "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" \
+              --jq '[.head_branch, .head_sha, .path] | join(" ")')"
+          [[ "$branch" == "$RESEARCH_BRANCH" && "$workflow" == .github/workflows/notation-intel.yml ]]
+          echo "run=$SOURCE_RUN" >> "$GITHUB_OUTPUT"
+          echo "source=$source" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Studio-Notation-Intel-experimental
+          path: ${{ runner.temp }}/notation-app
+          run-id: ${{ steps.build.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Verify and exercise the published bundle
+        env:
+          EXPECTED_SOURCE: ${{ steps.build.outputs.source }}
+          STUDIO_NOTATION_SCREENSHOT: ${{ runner.temp }}/studio-notation.png
+          STUDIO_NOTATION_COMPOSITION_SCREENSHOT: ${{ runner.temp }}/studio-notation-composition.png
+          STUDIO_NOTATION_DOCK_SCREENSHOT: ${{ runner.temp }}/studio-notation-dock.png
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/notation-app"
+          python3 - <<'PY'
+          import os
+          import zipfile
+          with zipfile.ZipFile("Studio-source.zip") as source:
+              assert source.comment.decode("ascii") == os.environ["EXPECTED_SOURCE"]
+          PY
+          shasum -a 256 Studio-Notation-Intel.zip
+          ditto -x -k Studio-Notation-Intel.zip .
+          codesign --verify --deep --strict Studio.app
+          test "$(lipo -archs Studio.app/Contents/MacOS/Studio)" = x86_64
+          Studio.app/Contents/MacOS/Studio --studio-test-notation
+          Studio.app/Contents/MacOS/Studio --studio-test-notation-dock
+          test -s "$STUDIO_NOTATION_SCREENSHOT"
+          test -s "$STUDIO_NOTATION_COMPOSITION_SCREENSHOT"
+          test -s "$STUDIO_NOTATION_DOCK_SCREENSHOT"
+      - uses: actions/upload-artifact@v4
+        id: screenshots
+        continue-on-error: true
+        with:
+          name: Studio-Notation-Intel-screens
+          if-no-files-found: error
+          path: ${{ runner.temp }}/studio-notation*.png
+      - name: Preserve the screenshots if the artifact service is unavailable
+        if: steps.screenshots.outcome == 'failure'
+        run: |
+          python3 - <<'PY'
+          import base64
+          import os
+          from pathlib import Path
+          for file in sorted(Path(os.environ["RUNNER_TEMP"]).glob("studio-notation*.png")):
+              data = base64.b64encode(file.read_bytes()).decode("ascii")
+              for offset in range(0, len(data), 2000):
+                  print(f"SCREENSHOT {file.name} {data[offset:offset + 2000]}")
+          PY
