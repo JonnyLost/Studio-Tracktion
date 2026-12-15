@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const host = window.__JUCE__?.backend;
 const statusText = msg => $('status').textContent = msg;
 let engine, clip, written, mode='select', layout=0, zoom=1, pages=[], segments=[], measures=[];
-let serial=Promise.resolve(), dirty=false, tick=-1, filter="", entryPart="", concert=false, scrollScheduled=false;
+let serial=Promise.resolve(), dirty=false, tick=-1, filter="", entryPart="", concert=false, scrollScheduled=false, viewportActive=true;
 let staffBands=[], entryBeat=0, dots=0, pendingStep=null, lastStep=null, clipboard=null, writing=false;
 const timeOf = units => units/Score.divisions;
 const engineTick = units => timeOf(units)*480;
@@ -148,9 +148,9 @@ function freePage(page) {
     page.img=null;
 }
 async function drawPage(page) {
-    if(page.img || !pages.includes(page)) return;
+    if(!viewportActive || page.img || !pages.includes(page)) return;
     const svg=await engine.saveSvg(page.index,false,false);
-    if(!pages.includes(page)) return;
+    if(!viewportActive || !pages.includes(page)) return;
     const match=svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
     if(!match) throw Error('Could not read the engraved page size.');
     const [,width,height]=match.map(Number);
@@ -178,11 +178,18 @@ function nearby(margin) {
         return box.bottom>=view.top-margin && box.top<=view.bottom+margin;
     });
 }
+function setScoreViewportVisible(active) {
+    if(viewportActive===active) return;
+    viewportActive=active;
+    if(active) scheduleVisible();
+    else pages.forEach(freePage);
+}
 function scheduleVisible() {
-    if(scrollScheduled) return;
+    if(!viewportActive || scrollScheduled) return;
     scrollScheduled=true;
     requestAnimationFrame(()=>queue(async()=>{
         try {
+            if(!viewportActive) return;
             const retain=new Set(nearby($('view').clientHeight));
             for(const p of pages) if(!retain.has(p) && p.img) freePage(p);
             const next=nearby(200).find(p=>!p.img);

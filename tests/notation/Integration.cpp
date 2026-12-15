@@ -564,13 +564,15 @@ int Window::runTest()
     expressionTransport.play (false);
     if (! wait ([&] { return expressionTransport.isPlaying(); }, 80))
         return fail ("start written native sampler playback");
+    auto* expressionPlayback = expressionTransport.getCurrentPlaybackContext();
+    if (! expressionPlayback) return fail ("written native sampler playback context");
     std::array<float, 4> peaks {};
     std::array<bool, 4> keys {};
     for (int i = 0; i < 780; ++i)
     {
         buffer.clear(); midi.clear();
         audio.processBlock (buffer, midi);
-        const double at = expressionEdit->tempoSequence.toBeats (expressionTransport.getPosition()).inBeats();
+        const double at = expressionEdit->tempoSequence.toBeats (expressionPlayback->getPosition()).inBeats();
         const int index = (int) std::floor (at / 2.0);
         if (index >= 0 && index < 4 && at - index * 2.0 > .20 && at - index * 2.0 < .65)
         {
@@ -688,12 +690,14 @@ int Window::runTest()
     expressionTransport.play (false);
     if (! wait ([&] { return expressionTransport.isPlaying(); }, 80))
         return fail ("start authored native crossfade");
+    expressionPlayback = expressionTransport.getCurrentPlaybackContext();
+    if (! expressionPlayback) return fail ("authored modulation playback context");
     float quietLayer = 0.f, loudLayer = 0.f;
     for (int i = 0; i < 270; ++i)
     {
         buffer.clear(); midi.clear();
         audio.processBlock (buffer, midi);
-        const double at = expressionEdit->tempoSequence.toBeats (expressionTransport.getPosition()).inBeats();
+        const double at = expressionEdit->tempoSequence.toBeats (expressionPlayback->getPosition()).inBeats();
         const auto rms = buffer.getRMSLevel (0, 0, blockSize);
         if (at > .15 && at < .35) quietLayer = jmax (quietLayer, rms);
         if (at > 2.15 && at < 2.35) loudLayer = jmax (loudLayer, rms);

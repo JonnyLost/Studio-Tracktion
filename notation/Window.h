@@ -54,8 +54,12 @@ private:
         ScoreInstruments instruments;
         juce::String error;
         std::atomic<bool> ready { false }, cancelled { false };
-        std::jthread worker;
-        ~PendingScore() { cancelled.store (true); }
+        std::thread worker;
+        ~PendingScore()
+        {
+            cancelled.store (true);
+            if (worker.joinable()) worker.join();
+        }
     };
     std::map<juce::String, std::map<int, juce::File>> scorePresets;
     std::unique_ptr<PendingScore> pendingScore;
@@ -78,6 +82,7 @@ private:
     bool ensemble = false, linked = false, changed = false;
     bool startedNavigation = false, pendingInitialScore = false, midiWasHidden = false;
     std::optional<size_t> tempoHash;
+    bool viewportWasHidden = false;
     struct NativeDynamicsInfo
     {
         juce::ValueTree state;

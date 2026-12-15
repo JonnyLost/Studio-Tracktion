@@ -155,6 +155,11 @@ with sync_playwright() as p:
     t.wait_for_function("pages.at(-1).img?.complete && !initialPage.img")
     assert t.evaluate("pages.at(-1).img.naturalWidth")>0
     print(f"PASS visible-page fetching and off-screen eviction ({drawn} of {total} at open)")
+    t.evaluate("window.retainedEngraver=engine;setScoreViewportVisible(false)")
+    assert t.evaluate("engine===retainedEngraver && !pages.some(p=>p.img)")
+    t.evaluate("setScoreViewportVisible(true)")
+    t.wait_for_function("pages.at(-1).img?.complete && engine===retainedEngraver")
+    print("PASS hiding the score releases SVG images and restores the same editor on return")
     t.locator("#projectTools summary").click()
     click("release")
     assert t.evaluate("!engine && pages.length===0 && document.images.length===0")

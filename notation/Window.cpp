@@ -138,6 +138,11 @@ void Window::timerCallback()
     if (! isShowing() || browser.getLocalBounds().isEmpty())
     {
         if (stepInput.active()) { stepInput.stop(); midiWasHidden = true; }
+        if (startedNavigation && ! viewportWasHidden)
+        {
+            viewportWasHidden = true;
+            browser.evaluateJavascript ("window.setScoreViewportVisible?.(false)");
+        }
         return;
     }
     if (! startedNavigation)
@@ -147,6 +152,11 @@ void Window::timerCallback()
         startedNavigation = true;
         browser.goToURL (Browser::getResourceProviderRoot());
         return;
+    }
+    if (viewportWasHidden)
+    {
+        viewportWasHidden = false;
+        browser.evaluateJavascript ("window.setScoreViewportVisible?.(true)");
     }
     auto* edit = currentEdit();
     if (! edit || edit->state != watched) return;
@@ -524,7 +534,7 @@ void Window::startScore (const var& request)
     auto* pending = pendingScore.get();
     pending->project = edit->state;
     pending->request = request;
-    pending->worker = std::jthread ([pending, files = choices->second]
+    pending->worker = std::thread ([pending, files = choices->second]
     {
         try
         {
