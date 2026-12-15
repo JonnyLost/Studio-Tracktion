@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <map>
 #include <optional>
+#include <set>
 
 using namespace juce;
 
@@ -96,13 +97,18 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
     libraryView.addItem ("Apple Effects", 3);
     libraryView.addItem ("Sample Library Manager...", 4);
     libraryView.addItem ("All Sources (Legacy)", 5);
+    libraryView.addSeparator();
+    libraryView.addItem ("GPO4 Standard", 6);
+    libraryView.addItem ("GPO5 Standard", 7);
+    libraryView.addItem ("Other Native Libraries", 8);
+    libraryView.addItem ("All Native Versions", 9);
     libraryView.setSelectedId (1, dontSendNotification);
-    libraryView.setTooltip ("Native Studio is the clean rebuild workspace. All Sources (Legacy) restores existing instruments; no files are removed.");
+    libraryView.setTooltip ("Native Studio consolidates locally verified identical GPO4/GPO5 versions. All Native Versions and individual library filters reveal every original; no files are removed.");
     libraryView.onChange = [this]
     {
         if (libraryView.getSelectedId() == 4)
         {
-            libraryView.setSelectedId(collection==Collection::instruments?(nativeOnly?1:5):static_cast<int>(collection)+1,dontSendNotification);
+            libraryView.setSelectedId(librarySelectionId(),dontSendNotification);
             if(libraryWindow){libraryWindow->toFront(true);return;}
             DialogWindow::LaunchOptions options;
             options.dialogTitle="Studio Universal Instrument Library";
@@ -118,7 +124,8 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
             libraryWindow=options.launchAsync();return;
         }
         const int id=libraryView.getSelectedId();
-        nativeOnly=id==1;
+        nativeOnly=id==1||id>=6;
+        packageFilter=id==6?String(nativeLibrary::gpo4.id):id==7?String(nativeLibrary::gpo5.id):id==8?String("other"):id==9?String("allVersions"):String();
         collection=id==2?Collection::appleSounds:id==3?Collection::appleEffects:Collection::instruments;
         sourceFilter.clear();
         family = "All Instruments";
@@ -264,6 +271,21 @@ std::optional<aria::Patch> InstrumentBrowser::selectedAriaPatch() const
     return {};
 }
 
+int InstrumentBrowser::librarySelectionId() const
+{
+    if(collection!=Collection::instruments)return static_cast<int>(collection)+1;
+    if(packageFilter==nativeLibrary::gpo4.id)return 6;
+    if(packageFilter==nativeLibrary::gpo5.id)return 7;
+    if(packageFilter=="other")return 8;
+    if(packageFilter=="allVersions")return 9;
+    return nativeOnly?1:5;
+}
+bool InstrumentBrowser::matchesPackage(const Entry& e) const
+{
+    if(packageFilter.isEmpty()||packageFilter=="allVersions")return true;
+    if(packageFilter=="other")return e.packageId.isNotEmpty()&&e.packageId!=nativeLibrary::gpo4.id&&e.packageId!=nativeLibrary::gpo5.id;
+    return e.packageId==packageFilter;
+}
 void InstrumentBrowser::rebuildCatalog()
 {
     entries.clear();
@@ -443,9 +465,16 @@ void InstrumentBrowser::rebuildCatalog()
     library::Catalog registered;
     if(library::read(library::directory().getChildFile("Catalog.xml"),registered).wasOk())
         for(const auto& instrument:registered.entries)
-            if(instrument.packageId.isNotEmpty())
+            if(instrument.packageId.isNotEmpty()){
                 entries.push_back({"native-library:"+instrument.instrumentId,instrument.name,instrument.family,
                     "Studio Sampler",instrument.hierarchy,instrument.report,{},instrument.available,false,false,-1,instrument.source});
+                auto& added=entries.back();
+                added.packageId=instrument.packageId;added.libraryLabel=library::packageLabel(instrument.packageId);
+                added.source=added.libraryLabel;
+                added.vendor=added.libraryLabel+" | "+instrument.hierarchy;
+                if(instrument.available)
+                    added.comparisonKey=library::nativeDuplicateKey(instrument.comparisonSignature,instrument.name,instrument.family);
+            }
     for (auto& entry : entries)
     {
         if (entry.source.isEmpty())
@@ -486,7 +515,10 @@ void InstrumentBrowser::rebuildCatalog()
     std::stable_sort (entries.begin(), entries.end(), [] (const Entry& a, const Entry& b)
     {
         if (a.available != b.available) return a.available;
-        return a.name.compareNatural (b.name) < 0;
+        const auto byName=a.name.compareNatural(b.name);
+        if(byName!=0)return byName<0;
+        if(a.packageId!=b.packageId)return a.packageId>b.packageId;
+        return a.key<b.key;
     });
     rebuildSources();
 }
@@ -494,7 +526,7 @@ void InstrumentBrowser::rebuildCatalog()
 bool InstrumentBrowser::matchesCollection (const Entry& entry) const
 {
     return (collection == Collection::appleEffects) == entry.effect
-        && (collection != Collection::appleSounds || entry.apple);
+        && (collection != Collection::appleSounds || entry.apple) && matchesPackage(entry);
 }
 
 bool InstrumentBrowser::matchesSource (const Entry& entry) const
@@ -567,11 +599,11 @@ bool InstrumentBrowser::reviewLibraryFilters()
 {
     const auto oldCollection = collection;
     const auto oldNativeOnly = nativeOnly;
-    const auto oldSource = sourceFilter, oldFamily = family, oldType = type, oldKey = selectedKey;
+    const auto oldSource = sourceFilter, oldPackage = packageFilter, oldFamily = family, oldType = type, oldKey = selectedKey;
     const auto oldSearch = search.getText();
     const auto oldFavourites = favouritesOnly;
     collection = Collection::instruments;
-    sourceFilter.clear(); family = "All Instruments"; type = "All Types";
+    sourceFilter.clear(); packageFilter.clear(); family = "All Instruments"; type = "All Types";
     search.setText ({}, false); favouritesOnly = false;
     rebuildCatalog();
     const int factory = sources.indexOf ("Studio Factory Sounds");
@@ -596,7 +628,7 @@ bool InstrumentBrowser::reviewLibraryFilters()
         rebuildResults();
         ok = ok && filtered.empty();
     }
-    collection = oldCollection; nativeOnly = oldNativeOnly; sourceFilter = oldSource; family = oldFamily;
+    collection = oldCollection; nativeOnly = oldNativeOnly; sourceFilter = oldSource; packageFilter = oldPackage; family = oldFamily;
     type = oldType; selectedKey = oldKey;
     search.setText (oldSearch, false); favouritesOnly = oldFavourites;
     rebuildCatalog();
@@ -619,9 +651,28 @@ void InstrumentBrowser::rebuildResults()
             continue;
         if (query.isNotEmpty() && ! (e.name + " " + e.family + " " + e.type + " " + e.vendor + " " + e.source + " " + e.description).containsIgnoreCase (query))
             continue;
-        if (e.key == selectedKey) row = (int) filtered.size();
         filtered.push_back (i);
     }
+    // Collapse only in the default native view, only among currently
+    // visible/available verified counterparts. Never lose a favorite or
+    // the currently selected (potentially loaded) older version.
+    int consolidated=0;
+    if(collection==Collection::instruments&&nativeOnly&&packageFilter.isEmpty()){
+        std::set<String> preferred;
+        for(auto i:filtered){
+            const auto& e=entries[i];
+            if(e.available&&e.packageId==nativeLibrary::gpo5.id&&e.comparisonKey.isNotEmpty())
+                preferred.insert(e.comparisonKey);
+        }
+        const auto before=filtered.size();
+        std::erase_if(filtered,[&](size_t i){
+            const auto& e=entries[i];
+            return e.available&&e.packageId==nativeLibrary::gpo4.id&&e.comparisonKey.isNotEmpty()
+                &&preferred.count(e.comparisonKey)&&e.key!=selectedKey&&!favouriteKeys.contains(e.key);
+        });
+        consolidated=int(before-filtered.size());
+    }
+    for(size_t i=0;i<filtered.size();++i)if(entries[filtered[i]].key==selectedKey){row=int(i);break;}
     if (row < 0 && ! filtered.empty()) row = 0;
     selectedKey = row >= 0 ? entries[filtered[(size_t) row]].key : String();
     resultList.updateContent();
@@ -630,7 +681,8 @@ void InstrumentBrowser::rebuildResults()
     familyList.repaint();
     typeList.repaint();
     resultList.repaint();
-    count.setText (filtered.empty() ? "No matching instruments" : String (filtered.size()) + " results", dontSendNotification);
+    count.setText (filtered.empty() ? "No matching instruments" : String (filtered.size()) + " results"
+        +(consolidated>0?" ("+String(consolidated)+" identical versions hidden)":String()), dontSendNotification);
     updateDetails();
 }
 
@@ -661,7 +713,7 @@ void InstrumentBrowser::setLoadContext (bool ready, String name, String restrict
 
 void InstrumentBrowser::browseAppleEffects()
 {
-    nativeOnly = false;
+    nativeOnly = false; packageFilter.clear();
     collection = Collection::appleEffects;
     sourceFilter.clear();
     libraryView.setSelectedId (3, dontSendNotification);
@@ -672,7 +724,7 @@ void InstrumentBrowser::browseAppleEffects()
 
 void InstrumentBrowser::browseGeneralMidi()
 {
-    nativeOnly = false;
+    nativeOnly = false; packageFilter.clear();
     collection = Collection::appleSounds;
     sourceFilter.clear();
     libraryView.setSelectedId (2, dontSendNotification);
@@ -683,8 +735,8 @@ void InstrumentBrowser::browseGeneralMidi()
 
 void InstrumentBrowser::browseAllSounds()
 {
-    if (collection == Collection::instruments && nativeOnly && sourceFilter.isEmpty()) return;
-    nativeOnly = true;
+    if (collection == Collection::instruments && nativeOnly && sourceFilter.isEmpty() && packageFilter.isEmpty()) return;
+    nativeOnly = true; packageFilter.clear();
     collection = Collection::instruments;
     sourceFilter.clear();
     libraryView.setSelectedId (1, dontSendNotification);
@@ -697,7 +749,7 @@ void InstrumentBrowser::syncLoadedSound (String key)
     auto found = std::find_if (entries.begin(), entries.end(), [&] (const Entry& e) { return e.key == key; });
     if (found == entries.end() && nativeOnly && (key.startsWith ("aria:") || key.startsWith ("recovered:") || key.startsWith ("imported:") || key.startsWith ("sf:")))
     {
-        nativeOnly = false; collection = Collection::instruments; sourceFilter.clear();
+        nativeOnly = false; collection = Collection::instruments; sourceFilter.clear(); packageFilter.clear();
         libraryView.setSelectedId (5, dontSendNotification);
         rebuildCatalog();
         found = std::find_if (entries.begin(), entries.end(), [&] (const Entry& e) { return e.key == key; });
@@ -705,10 +757,11 @@ void InstrumentBrowser::syncLoadedSound (String key)
     if (found == entries.end()) return;
     ScopedValueSetter<bool> guard (refreshing, true);
     if (! matchesSource (*found)) sourceFilter.clear();
+    if (!matchesPackage(*found)) { packageFilter.clear(); libraryView.setSelectedId(librarySelectionId(),dontSendNotification); }
     family = found->family; type = "All Types"; selectedKey = key;
     search.setText ({}, false); favouritesOnly = false;
     favouritesFilter.setToggleState (false, dontSendNotification);
-    if (collection != Collection::instruments) { nativeOnly = false; collection = Collection::instruments; libraryView.setSelectedId (5, dontSendNotification); }
+    if (collection != Collection::instruments) { nativeOnly = false; packageFilter.clear(); collection = Collection::instruments; libraryView.setSelectedId (5, dontSendNotification); }
     rebuildCatalog();
 }
 

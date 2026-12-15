@@ -23,6 +23,7 @@ on:
       - integration/studio-unified-u241
       - integration/studio-unified-u25
       - integration/studio-unified-u26
+      - integration/studio-unified-u27
       - feature/studio-native-audio-editor
       - feature/studio-native-library-gpo5-nl73
       - feature/studio-native-library-gpo5-nl731
@@ -34,6 +35,8 @@ on:
       - feature/studio-native-library-gpo5-nl736
       - feature/studio-native-library-gpo5-nl738
       - feature/studio-native-library-gpo5-nl739
+      - feature/studio-native-library-gpo5-nl74
+      - feature/studio-native-library-gpo5-nl75
       - feature/studio-acoustics-interface-c91
       - feature/studio-unified-acoustics-c92
       - feature/studio-native-effects-fx1

@@ -12,10 +12,14 @@ struct Profile
     const char* id;
     const char* name;
     int banks, programs, regions, recordings;
+    bool isGpo5=false;
 };
 inline constexpr Profile gpo4{"studio.garritan.gpo4.standard", "GPO4 Standard", 27, 295, 25568, 3282};
+inline constexpr Profile gpo5{"studio.garritan.gpo5.standard", "GPO5 Standard", 1, 507, 60777, 14342, true};
+inline constexpr int gpo5UniqueRecordings=14193;
+inline constexpr const char* gpo5BankHash="5d2220afc7aa1ded9a1052edddf799ed85d42a53d4b37d0eb467abe3025e65f5";
 struct AssemblyInputs { File review, report, wavs, conversion, destination; };
-struct AssemblyResult { File root; int recordings = 0; int64 before = 0, after = 0, packageBytes = 0; };
+struct AssemblyResult { File root; int recordings = 0; int64 before = 0, after = 0, packageBytes = 0; int programs=0, regions=0, sourceRecordings=0; };
 
 inline std::unique_ptr<XmlElement> readXml(const File& file, int64 maxBytes)
 {
@@ -28,6 +32,16 @@ inline std::unique_ptr<XmlElement> readXml(const File& file, int64 maxBytes)
     return xml;
 }
 
+// Reuse the native sampler's version-aware limits at every XML read.
+inline std::unique_ptr<XmlElement> readPresetXml(const File& file)
+{
+    auto xml=readXml(file,sampler::maxPresetBytes);
+    require(xml->hasTagName("STUDIO_SAMPLER"),"Invalid native sampler preset document.");
+    if(file.getSize()>sampler::presetByteLimit(*xml))
+        throw std::runtime_error((String("Preset exceeds schema-specific size limit: ")+file.getFullPathName()
+            +" | "+String(file.getSize())+" bytes | maximum "+String(sampler::presetByteLimit(*xml))).toStdString());
+    return xml;
+}
 inline String familyFor(const String& name, const String& category)
 {
     if (category == "Pipe Organ") return "Pipe Organs";
@@ -38,6 +52,118 @@ inline String familyFor(const String& name, const String& category)
     return "Unpitched Percussion";
 }
 
+// GPO5 Standard bank category fields can be blank or inconsistent.
+// The ordered authored hierarchy is the authoritative top-level family.
+inline String gpo5Family(const String& name,const String& category)
+{
+    const auto folder=name.fromFirstOccurrenceOf("/",false,false).upToFirstOccurrenceOf("/",false,false);
+    if(folder=="01 Woodwinds")return "Woodwinds";
+    if(folder=="02 Brass")return "Brass";
+    if(folder=="03 Percussion"){
+        if(category=="Pitched Percussion"||category=="Unpitched Percussion")return category;
+        return familyFor(name,"Percussion");
+    }
+    if(folder=="04 Harps")return "Harps";
+    if(folder=="05 Keyboards")return "Keyboards";
+    if(folder=="06 Pipe Organ")return "Pipe Organs";
+    if(folder=="07 Solo Strings")return "Solo Strings";
+    if(folder=="08 Section Strings")return "Section Strings";
+    if(folder=="09 Choir")return "Choir";
+    if(folder=="10 Garritan Orchestral Strings")return "Garritan Orchestral Strings";
+    return familyFor(name,category);
+}
+
+// macOS may expose a real selected directory via an ancestor alias
+// (e.g. /var versus /private/var). Rebase the approved relative report
+// path onto its canonical directory; never follow a symlink inside it.
+inline void canonicalReview(AssemblyInputs& in)
+{
+    const auto selected=in.review;
+    const auto root=canonicalDirectory(selected);
+    if(safeFile(selected,in.report)){
+        const auto relative=recovery::localPath(in.report).lexically_relative(recovery::localPath(selected));
+        in.report=child(root,relative);
+    }
+    require(safeFile(root,in.report),"Choose the report inside the review directory.");
+    in.review=root;
+}
+
+// Use the same strict gate in preflight and assembly. Report each
+// discrepancy so selecting an older review never produces a generic error.
+inline void validateReviewHeader(const XmlElement& report,const Profile& profile,const File& file)
+{
+    StringArray differences;
+    const auto expect=[&](const String& field,const String& expected,const String& actual){
+        if(actual!=expected)differences.add(field+": expected "+expected+", found "+(actual.isEmpty()?String("(missing)"):actual));
+    };
+    expect("report type",profile.isGpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT",report.getTagName());
+    for(const auto& [field,value]:std::initializer_list<std::pair<const char*,String>>{
+        {"version","1"},{"translatorRevision",profile.isGpo5?"NL7.4.8.1":"NL4.3"},
+        {"scope","Standard only"},{"state","review-complete"},{"bankCount",String(profile.banks)},
+        {"programCount",String(profile.programs)},{"candidates",String(profile.programs)},
+        {"blocked","0"},{"unprocessed","0"},{"verifiedRecordings",String(profile.recordings)}})
+        expect(field,value,report.getStringAttribute(field));
+    if(profile.isGpo5)expect("reviewCandidatesApproved","1",report.getStringAttribute("reviewCandidatesApproved"));
+    if(!differences.isEmpty()){
+        const auto message=String("Selected report: ")+file.getFullPathName()
+            +"\n\nA complete "+(profile.isGpo5?String("NL7.4.8.1 GPO5"):String("NL4.3 GPO4"))
+            +" Standard review report is required.\n"+differences.joinIntoString("\n")
+            +"\n\nSelect the successful review's original Translation Report.xml, alongside its native presets.";
+        throw std::runtime_error(message.toStdString());
+    }
+}
+inline const Profile& reviewProfile(const XmlElement& report)
+{
+    if(report.hasTagName("STUDIO_NL74_REPORT"))return gpo5;
+    if(report.hasTagName("STUDIO_NL4_REPORT"))return gpo4;
+    throw std::runtime_error("Select the original GPO4 or GPO5 Translation Report.xml, not a conversion receipt or library manifest.");
+}
+// Cheap, read-only preflight before asking for any other folders.
+// Full checksums, media and preset validation remain in assemble().
+inline Result preflightReport(const File& file,String& description)
+{
+    description={};
+    try{
+        AssemblyInputs in{file.getParentDirectory(),file,{},{},{}};
+        canonicalReview(in);
+        const auto report=readXml(in.report,32ll*1024*1024);
+        const auto& profile=reviewProfile(*report);
+        validateReviewHeader(*report,profile,in.report);
+        const auto* rows=report->getChildByName("PROGRAMS");
+        const auto* verified=report->getChildByName("VERIFIED_RECORDINGS");
+        require(rows&&verified&&rows->getNumChildElements()==profile.programs
+            &&verified->getNumChildElements()==profile.recordings,"Report inventory is incomplete.");
+        for(auto* row:rows->getChildIterator()){
+            const auto preset=row->getStringAttribute("preset");
+            if(!(preset.isNotEmpty()&&File::createLegalFileName(preset)==preset
+                &&preset.endsWith(".studiosampler")&&safeFile(in.review,in.review.getChildFile(preset))))
+                throw std::runtime_error((String("Candidate preset missing or unsafe beside the report: ")+preset).toStdString());
+        }
+        description=String(profile.name)+" | "+report->getStringAttribute("translatorRevision")
+            +" | "+String(profile.programs)+" / "+String(profile.programs)+" instruments | "
+            +String(profile.recordings)+" recording paths\n"+in.report.getFullPathName();
+        return Result::ok();
+    }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what())+"\n\nSelected: "+file.getFullPathName());}
+}
+
+// Identify failures separately; do not confuse missing/oversized files
+// with mismatched bytes. Verify all candidates before scanning WAVs.
+inline void verifyCandidate(const File& root,const File& input,const String& name,
+                            const String& hash,const std::atomic<bool>& cancel)
+{
+    const auto prefix=String("Candidate: ")+name+"\nFile: "+input.getFullPathName()+"\n";
+    const auto reject=[&](const String& reason){throw std::runtime_error((prefix+reason).toStdString());};
+    if(!safeFile(root,input))reject("Preset missing, inaccessible or unsafe.");
+    const auto bytes=input.getSize();
+    if(bytes<=0||bytes>sampler::maxPresetBytes)
+        reject("Preset size outside supported range: "+String(bytes)+" bytes (maximum "+String(sampler::maxPresetBytes)+").");
+    if(!sha(hash))reject("Invalid expected SHA-256 in translation report.");
+    String actual;
+    try{actual=recovery::checksum(input,cancel);}
+    catch(const std::exception& e){reject(String("Could not read preset checksum: ")+String::fromUTF8(e.what()));}
+    if(actual!=hash)reject("Preset checksum mismatch.\nExpected SHA-256: "+hash+"\nActual SHA-256: "+actual
+        +"\nSize: "+String(bytes)+" bytes.\nOriginal review files must remain unchanged.");
+}
 inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bool>& cancel,
                        std::atomic<int>& progress, AssemblyResult& summary)
 {
@@ -45,9 +171,10 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
     const auto started = Time::getMillisecondCounterHiRes();
     try
     {
+        summary={};
         const auto checkCancel = [&] { require(!cancel.load(), "Library assembly cancelled."); };
         checkCancel();
-        in.review = canonicalDirectory(in.review);
+        canonicalReview(in);
         in.wavs = canonicalDirectory(in.wavs);
         in.destination = canonicalDirectory(in.destination);
         require(recovery::separateDestination(in.review, in.destination)
@@ -56,25 +183,27 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         require(!target.exists() && !target.isSymbolicLink(), "A library already exists at this destination.");
         require(safeFile(in.review, in.report), "Choose the report inside the review directory.");
         const auto report = readXml(in.report, 32ll * 1024 * 1024);
-        require(report->hasTagName("STUDIO_NL4_REPORT") && report->getIntAttribute("version") == 1
-                && report->getStringAttribute("translatorRevision") == "NL4.3"
-                && report->getStringAttribute("scope") == "Standard only"
-                && report->getStringAttribute("state") == "review-complete"
-                && report->getIntAttribute("bankCount") == profile.banks
-                && report->getIntAttribute("programCount") == profile.programs
-                && report->getIntAttribute("candidates") == profile.programs
-                && report->getStringAttribute("blocked") == "0"
-                && report->getStringAttribute("unprocessed") == "0"
-                && report->getIntAttribute("verifiedRecordings") == profile.recordings,
-                "A complete NL4.3 Standard review report is required.");
+        validateReviewHeader(*report,profile,in.report);
         const auto conversionHash = report->getStringAttribute("conversionReportSha256");
-        const auto conversion = readReport(in.conversion);
+        bool conversionIsGpo5=false;
+        const auto conversion = readReport(in.conversion,&conversionIsGpo5);
+        require(conversionIsGpo5==profile.isGpo5,"Conversion receipt belongs to a different library profile.");
         require(sha(conversionHash) && recovery::checksum(in.conversion, cancel) == conversionHash,
                 "Conversion JSON checksum differs from the review report.");
         const auto* rows = report->getChildByName("PROGRAMS");
         const auto* verified = report->getChildByName("VERIFIED_RECORDINGS");
         require(rows && verified && rows->getNumChildElements() == profile.programs
                 && verified->getNumChildElements() == profile.recordings, "Incomplete program or recording inventory.");
+        // Do not spend time hashing thousands of WAVs when a review
+        // preset already fails integrity. Keep the later recheck too.
+        for(auto* row:rows->getChildIterator()){
+            checkCancel();
+            const auto preset=row->getStringAttribute("preset");
+            require(preset==recovery::digest(row->getStringAttribute("id")).substring(0,16)+".studiosampler",
+                    "Invalid candidate preset filename in report.");
+            verifyCandidate(in.review,in.review.getChildFile(preset),row->getStringAttribute("name"),
+                row->getStringAttribute("presetSha256"),cancel);
+        }
         const auto originalWavs = path(report->getStringAttribute("wavRoot").toStdString());
         require(originalWavs.is_absolute(), "Missing original WAV root in report.");
 
@@ -83,6 +212,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         manifest.setAttribute("id", profile.id);
         manifest.setAttribute("name", profile.name);
         manifest.setAttribute("musicalReview", "pending");
+        manifest.setAttribute("translatorRevision",report->getStringAttribute("translatorRevision"));
         manifest.setAttribute("conversionReportSha256", conversionHash);
         manifest.setAttribute("translationReportSha256", recovery::checksum(in.report, cancel));
         auto* media = manifest.createNewChildElement("RECORDINGS");
@@ -104,7 +234,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
                     && row->getStringAttribute("sourceSha256") == rec.sourceSha,
                     "Recording provenance differs from the conversion JSON.");
             const auto wav = verifyRecording(in.wavs, rec, cancel);
-            outputs.emplace(key(rec.output), source);
+            require(outputs.emplace(key(rec.output), source).second,"Duplicate recording output path.");
             summary.before += wav.bytes;
             if (unique.emplace(rec.wavSha, wav.file).second) summary.after += wav.bytes;
             auto* entry = media->createNewChildElement("RECORDING");
@@ -119,6 +249,8 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             ++progress;
         }
         summary.recordings = static_cast<int>(unique.size());
+        if(String(profile.id)==gpo5.id)
+            require(summary.recordings==gpo5UniqueRecordings,"GPO5 unique WAV inventory differs from accepted review.");
 
         struct Preset { File input; String hash, path; };
         std::vector<Preset> presets;
@@ -142,10 +274,12 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
                     && row->getStringAttribute("status") == "review-candidate"
                     && preset == recovery::digest(id).substring(0, 16) + ".studiosampler" && sha(hash),
                     "Invalid or duplicate Standard program identity.");
+            if(String(profile.id)==gpo5.id)
+                require(bank=="Banks/Standard/Personal Orchestra 5.bank.xml"&&row->getStringAttribute("bankSha256")==gpo5BankHash,
+                        "GPO5 Standard bank identity differs from accepted review.");
             const auto input = in.review.getChildFile(preset);
-            require(safeFile(in.review, input) && input.getSize() <= 40ll * 1024 * 1024
-                    && recovery::checksum(input, cancel) == hash, "Candidate preset checksum mismatch.");
-            auto xml = readXml(input, 40ll * 1024 * 1024);
+            verifyCandidate(in.review,input,name,hash,cancel);
+            auto xml = readPresetXml(input);
             require(xml->hasTagName("STUDIO_SAMPLER") && xml->getStringAttribute("sourceInstrument") == id,
                     "Candidate preset identity differs from report.");
             const auto detail = row->getChildByName("COMPATIBILITY");
@@ -199,7 +333,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             entry->setAttribute("sourceId", id);
             entry->setAttribute("name", name.fromLastOccurrenceOf("/", false, false));
             entry->setAttribute("hierarchy", name.fromFirstOccurrenceOf("/", false, false));
-            entry->setAttribute("family", familyFor(name, row->getStringAttribute("category")));
+            entry->setAttribute("family", profile.isGpo5?gpo5Family(name,row->getStringAttribute("category")):familyFor(name,row->getStringAttribute("category")));
             entry->setAttribute("path", relative);
             entry->setAttribute("regions", count);
             entry->setAttribute("reviewPresetSha256", hash);
@@ -233,8 +367,8 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         {
             checkCancel();
             const auto& preset = presets[static_cast<std::size_t>(index++)];
-            require(recovery::checksum(preset.input, cancel) == preset.hash, "Candidate changed during assembly.");
-            auto xml = readXml(preset.input, 40ll * 1024 * 1024);
+            verifyCandidate(in.review,preset.input,entry->getStringAttribute("name"),preset.hash,cancel);
+            auto xml = readPresetXml(preset.input);
             xml->setAttribute("sourceLibrary", profile.id);
             xml->setAttribute("preset", staging.getChildFile(preset.path).getFileNameWithoutExtension());
             std::vector<File> sampleFiles;
@@ -250,7 +384,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             }
             const auto out = staging.getChildFile(preset.path);
             require(xml->writeTo(out), "Could not write portable preset.");
-            const auto reopened = readXml(out, 40ll * 1024 * 1024);
+            const auto reopened = readPresetXml(out);
             require(xml->isEquivalentTo(reopened.get(), false), "Preset programming changed on write.");
             sampler::Instrument instrument;
             require(sampler::Plugin::preparePreset(out, {}, instrument, &cancel).wasOk()
@@ -277,6 +411,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         require(!target.exists() && !target.isSymbolicLink(), "Destination is already occupied.");
         fs::rename(recovery::localPath(staging), recovery::localPath(target));
         summary.root = target;
+        summary.programs=profile.programs;summary.regions=regions;summary.sourceRecordings=profile.recordings;
         return Result::ok();
     }
     catch (const std::exception& e)
@@ -285,6 +420,16 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         if (staging != File() && !staging.deleteRecursively()) message += "\nRemove abandoned staging folder: " + staging.getFullPathName();
         return Result::fail(message);
     }
+}
+
+// Determine the profile from the actual selected report, never its folder name.
+inline Result assembleSelected(AssemblyInputs in,std::atomic<bool>& cancel,std::atomic<int>& progress,AssemblyResult& summary)
+{
+    try{
+        canonicalReview(in);
+        auto report=readXml(in.report,32ll*1024*1024);
+        return assemble(in,reviewProfile(*report),cancel,progress,summary);
+    }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
 }
 
 // Registration and rescan verify the complete package before publishing catalog entries.
@@ -310,6 +455,12 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
         require(media->getNumChildElements() == gpo4.recordings && programs->getNumChildElements() == gpo4.programs
                 && manifest->getIntAttribute("regions") == gpo4.regions,
                 "GPO4 package is missing part of its accepted Standard inventory.");
+    if(id==gpo5.id)
+        require(media->getNumChildElements()==gpo5.recordings&&programs->getNumChildElements()==gpo5.programs
+            &&manifest->getIntAttribute("regions")==gpo5.regions
+            &&manifest->getIntAttribute("uniqueRecordings")==gpo5UniqueRecordings
+            &&manifest->getStringAttribute("translatorRevision")=="NL7.4.8.1",
+            "GPO5 package is missing part of its accepted Standard inventory.");
     std::map<String, String> recordings;
     std::set<String> hashes, paths, ids, used;
     int64 bytes = 0;
@@ -348,10 +499,9 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
                 && !rel.containsAnyOf("/\\") && paths.insert(rel.toLowerCase()).second,
                 "Invalid library instrument identity or path.");
         const auto preset = canonical.getChildFile(rel);
-        require(preset.hasFileExtension("studiosampler") && safeFile(canonical, preset)
-                && sha(row->getStringAttribute("sha256"))
-                && recovery::checksum(preset, cancel) == row->getStringAttribute("sha256"), "Library preset missing or changed.");
-        const auto presetXml = readXml(preset, 40ll * 1024 * 1024);
+        require(preset.hasFileExtension("studiosampler"),"Invalid native library preset extension.");
+        verifyCandidate(canonical,preset,row->getStringAttribute("name"),row->getStringAttribute("sha256"),cancel);
+        const auto presetXml = readPresetXml(preset);
         require(presetXml->hasTagName("STUDIO_SAMPLER") && presetXml->getStringAttribute("sourceLibrary") == id
                 && presetXml->getStringAttribute("sourceInstrument") == sourceId, "Library preset identity mismatch.");
         std::set<String> expected, actual;

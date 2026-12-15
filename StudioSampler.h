@@ -13,6 +13,13 @@ namespace studio::sfz { struct Document; struct SourceSyntax; }
 
 namespace studio::sampler
 {
+// Shared document limits: assembly, registration and playback must agree.
+inline constexpr int legacyPresetBytes = 40 * 1024 * 1024;
+inline constexpr int maxPresetBytes = 128 * 1024 * 1024; // Schema 14: 8,192 modulation-heavy regions.
+inline int presetByteLimit(const juce::XmlElement& xml)
+{
+    return xml.getIntAttribute("version") >= 14 ? maxPresetBytes : legacyPresetBytes;
+}
 struct SampleZone
 {
     juce::File file;
@@ -48,6 +55,7 @@ struct Instrument
 {
     juce::String name { "Studio Sampler" }, preset;
     bool dirty = false;
+    bool compactStreaming = false; // Explicit native preset layout preference.
     juce::String sourceLibrary, sourceInstrument;
     std::optional<std::array<float,2>> sourceStageHint; // normalized native x/depth; user opt-in placement
     Settings settings;
@@ -176,6 +184,12 @@ public:
         std::function<juce::Result(studio::sfz::Document&)> reviewSourceRepair; // Local evidence only; no source mutation.
         const studio::sfz::SourceSyntax* sourceSyntax = nullptr;
         bool controllerOffsets = false;
+        bool extendedSourceVolume = false; // GPO5 review: retain authored gain using existing source headroom.
+        bool gpo5OffsetControl = false; // Scoped vendor GUI parameter 260 mapping.
+        bool compactStreaming = false; // Review-only dense sample collection.
+        bool planOffsetPreloads = false; // One immutable maximum prefix per recording during import.
+        bool mergeCompleteSequenceScopes = false; // Review-only fallback, still require complete equal coverage.
+        bool reviewedPiano = false; // Exact local attack-only piano mapping, native damper policy.
     };
     static juce::Result prepareSfz (const juce::File&, const Instrument& cache, Instrument&, juce::String& report,
                                    std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr,
