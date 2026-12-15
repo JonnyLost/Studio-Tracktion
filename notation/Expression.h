@@ -106,8 +106,9 @@ inline Result applyWrittenTechniques (te::MidiClip& clip, UndoManager& undo, boo
     for (auto state : owned) noteart::assign (state, nullptr, &undo);
     for (const auto& [state, mapping] : plan)
     {
-        noteart::assign (state, &mapping, &undo);
-        state.setProperty (techniqueOwned, true, &undo);
+        auto mutableState = state; // ValueTree handle shares the original node.
+        noteart::assign (mutableState, &mapping, &undo);
+        mutableState.setProperty (techniqueOwned, true, &undo);
     }
     if (const auto result = noteart::rebuild (clip, &undo); result.failed())
     {
