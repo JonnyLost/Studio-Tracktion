@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval' 'unsafe-eval'; worker-src blob:; img-src blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'">
+<title>Studio Notation</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<header><strong><span>𝄞</span> Studio Notation</strong><div id="mode">Opening score…</div>
+<button id="reload" class="host">Piano Roll</button><button id="open">Open MusicXML</button><button id="save">Export MusicXML</button>
+<input id="file" type="file" accept=".musicxml,.xml" hidden></header>
+<nav>
+<button id="undo" title="Undo">↶ Undo</button><button id="redo" title="Redo">↷ Redo</button>
+<i></i><button id="select" class="active">Select</button><button id="note">♪ Note</button>
+<button id="rest" class="free">Rest</button>
+<select id="duration" aria-label="Note duration"><option value="2">Whole</option><option value="3">Half</option><option selected value="4">Quarter</option><option value="5">Eighth</option><option value="6">16th</option></select>
+<i></i><button id="pages" class="active">Pages</button><button id="line">Continuous</button>
+<div class="space"></div><button id="less" aria-label="Zoom out">−</button><output id="zoom">100%</output><button id="more" aria-label="Zoom in">+</button>
+</nav>
+<main>
+<section id="view"><div id="paper"></div></section>
+<aside>
+<h3>Score</h3><h2 id="title">Loading…</h2><p id="summary"></p>
+<div class="linked">
+<button id="play">▶ Play</button> <button id="stop">■ Stop</button>
+<h3>Performed note</h3><select id="event" aria-label="Performed note"></select>
+<label>Entry pitch <input type="number" min="0" max="127" id="pitch" value="60"></label>
+<p id="profile"></p>
+</div>
+<h3>Selection</h3><p id="object">Select a note or rest</p>
+<div class="row"><button id="down">↓ Pitch</button><button id="up">↑ Pitch</button></div>
+<div class="row linked"><button id="earlier">← 1/16</button><button id="later">1/16 →</button></div>
+<div class="row"><button id="delete">Delete</button><button id="next" class="free">Next →</button></div>
+<label class="free">Voice <select id="voice"><option value="">Choose</option><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+<h3>Expression</h3>
+<label>Dynamic <select id="dynamic"><option value="">Add</option><option>pp</option><option>p</option><option>mp</option><option>mf</option><option>f</option><option>ff</option></select></label>
+<label>Articulation <select id="art"><option value="">Add</option><option>accent</option><option>staccato</option><option>tenuto</option></select></label>
+<div class="free">
+<h3>Staff</h3>
+<label>Clef <select id="clef"><option value="">Choose</option><option value="0">Treble</option><option value="10">Alto</option><option value="11">Tenor</option><option value="20">Bass</option></select></label>
+<label>Key <select id="key"><option value="">Choose</option></select></label>
+<label>Meter <select id="meter"><option value="">Choose</option><option>2/4</option><option>3/4</option><option>4/4</option><option>5/4</option><option>6/8</option><option>9/8</option></select></label>
+</div>
+</aside></main>
+<footer><span id="status" role="status">Loading local engraving engine…</span><span id="where"></span></footer>
+<script src="score.js"></script><script src="engine.js"></script><script src="editor.js"></script>
+</body></html>

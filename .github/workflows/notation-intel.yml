@@ -1,0 +1,86 @@
+name: Studio Notation Intel experiment
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/studio-notation-engine-n0]
+    paths: ['notation/**', 'Studio.cpp', 'PianoRoll.h', 'CMakeLists.txt', '.github/workflows/notation-intel.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 55
+    env:
+      STUDIO_CONFIG: Release
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stage verified offline engine
+        run: python3 notation/stage.py "$RUNNER_TEMP/score"
+      - name: Fetch pinned Tracktion Engine and JUCE
+        run: |
+          git init "$RUNNER_TEMP/tracktion-engine"
+          git -C "$RUNNER_TEMP/tracktion-engine" remote add origin https://github.com/Tracktion/tracktion_engine.git
+          git -C "$RUNNER_TEMP/tracktion-engine" fetch --depth 1 origin c6293127cdc0a8488aea2ae0907f4709ee89c228
+          git -C "$RUNNER_TEMP/tracktion-engine" checkout --detach FETCH_HEAD
+          git -C "$RUNNER_TEMP/tracktion-engine" -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1
+      - name: Configure and build Studio
+        id: studio-build
+        run: |
+          # Reuse the runner's installed tools and libraries. Upgrading glib
+          # on Sonoma can pull a Python upgrade that conflicts with the
+          # runner's preinstalled framework and aborts before compilation.
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1
+          if ! command -v cmake >/dev/null; then brew install cmake; fi
+          if ! command -v pkg-config >/dev/null; then brew install pkg-config; fi
+          for formula in glib libogg libvorbis flac opus; do
+            if ! brew list --versions "$formula" >/dev/null 2>&1; then
+              brew install "$formula"
+            fi
+            prefix="$(brew --prefix "$formula")"
+            export PKG_CONFIG_PATH="$prefix/lib/pkgconfig:$prefix/share/pkgconfig:${PKG_CONFIG_PATH:-}"
+          done
+          cmake --version
+          cmake -DTEST_ROOT="$RUNNER_TEMP/studio-notice-tests" -P tests/DependencyNoticesTests.cmake
+          pkg-config --modversion glib-2.0 ogg vorbis vorbisenc flac opus
+          tools/soundfont/build-dependency.sh "$RUNNER_TEMP/soundfont" -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+          # Exercise the installed, unbundled runtime before the full build.
+          # This must work without DYLD_LIBRARY_PATH or fallback to Homebrew.
+          cmake -S . -B "$RUNNER_TEMP/soundfont-smoke" \
+            -DSTUDIO_SOUNDFONT_ENGINE_ONLY=ON -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/soundfont/install" \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+          cmake --build "$RUNNER_TEMP/soundfont-smoke" --target StudioSoundFontTests --parallel 3
+          ctest --test-dir "$RUNNER_TEMP/soundfont-smoke" --output-on-failure --no-tests=error
+          cmake -S . -B build -G Xcode \
+            -DTRACKTION_ROOT="$RUNNER_TEMP/tracktion-engine" -DSTUDIO_OPTIMIZE_PROJECT_XML=ON -DSTUDIO_NOTATION=ON -DSTUDIO_NOTATION_ENGINE="$RUNNER_TEMP/score/engine.js" \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/soundfont/install" \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+          cmake --build build --config "$STUDIO_CONFIG" --target Studio --parallel 4
+          test "$(lipo -archs build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/MacOS/Studio)" = x86_64
+      - name: Bundle native SoundFont playback dependency
+        run: |
+          cmake -DSTUDIO_APP="$PWD/build/Studio_artefacts/$STUDIO_CONFIG/Studio.app" -DSOUNDFONT_LIBRARY_DIRS="$RUNNER_TEMP/soundfont/install/lib" -P cmake/BundleSoundFont.cmake
+          mkdir -p build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/Resources/Licenses
+          cp cmake/FluidSynth-LICENSE.txt build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/Resources/Licenses/
+          codesign --force --deep --sign - build/Studio_artefacts/$STUDIO_CONFIG/Studio.app
+      - name: Verify Studio native document bundle
+        run: |
+          app=build/Studio_artefacts/Release/Studio.app
+          tools/verify-intel-studio.sh "$app"
+          for f in index.html engine.js editor.js style.css score.js; do
+            test -s "$app/Contents/Resources/Notation/$f"
+          done
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --keepParent "$app" Studio-Notation-Intel.zip
+          git archive -o Studio-source.zip HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Studio-Notation-Intel-experimental
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            Studio-Notation-Intel.zip
+            Studio-source.zip
+            LICENSE
+            notation/NOTICE.md

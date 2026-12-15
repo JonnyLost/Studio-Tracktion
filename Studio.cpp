@@ -15,6 +15,9 @@ using namespace tracktion::literals;
 #include "PluginWindow.h"
 #include "MidiMonitor.h"
 #include "PianoRoll.h"
+#if STUDIO_NOTATION
+ #include "notation/Window.h"
+#endif
 #include "AudioEditor.h"
 #include "MusicalRuler.h"
 #include "MusicalTransport.h"
@@ -1268,6 +1271,9 @@ public:
 
     ~StudioView() override
     {
+       #if STUDIO_NOTATION
+        notationWindow.reset();
+       #endif
         const auto shutdownStarted=Time::getMillisecondCounterHiRes();
         stopOstinato("Audition stopped.");
         if(ostinatoWindow)ostinatoWindow->setLookAndFeel(nullptr);
@@ -2490,7 +2496,7 @@ public:
         mTransportLarge, mCompact, mSplit, mExpanded,
         mPerformanceFull, mPerformanceArticulation, mPerformanceNone,
         mAboutStudio, mKeyboardHelp, mSettings, mAtelier, mOpenSelectedInstrument, mRooms, mVirtualMics, mInstrumentDesigner, mUseInstrumentProfile, mUniversalInstrument, mDetachInstrumentProfile, mArmPerformanceWrite, mCancelPerformanceWrite, mTranslateInstrumentProfile, mOstinato, mProjectBackups, mRecoverySnapshot, mCloseProject, mRevertProject, mProjectInfo,
-        mRecoverySettings, mSaveTemplate, mTemplateArtwork, mCollectAudio, mMissingAudio, mEnableAudioInput
+        mRecoverySettings, mSaveTemplate, mTemplateArtwork, mCollectAudio, mMissingAudio, mEnableAudioInput, mNotation
     };
 
     PopupMenu applicationMenu (int index)
@@ -2553,6 +2559,9 @@ public:
                 add (mBrowser, "Instrument Browser  (Command-5)");
                 add (mOpenSelectedInstrument, "Open Selected Instrument  (Command-6)", canRunWorkflowCommand (studio::WorkflowCommand::instrument));
                 add (mPiano, "Piano Roll  (Command-1)");
+               #if STUDIO_NOTATION
+                add (mNotation, "Studio Notation (Experimental)...", project);
+               #endif
                 add (mAudioEditor, "Audio Editor");
                 add (mOstinato, "Ostinato Engine...", project);
                 add (mStage, "Stage  (Command-3)");
@@ -2766,6 +2775,17 @@ public:
             case mOstinato: showOstinato(); break;
             case mRooms: runWorkflowCommand (studio::WorkflowCommand::rooms); break;
             case mVirtualMics: runWorkflowCommand (studio::WorkflowCommand::microphones); break;
+           #if STUDIO_NOTATION
+            case mNotation:
+                if (! notationWindow)
+                    notationWindow = std::make_unique<studio::notation::Window> (piano, [this] (bool start)
+                    {
+                        if (start) play.onClick(); else stop.onClick();
+                    });
+                notationWindow->setVisible (true);
+                notationWindow->toFront (true);
+                break;
+           #endif
             case mPiano: showWorkspace (Workspace::piano); break;
             case mAudioEditor: showWorkspace (Workspace::audioEditor); break;
             case mStage: showWorkspace (Workspace::stage); break;
@@ -3215,6 +3235,9 @@ private:
     unsigned workspaceTicks = 0;
     StudioMidiMonitor monitor;
     StudioPianoRoll piano;
+   #if STUDIO_NOTATION
+    std::unique_ptr<studio::notation::Window> notationWindow;
+   #endif
     StudioAudioEditor audioEditor;
     std::unique_ptr<MidiMonitorWindow> monitorWindow;
     TextButton monitorButton { "MIDI Monitor" };

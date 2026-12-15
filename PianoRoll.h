@@ -22,6 +22,10 @@ public:
     void setClip (te::MidiClip::Ptr);
     void setComparisonClips (const juce::Array<te::MidiClip*>& selectedClips);
     te::MidiClip* getClip() const noexcept { return clip.get(); }
+   #if STUDIO_NOTATION
+    juce::ValueTree scoreSelection() const { return selectedNote; }
+    void selectFromScore (juce::ValueTree note) { selectOnlyNote (note); repaint(); }
+   #endif
     void refresh();
     void setEditingEnabled (bool);
     void setTransportPosition (tracktion::TimePosition);

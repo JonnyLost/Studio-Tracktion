@@ -751,6 +751,10 @@ if(APPLE)
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioDocuments.plist" studio_document_plist)
     list(APPEND studio_document_args PLIST_TO_MERGE "${studio_document_plist}")
 endif()
+option(STUDIO_NOTATION "Experimental offline notation (macOS research only)" OFF)
+if(STUDIO_NOTATION AND NOT APPLE)
+    message(FATAL_ERROR "The experimental Studio notation host requires macOS WebKit")
+endif()
 juce_add_gui_app(Studio
     ${studio_icon_args}
     ${studio_document_args}
@@ -806,7 +810,7 @@ target_include_directories(Studio PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE
 target_compile_features(Studio PRIVATE cxx_std_20)
 target_compile_definitions(Studio PRIVATE
     JUCE_PLUGINHOST_AU=1 JUCE_MODAL_LOOPS_PERMITTED=1
-    JUCE_STRICT_REFCOUNTEDPOINTER=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0
+    JUCE_STRICT_REFCOUNTEDPOINTER=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=$<BOOL:${STUDIO_NOTATION}>
     TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1)
 target_link_libraries(Studio PRIVATE
     StudioSoundFontEngine StudioNativeSynth ObsidianData StudioSynthData StudioEnvironmentsAssets StudioStageAssets Threads::Threads
@@ -814,6 +818,17 @@ target_link_libraries(Studio PRIVATE
     juce::juce_audio_devices juce::juce_audio_processors juce::juce_audio_utils juce::juce_dsp juce::juce_cryptography)
 if(APPLE)
     enable_language(OBJCXX)
+    if(STUDIO_NOTATION)
+        set(STUDIO_NOTATION_ENGINE "" CACHE FILEPATH "Offline engine.js from notation/stage.py")
+        if(NOT EXISTS "${STUDIO_NOTATION_ENGINE}")
+            message(FATAL_ERROR "Run python3 notation/stage.py <build-assets> and specify STUDIO_NOTATION_ENGINE")
+        endif()
+        set(notation_assets notation/index.html notation/score.js notation/editor.js notation/style.css "${STUDIO_NOTATION_ENGINE}")
+        set_source_files_properties(${notation_assets} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/Notation)
+        target_sources(Studio PRIVATE notation/Window.cpp ${notation_assets})
+        target_compile_definitions(Studio PRIVATE STUDIO_NOTATION=1)
+        target_link_libraries(Studio PRIVATE juce::juce_gui_extra "-framework WebKit")
+    endif()
     target_sources(Studio PRIVATE macos/StudioDocuments.mm macos/StudioWeather.mm macos/StudioListening.mm macos/StudioAudioPermission.mm macos/StudioLiveEnvironment.mm macos/StudioDeskVideo.mm assets/StudioDocument.icns)
     set_source_files_properties(macos/StudioWeather.mm macos/StudioListening.mm macos/StudioAudioPermission.mm macos/StudioDeskVideo.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc -std=c++17")
     target_link_libraries(Studio PRIVATE "-framework CoreLocation" "-framework Foundation" "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo")
