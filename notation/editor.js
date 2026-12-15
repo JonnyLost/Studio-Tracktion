@@ -26,42 +26,48 @@ async function loadScore(xml,link=null) {
     const preserveEntry=!!link && document.body.classList.contains('bound');
     validate(xml);
     statusText('Engraving…');
-    const bytes=new TextEncoder().encode(xml);
-    // Keep the local worker warm between clip revisions.
-    if (engine && link && document.body.classList.contains('bound')) {
-        await engine.rpc('destroy',[]);
-        await engine.rpc('load',['musicxml',bytes,[],true],[bytes.buffer]);
-    } else {
-        const previous=engine;
-        engine=await Engraver.load('musicxml',bytes);
-        previous?.destroy(false);
+    const canvas=$('view');
+    canvas.setAttribute('aria-busy','true');
+    try {
+        const bytes=new TextEncoder().encode(xml);
+        // Keep the local worker warm between clip revisions.
+        if (engine && link && document.body.classList.contains('bound')) {
+            await engine.rpc('destroy',[]);
+            await engine.rpc('load',['musicxml',bytes,[],true],[bytes.buffer]);
+        } else {
+            const previous=engine;
+            engine=await Engraver.load('musicxml',bytes);
+            previous?.destroy(false);
+        }
+        await engine.setLayoutMode(layout);
+        writing=false;
+        clip=link;
+        document.body.classList.toggle('bound',!!clip);
+        $('mode').textContent=clip?(clip.ensemble?'Tracktion / Ensemble':'Tracktion / Selected region'):'MusicXML / Written score';
+        if (!clip) {tick=-1;send('detach');}
+        dirty=false;
+        if(!preserveEntry) {
+            entryBeat=0;
+            lastStep=null;
+            tool('select');
+        }
+        await render();
+        if (clip) {
+            $('picture-row').hidden=!(clip.picture?.length);
+            $('picture').replaceChildren(new Option('Go to cue or hit',''),
+                ...(clip.picture||[]).map(([at,label,tc])=>new Option(label+' · '+tc,at)));
+            $('part').replaceChildren(...written.parts.map(p=>new Option(p.name,p.id)));
+            if(!written.parts.some(p=>p.id===entryPart)) entryPart=written.parts[0].id;
+            selectStaff(written.events.find(e=>e.id===clip.selected)?.part||entryPart,clip.selected);
+            const notice=[];
+            if(clip.omitted) notice.push(clip.omitted+' other regions omitted.');
+            if(written.excluded) notice.push(written.excluded+' notes exceed four voices.');
+            markEntry();
+            statusText(notice.join(' ')||(mode==='note'?'Click a staff or enter A–G.':'Shift-click a bar to seek. Space uses the Studio transport.'));
+        } else statusText('Select a note to edit. Option-click in Note mode to add a chord tone.');
+    } finally {
+        canvas.removeAttribute('aria-busy');
     }
-    await engine.setLayoutMode(layout);
-    writing=false;
-    clip=link;
-    document.body.classList.toggle('bound',!!clip);
-    $('mode').textContent=clip?(clip.ensemble?'Tracktion / Ensemble':'Tracktion / Selected region'):'MusicXML / Written score';
-    if (!clip) {tick=-1;send('detach');}
-    dirty=false;
-    if(!preserveEntry) {
-        entryBeat=0;
-        lastStep=null;
-        tool('select');
-    }
-    await render();
-    if (clip) {
-        $('picture-row').hidden=!(clip.picture?.length);
-        $('picture').replaceChildren(new Option('Go to cue or hit',''),
-            ...(clip.picture||[]).map(([at,label,tc])=>new Option(label+' · '+tc,at)));
-        $('part').replaceChildren(...written.parts.map(p=>new Option(p.name,p.id)));
-        if(!written.parts.some(p=>p.id===entryPart)) entryPart=written.parts[0].id;
-        selectStaff(written.events.find(e=>e.id===clip.selected)?.part||entryPart,clip.selected);
-        const notice=[];
-        if(clip.omitted) notice.push(clip.omitted+' other regions omitted.');
-        if(written.excluded) notice.push(written.excluded+' notes exceed four voices.');
-        markEntry();
-        statusText(notice.join(' ')||(mode==='note'?'Click a staff or enter A–G.':'Shift-click a bar to seek. Space uses the Studio transport.'));
-    } else statusText('Select a note to edit. Option-click in Note mode to add a chord tone.');
 }
 
 function selectStaff(part,id) {
@@ -253,7 +259,10 @@ function beatAt(measure,x) {
     return Math.max(timeOf(bar.first),Math.min(timeOf(bar.last)-quantum,Math.round((a+(b-a)*fraction)/quantum)*quantum));
 }
 function markEntry() {
-    if(!clip || mode==='select') return marker('entry-mark');
+    if(!clip || mode==='select') {
+        $('entry-location').textContent='';
+        return marker('entry-mark');
+    }
     const part=written.parts.findIndex(p=>p.id===entryPart);
     const bar=written.bars.find(b=>entryBeat>=timeOf(b.first) && entryBeat<timeOf(b.last));
     const measure=bar && measures.find(m=>Math.abs(m.writtenTick-engineTick(bar.first))<.6);
@@ -420,6 +429,7 @@ $('earlier').onclick=()=>send('move',{steps:0,delta:-.25});
 $('later').onclick=()=>send('move',{steps:0,delta:.25});
 $('event').onchange=()=>{choose($('event').value);if($('event').value)send('select');};
 for(const id of ['select','note','rest']) $(id).onclick=()=>{
+    if($('view').hasAttribute('aria-busy')) return;
     tool(id);
     $('view').focus({preventScroll:true});
 };
@@ -491,7 +501,7 @@ for(const [id,fn] of Object.entries(actions)) $(id).onchange=()=>{
 document.addEventListener('keydown',e=>{
     if(e.target.closest('input,select,button,summary,dialog,[contenteditable]') ||
         document.querySelector('dialog[open]')) return;
-    if(e.target.closest('#view') && !e.altKey && !e.metaKey && !e.ctrlKey && engine) {
+    if(e.target.closest('#view') && !$('view').hasAttribute('aria-busy') && !e.altKey && !e.metaKey && !e.ctrlKey && engine) {
         const key=e.key.toLowerCase();
         if(key==='n'||key==='r') {
             e.preventDefault();

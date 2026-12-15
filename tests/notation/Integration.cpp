@@ -288,7 +288,9 @@ int Window::runTest()
         document.getElementById('score-bpm').value='108';
         document.getElementById('score-setup-form').requestSubmit();
     )JS");
-    if (! check ("!!(clip?.name==='Morning quartet' && written?.parts.length===4 && pages[0]?.img)"))
+    if (! check ("!!(clip?.name==='Morning quartet' && written?.parts.length===4 && pages[0]?.img?.complete "
+                 "&& !$('view').hasAttribute('aria-busy') && $('title').textContent==='Morning quartet' "
+                 "&& staffBands.length>=4)"))
         return fail ("New Score form created a linked quartet");
     te::MidiClip* first = nullptr;
     int instrumentTracks = 0;
@@ -305,13 +307,29 @@ int Window::runTest()
     auto& entered = first->getSequence();
     window.browser.evaluateJavascript (R"JS(
         document.getElementById('note').click();
-        const firstSegment=segments[0], firstMeasure=measures[0];
-        const firstBand=bandFor(firstMeasure,firstMeasure.y,0);
-        queue(()=>point(firstSegment.page,firstSegment.x,firstBand.y,false));
+        queue(async()=>{
+            const firstSegment=segments[0], firstMeasure=measures[0];
+            const firstBand=bandFor(firstMeasure,firstMeasure.y,0);
+            await point(firstSegment.page,firstSegment.x,firstBand.y,false);
+        });
     )JS");
-    if (! wait ([&] { return entered.getNumNotes() == 1; }, 100) || entered.getNote (0)->getNoteNumber() != 77
+    if (! wait ([&] { return entered.getNumNotes() == 1; }, 100))
+    {
+        window.browser.evaluateJavascript (
+            "[$('status').textContent,mode,entryBeat,staffBands.length,clip?.revision].join(' | ')", [] (auto result)
+        {
+            if (const auto* value = result.getResult())
+                std::fprintf (stderr, "Staff entry UI: %s\n", value->toString().toRawUTF8());
+        });
+        MessageManager::getInstance()->runDispatchLoopUntil (500);
+        return fail ("staff entry did not insert a real Tracktion note");
+    }
+    if (entered.getNote (0)->getNoteNumber() != 77
         || entered.getNote (0)->state["studioWrittenPitch"].toString() != "F5")
-        return fail ("staff-based pitch entry created a real Tracktion note");
+    {
+        std::fprintf (stderr, "Staff entry pitch %d\n", entered.getNote (0)->getNoteNumber());
+        return fail ("staff-based pitch or spelling");
+    }
     if (! check ("entryBeat===1 && !!document.getElementById('entry-mark')"))
         return fail ("staff-entry cursor advanced after the edit was acknowledged");
     window.browser.evaluateJavascript (R"JS(queue(()=>stepByLetter('c',false)))JS");

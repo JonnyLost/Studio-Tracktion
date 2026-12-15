@@ -30,6 +30,8 @@ label{font-size:.9rem;justify-content:space-between}
 label select,label input{width:7.45rem}
 #event{width:100%}
 #view{overflow:auto;flex:1;background:var(--well)}
+#view[aria-busy]{cursor:progress}
+#view[aria-busy] #paper{pointer-events:none}
 #paper{min-width:100%;width:max-content;padding:1.8rem}
 .sheet{position:relative;margin:0 auto 1.6rem;background:#fffdf7;box-shadow:0 3px 14px #10161e66}
 img{display:block;width:100%;user-select:none}
@@ -53,6 +55,6 @@ dialog::backdrop{background:#0008}
 
 #entry-mark{position:absolute;width:3px;background:var(--focus);pointer-events:none;z-index:2;opacity:.85}
 .entry-controls{padding:.6rem 0;border-bottom:1px solid var(--edge)}
-.entry-controls output{display:block;min-height:1.5em;color:var(--muted)}
+.entry-controls output{display:block;width:auto;min-height:1.5em;text-align:left;color:var(--muted)}
 #score-setup{max-height:min(90vh,700px);overflow:auto}
 nav button[aria-pressed="true"]{background:var(--accent);color:#191919}
