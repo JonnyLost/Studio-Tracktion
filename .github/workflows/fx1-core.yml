@@ -8,6 +8,7 @@ on:
       - integration/studio-unified-u241
       - integration/studio-unified-u25
       - integration/studio-unified-u26
+      - integration/studio-unified-u27
   workflow_dispatch:
 jobs:
   core:

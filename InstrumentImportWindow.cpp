@@ -356,12 +356,12 @@ void ImportWindow::startVerification(const File& raw,const File& wav,String suff
 void ImportWindow::chooseNativeGpo()
 {
     if(task||chooser)return;
-    choosePath("Choose GPO4 folder containing Banks and Instruments",true,[this](File installation){
-        choosePath("Choose NL1 converted WAV folder (Full Orchestra)",true,[this,installation](File wavs){
-            choosePath("Choose NL1.2 Sample Conversion JSON (not Analysis)",false,[this,installation,wavs](File conversionReport){
-                choosePath("Choose separate NL4 review output parent",true,[this,installation,wavs,conversionReport](File output){
+    choosePath("Choose GPO4 or GPO5 folder containing Banks and Instruments",true,[this](File installation){
+        choosePath("Choose converted WAV folder (full original hierarchy)",true,[this,installation](File wavs){
+            choosePath("Choose GPO4 conversion JSON or reconciled GPO5 NL7.2 JSON",false,[this,installation,wavs](File conversionReport){
+                choosePath("Choose separate native translation review output parent",true,[this,installation,wavs,conversionReport](File output){
                     const auto safe=Component::SafePointer<ImportWindow>(this);
-                    auto* dialog=new AlertWindow("GPO4 Standard native translation",
+                    auto* dialog=new AlertWindow("Garritan Standard native translation",
                         "Original definitions and WAV files are read-only. All candidates remain outside the registered library. "
                         "The strict mode blocks unsupported programming; review mode permits documented approximations, never omitted regions or missing recordings. "
                         "Neither mode certifies ARIA fidelity.",MessageBoxIconType::NoIcon);
@@ -380,24 +380,33 @@ void ImportWindow::chooseNativeGpo()
 void ImportWindow::chooseNativeAssembly()
 {
     if(task||chooser)return;
-    choosePath("Choose the complete NL4.3 review folder",true,[this](File review){
-        choosePath("Choose recovered GPO4 WAV folder",true,[this,review](File wavs){
-            choosePath("Choose the NL1.2 Sample Conversion JSON",false,[this,review,wavs](File conversion){
-                choosePath("Choose where to create the GPO4 Standard library folder",true,[this,review,wavs,conversion](File destination){
+    choosePath("Choose the successful review's Translation Report.xml",false,[this](File selectedReport){
+        String description;
+        const auto preflight=nativeLibrary::preflightReport(selectedReport,description);
+        if(preflight.failed()){
+            status.setText("Review report rejected before assembly.",dontSendNotification);
+            results.setText(preflight.getErrorMessage(),false);refreshButtons();return;
+        }
+        const auto review=selectedReport.getParentDirectory();
+        status.setText("Review accepted. Choose the verified sample folder.",dontSendNotification);
+        results.setText(description,false);
+        choosePath("Choose recovered or converted WAV folder",true,[this,review,selectedReport](File wavs){
+            choosePath("Choose the verified Sample Conversion JSON",false,[this,review,selectedReport,wavs](File conversion){
+                choosePath("Choose a separate parent folder for the native library",true,[this,review,selectedReport,wavs,conversion](File destination){
                     if(task)return;
                     inventory={};instruments.clear(dontSendNotification);report=File();results.clear();
                     task=std::make_unique<Task>();auto* job=task.get();job->kind=Task::Kind::nativeAssembly;
-                    job->worker=std::thread([job,review,wavs,conversion,destination]{
+                    job->worker=std::thread([job,review,selectedReport,wavs,conversion,destination]{
                         const auto start=Time::getMillisecondCounterHiRes();
                         nativeLibrary::AssemblyResult summary;
-                        const auto result=nativeLibrary::assemble({review,review.getChildFile("Translation Report.xml"),wavs,conversion,destination},
-                            nativeLibrary::gpo4,job->progress.cancelled,job->progress.completed,summary);
+                        const auto result=nativeLibrary::assembleSelected({review,selectedReport,wavs,conversion,destination},
+                            job->progress.cancelled,job->progress.completed,summary);
                         job->error=result.getErrorMessage();
                         if(result.wasOk())
                         {
                             job->report=summary.root.getChildFile("Library.xml");
                             job->installed.add(summary.root.getFullPathName()
-                                +"\n295 instruments | 25,568 regions | 3,282 recording paths | "+String(summary.recordings)+" unique WAV contents"
+                                +"\n"+String(summary.programs)+" instruments | "+String(summary.regions)+" regions | "+String(summary.sourceRecordings)+" recording paths | "+String(summary.recordings)+" unique WAV contents"
                                 +"\nRecording pool: "+String(summary.after)+" bytes | Savings: "+String(summary.before-summary.after)+" bytes"
                                 +"\nTotal library: "+String(summary.packageBytes)+" bytes"
                                 +"\nElapsed: "+String((Time::getMillisecondCounterHiRes()-start)*.001,1)+" seconds"
@@ -405,7 +414,7 @@ void ImportWindow::chooseNativeAssembly()
                         }
                         job->done.store(true,std::memory_order_release);
                     });
-                    status.setText("Validating GPO4 review and recording inventory…",dontSendNotification);
+                    status.setText("Validating Standard review and recording inventory…",dontSendNotification);
                     refreshButtons();startTimer(100);
                 });
             });
@@ -433,10 +442,10 @@ void ImportWindow::startNativeGpo(File installation,File wavs,File conversionRep
             +" | Verified distinct WAVs: "+String(summary.verified)
             +"\nUnprocessed: "+String(summary.programs-summary.candidates-summary.blocked)
             +"\nOutput: "+summary.directory.getFullPathName()
-            +"\nReview report before NL5. No factory registration performed.");
+            +"\nReview the compatibility report before library assembly. No factory registration performed.");
         job->done.store(true,std::memory_order_release);
     });
-    status.setText("Translating GPO4 Standard bank programs...",dontSendNotification);
+    status.setText("Translating Garritan Standard bank programs...",dontSendNotification);
     refreshButtons();startTimer(100);
 }
 
@@ -635,8 +644,8 @@ void ImportWindow::timerCallback()
     {
         const auto completed = String (task->progress.completed.load());
         status.setText (task->progress.cancelled.load() ? "Cancelling..."
-            : task->kind == Task::Kind::nativeAssembly ? "NL5 assembly checks and copies: "+completed
-            : task->kind == Task::Kind::nativeGpo ? "NL4: processed "+completed+" Standard programs"
+            : task->kind == Task::Kind::nativeAssembly ? "Native library assembly checks and copies: "+completed
+            : task->kind == Task::Kind::nativeGpo ? "Native translation: processed "+completed+" Standard programs"
             : task->kind == Task::Kind::scan ? "Scanned " + completed + " entries"
             : task->kind == Task::Kind::relink ? "Checking relocated samples..."
             : task->kind == Task::Kind::verify ? "Comparing representative recordings..."
@@ -674,7 +683,7 @@ void ImportWindow::timerCallback()
     }
     if(finished->kind==Task::Kind::nativeGpo){
         report=finished->report;
-        status.setText(cancelled?"NL4 cancelled; completed review results retained.":finished->error.isNotEmpty()?"NL4 incomplete; review error.":"NL4 translation review finished.",dontSendNotification);
+        status.setText(cancelled?"Translation cancelled; completed review results retained.":finished->error.isNotEmpty()?"Translation incomplete; review error.":"Native translation review finished.",dontSendNotification);
         results.setText(finished->error+"\n"+finished->installed.joinIntoString("\n"),false);refreshButtons();return;
     }
     if(finished->kind==Task::Kind::verify){

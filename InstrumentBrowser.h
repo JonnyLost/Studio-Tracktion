@@ -71,6 +71,7 @@ private:
         int sfBank=-1,sfProgram=-1;
         juce::String sfFingerprint;
         juce::String source; // display provenance, independent of family and playback format
+        juce::String packageId, libraryLabel, comparisonKey;
     };
 
     struct Rows final : juce::ListBoxModel
@@ -105,6 +106,9 @@ private:
     juce::String family, type, selectedKey, targetName, targetRestriction, statusMessage, hostedAppleIdentifier;
     enum class Collection { instruments, appleSounds, appleEffects };
     Collection collection = Collection::instruments;
+    juce::String packageFilter;
+    int librarySelectionId() const;
+    bool matchesPackage(const Entry&) const;
     bool nativeOnly = true; // Native-library rebuild workspace; other sources remain accessible.
     bool canCreate = false, samplerOnTarget = false, synthOnTarget = false;
     bool canInsertEffect = false, refreshing = false, compact = false;
