@@ -38,6 +38,54 @@ int main (int argc, char** argv)
     assert (review().state == Decision::ambiguous);
     written.setProperty ("studioPerformanceElement", "manual", nullptr);
     assert (review().state == Decision::namedEvent);
+    using WI = WrittenInstruction;
+    auto makeElement = [] (const char* id, const char* label)
+    {
+        // Mock user-authored binding. The review cannot emit its MIDI value.
+        return studio::designer::Element { juce::Uuid().toString(), id, label, "articulation", "button",
+                                           true, true, { "cc", 1, 27, 80 } };
+    };
+    profile.elements.clear();
+    const std::pair<const char*, const char*> marks[] {
+        { "Pizzicato", "bowed.pizzicato" }, { "Arco", "bowed.arco" },
+        { "Staccato", "phrasing.staccato" }, { "Spiccato", "bowed.spiccato" },
+        { "Marcato", "phrasing.marcato" }, { "Tremolo bowed", "bowed.tremolo-bowed" },
+        { "Con sordino", "bowed.con-sordino" }, { "Senza sordino", "bowed.senza-sordino" },
+        { "Legato", "phrasing.legato" }, { "Sustain pedal", "keyboard.sustain-pedal" }
+    };
+    for (const auto& [label, id] : marks)
+        profile.elements.push_back (makeElement (id, label));
+    const juce::ValueTree plain ("NOTE");
+    const auto profileBefore = profile;
+    const auto examine = [&] (WI kind, const char* label, ReviewOptions options = {})
+    {
+        return reviewInstruction (catalog, profile, plain, 1, kind, label, options);
+    };
+    for (const auto& [label, id] : marks)
+    {
+        const auto result = examine (WI::technique, label);
+        assert (result.state == Decision::review && result.semantic == id);
+    }
+    assert (examine (WI::technique, "Tremolo").state == Decision::unknown);
+    assert (examine (WI::slur, "slur").state == Decision::notationOnly);
+    const auto legato = examine (WI::slur, "slur", { .chosenProfileElement = profile.elements[8].id });
+    assert (legato.state == Decision::review && legato.semantic == "phrasing.legato");
+    assert (examine (WI::slur, "slur", { .chosenProfileElement = profile.elements[2].id }).state == Decision::invalidOverride);
+    assert (examine (WI::dynamic, "mf").state == Decision::notationOnly);
+    assert (examine (WI::hairpin, "Crescendo").state == Decision::notationOnly);
+    assert (examine (WI::hairpin, "Diminuendo").state == Decision::notationOnly);
+    const auto pedal = examine (WI::pedal, "Sustain pedal");
+    assert (pedal.state == Decision::review && pedal.semantic == "keyboard.sustain-pedal");
+    assert (examine (WI::pedal, "Sustain pedal", { .hasManualExpression = true }).state == Decision::manualExpression);
+    assert (examine (WI::technique, "Pizzicato", { .notationOnly = true }).state == Decision::notationOnly);
+    assert (profile == profileBefore && plain.getNumProperties() == 0);
+    auto ambiguousProfile = profile;
+    ambiguousProfile.elements.push_back (makeElement ("phrasing.staccato", "Different short stroke"));
+    const auto selectedProfileElement = ambiguousProfile.elements.back().id;
+    const auto confirmed = reviewInstruction (catalog, ambiguousProfile, plain, 1, WI::technique, "Staccato",
+                                               { .chosenProfileElement = selectedProfileElement });
+    assert (confirmed.state == Decision::review && confirmed.profileElement == selectedProfileElement);
+    std::cout << "PASS composer overrides, slur policy, exact articulations, pedal and manual-expression protection\n";
     std::cout << "PASS semantic review against " << catalog.techniqueCount() << " techniques\n";
     MidiList seq;
     juce::UndoManager um;

@@ -1,0 +1,3 @@
+PASS composer overrides, slur policy, exact articulations, pedal and manual-expression protection
+PASS semantic review against 433 techniques
+PASS Tracktion MIDI and JUCE undo, XML and performance invariants
