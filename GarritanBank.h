@@ -13,14 +13,16 @@ struct BankProgram
     sfz::MacroBindings macros;
     int priority=0; // Standard preferred to Notation.
     juce::String id,gui; // Exact source program identity for NL4.
+    int registrations=1; // GOS may register the exact same program more than once.
 };
-enum class BankProfile { legacy, gpo5Standard };
+enum class BankProfile { legacy, gpo5Standard, gosStandard };
 inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStandard=false,
                                          BankProfile profile=BankProfile::legacy)
 {
     if(!file.existsAsFile()||file.isSymbolicLink()||file.getSize()<=0||file.getSize()>2*1024*1024)
         throw std::runtime_error("Unreadable or oversized Garritan bank.");
     auto input=file.loadFileAsString().toStdString();
+    const bool gos=profile==BankProfile::gosStandard;
     // Some legacy banks contain literal <midi> inside a quoted XML
     // attribute. Escape only a literal '<' within an attribute, not tags.
     // Ignore comments as a unit so comment quotes cannot affect the parser.
@@ -36,6 +38,9 @@ inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStand
         if(quote){
             if(c==quote){quote=0;escaped+=c;}
             else if(c=='<')escaped+="&lt;";
+            // GOS has an unescaped literal ampersand followed by a space in a program name.
+            // Do not reinterpret entity references or broaden normalization for legacy banks.
+            else if(gos&&c=='&'&&i+1<input.size()&&input[i+1]==' ')escaped+="&amp;";
             else escaped+=c;
         }else{
             if(c=='<'&&i+1<input.size()&&input[i+1]=='!')
@@ -50,9 +55,9 @@ inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStand
     auto xml=juce::XmlDocument::parse(juce::String::fromUTF8(escaped.data(),int(escaped.size())));
     if(!xml||!xml->hasTagName("AriaBank")||!xml->getStringAttribute("vendor").equalsIgnoreCase("Garritan"))
         throw std::runtime_error("Not a readable Garritan AriaBank.");
-    const bool ordered=profile==BankProfile::gpo5Standard;
+    const bool ordered=profile==BankProfile::gpo5Standard||gos;
     if((strictStandard||ordered)&&!xml->getStringAttribute("product").equalsIgnoreCase(
-        ordered?"Personal Orchestra 5":"Personal Orchestra 4"))
+        gos?"Orchestral Strings":ordered?"Personal Orchestra 5":"Personal Orchestra 4"))
         throw std::runtime_error("Bank product does not match the selected Standard profile.");
     strictStandard|=ordered;
     auto define=[](const juce::XmlElement& child,sfz::MacroBindings& macros){
@@ -74,10 +79,11 @@ inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStand
         if(!program->hasTagName("AriaProgram"))continue;
         auto name=program->getStringAttribute("name");
         auto category=program->getStringAttribute("category");
-        const int priority=name.startsWithIgnoreCase("Standard/")?2:name.startsWithIgnoreCase("Notation/")?1:0;
+        const int priority=gos?2:name.startsWithIgnoreCase("Standard/")?2:name.startsWithIgnoreCase("Notation/")?1:0;
         if(strictStandard&&priority!=2)throw std::runtime_error("Non-Standard program in selected Standard bank.");
         const auto id=ordered?name:program->getStringAttribute("id");
-        if(strictStandard&&(id.isEmpty()||!ids.insert(id).second))throw std::runtime_error("Missing or duplicate Standard program ID.");
+        if(strictStandard&&id.isEmpty())throw std::runtime_error("Missing Standard program ID.");
+        if(strictStandard&&!gos&&!ids.insert(id).second)throw std::runtime_error("Duplicate Standard program ID.");
         const auto inherited=collect(*program,globals);
         int elements=0;
         for(auto* element:program->getChildIterator())if(element->hasTagName("AriaElement"))++elements;
@@ -88,7 +94,16 @@ inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStand
                 if(strictStandard)throw std::runtime_error("Invalid Standard program definition path.");
                 continue;
             }
-            programs.push_back({name,category,path,collect(*element,inherited),priority,id,program->getStringAttribute("gui")});
+            BankProgram candidate{name,category,path,collect(*element,inherited),priority,id,program->getStringAttribute("gui")};
+            if(gos&&!ids.insert(id).second){
+                auto it=std::find_if(programs.begin(),programs.end(),[&](const auto& previous){return previous.id==id;});
+                if(it==programs.end()||it->path!=candidate.path||it->category!=candidate.category
+                   ||it->gui!=candidate.gui||it->macros!=candidate.macros)
+                    throw std::runtime_error("Conflicting duplicate GOS program ID.");
+                ++it->registrations;
+                continue;
+            }
+            programs.push_back(std::move(candidate));
             if(programs.size()>8192)throw std::runtime_error("Bank program limit exceeded.");
         }
     }

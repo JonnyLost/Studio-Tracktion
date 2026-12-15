@@ -581,6 +581,35 @@ int runLibraryTest()
             return fail("NL7.3 ordered bank and override");
     }
     {
+        const auto bank=sandbox.getChildFile("Synthetic GOS bank.xml");
+        const auto xml=String(R"xml(<AriaBank vendor="Garritan" product="Orchestral Strings">
+<Define name="$layout" value="first"/>
+<Define name="$midi_legato" value="<midi> type=synthetic"/>
+<AriaProgram name="Strings/Long & Soft" gui="panel.xml"><AriaElement path="first.sfz"/></AriaProgram>
+<AriaProgram name="Strings/Long &amp; Soft" gui="panel.xml"><AriaElement path="first.sfz"/></AriaProgram>
+<Define name="$layout" value="second"/>
+<AriaProgram name="Strings/Short"><AriaElement path="short.sfz"><Define name="$layout" value="override"/></AriaElement></AriaProgram>
+</AriaBank>)xml");
+        if(!bank.replaceWithText(xml))return fail("GOS4 bank fixture");
+        const auto programs=recovery::readBank(bank,true,recovery::BankProfile::gosStandard);
+        if(programs.size()!=2||programs[0].id!="Strings/Long & Soft"||programs[0].registrations!=2
+            ||programs[0].macros.at("$layout")!="first"||programs[0].macros.at("$midi_legato")!="<midi> type=synthetic"
+            ||programs[1].macros.at("$layout")!="override"||programs[1].registrations!=1)
+            return fail("GOS4 bank normalization and duplicate provenance");
+        bool rejected=false;
+        if(!bank.replaceWithText(xml.replace("path=\"first.sfz\"/></AriaProgram>\n<Define","path=\"different.sfz\"/></AriaProgram>\n<Define")))
+            return fail("GOS4 conflicting bank fixture");
+        try{(void)recovery::readBank(bank,true,recovery::BankProfile::gosStandard);}
+        catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)return fail("GOS4 conflicting duplicate must fail");
+        rejected=false;
+        if(!bank.replaceWithText(xml.replace("Orchestral Strings","Personal Orchestra 5")))return fail("GOS4 wrong product fixture");
+        try{(void)recovery::readBank(bank,true,recovery::BankProfile::gosStandard);}
+        catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)return fail("GOS4 wrong product must fail");
+        std::puts("GOS4: scoped bank normalization, ordered definitions and duplicate provenance.");
+    }
+    {
         const auto offsetSource=sandbox.getChildFile("Offset.sfz");
         const auto region=String("<region> key=60 offset=16 offset_oncc64=128 sample=")
             +sample.getRelativePathFrom(sandbox)+"\n";
