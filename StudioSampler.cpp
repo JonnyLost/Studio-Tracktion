@@ -20,7 +20,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 20;
+constexpr int version = 21;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -63,7 +63,13 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     const bool sourceOffsets=model.settings.sourceOffsetOverride>=0||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sourceOffsetDepth!=0;});
     const bool expandedSequences=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.group>previousSequenceCapacity;});
     const bool releaseDecay=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.releaseDecay!=std::array<float,5>{};});
-    xml.setAttribute ("version", releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool gateInitials=std::any_of(model.groups.begin(),model.groups.end(),[](const auto& group){
+        const auto& g=group.playback;
+        if(g.ccInitial>=0)return true;
+        for(int i=0;i<g.extraCcCount;++i)if(g.extraCc[static_cast<std::size_t>(i)].initial>=0)return true;
+        return false;
+    });
+    xml.setAttribute ("version", gateInitials?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -90,6 +96,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         const auto& g = group.playback;
         child->setAttribute ("trigger", static_cast<int> (g.trigger)); child->setAttribute ("key", g.key);
         child->setAttribute ("cc", g.controller); child->setAttribute ("ccLow", g.ccLow); child->setAttribute ("ccHigh", g.ccHigh);
+        if(g.ccInitial>=0)child->setAttribute("ccInitial",g.ccInitial);
         child->setAttribute ("channel", g.channel); child->setAttribute ("mute", g.mute); child->setAttribute ("solo", g.solo);
         child->setAttribute ("releaseTrigger", g.releaseTrigger);
         child->setAttribute ("switchDefault", g.switchDefault);
@@ -99,7 +106,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         if(g.releaseKey)child->setAttribute("releaseKey",true);
         if(g.extraCcCount>0){
             StringArray conditions;
-            for(int i=0;i<g.extraCcCount;++i){const auto& cc=g.extraCc[static_cast<std::size_t>(i)];conditions.add(String(cc.controller)+":"+String(cc.low)+":"+String(cc.high));}
+            for(int i=0;i<g.extraCcCount;++i){const auto& cc=g.extraCc[static_cast<std::size_t>(i)];conditions.add(String(cc.controller)+":"+String(cc.low)+":"+String(cc.high)+(cc.initial>=0?":"+String(cc.initial):String()));}
             child->setAttribute("extraCC",conditions.joinIntoString(","));
         }
     }
@@ -259,6 +266,11 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
                 p.trigger = static_cast<GroupTrigger> (child->getIntAttribute ("trigger"));
                 p.key = child->getIntAttribute ("key", 24); p.controller = child->getIntAttribute ("cc", 20);
                 p.ccLow = child->getIntAttribute ("ccLow", 0); p.ccHigh = child->getIntAttribute ("ccHigh", 127);
+                if(child->hasAttribute("ccInitial")){
+                    const auto value=sfz::integer(child->getStringAttribute("ccInitial").toStdString());
+                    if(xml->getIntAttribute("version")<21||!value||*value<0||*value>127)return Result::fail("Invalid authored gate default.");
+                    p.ccInitial=*value;
+                }
                 p.channel = child->getIntAttribute ("channel"); p.mute = child->getBoolAttribute ("mute"); p.solo = child->getBoolAttribute ("solo");
                 p.releaseTrigger = child->getBoolAttribute ("releaseTrigger");
                 p.switchDefault = child->getIntAttribute ("switchDefault", -2);
@@ -271,10 +283,11 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
                         if(entries.isEmpty()||entries.size()>maxAdditionalConditions)return Result::fail("Invalid extended controller conditions.");
                         for(const auto& entry:entries){
                             StringArray parts;parts.addTokens(entry,":","");
-                            if(parts.size()!=3)return Result::fail("Invalid extended controller condition.");
+                            if(parts.size()!=3&&(parts.size()!=4||xml->getIntAttribute("version")<21))return Result::fail("Invalid extended controller condition.");
                             const auto cc=sfz::integer(parts[0].toStdString()),lo=sfz::integer(parts[1].toStdString()),hi=sfz::integer(parts[2].toStdString());
-                            if(!cc||!lo||!hi)return Result::fail("Invalid extended controller condition.");
-                            p.extraCc[static_cast<std::size_t>(p.extraCcCount++)]={*cc,*lo,*hi};
+                            const auto initial=parts.size()==4?sfz::integer(parts[3].toStdString()):std::optional<int>(-1);
+                            if(!cc||!lo||!hi||!initial||(parts.size()==4&&(*initial<0||*initial>127)))return Result::fail("Invalid extended controller condition.");
+                            p.extraCc[static_cast<std::size_t>(p.extraCcCount++)]={*cc,*lo,*hi,*initial};
                         }
                     }
                 }
@@ -956,7 +969,7 @@ void Plugin::publish (Instrument next)
     {
         const auto& x = a.playback; const auto& y = b.playback;
         return a.id == b.id && x.trigger == y.trigger && x.key == y.key && x.controller == y.controller
-            && x.ccLow == y.ccLow && x.ccHigh == y.ccHigh && x.channel == y.channel && x.releaseTrigger == y.releaseTrigger
+            && x.ccLow == y.ccLow && x.ccHigh == y.ccHigh && x.ccInitial==y.ccInitial && x.channel == y.channel && x.releaseTrigger == y.releaseTrigger
              && x.switchDefault == y.switchDefault && x.keyHigh==y.keyHigh && x.switchLow==y.switchLow && x.switchHigh==y.switchHigh
              && x.releaseKey==y.releaseKey && x.extraCcCount==y.extraCcCount && x.extraCc==y.extraCc;
     });
@@ -1486,7 +1499,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             return *v;
         };
         sfz::ModTranslation modulation;
-        try{modulation=sfz::translateModulation(document,o);}
+        try{modulation=sfz::translateModulation(document,o,recovery&&recovery->gosExpression);}
         catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
         for(const auto& message:modulation.warnings){warn(message);limitedHeader=true;}
         const bool mapOffsets=!recovery||recovery->controllerOffsets;
@@ -1745,8 +1758,15 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         {
             g.trigger = GroupTrigger::keyswitch;
             if(rangeSwitch){
-                if(has("sw_last")||!has("sw_lolast")||!has("sw_hilast"))invalid="incomplete or conflicting keyswitch range";
+                if(!has("sw_lolast")||!has("sw_hilast"))invalid="incomplete keyswitch range";
                 g.key=note("sw_lolast",24);g.keyHigh=note("sw_hilast",g.key);
+                if(has("sw_last")){
+                    // GOS repeats an inherited singleton range as sw_last.
+                    // Never discard differing gates or a wider range.
+                    const bool same=recovery&&recovery->gosExpression&&g.key==g.keyHigh&&note("sw_last",-1)==g.key;
+                    if(!same)invalid="conflicting keyswitch range";
+                    else classifications["GOS duplicate keyswitch"]="identical singleton predicates retained as one switch";
+                }
             }else g.key = note ("sw_last", 24);
             g.switchDefault = note ("sw_default", -1);
             const auto lo = note ("sw_lokey", g.key), hi = note ("sw_hikey", std::max(g.key,g.keyHigh));
@@ -1757,8 +1777,11 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             const auto suffix=std::to_string(cc);
             const auto lo=integer("locc"+suffix,0,0,127),hi=integer("hicc"+suffix,127,0,127);
             if(lo>hi)invalid="reversed controller range";
-            if(g.trigger==GroupTrigger::normal){g.trigger=GroupTrigger::controller;g.controller=cc;g.ccLow=lo;g.ccHigh=hi;}
-            else if(g.extraCcCount<maxAdditionalConditions)g.extraCc[static_cast<std::size_t>(g.extraCcCount++)]={cc,lo,hi};
+            const int initial=recovery&&recovery->gosExpression&&has("set_cc"+suffix)
+                ?integer("set_cc"+suffix,-1,0,127):-1;
+            if(initial>=0)classifications["set_cc"+suffix]="authored selection default until explicit MIDI or controller reset";
+            if(g.trigger==GroupTrigger::normal){g.trigger=GroupTrigger::controller;g.controller=cc;g.ccLow=lo;g.ccHigh=hi;g.ccInitial=initial;}
+            else if(g.extraCcCount<maxAdditionalConditions)g.extraCc[static_cast<std::size_t>(g.extraCcCount++)]={cc,lo,hi,initial};
             else invalid="too many controller conditions";
         }
         const int sequenceLength = integer ("seq_length", 1, 1, 100);
@@ -1770,11 +1793,11 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
 
         auto groupKey = std::to_string (static_cast<int> (g.trigger)) + ":" + std::to_string (g.key)
             + ":" + std::to_string (g.switchDefault) + ":" + std::to_string (g.controller)
-            + ":" + std::to_string (g.ccLow) + ":" + std::to_string (g.ccHigh)
+            + ":" + std::to_string (g.ccLow) + ":" + std::to_string (g.ccHigh) + ":" + std::to_string(g.ccInitial)
             + ":" + std::to_string (g.channel) + ":" + std::to_string (g.releaseTrigger)
             + ":" + get ("group_label") + ":" + get ("sw_label")
             + ":" + std::to_string(g.keyHigh)+":"+std::to_string(g.switchLow)+":"+std::to_string(g.switchHigh)+":"+std::to_string(g.releaseKey);
-        for(int i=0;i<g.extraCcCount;++i){const auto& cc=g.extraCc[static_cast<std::size_t>(i)];groupKey+=":"+std::to_string(cc.controller)+":"+std::to_string(cc.low)+":"+std::to_string(cc.high);}
+        for(int i=0;i<g.extraCcCount;++i){const auto& cc=g.extraCc[static_cast<std::size_t>(i)];groupKey+=":"+std::to_string(cc.controller)+":"+std::to_string(cc.low)+":"+std::to_string(cc.high)+":"+std::to_string(cc.initial);}
         auto existingGroup = groupIds.find (groupKey);
         if (existingGroup == groupIds.end())
         {

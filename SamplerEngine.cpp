@@ -23,7 +23,7 @@ bool validGroup (const Group& g) noexcept
     if(g.extraCcCount<0||g.extraCcCount>maxAdditionalConditions)return false;
     for(int i=0;i<g.extraCcCount;++i){
         const auto& cc=g.extraCc[static_cast<std::size_t>(i)];
-        if(cc.controller<0||cc.controller>=120||cc.low<0||cc.high>127||cc.low>cc.high)return false;
+        if(cc.controller<0||cc.controller>=120||cc.low<0||cc.high>127||cc.low>cc.high||cc.initial< -1||cc.initial>127)return false;
     }
     if(g.releaseKey&&!g.releaseTrigger)return false;
     if(g.keyHigh!=-1&&(g.trigger!=GroupTrigger::keyswitch||g.keyHigh<g.key||g.keyHigh>127))return false;
@@ -33,7 +33,8 @@ bool validGroup (const Group& g) noexcept
     return g.id >= 0 && g.id < maxGroups && g.key >= 0 && g.key <= 127
         && g.controller >= 0 && g.controller < 120 && g.ccLow >= 0 && g.ccHigh <= 127 && g.ccLow <= g.ccHigh
         && g.channel >= 0 && g.channel <= 16 && static_cast<int> (g.trigger) >= 0 && static_cast<int> (g.trigger) <= 2
-        && g.switchDefault >= -2 && g.switchDefault <= 127;
+        && g.switchDefault >= -2 && g.switchDefault <= 127
+        && g.ccInitial >= -1 && g.ccInitial <= 127;
 }
 float velocityWeight (const Zone& z, int v) noexcept
 {
@@ -155,10 +156,14 @@ bool Engine::groupMatches (const Group& g, int channel, bool deferPianoPedals) c
 {
     if (g.channel && g.channel != channel + 1) return false;
     const auto& c = channels[static_cast<std::size_t> (channel)];
+    const auto gateValue=[&](int controller,int initial){
+        const auto i=static_cast<std::size_t>(controller);
+        return initial>=0&&!c.received.test(i)?initial:int(c.cc[i]);
+    };
     for(int i=0;i<g.extraCcCount;++i){
         const auto& cc=g.extraCc[static_cast<std::size_t>(i)];
         if(deferPianoPedals&&(cc.controller==64||cc.controller==67))continue;
-        const auto value=c.cc[static_cast<std::size_t>(cc.controller)];
+        const auto value=gateValue(cc.controller,cc.initial);
         if(value<cc.low||value>cc.high)return false;
     }
     if (g.trigger == GroupTrigger::keyswitch)
@@ -171,22 +176,23 @@ bool Engine::groupMatches (const Group& g, int channel, bool deferPianoPedals) c
     }
     return g.trigger != GroupTrigger::controller
         || (deferPianoPedals && (g.controller==64||g.controller==67))
-        || (c.cc[static_cast<std::size_t> (g.controller)] >= g.ccLow && c.cc[static_cast<std::size_t> (g.controller)] <= g.ccHigh);
+        || (gateValue(g.controller,g.ccInitial)>=g.ccLow&&gateValue(g.controller,g.ccInitial)<=g.ccHigh);
 }
 
 bool Engine::pianoReleasePedalsMatch (const Group& g, int channel) const noexcept
 {
     const auto& c=channels[static_cast<std::size_t>(channel)];
-    const auto match=[&](int cc,int low,int high)
+    const auto match=[&](int cc,int low,int high,int initial)
     {
         if(cc!=64&&cc!=67)return true;
-        const auto value=c.cc[static_cast<std::size_t>(cc)];
+        const auto i=static_cast<std::size_t>(cc);
+        const auto value=initial>=0&&!c.received.test(i)?initial:int(c.cc[i]);
         return value>=low&&value<=high;
     };
-    if(g.trigger==GroupTrigger::controller&&!match(g.controller,g.ccLow,g.ccHigh))return false;
+    if(g.trigger==GroupTrigger::controller&&!match(g.controller,g.ccLow,g.ccHigh,g.ccInitial))return false;
     for(int i=0;i<g.extraCcCount;++i){
         const auto& cc=g.extraCc[static_cast<std::size_t>(i)];
-        if(!match(cc.controller,cc.low,cc.high))return false;
+        if(!match(cc.controller,cc.low,cc.high,cc.initial))return false;
     }
     return true;
 }
@@ -818,7 +824,7 @@ void Engine::midi (int status, int data1, int data2, bool sharedLive) noexcept
             GroupMask liveCandidates, previousLayers;
             if(settings.pedalMode==PedalMode::liveLayers&&bank->indexed){
                 if(data1==121)liveCandidates=bank->liveLayerGroups;
-                else if(data1<120&&state.cc[static_cast<std::size_t>(data1)]!=data2)
+                else if(data1<120&&(!state.received.test(static_cast<std::size_t>(data1))||state.cc[static_cast<std::size_t>(data1)]!=data2))
                     liveCandidates=bank->liveLayerControllers[static_cast<std::size_t>(data1)];
                 if(liveCandidates.any())previousLayers=matchingLiveLayers(channel,liveCandidates);
             }

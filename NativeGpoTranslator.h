@@ -433,6 +433,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                     recovery.sourceSyntax=&syntax;
                     recovery.controllerOffsets=true;
                     recovery.extendedSourceVolume=true;
+                    recovery.gosExpression=true;
                     // No GPO5 virtual controller or product-specific repair assumptions.
                 }
                 if(gpo5){

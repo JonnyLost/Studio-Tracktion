@@ -617,7 +617,7 @@ int runLibraryTest()
         const auto output=sandbox.getChildFile("Synthetic GOS Review");
         if(defs.createDirectory().failed()||banks.createDirectory().failed()||wavs.createDirectory().failed()
             ||output.createDirectory().failed()||!sample.copyFileTo(wavs.getChildFile("Tone.wav"))
-            ||!defs.getChildFile("Good.sfz").replaceWithText("<control> default_path=$sample_dir\n<region> key=60 sample=tone.WAV\n")
+            ||!defs.getChildFile("Good.sfz").replaceWithText("<control> default_path=$sample_dir set_cc104=127 set_cc17=64 set_cc20=10\n<region> key=60 sample=tone.WAV sw_lokey=24 sw_hikey=24 sw_default=24 sw_lolast=24 sw_hilast=24 sw_last=24 locc104=64 hicc104=127 pan_law=balance ampeg_attack_oncc20=1 lfo06_wave=1 lfo06_freq=5 lfo06_freq_oncc17=6.3 lfo06_pitch_oncc129=3\n")
             ||!defs.getChildFile("Missing.sfz").replaceWithText("<control> default_path=$sample_dir\n<region> key=60 sample=absent.wav\n")
             ||!banks.getChildFile("GOS.bank.xml").replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Orchestral Strings">
 <AriaProgram name="Strings/Good"><AriaElement path="../../Instruments/Good.sfz"/></AriaProgram>
@@ -645,6 +645,22 @@ int runLibraryTest()
             ||!reopened.sourceInstrument.endsWith(":Strings/Good"))
             return fail("GOS4.3 reopened zone count or source identity");
         const auto& zone=reopened.zones[0];
+        const auto xml=XmlDocument::parse(presets[0]);
+        if(!xml||xml->getIntAttribute("version")!=21||reopened.groups.size()!=1)
+            return fail("GOS4.4 authored gate schema");
+        const auto& g=reopened.groups[0].playback;
+        if(g.trigger!=sampler::GroupTrigger::keyswitch||g.key!=24||g.keyHigh!=24
+            ||g.extraCcCount!=1||g.extraCc[0].controller!=104||g.extraCc[0].initial!=127)
+            return fail("GOS4.4 redundant switch and CC104 default roundtrip");
+        const auto& mod=zone.mapping.sfz.mod;
+        const auto route=[&](int source,int target,float depth,int initial){
+            return std::any_of(mod.routes.begin(),mod.routes.begin()+mod.count,[&](const auto& r){
+                return r.source==source&&r.target==target&&std::abs(r.depth-depth)<.0001f&&r.initial==initial;
+            });
+        };
+        if(!mod.active||!mod.lfos[0].enabled||!route(20,sampler::modAttack,1,10)
+            ||!route(17,sampler::lfoParam(0,0),6.3f,64)||!route(129,sampler::lfoParam(0,1),3,0))
+            return fail("GOS4.4 envelope and pressure vibrato routes roundtrip");
         // The translator canonicalizes roots. macOS temporary paths may have
         // /var versus /private/var spellings for the same original recording.
         std::error_code pathError;

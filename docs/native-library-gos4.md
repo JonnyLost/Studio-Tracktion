@@ -62,3 +62,24 @@ GOS path when the standalone bank exists; explicit review confirmation.
 Synthetic fixture exercises duplicate registrations, case-resolved original
 WAV, missing sample failure, native preset reopen. Owner real-library run,
 unsupported opcodes, actual float playback and listening remain pending.
+
+## GOS4.4 — expression and performance foundation
+
+Local source audit: GOS includes separate envelope controller layouts
+(CC20/21/22/23 and CC73/75/70/72), CC17 vibrato speed, virtual source 129
+(channel pressure in the existing engine), source 131 (strike velocity),
+CC104 crossfade-selection gates and CC103 stage controls. Existing native
+modulation is reused; no controller remapping or global assumptions.
+The GOS-only translator now accepts identical redundant singleton
+keyswitch predicates, but rejects conflicting or broader combinations.
+It retains authored set_cc values for primary and additional selection
+gates until explicit per-channel MIDI arrives or controllers reset.
+Schema 21 stores these optional gate defaults; older presets still use
+existing schemas and defaults. Native balance law is a documented
+approximation. No proprietary stage/legato or envelope-shape algorithm
+is claimed equivalent. Existing CC1 musical-range behavior remains;
+nonlinear source envelope shapes, proprietary stereo stage and actual
+crossfade/legato response require owner comparison. Synthetic integration
+and engine fixtures cover CC104 defaults, pressure vibrato and envelope
+route persistence, per-channel explicit zero, reset, and invalid defaults.
+Real GOS conversion and listening remain pending.

@@ -487,5 +487,26 @@ int main()
         auto invalid=r;invalid.sfz.releaseDecay[0]=-1;
         require(!validMapping(invalid),"invalid release decay rejected");
     }
+    {
+        // Both indexed and ordinary gate matching use authored defaults
+        // before the first MIDI CC; explicit zero and channel isolation matter.
+        Harness h;
+        Group low;low.id=0;low.trigger=GroupTrigger::controller;low.controller=104;low.ccHigh=63;low.ccInitial=127;
+        auto high=low;high.id=1;high.ccLow=64;high.ccHigh=127;
+        high.extraCc[0]={103,0,63,0};high.extraCcCount=1;
+        h.bank.groups={low,high};
+        Zone a;a.folder=0;a.sample=tone(.25f);
+        auto b=a;b.folder=1;b.sample=tone(.5f);
+        h.bank.zones={a,b};h.use();h.on();
+        require(std::abs(h.render(64).back()-.5f)<1.e-6f,"GOS authored default selects upper cohort");
+        h.cc(104,0,1);h.on(60,127,1);
+        require(std::abs(h.render(64).back()-.75f)<1.e-6f,"GOS explicit zero selects lower cohort on its own channel");
+        h.cc(103,127);h.on(62);
+        require(std::abs(h.render(64).back()-.75f)<1.e-6f,"GOS secondary gate closes without cutting existing voice");
+        h.cc(121,0);h.on(64);
+        require(std::abs(h.render(64).back()-1.25f)<1.e-6f,"GOS reset restores authored defaults");
+        auto invalid=high;invalid.extraCc[0].initial=128;
+        require(!validGroup(invalid),"invalid GOS gate default rejected");
+    }
     std::cout << "Sampler playback, expression, mapping and offline render passed.\n";
 }
