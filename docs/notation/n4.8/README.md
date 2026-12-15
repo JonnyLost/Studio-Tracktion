@@ -4,6 +4,15 @@ Department 04 · Composition and Film Scoring
 
 N4.8 began from `b4548bbaa12a48d263606768fe6eab788ae36563` on `research/studio-notation-engine-n0`. The product owner had accepted the N4 Score canvas and requested conventional selection and hairpin editing. [Verified N4 recovery app](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49592693768/artifacts/16909015080) · [N4 test record and checksum](../n4/README.md)
 
+## Experimental Intel app
+
+The app was compiled from `ee8d8eba9660d054a0f4aeff36fcd5b233868b68` for x86_64 with macOS 14.0 deployment. The bundle ID is `org.studioproject.tracktion.notation-experiment`. Inspection of the downloaded archive confirmed its source revision, offline assets, pinned engraving engine and Bravura Text license. The build artifact expires December 22, 2026, at 22:05 UTC. [Download the app](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49653288634/artifacts/16935287028) · [Intel workflow](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49653288634) · [In-app screenshots and test output](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49653288634/artifacts/16937050956)
+
+| File | SHA-256 |
+|---|---|
+| `Studio-Notation-Intel.zip` (inner application) | `ba3442483af7ae7ff7cdbb89c1d313ae87ccd7dd65ed0009cd9f4eb76c0dfa92` |
+| GitHub Actions download (outer archive) | `3133cc779182ac8019499a67210cdc463ba2af74fcc9b8ef8d30a5be81bca35d` |
+
 ## Editing the linked score
 
 | Action | Score gesture |
@@ -21,7 +30,7 @@ The blue notehead boxes indicate object selection. A shaded staff rectangle indi
 
 Dynamics apply at the first selected onset in each region. Select a native sampler note and enable **Follow score dynamics** to update playback when a dynamic or hairpin changes. Studio chooses compatible authored CC1 gain curves when available and otherwise uses native CC11 gain. Existing events on the chosen controller retain authority. **Advanced playback** contains manual controller selection and the existing reviewed sustained-technique controls. Fermatas and accents remain written markings. Sustained technique playback depends on a verified authored group.
 
-Paste uses Studio's notation clipboard and keeps the performed timing offsets, velocities, and sounding pitches. It can target another staff and keeps the destination instrument and recorded controllers. Fully copied valid spanners get new IDs. A spanner reaching outside the copied passage is left out. Current paste supports material from one source staff into one editable destination region and refuses overlapping replacement. Written voice allocation follows the destination's existing notes.
+Paste uses Studio's notation clipboard and keeps the performed timing offsets, velocities, and sounding pitches. It can target another staff and keeps the destination instrument and recorded controllers. Fully copied valid spanners get new IDs. A spanner reaching outside the copied passage is left out. Current paste supports material from one source staff into one editable destination region and refuses overlapping replacement. Written voice allocation follows the destination's existing notes. Pitch and duration controls operate on a single selected note.
 
 ## Remaining limits
 
@@ -32,8 +41,11 @@ Paste uses Studio's notation clipboard and keeps the performed timing offsets, v
 
 ## Verification
 
+- The full Intel regression suite passed all 68 tests, including the hosted notation round trip and dedicated workspace. Both application tests also passed as standalone steps and in the independently extracted artifact. [Intel workflow](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49653288634) · [Packaged retest](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49659507649)
 - The 64-test Linux regression suite passed at `ee8d8eba9660d054a0f4aeff36fcd5b233868b68`. The existing offline WebKit editing and publishing tests and the new quartet gesture suite also passed. The new suite uses the real engraving worker and simulates messages at the Studio boundary. [Linux regression](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49653311836) · [Gesture tests](../../../tests/notation/direct_manipulation.py)
 - The Intel probes passed system WebKit and standalone native Engrave protocol, stale-command rejection, geometry, edits and crash recovery. [Intel engine probes](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49653288602)
+
+The in-app Intel quartet exercised real Tracktion transactions through Studio's WKWebView. It passed lasso, Shift and Command selection, multiple-note accents, barline resize, written tie and slur, clipboard, undo and redo, and project reopening. The separate dock test passed. An independent Intel runner unpacked the downloadable archive, verified its signature and repeated both application tests. Hosted playback rendered the default quartet's native Studio Synth and used original synthetic recordings for the native sampler expression test. Following the score after a hairpin resize reduced its generated CC1 points from 34 to 27. RMS was 0.007133 at pp and 0.017912 at ff. The test verified that undo and redo restored the corresponding curve together with the written anchor. Removing the hairpin with a newly entered manual CC1 retained that event and an independent manual CC11 event. [Hosted results](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49653288634/artifacts/16937050956) · [Packaged app retest](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49659507649)
 
 ## Performance
 
