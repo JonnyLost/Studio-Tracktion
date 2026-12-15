@@ -569,8 +569,18 @@ function installTraditionalPalette() {
     for(const [id,label,glyph] of [['tie','Tie','Tie'],['slur','Slur','Slur'],['triplet','Triplet','3'],['crescendo','Crescendo','<'],['diminuendo','Diminuendo','>'],['pedal','Pedal','Ped.'],['grace','Grace note','Grace']])
         button(phrasing,label,glyph,()=>$(id).click());
     const hint=document.createElement('p');hint.className='linked';
-    hint.textContent='Linked score dynamics and techniques are written marks only. Spanners and expressive playback are not enabled in this checkpoint.';
+    hint.textContent='Select a note in a native sampler region. Apply dynamics generates CC11 gain from the written marks. Existing manual expression is protected. Reapply after editing marks; other techniques and linked spanners remain notation-only or unavailable.';
     palettes.append(hint);
+    const interpretation=group('Score dynamics playback',palettes);
+    interpretation.classList.add('linked','notation-dynamics');
+    button(interpretation,'Apply written dynamics to selected native sampler region','Apply dynamics',()=>{
+        if(!$('event').value) return statusText('Select a note in the target region first.');
+        send('applyDynamics');
+    });
+    button(interpretation,'Remove only score-generated dynamics','Clear generated',()=>{
+        if(!$('event').value) return statusText('Select a note in the target region first.');
+        send('clearDynamics');
+    });
     // Keyboard entry can change tool mode without a button click.
     new MutationObserver(syncDuration).observe($('rest'),{attributes:true,attributeFilter:['class']});
     syncDuration();syncAccidental();
