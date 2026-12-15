@@ -1,35 +1,35 @@
 *{box-sizing:border-box}
-:root{color-scheme:dark;--edge:#414854;--accent:#efc588;--muted:#aeb9c7;font:14px -apple-system,BlinkMacSystemFont,"DejaVu Sans",sans-serif}
-body{margin:0;background:#20252d;color:#eceff3;height:100vh;display:flex;flex-direction:column}
+:root{color-scheme:dark;--edge:#414854;--canvas:#20252d;--rail:#191e25;--panel:#2b323c;--control:#343d49;--raised:#485465;--text:#eceff3;--well:#444e5b;--focus:#91c8ff;--accent:#efc588;--muted:#aeb9c7;font:14px -apple-system,BlinkMacSystemFont,"DejaVu Sans",sans-serif}
+body{margin:0;background:var(--canvas);color:var(--text);height:100vh;display:flex;flex-direction:column}
 header,nav,footer,.row,label{display:flex;align-items:center;gap:.4rem}
 header,nav,footer{padding:.65rem 1rem;border-bottom:1px solid var(--edge);flex-wrap:wrap}
-header{background:#191e25;gap:.6rem}
+header{background:var(--rail);gap:.6rem}
 strong{font:600 1.1rem -apple-system,BlinkMacSystemFont,sans-serif;margin-right:1rem}
 strong span{color:var(--accent);font:1.8rem serif;vertical-align:middle;margin-right:.4rem}
 #mode,.space{flex:1}
 #mode,footer,p{color:var(--muted);font-size:.88rem;line-height:1.55}
-nav{background:#2b323c}
-button,input,select{font:inherit;font-size:.9rem;background:#343d49;color:inherit;border:1px solid #495360;border-radius:5px;padding:.42rem .64rem;min-height:2.15rem;max-width:100%}
+nav{background:var(--panel)}
+button,input,select{font:inherit;font-size:.9rem;background:var(--control);color:inherit;border:1px solid var(--edge);border-radius:5px;padding:.42rem .64rem;min-height:2.15rem;max-width:100%}
 select{padding:.32rem}
 button,select{cursor:pointer}
-button:hover{background:#485465}
+button:hover{background:var(--raised)}
 button.active,#save{background:#f0c991;color:#242423;border-color:#e4bd84}
 button:active{opacity:.72}
 output{text-align:center;width:3.6rem;font-size:.9rem}
 i{border-left:1px solid #545f6c;height:1.5rem;margin:0 .45rem}
 main{display:flex;flex:1;min-height:0}
-aside{width:17rem;overflow:auto;padding:0 1.2rem 1.4rem;border-left:1px solid var(--edge)}
+aside{width:min(17rem,34%);min-width:0;overflow:auto;padding:0 1.2rem 1.4rem;border-left:1px solid var(--edge)}
 h3{font-size:.73rem;letter-spacing:.15em;text-transform:uppercase;color:var(--accent);margin:1.25rem 0 .75rem}
 h3:not(:first-child),aside>div.free{border-top:1px solid var(--edge);padding-top:1.15rem}
 aside>div.free{margin-top:1.3rem;padding:0}
-h2{font:1.48rem Georgia,serif;margin:.3rem 0;overflow-wrap:anywhere}
+h2{font:1.35rem Georgia,serif;margin:.3rem 0;overflow-wrap:anywhere}
 p{margin:.4rem 0 .8rem;overflow-wrap:anywhere}
 .row button{flex:1}
 .row,label{margin:.52rem 0}
 label{font-size:.9rem;justify-content:space-between}
 label select,label input{width:7.45rem}
 #event{width:100%}
-#view{overflow:auto;flex:1;background:#444e5b}
+#view{overflow:auto;flex:1;background:var(--well)}
 #paper{min-width:100%;width:max-content;padding:1.8rem}
 .sheet{position:relative;margin:0 auto 1.6rem;background:#fffdf7;box-shadow:0 3px 14px #10161e66}
 img{display:block;width:100%;user-select:none}
@@ -39,4 +39,12 @@ img{display:block;width:100%;user-select:none}
 footer{border-top:1px solid var(--edge);justify-content:space-between;padding:.52rem 1rem}
 #where{color:var(--accent)}
 body:not(.bound) .linked, body.bound .free,body:not(.native) .host{display:none}
-@media(max-width:900px){:root{font-size:12px}aside{width:16rem}#paper{padding:.85rem}}
+#projectTools{position:relative}
+summary{cursor:pointer;font-size:.9rem}
+.file-menu{position:absolute;right:0;z-index:3;min-width:12rem;padding:.4rem;background:var(--panel);border:1px solid var(--edge);border-radius:5px}
+.file-menu button{display:block;width:100%;margin:.2rem 0;text-align:left}
+#view:focus-visible,button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.sheet{overflow:hidden}
+@media(max-width:900px){aside{padding:0 .65rem .8rem}#paper{padding:.85rem}header,nav,footer{padding:.35rem .55rem}i,strong{margin:0}}
+dialog{color:var(--text);background:var(--panel);border:1px solid var(--edge);border-radius:8px;width:min(28rem,94%);max-height:93vh;overflow:auto;padding:1.1rem}
+dialog::backdrop{background:#0008}

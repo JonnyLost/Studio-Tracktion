@@ -11,71 +11,130 @@ const Score = (() => {
             '<octave>'+(Math.floor(pitch/12)-1)+'</octave></pitch>';
     }
 
-    function projection(clip) {
-        const bar = 16 * clip.numerator / clip.denominator;
-        if (!Number.isInteger(bar) || bar < 1) throw Error('Unsupported meter');
-        const count = Math.ceil(clip.length * 4 / bar);
-        const lanes = [[]], events = [];
-        const sorted = clip.notes.map(n => ({...n, at: Math.min(count*bar-1, Math.round(n.start*4)),
-            len: Math.max(1, Math.round(n.duration*4))})).sort((a,b) => a.at-b.at || b.len-a.len);
-        for (const n of sorted) {
-            // Fill short release gaps before a beat on the written copy only.
-            const beat = Math.round(n.duration);
-            if (beat >= 1 && n.duration < beat && beat-n.duration <= .16)
-                n.len = beat*4;
-            n.end = Math.min(count*bar,n.at+n.len);
-            let i = lanes.findIndex(l => l.length && l.at(-1).at===n.at && l.at(-1).end===n.end);
-            if (i < 0) {
-                i = lanes.findIndex(l => !l.length || l.at(-1).end<=n.at);
-                if (i < 0) i = lanes.push([])-1;
-                if (i >= 4) throw Error('More than four independent voices. Split the MIDI clip first.');
-                lanes[i].push({at:n.at,end:n.end,notes:[]});
+    const grid = beat => Math.round(beat*4);
+    function measures(score) {
+        const limit = Math.ceil(score.length*4);
+        const signatures = [[0,score.numerator,score.denominator],...(score.meters||[])
+            .map(([at,n,d])=>[grid(at),n,d])];
+        const bars=[];
+        let first=0;
+        for(let i=0;i<signatures.length;i++) {
+            const [at,n,d]=signatures[i], size=16*n/d;
+            if(!Number.isInteger(size)||size<1) throw Error('This meter cannot be shown on the sixteenth-note grid.');
+            const next=signatures[i+1]?.[0] ?? Infinity;
+            first=Math.max(first,at);
+            while(first<limit && first<next) {
+                const last=Math.min(first+size,next);
+                bars.push({first,last,n,d,partial:last-first<size});
+                first=last;
             }
-            lanes[i].at(-1).notes.push(n);
-            events.push({...n,voice:i});
         }
-        const bass = sorted.length && sorted.reduce((a,n)=>a+n.pitch,0)/sorted.length < 57;
-        const title = escape(clip.name || 'Instrument');
-        let xml = '<score-partwise version="4.0"><work><work-title>'+title+
-            '</work-title></work><part-list><score-part id="P1"><part-name>'+
-            title+'</part-name></score-part></part-list><part id="P1">';
-        for (let m=0; m<count; ++m) {
-            const first = m*bar, last = first+bar;
-            xml += '<measure number="'+(m+1)+'">';
-            if (!m) xml += '<attributes><divisions>4</divisions><time><beats>'+clip.numerator+
-                '</beats><beat-type>'+clip.denominator+'</beat-type></time><clef>'+
-                (bass?'<sign>F</sign><line>4</line>':'<sign>G</sign><line>2</line>')+'</clef></attributes>';
-            lanes.forEach((lane,i) => {
-                if (i) xml += '<backup><duration>'+bar+'</duration></backup>';
-                let t = first;
+        if(!bars.length) throw Error('No measures in the score range.');
+        return bars;
+    }
+    const techniques = new Set(['pizzicato','arco','spiccato','marcato','tremolo','con sordino','senza sordino']);
+    function direction(label,kind='words',offset=0,sound='') {
+        return '<direction><direction-type><'+kind+'>'+label+'</'+kind+'></direction-type>'+
+            (offset?'<offset>'+offset+'</offset>':'')+sound+'</direction>';
+    }
+    function projectPart(part, bars, tempo) {
+        const end=bars.at(-1).last;
+        const lanes=[[]],events=[];
+        const notes=part.notes.map(n=>{
+            const duration=n.displayDuration??n.duration;
+            const nearBeat=Math.round(duration);
+            const len=nearBeat>=1 && duration<nearBeat && nearBeat-duration<=.16?nearBeat*4:grid(duration);
+            const at=Math.max(0,Math.min(end-1,grid(n.start)));
+            return {...n,at,len:Math.max(1,len),end:Math.min(end,at+Math.max(1,len))};
+        }).sort((a,b)=>a.at-b.at||b.len-a.len);
+        let excluded=0;
+        for(const n of notes) {
+            let voice=lanes.findIndex(l=>l.length && l.at(-1).at===n.at && l.at(-1).end===n.end);
+            if(voice<0) {
+                voice=lanes.findIndex(l=>!l.length || l.at(-1).end<=n.at);
+                if(voice<0) {
+                    if(lanes.length===4) { ++excluded; continue; }
+                    voice=lanes.push([])-1;
+                }
+                lanes[voice].push({at:n.at,end:n.end,notes:[]});
+            }
+            lanes[voice].at(-1).notes.push(n);
+            events.push({...n,voice,part:part.id});
+        }
+        const bass=notes.length && notes.reduce((sum,n)=>sum+n.pitch,0)/notes.length<57;
+        let xml='';
+        bars.forEach(({first,last,n,d,partial},index)=>{
+            const meter=!index || n!==bars[index-1].n || d!==bars[index-1].d;
+            xml+='<measure number="'+(index+1)+'"'+(partial?' implicit="yes"':'')+'>';
+            if(!index || meter) xml+='<attributes>'+(!index?'<divisions>4</divisions>':'')+
+                (meter?'<time><beats>'+n+'</beats><beat-type>'+d+'</beat-type></time>':'')+
+                (!index?'<clef>'+(bass?'<sign>F</sign><line>4</line>':'<sign>G</sign><line>2</line>')+'</clef>':'')+'</attributes>';
+            for(const [beat,bpm] of tempo) {
+                const tick=grid(beat);
+                if(tick>=first && tick<last) xml+=direction('<beat-unit>quarter</beat-unit><per-minute>'+
+                    Number(bpm).toFixed(1)+'</per-minute>','metronome',tick-first,'<sound tempo="'+Number(bpm).toFixed(3)+'"/>');
+            }
+            lanes.forEach((lane,voice)=>{
+                if(voice) xml+='<backup><duration>'+(last-first)+'</duration></backup>';
+                let t=first;
                 function emit(until,group) {
-                    while (t < until) {
-                        const [d,type] = durations.find(([n]) => n<=until-t && (t-first)%n===0);
-                        const left = group && group.at<t, right = group && group.end>t+d;
-                        const ties = tag => (left?'<'+tag+' type="stop"/>':'')+(right?'<'+tag+' type="start"/>':'');
-                        (group?.notes || [null]).forEach((n,k) => {
-                            if (!left && /^(pp|p|mp|mf|f|ff)$/.test(n?.dynamic))
-                                xml += '<direction><direction-type><dynamics><'+n.dynamic+'/></dynamics></direction-type></direction>';
-                            const art = !left && /^(staccato|accent|tenuto)$/.test(n?.art)
-                                ? '<articulations><'+n.art+'/></articulations>':'';
-                            xml += '<note>'+(k?'<chord/>':'')+(n?pitchXML(n.pitch):'<rest/>')+
-                                '<duration>'+d+'</duration>'+ties('tie')+'<voice>'+(i+1)+'</voice><type>'+type+'</type>'+
-                                (art||left||right?'<notations>'+ties('tied')+art+'</notations>':'')+'</note>';
-                        });
-                        t += d;
+                    while(t<until) {
+                        const [dur,type]=durations.find(([v])=>v<=until-t&&(t-first)%v===0);
+                        const from=group && group.at<t, to=group && group.end>t+dur;
+                        const ties=tag=>(from?'<'+tag+' type="stop"/>':'')+(to?'<'+tag+' type="start"/>':'');
+                        for(const [k,event] of (group?.notes||[null]).entries()) {
+                            if(!from && /^(pp|p|mp|mf|f|ff)$/.test(event?.dynamic))
+                                xml+='<direction><direction-type><dynamics><'+event.dynamic+'/></dynamics></direction-type></direction>';
+                            if(!from && techniques.has(event?.art)) xml+=direction(escape(event.art));
+                            const articulation=!from && /^(staccato|accent|tenuto|strong-accent)$/.test(event?.art)
+                                ? '<articulations><'+event.art+'/></articulations>':'';
+                            xml+='<note>'+(k?'<chord/>':'')+(event?pitchXML(event.pitch):'<rest/>')+
+                                '<duration>'+dur+'</duration>'+ties('tie')+'<voice>'+(voice+1)+'</voice><type>'+type+'</type>'+
+                                (articulation||from||to?'<notations>'+ties('tied')+articulation+'</notations>':'')+'</note>';
+                        }
+                        t+=dur;
                     }
                 }
-                for (const g of lane) {
-                    if (g.end<=first) continue;
-                    if (g.at>=last) break;
+                for(const g of lane) {
+                    if(g.end<=first) continue;
+                    if(g.at>=last) break;
                     emit(g.at);
                     emit(Math.min(g.end,last),g);
                 }
                 emit(last);
             });
-            xml += '</measure>';
+            xml+='</measure>';
+        });
+        return {xml,events,excluded};
+    }
+    function family(instrument) {
+        return ({'bowed-strings':'Strings','plucked-strings':'Plucked strings',woodwinds:'Woodwinds',
+            brass:'Brass',percussion:'Percussion',keyboards:'Keyboards',voices:'Voices'})[instrument?.split('.')[0]]||'Other';
+    }
+    function projection(score, filter='') {
+        const bars=measures(score);
+        const real=score.parts||[{id:'P1',name:score.name,notes:score.notes,techniques:score.techniques}];
+        const visible=real.filter(p=>!filter||p.id===filter||family(p.instrument)===filter);
+        if(!visible.length) throw Error('Choose a staff in the current score.');
+        const events=[];
+        let list='',body='',excluded=0;
+        for(const [i,p] of visible.entries()) {
+            const id='P'+(i+1), label=escape(p.name||'Instrument');
+            const group=family(p.instrument);
+            const opens=group!=='Other' && family(visible[i-1]?.instrument)!==group && family(visible[i+1]?.instrument)===group;
+            const closes=group!=='Other' && family(visible[i-1]?.instrument)===group && family(visible[i+1]?.instrument)!==group;
+            if(opens) list+='<part-group type="start" number="1"><group-name>'+group+'</group-name><group-symbol>bracket</group-symbol></part-group>';
+            list+='<score-part id="'+id+'"><part-name>'+label+'</part-name></score-part>';
+            if(closes) list+='<part-group type="stop" number="1"/>';
+            const part=projectPart(p,bars,i===0?score.tempi||[]:[]);
+            body+='<part id="'+id+'">'+part.xml+'</part>';
+            for(const e of part.events) events.push(e);
+            excluded+=part.excluded;
         }
-        return {xml:xml+'</part></score-partwise>',events,bar};
+        const title=escape(score.name||'Instrument');
+        return {xml:'<score-partwise version="4.0"><work><work-title>'+title+'</work-title></work><part-list>'+
+            list+'</part-list>'+body+'</score-partwise>',events,bars,parts:visible,excluded,
+            bar:16*score.numerator/score.denominator};
     }
 
     // Original four-part study. The test harness can extend it for scaling tests.
@@ -106,6 +165,6 @@ const Score = (() => {
         }
         return '<score-partwise version="4.0"><work><work-title>North Window</work-title></work><part-list>'+list+'</part-list>'+body+'</score-partwise>';
     }
-    return {projection,study,name};
+    return {projection,study,name,family};
 })();
 if(typeof module !== 'undefined') module.exports=Score;

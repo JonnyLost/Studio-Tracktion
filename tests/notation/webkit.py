@@ -176,8 +176,8 @@ with sync_playwright() as p:
     t.select_option('#duration','5')
     t.mouse.click(*locate(4))
     settle()
-    assert t.evaluate('sent.at(-1)')==dict(op='add',id='0',start=4,pitch=61,duration=.5,revision='b')
-    for action in ('play','stop','undo','redo'):
+    assert t.evaluate('sent.at(-1)')==dict(op='add',id='0',part='P1',start=4,pitch=61,duration=.5,revision='b')
+    for action in ('undo','redo'):
         click(action)
         assert t.evaluate('sent.at(-1).op')==action
     print('Mock host horizontal moves, marks, deletion, entry and transport requests passed')

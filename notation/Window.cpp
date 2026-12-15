@@ -8,13 +8,18 @@ namespace studio::notation
 using namespace juce;
 namespace
 {
+File notationResources()
+{
+    return File::getSpecialLocation (File::currentExecutableFile).getParentDirectory()
+        .getSiblingFile ("Resources").getChildFile ("Notation");
+}
+
 std::optional<WebBrowserComponent::Resource> resource (const String& path)
 {
     const auto name = path == "/" ? String ("index.html") : path.substring (1);
     if (name != "index.html" && name != "engine.js" && name != "score.js"
         && name != "editor.js" && name != "style.css") return {};
-    auto file = File::getSpecialLocation (File::currentExecutableFile).getParentDirectory()
-        .getSiblingFile ("Resources").getChildFile ("Notation").getChildFile (name);
+    auto file = notationResources().getChildFile (name);
     FileInputStream stream (file);
     if (! stream.openedOk()) return {};
     WebBrowserComponent::Resource r;
@@ -45,45 +50,99 @@ bool reservedPitch (te::MidiClip& c, int pitch, const std::optional<designer::Pr
 }
 }
 
-Window::Window (StudioPianoRoll& p, std::function<void(bool)> action)
-    : DocumentWindow ("Studio Notation", Colour (0xff222934), DocumentWindow::allButtons),
-      piano (p), transport (std::move (action)),
+Window::Window (StudioPianoRoll& p, CurrentEdit getEdit, std::function<void(bool)> action)
+    : piano (p), currentEdit (std::move (getEdit)), transport (std::move (action)),
       browser (Browser::Options{}.withNativeIntegrationEnabled().withKeepPageLoadedWhenBrowserIsHidden()
                .withResourceProvider (resource)
                .withEventListener ("notation", [this] (var v) { receive (v); }))
 {
-    setUsingNativeTitleBar (true);
-    setResizable (true, false);
-    setContentNonOwned (&browser, false);
-    centreWithSize (1120, 760);
-    setVisible (true);
+    addAndMakeVisible (browser);
     browser.goToURL (Browser::getResourceProviderRoot());
 }
 
-Window::~Window() { stopTimer(); clearContentComponent(); }
-void Window::closeButtonPressed() { setVisible (false); }
+Window::~Window() { stopTimer(); watch ({}); }
+void Window::resized() { browser.setBounds (getLocalBounds()); }
 
 void Window::send (const char* name, const var& data)
 {
     browser.emitEventIfBrowserIsVisible (Identifier (name), data);
 }
 
+void Window::watch (ValueTree root)
+{
+    if (root == watched) return;
+    watched.removeListener (this);
+    watched = std::move (root);
+    watched.addListener (this);
+}
+
+void Window::clipChanged (ValueTree tree)
+{
+    for (; tree.isValid() && tree != watched; tree = tree.getParent())
+        if (tree.hasType ("MIDICLIP") || tree.hasType ("TEMPOSEQUENCE")
+            || tree.hasType ("TRACK") || tree.hasType ("FOLDERTRACK"))
+        {
+            // Ignore plug-in parameter, automation and meter updates.
+            changed = true;
+            return;
+        }
+        else if (tree.hasType ("PLUGIN") || tree.hasType ("AUTOMATIONCURVE")) return;
+}
+
+bool Window::current (const Source& source, te::MidiClip& c) const
+{
+    return designer::supportedPerformanceClip (c) && c.getSequence().state == source.state
+        && source.begin == sourceBeat (c, c.getPosition().getStart())
+        && source.end == sourceBeat (c, c.getPosition().getEnd())
+        && source.offset == c.getContentStartBeat().inBeats() - origin;
+}
+
 void Window::timerCallback()
 {
-    if (! isShowing()) return;
-    if (scale != appearance.interfacePercent()) send ("scale", scale = appearance.interfacePercent());
-    if (! source.isValid()) return;
-    auto* c = piano.getClip();
-    if (! c || ! c->hasValidSequence() || c->getSequence().state != source)
+    if (publication)
     {
-        source = {};
-        rows.clear();
-        send ("stale", "Active clip changed. Reload from Piano Roll.");
-        return;
+        String progress;
+        if (auto result = publication->poll (progress))
+        {
+            publication.reset();
+            send ("publishing", *result);
+        }
+        else if (progress.isNotEmpty() && progress != lastProgress)
+        {
+            lastProgress = progress;
+            send ("notice", progress);
+        }
     }
-    const auto now = c->edit.getTransport().getPosition();
-    const auto beat = sourceBeat (*c, now) - begin;
-    if (! lastBeat || *lastBeat != beat)
+    if (! isShowing()) return;
+    auto* edit = currentEdit();
+    if (! edit || edit->state != watched) return;
+    if (scale != appearance.interfacePercent() || textScale != appearance.textPercent() || theme != activeTheme)
+    {
+        scale = appearance.interfacePercent(); textScale = appearance.textPercent(); theme = activeTheme;
+        DynamicObject::Ptr data = new DynamicObject();
+        data->setProperty ("size", 14.0 * scale * textScale / 10000.);
+        const auto& palette = themes::palettes[(size_t) theme];
+        data->setProperty ("light", palette.light);
+        for (const auto& [key, role] : std::initializer_list<std::pair<const char*, themes::Role>> {
+                {"canvas", themes::canvas}, {"rail", themes::rail}, {"panel", themes::panel},
+                {"control", themes::control}, {"raised", themes::raised}, {"edge", themes::divider},
+                {"well", themes::timeline}, {"text", themes::text}, {"muted", themes::secondary},
+                {"accent", themes::action}, {"focus", themes::focus} })
+            data->setProperty (key, "#" + Colour (palette.argb[role]).toDisplayString (false));
+        send ("appearance", var (data.get()));
+    }
+    if (! linked) return;
+    const auto hash = edit->tempoSequence.getInternalSequence().hash();
+    const auto* active = piano.getClip();
+    if (! ensemble && (sources.size() != 1 || ! active || active->itemID != sources.front().id))
+        changed = true;
+    if (changed || hash != tempoHash)
+    {
+        if (! edit->getTransport().isPlaying() && ! edit->getTransport().isRecording())
+            return snapshot();
+    }
+    const double beat = edit->tempoSequence.toBeats (edit->getTransport().getPosition()).inBeats() - origin;
+    if ((! lastBeat || *lastBeat != beat) && std::isfinite (beat))
     {
         lastBeat = beat;
         send ("beat", beat);
@@ -91,7 +150,7 @@ void Window::timerCallback()
     if (selected != piano.scoreSelection())
     {
         selected = piano.scoreSelection();
-        for (auto& row : rows)
+        for (const auto& row : rows)
             if (row.state == selected) return send ("selection", row.id);
         send ("selection", "");
     }
@@ -99,102 +158,227 @@ void Window::timerCallback()
 
 void Window::snapshot()
 {
+    auto* edit = currentEdit();
+    if (! edit || watched != edit->state) return;
     auto previous = std::move (rows);
     rows.clear();
+    sources.clear();
     lastBeat.reset();
-    source = {};
-    auto* c = piano.getClip();
-    if (! c || ! designer::supportedPerformanceClip (*c))
-        return send ("unavailable", "Choose a linear, unmuted MIDI clip without takes, MPE, groove or quantisation.");
-    begin = sourceBeat (*c, c->getPosition().getStart());
-    end = sourceBeat (*c, c->getPosition().getEnd());
-    if (! (end > begin && end - begin <= 1024) || c->getSequence().getNumNotes() > 8192)
-        return send ("unavailable", "Use a clip of up to 1024 beats and 8192 notes.");
-    source = c->getSequence().state;
+    changed = false;
+    auto unavailable = [this] (const String& message)
+    {
+        linked = false;
+        send ("unavailable", message);
+    };
+    const auto eligible = [] (te::MidiClip* clip)
+    {
+        return clip && designer::supportedPerformanceClip (*clip)
+            && clip->getSequence().getNumNotes() <= 8192;
+    };
+    std::vector<te::MidiClip*> clips;
+    int omitted = 0;
+    if (ensemble)
+    {
+        // This projection starts with one linear region per track. A selected
+        // region has priority on its own track; otherwise use the first eligible one.
+        for (auto* track : te::getAudioTracks (*edit))
+        {
+            auto* active = piano.getClip();
+            auto* chosen = eligible (active) && active->getAudioTrack() == track ? active : nullptr;
+            for (auto* item : track->getClips())
+                if (auto* clip = dynamic_cast<te::MidiClip*> (item); clip != nullptr && clip != chosen)
+                {
+                    if (! chosen && eligible (clip)) chosen = clip;
+                    else ++omitted;
+                }
+            if (chosen && clips.size() < 16) clips.push_back (chosen);
+            else if (chosen) ++omitted;
+        }
+    }
+    else if (auto* active = piano.getClip(); eligible (active) && &active->edit == edit)
+        clips.push_back (active);
+
+    if (clips.empty()) return unavailable ("Select an eligible linear MIDI region in Studio, or open MusicXML.");
+    auto& tempo = edit->tempoSequence;
+    auto first = clips.front()->getPosition().getStart(), last = clips.front()->getPosition().getEnd();
+    for (auto* clip : clips)
+    {
+        first = jmin (first, clip->getPosition().getStart());
+        last = jmax (last, clip->getPosition().getEnd());
+    }
+    auto bar = tempo.toBarsAndBeats (first);
+    bar.beats = {};
+    origin = ensemble ? tempo.toBeats (bar).inBeats() : tempo.toBeats (first).inBeats();
+    length = tempo.toBeats (last).inBeats() - origin;
+    if (! (length > 0 && length <= 1024))
+        return unavailable ("The linked score can span at most 1024 quarter-note beats.");
+    tempoHash = tempo.getInternalSequence().hash();
+    linked = true;
     revision = Uuid().toString();
     selected = piano.scoreSelection();
     var packet (new DynamicObject());
     auto* o = packet.getDynamicObject();
     o->setProperty ("revision", revision);
-    o->setProperty ("name", c->getName());
-    o->setProperty ("length", end - begin);
-    auto& meter = c->edit.tempoSequence.getTimeSigAt (c->getPosition().getStart());
+    o->setProperty ("name", ensemble ? String ("Ensemble") : clips.front()->getName());
+    o->setProperty ("length", length);
+    o->setProperty ("ensemble", ensemble);
+    o->setProperty ("omitted", omitted);
+    const auto start = te::BeatPosition::fromBeats (origin);
+    auto& meter = tempo.getTimeSigAt (start);
     o->setProperty ("numerator", meter.numerator.get());
     o->setProperty ("denominator", meter.denominator.get());
-    const auto profile = piano.performanceProfile (*c);
-    Array<var> techniques, notes;
-    if (profile)
-        for (const auto& e : profile->elements)
-            techniques.add (e.label + " / " + e.semantic);
-    o->setProperty ("techniques", techniques);
-    std::set<String> used;
-    for (auto* n : c->getSequence().getNotes())
+    Array<var> meters, tempi, parts;
+    for (auto* m : tempo.getTimeSigs())
+        if (const auto at = m->getStartBeat().inBeats() - origin; at > 1.e-8 && at < length)
+            meters.add (Array<var> { at, m->numerator.get(), m->denominator.get() });
+    tempi.add (Array<var> { 0.0, tempo.getBpmAt (tempo.toTime (start)) });
+    for (auto* t : tempo.getTempos())
+        if (const auto at = t->getStartBeat().inBeats() - origin; at > 1.e-8 && at < length)
+            tempi.add (Array<var> { at, t->getBpm() });
+    o->setProperty ("meters", meters);
+    o->setProperty ("tempi", tempi);
+
+    // Reuse temporary IDs by ValueTree identity within a clip. Persisted IDs
+    // are scoped to their Tracktion clip so a copied region cannot alias it.
+    std::map<String, std::vector<const Row*>> previousByClip;
+    for (const auto& row : previous)
+        previousByClip[row.clip.toString()].push_back (&row);
+    for (auto* c : clips)
     {
-        auto v = performed (*n);
-        if (designer::isNamedEvent (n->state) || reservedPitch (*c, v.pitch, profile)
-            || v.start < begin || v.start >= end) continue;
-        String id = n->state["studioScoreId"].toString();
-        // Read-only projection never marks a project dirty. Retain temporary
-        // IDs on refresh, promote the touched ID in the same undo transaction.
-        if (id.isEmpty() && rows.size() < previous.size() && previous[rows.size()].state == n->state)
-            id = previous[rows.size()].id;
-        if (id.isEmpty() || used.count (id)) id = Uuid().toString();
-        used.insert (id);
-        rows.push_back ({ n->state, v, id });
-        var item (new DynamicObject());
-        auto* data = item.getDynamicObject();
-        data->setProperty ("id", id);
-        data->setProperty ("start", v.start - begin);
-        data->setProperty ("duration", v.length);
-        data->setProperty ("pitch", v.pitch);
-        data->setProperty ("art", n->state["studioWrittenArt"].toString());
-        data->setProperty ("dynamic", n->state["studioWrittenDynamic"].toString());
-        notes.add (item);
-        if (selected == n->state) o->setProperty ("selected", id);
+        const auto label = c->itemID.toString();
+        const auto position = c->getPosition();
+        const auto offset = c->getContentStartBeat().inBeats() - origin;
+        const double begin = sourceBeat (*c, position.getStart()), end = sourceBeat (*c, position.getEnd());
+        sources.push_back ({ c->itemID, c->getSequence().state, begin, end, offset });
+        const auto profile = piano.performanceProfile (*c);
+        var part (new DynamicObject());
+        auto* p = part.getDynamicObject();
+        p->setProperty ("id", label);
+        auto* track = c->getAudioTrack();
+        p->setProperty ("track", track ? track->itemID.toString() : String());
+        p->setProperty ("name", profile ? profile->name : (ensemble && track ? track->getName() : c->getName()));
+        p->setProperty ("instrument", profile ? profile->instrument : String());
+        p->setProperty ("begin", begin + offset);
+        p->setProperty ("end", end + offset);
+        Array<var> techniques, notes;
+        if (profile)
+            for (const auto& e : profile->elements) techniques.add (e.label + " / " + e.semantic);
+        p->setProperty ("techniques", techniques);
+        const auto& old = previousByClip[label];
+        size_t index = 0;
+        std::set<String> used;
+        for (auto* n : c->getSequence().getNotes())
+        {
+            const auto note = performed (*n);
+            if (designer::isNamedEvent (n->state) || reservedPitch (*c, note.pitch, profile)
+                || note.start < begin || note.start >= end) continue;
+            String writtenId = n->state["studioScoreId"].toString();
+            if (writtenId.isEmpty() && index < old.size() && old[index]->state == n->state)
+                writtenId = old[index]->writtenId;
+            ++index;
+            if (writtenId.isEmpty() || used.count (writtenId)) writtenId = Uuid().toString();
+            used.insert (writtenId);
+            const auto id = label + "/" + writtenId;
+            rows.push_back ({ c->itemID, n->state, note, id, writtenId });
+            if (rows.size() > 16384) return unavailable ("Reduce the ensemble to at most 16384 notes.");
+            var item (new DynamicObject());
+            auto* data = item.getDynamicObject();
+            data->setProperty ("id", id);
+            data->setProperty ("start", note.start + offset);
+            data->setProperty ("duration", note.length);
+            data->setProperty ("displayDuration", jmin (note.length, end - note.start));
+            data->setProperty ("pitch", note.pitch);
+            data->setProperty ("art", n->state["studioWrittenArt"].toString());
+            data->setProperty ("dynamic", n->state["studioWrittenDynamic"].toString());
+            notes.add (item);
+            if (selected == n->state) o->setProperty ("selected", id);
+        }
+        p->setProperty ("notes", notes);
+        parts.add (part);
     }
-    o->setProperty ("notes", notes);
+    o->setProperty ("parts", parts);
     send ("clip", packet);
+}
+
+void Window::selectNote (te::MidiClip& clip, ValueTree note)
+{
+    if (onSelectRegion) onSelectRegion (clip);
+    piano.setClip (&clip);
+    piano.selectFromScore (std::move (note));
 }
 
 void Window::receive (const var& v)
 {
     const auto op = v["op"].toString();
-    if (op == "ready") { startTimerHz (20); return snapshot(); }
-    if (op == "reload") return snapshot();
+    auto* edit = currentEdit();
+    if (! edit) return;
+    if (op == "ready")
+    {
+        watch (edit->state);
+        startTimerHz (20);
+        timerCallback();
+        if (edit->state.getChildWithName ("STUDIO_NOTATION_SCORE").isValid()) return projectScore (false, {});
+        ensemble = piano.getClip() == nullptr;
+        return snapshot();
+    }
+    if (edit->state != watched) return;
+    auto& timeline = edit->getTransport();
+    if (op == "publish") return publishScore (v);
+    if (op == "cancelPublish")
+    {
+        publication.reset();
+        return send ("publishing", "Publishing cancelled.");
+    }
+    if (op == "transport") return transport (! timeline.isPlaying() && ! timeline.isRecording());
     if (op == "save" || op == "open") return xmlFile (op == "save", v["xml"].toString());
-    if (op == "detach") { source = {}; rows.clear(); return; }
-    auto* c = piano.getClip();
-    if (! c || ! c->hasValidSequence() || c->getSequence().state != source
-        || v["revision"].toString() != revision || begin != sourceBeat (*c, c->getPosition().getStart())
-        || end != sourceBeat (*c, c->getPosition().getEnd()))
-        return send ("stale", "Clip changed. Reload from Piano Roll.");
-    if (c->edit.getTransport().isRecording()) return send ("notice", "Stop recording before editing.");
+    if (op == "storeScore" || op == "reopenScore") return projectScore (op == "storeScore", v);
+    if (op == "detach") { linked = false; sources.clear(); rows.clear(); return; }
+    if (op == "reload" || op == "ensemble")
+    {
+        if (timeline.isRecording()) return send ("notice", "Finish recording before refreshing the score.");
+        ensemble = op == "ensemble";
+        return snapshot();
+    }
+    if (! linked || v["revision"].toString() != revision)
+        return send ("notice", "The score changed. Try the edit again.");
+    if (timeline.isRecording()) return send ("notice", "Stop recording before editing.");
     if (op == "stop") return transport (false);
-    if (! piano.canWritePerformance() || ! designer::supportedPerformanceClip (*c))
-        return send ("notice", "Stop playback and finish other edits first.");
     if (op == "play") return transport (true);
     if (op == "seek")
     {
-        const double beat = begin + (double) v["start"];
-        if (beat >= begin && beat < end)
-            c->edit.getTransport().setPosition (c->getTimeOfContentBeat (te::BeatPosition::fromBeats (beat)));
+        const double beat = v["start"];
+        if (beat >= 0 && beat < length)
+            timeline.setPosition (edit->tempoSequence.toTime (te::BeatPosition::fromBeats (origin + beat)));
         return;
     }
     if (op == "undo" || op == "redo")
     {
-        if (op == "undo") c->edit.undo(); else c->edit.redo();
-        // Undo can replace the current clip. Refresh only through the active roll.
+        if (! piano.canWritePerformance()) return send ("notice", "Stop playback and finish other edits first.");
+        if (op == "undo") edit->undo(); else edit->redo();
         return snapshot();
     }
-    auto& seq = c->getSequence();
     Row* row = nullptr;
     if (op != "add")
         for (auto& r : rows)
             if (r.id == v["id"].toString()) { row = &r; break; }
+    const auto source = std::find_if (sources.begin(), sources.end(), [&] (const auto& s)
+    {
+        return row ? s.id == row->clip : s.id.toString() == v["part"].toString();
+    });
+    auto* c = source != sources.end() ? dynamic_cast<te::MidiClip*> (te::findClipForID (*edit, source->id)) : nullptr;
+    if (! c || ! current (*source, *c) || (op != "add" && ! row) || changed)
+        return send ("notice", "Region changed. Wait for the score to refresh.");
+    auto& seq = c->getSequence();
     auto* n = row ? seq.getNoteFor (row->state) : nullptr;
-    if (op != "add" && (! n || performed (*n) != row->note || designer::isNamedEvent (n->state)))
-        return send ("stale", "Note changed. Reload from Piano Roll.");
-    if (op == "select") { piano.selectFromScore (n->state); return; }
+    if (row && (! n || performed (*n) != row->note || designer::isNamedEvent (n->state)))
+        return send ("notice", "Note changed. Wait for the score to refresh.");
+    if (op == "select")
+    {
+        selectNote (*c, n->state);
+        return;
+    }
+    if (! piano.canWritePerformance() || timeline.isPlaying())
+        return send ("notice", "Stop playback and finish other edits first.");
     const auto profile = piano.performanceProfile (*c);
     if (n && reservedPitch (*c, n->getNoteNumber(), profile)) return send ("notice", "Reserved instrument pitch.");
     auto* um = c->getUndoManager();
@@ -203,27 +387,27 @@ void Window::receive (const var& v)
     const bool mark = op == "art" || op == "dynamic";
     if (mark)
     {
-        const StringArray allowed = op == "art" ? StringArray { "", "accent", "staccato", "tenuto" }
+        const StringArray allowed = op == "art" ? StringArray { "", "accent", "staccato", "tenuto", "up-bow",
+                                                              "down-bow", "pizzicato", "arco", "spiccato",
+                                                              "marcato", "tremolo", "con sordino", "senza sordino" }
                                                 : StringArray { "", "pp", "p", "mp", "mf", "f", "ff" };
         if (! allowed.contains (value)) return;
     }
     else
     {
-        if (op != "add" && op != "move" && op != "delete") return;
-        if (noteart::assigned (n ? n->state : ValueTree()))
-            return send ("notice", "Edit assigned performance notes in Piano Roll.");
+        if (op != "add" && op != "move" && op != "delete" && op != "length") return;
         for (auto* event : seq.getNotes())
             if (noteart::assigned (event->state))
-                return send ("notice", "Edit clips with generated switches in Piano Roll.");
+                return send ("notice", "Use Piano Roll to edit clips with generated switches.");
     }
     Note target {};
-    if (op == "move" || op == "add")
+    if (op == "move" || op == "add" || op == "length")
     {
-        target = op == "move" ? Note { row->note.start + (double) v["delta"], row->note.length,
-                                       row->note.pitch + jlimit (-127, 127, (int) v["steps"]) }
-                              : Note { begin + (double) v["start"], (double) v["duration"], (int) v["pitch"] };
-        if (! valid (target, begin, end) || reservedPitch (*c, target.pitch, profile))
-            return send ("notice", "Outside clip or reserved instrument pitch.");
+        target = row ? row->note : Note { (double) v["start"] - source->offset, (double) v["duration"], (int) v["pitch"] };
+        if (op == "move") { target.start += (double) v["delta"]; target.pitch += jlimit (-127, 127, (int) v["steps"]); }
+        if (op == "length") target.length += jlimit (-4., 4., (double) v["delta"]);
+        if (! valid (target, source->begin, source->end) || reservedPitch (*c, target.pitch, profile))
+            return send ("notice", "Outside region bounds, invalid duration or reserved instrument pitch.");
         for (auto* other : seq.getNotes())
             if (other != n && (overlaps (target, performed (*other))
                 || (designer::isNamedEvent (other->state) && other->getNoteNumber() == target.pitch)))
@@ -234,19 +418,110 @@ void Window::receive (const var& v)
     else if (op == "add")
         n = seq.addNote (target.pitch, te::BeatPosition::fromBeats (target.start),
                          te::BeatDuration::fromBeats (target.length), 100, 0, um);
-    else if (op == "move")
+    else if (op == "move" || op == "length")
     {
-        if (target.start != row->note.start)
-            n->setStartAndLength (te::BeatPosition::fromBeats (target.start), n->getLengthBeats(), um);
+        if (target.start != row->note.start || target.length != row->note.length)
+            n->setStartAndLength (te::BeatPosition::fromBeats (target.start), te::BeatDuration::fromBeats (target.length), um);
         if (target.pitch != row->note.pitch) n->setNoteNumber (target.pitch, um);
     }
     else n->state.setProperty (op == "art" ? "studioWrittenArt" : "studioWrittenDynamic", value, um);
-    if (n) n->state.setProperty ("studioScoreId", row && op != "add" ? row->id : Uuid().toString(), um);
+    if (n) n->state.setProperty ("studioScoreId", row ? row->writtenId : Uuid().toString(), um);
     um->beginNewTransaction();
-    piano.selectFromScore (n ? n->state : ValueTree());
+    selectNote (*c, n ? n->state : ValueTree());
     piano.refresh();
     if (piano.onMidiChanged) piano.onMidiChanged();
     snapshot();
+}
+
+void Window::projectScore (bool save, const var& request)
+{
+    auto* edit = currentEdit();
+    if (! edit || edit->state != watched) return;
+    const Identifier type ("STUDIO_NOTATION_SCORE");
+    auto score = watched.getChildWithName (type);
+    if (! save)
+    {
+        if (! score.isValid()) return send ("notice", "This project has no saved MusicXML score.");
+        if ((int) score["version"] != 1) return send ("notice", "This project uses an unsupported score version.");
+        var data (new DynamicObject());
+        for (auto key : { "musicxml", "layout", "zoom" }) data.getDynamicObject()->setProperty (key, score[key]);
+        return send ("projectScore", data);
+    }
+    if (linked || ! piano.canWritePerformance()) return send ("notice", "Stop transport and open an independent score first.");
+    const auto xml = request["xml"].toString();
+    if (xml.getNumBytesAsUTF8() > 8 * 1024 * 1024 || ! xml.contains ("<score-partwise"))
+        return send ("notice", "Only partwise MusicXML up to 8 MiB can be stored.");
+    if (score.isValid() && (int) score["version"] != 1)
+        return send ("notice", "This project uses an unsupported score version.");
+    auto& undo = edit->getUndoManager();
+    undo.beginNewTransaction ("Store written score");
+    if (! score.isValid())
+    {
+        score = ValueTree (type);
+        score.setProperty ("version", 1, nullptr);
+        score.setProperty ("id", Uuid().toString(), nullptr);
+        watched.addChild (score, -1, &undo);
+    }
+    score.setProperty ("musicxml", xml, &undo);
+    score.setProperty ("layout", ((int) request["layout"] == 2) ? 2 : 0, &undo);
+    score.setProperty ("zoom", jlimit (.4, 3., (double) request["zoom"]), &undo);
+    undo.beginNewTransaction();
+    send ("notice", "Written score stored. Save the Studio project to keep it.");
+}
+
+void Window::publishScore (const var& request)
+{
+    if (publication || chooser) return send ("publishing", "Finish the current file operation first.");
+    const auto xml = request["xml"].toString();
+    if (xml.getNumBytesAsUTF8() > 8 * 1024 * 1024 || ! xml.contains ("<score-partwise"))
+        return send ("publishing", "Publishing needs partwise MusicXML up to 8 MiB.");
+    const auto format = request["format"].toString(), scope = request["scope"].toString();
+    const auto paper = request["paper"].toString();
+    if (! StringArray { "pdf", "svg", "both" }.contains (format)
+        || ! StringArray { "conductor", "parts", "all" }.contains (scope)
+        || ! StringArray { "a4", "letter", "a3" }.contains (paper))
+        return send ("publishing", "Choose a format, scope and paper size.");
+    StringArray args { "--format=" + format, "--scope=" + scope, "--paper=" + paper,
+                      "--staff-size=" + String (jlimit (12, 24, (int) request["staff"])),
+                      "--title=" + request["title"].toString().substring (0, 180),
+                      "--composer=" + request["composer"].toString().substring (0, 180) };
+    if (publisherTools.getChildFile ("musicxml2ly").existsAsFile() && ! (bool) request["changeTools"])
+        return choosePublicationFolder (xml, std::move (args));
+
+    chooser = std::make_unique<FileChooser> ("Choose the installed LilyPond bin directory", publisherTools);
+    chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories,
+        [safe = Component::SafePointer<Window> (this), xml, args] (const FileChooser& dialog)
+        {
+            if (! safe) return;
+            const auto folder = dialog.getResult();
+            safe->chooser.reset();
+            if (folder == File()) return safe->send ("publishing", "Publishing cancelled.");
+            if (! folder.getChildFile ("lilypond").existsAsFile() || ! folder.getChildFile ("musicxml2ly").existsAsFile())
+                return safe->send ("publishing", "Choose the LilyPond bin folder containing lilypond and musicxml2ly.");
+            safe->publisherTools = folder;
+            MessageManager::callAsync ([safe, xml, args] { if (safe) safe->choosePublicationFolder (xml, args); });
+        });
+}
+
+void Window::choosePublicationFolder (String xml, StringArray args)
+{
+    if (chooser || publication) return send ("publishing", "Finish the current file operation first.");
+    chooser = std::make_unique<FileChooser> ("Choose the parent folder for this publication",
+                                             File::getSpecialLocation (File::userDocumentsDirectory));
+    chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories,
+        [safe = Component::SafePointer<Window> (this), xml, args] (const FileChooser& dialog)
+        {
+            if (! safe) return;
+            const auto folder = dialog.getResult();
+            safe->chooser.reset();
+            if (folder == File()) return safe->send ("publishing", "Publishing cancelled.");
+            auto job = std::make_unique<Publication>();
+            const auto result = job->start (safe->publisherTools, folder, notationResources().getChildFile ("publish.py"), xml, args);
+            if (result.failed()) return safe->send ("publishing", result.getErrorMessage());
+            safe->lastProgress = {};
+            safe->publication = std::move (job);
+            safe->send ("notice", "Starting local publisher…");
+        });
 }
 
 void Window::xmlFile (bool save, String xml)
@@ -257,13 +532,14 @@ void Window::xmlFile (bool save, String xml)
                                              save ? suggestion : File(), "*.musicxml;*.xml");
     const int mode = save ? FileBrowserComponent::saveMode | FileBrowserComponent::warnAboutOverwriting
                           : FileBrowserComponent::openMode;
+    const auto project = watched;
     chooser->launchAsync (mode | FileBrowserComponent::canSelectFiles,
-        [safe = Component::SafePointer<Window> (this), save, xml] (const FileChooser& dialog)
+        [safe = Component::SafePointer<Window> (this), save, xml, project] (const FileChooser& dialog)
         {
             if (! safe) return;
             auto file = dialog.getResult();
             safe->chooser.reset();
-            if (file == File()) return;
+            if (file == File() || safe->watched != project) return;
             if (save)
             {
                 if (! file.hasFileExtension ("musicxml;xml")) return safe->send ("notice", "Choose a .musicxml or .xml file.");

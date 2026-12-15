@@ -2560,7 +2560,7 @@ public:
                 add (mOpenSelectedInstrument, "Open Selected Instrument  (Command-6)", canRunWorkflowCommand (studio::WorkflowCommand::instrument));
                 add (mPiano, "Piano Roll  (Command-1)");
                #if STUDIO_NOTATION
-                add (mNotation, "Studio Notation (Experimental)...", project);
+                add (mNotation, "Notation (Experimental)", project, workspace == Workspace::notation);
                #endif
                 add (mAudioEditor, "Audio Editor");
                 add (mOstinato, "Ostinato Engine...", project);
@@ -2776,15 +2776,7 @@ public:
             case mRooms: runWorkflowCommand (studio::WorkflowCommand::rooms); break;
             case mVirtualMics: runWorkflowCommand (studio::WorkflowCommand::microphones); break;
            #if STUDIO_NOTATION
-            case mNotation:
-                if (! notationWindow)
-                    notationWindow = std::make_unique<studio::notation::Window> (piano, [this] (bool start)
-                    {
-                        if (start) play.onClick(); else stop.onClick();
-                    });
-                notationWindow->setVisible (true);
-                notationWindow->toFront (true);
-                break;
+            case mNotation: showWorkspace (Workspace::notation); break;
            #endif
             case mPiano: showWorkspace (Workspace::piano); break;
             case mAudioEditor: showWorkspace (Workspace::audioEditor); break;
@@ -2937,7 +2929,12 @@ private:
     bool collapsedDockLinks = false;
     TextButton viewButton { "View..." }, inspectorButton { "Inspector" }, projectMenu { "Project..." },
                trackMenu { "Tracks..." }, dockMenu { "Layout..." };
-    te::Engine engine { std::make_unique<StudioPropertyStorage> ("Studio 0.1"), std::make_unique<StudioPluginWindows>(), std::make_unique<StudioRecordingBehaviour>() };
+   #if STUDIO_NOTATION
+    static constexpr auto storageName = "Studio Notation Experiment";
+   #else
+    static constexpr auto storageName = "Studio 0.1";
+   #endif
+    te::Engine engine { std::make_unique<StudioPropertyStorage> (storageName), std::make_unique<StudioPluginWindows>(), std::make_unique<StudioRecordingBehaviour>() };
     studio::StudioEnvironmentWelcome environmentWelcome { engine.getPropertyStorage().getPropertiesFile() };
     ComboBox performanceMode;
     studio::InstrumentPerformance performance;
@@ -3237,6 +3234,7 @@ private:
     StudioPianoRoll piano;
    #if STUDIO_NOTATION
     std::unique_ptr<studio::notation::Window> notationWindow;
+    studio::RailButton notationButton { "Notation", studio::RailIcon::notation };
    #endif
     StudioAudioEditor audioEditor;
     std::unique_ptr<MidiMonitorWindow> monitorWindow;
@@ -3264,12 +3262,20 @@ private:
     struct DockItem { DockMode mode; TextButton* button; };
     struct WorkspaceEntry { Workspace destination; const char* name; };
 
-    std::array<RailItem, 7> railItems()
+    auto railItems() -> std::array<RailItem, 7
+   #if STUDIO_NOTATION
+        + 1
+   #endif
+        >
     {
         return {{ { Workspace::instruments, &instrumentsButton }, { Workspace::piano, &pianoButton },
                   { Workspace::audioEditor, &audioEditorButton }, { Workspace::articulations, &articulationsButton },
                   { Workspace::stage, &stageButton },
-                  { Workspace::filmScoring, &pictureButton }, { Workspace::mix, &mixButton } }};
+                  { Workspace::filmScoring, &pictureButton }, { Workspace::mix, &mixButton }
+                 #if STUDIO_NOTATION
+                  , { Workspace::notation, &notationButton }
+                 #endif
+                }};
     }
 
     std::array<DockItem, 3> dockItems()
@@ -3451,6 +3457,10 @@ private:
         updateSeatingVisibility();
        #endif
 
+       #if STUDIO_NOTATION
+        if (notationWindow && notationWindow->isVisible())
+            notationWindow->setBounds (body);
+       #endif
         const bool dockedMonitor = monitor.getParentComponent() == &workspaceBody && monitor.isVisible();
         const auto minimumContentHeight = [this, dockedMonitor] (int width)
         {
@@ -3607,6 +3617,7 @@ private:
     {
         const auto& m = studio::appearance;
         const auto standard = m.defaultWorkspaceHeight (getHeight());
+        if (w == Workspace::notation) return jmax (standard, getHeight() * 58 / 100);
         if (w == Workspace::audioEditor)
         {
             const auto width = timeline.getWidth() > 0 ? timeline.getWidth() : jmax (1, getWidth() - m.span (80));
@@ -3640,6 +3651,9 @@ private:
     void showWorkspace (Workspace next)
     {
         if (next == Workspace::instruments) { setLibraryOpen (true); return; }
+       #if STUDIO_NOTATION
+        if (next == Workspace::notation && ! edit) return;
+       #endif
         const bool changing = workspace != next;
         if (changing) rememberWorkspaceScroll();
         if (changing && next != Workspace::closed && !(isAcousticWorkspace (workspace) && isAcousticWorkspace (next)))
@@ -3702,6 +3716,19 @@ private:
             default: break;
         }
 
+       #if STUDIO_NOTATION
+        if (workspace == Workspace::notation && ! compact && edit && ! notationWindow)
+        {
+            notationWindow = std::make_unique<studio::notation::Window> (piano, [this] { return edit.get(); },
+                [this] (bool start) { if (start) play.onClick(); else stop.onClick(); });
+            notationWindow->onSelectRegion = [this] (te::MidiClip& clip)
+            {
+                if (! selection.isSelected (&clip)) selection.selectOnly (&clip);
+            };
+            addChildComponent (*notationWindow);
+        }
+        if (notationWindow) notationWindow->setVisible (workspace == Workspace::notation && ! compact);
+       #endif
         instrumentWorkspace.setVisible (workspace == Workspace::instrumentEditor && ! compact);
         channelInspector.setVisible (inspecting && ! compact);
         resources.setVisible (checkingResources && ! compact);
@@ -5247,7 +5274,7 @@ private:
                 piano.setClip (primary);
                 if (workspace != Workspace::closed && workspace != Workspace::audioEditor && workspace != Workspace::articulations
                     && workspace != Workspace::mix && workspace != Workspace::filmScoring
-                    && dockMode != DockMode::compact)
+                    && workspace != Workspace::notation && dockMode != DockMode::compact)
                     showWorkspace (Workspace::piano);
             }
             piano.setComparisonClips (selectedMidiClips);
@@ -5676,6 +5703,9 @@ private:
         dockedKeyboardTarget = {};
         audioEditor.setClip (nullptr);
         piano.setClip (nullptr);
+       #if STUDIO_NOTATION
+        notationWindow.reset();
+       #endif
         regionClipboard.clear(); audioRangeClipboard = false;
         rememberInstrumentWorkspace();
         instrumentWorkspace.setProject (document);

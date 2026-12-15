@@ -9,7 +9,7 @@ plist="$app/Contents/Info.plist"
 test "$(basename "$app")" = Studio.app
 test -x "$executable"
 plutil -lint "$plist"
-test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = org.studioproject.tracktion
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = "${STUDIO_EXPECTED_BUNDLE_ID:-org.studioproject.tracktion}"
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")" = Studio
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDocumentTypes:0:LSItemContentTypes:0' "$plist")" = org.studioproject.project
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDocumentTypes:0:LSTypeIsPackage' "$plist")" = true

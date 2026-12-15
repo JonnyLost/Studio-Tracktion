@@ -23,9 +23,23 @@ assert.ok(!xml.includes('<image') && !xml.includes('<evil>'));
 assert.equal(xml.match(/<accent\/>/g).length,1);
 assert.equal(xml.match(/<mf\/>/g).length,1);
 assert.equal(Score.projection({...clip,numerator:6,denominator:8}).bar,12);
-assert.throws(()=>Score.projection({...clip,notes:Array.from({length:5},(_,i)=>({
+assert.equal(Score.projection({...clip,notes:Array.from({length:5},(_,i)=>({
     start:0,pitch:40+i,duration:1+i
-}))}),/four independent voices/);
+}))}).excluded,1);
 assert.equal(Score.projection({...clip,notes:[]}).xml.match(/<rest\/>/g).length,2);
 assert.equal(Score.name(61),'C#4');
+const parts=['Flute','Clarinet','Viola','Cello'].map((name,i)=>({
+    id:'source-'+i,name,instrument:i<2?'woodwinds.test':'bowed-strings.test',
+    notes:[{id:'source-'+i+'/copied-note-id',pitch:60-i*4,start:i+.03,duration:.88}]
+}));
+const ensemble={...clip,parts,meters:[[4,6,8]],tempi:[[0,108],[5,124]]};
+const full=Score.projection(ensemble);
+assert.equal(full.parts.length,4);
+assert.deepEqual(full.events.map(n=>n.at),[0,4,8,12]);
+assert.deepEqual(full.bars.map(b=>[b.first,b.last,b.n,b.d]),[[0,16,4,4],[16,28,6,8],[28,40,6,8]]);
+assert.ok(full.xml.includes('<sound tempo="124.000"/>'));
+assert.equal(full.xml.match(/group-symbol/g).length,4);
+assert.equal(Score.projection(ensemble,'Woodwinds').parts.length,2);
+assert.equal(Score.projection(ensemble,'source-2').events[0].pitch,52);
+assert.equal(new Set(full.events.map(n=>n.id)).size,4);
 console.log('PASS projection, display quantisation, escaping, chords, voices, rests, ties and meter');

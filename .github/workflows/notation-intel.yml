@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [research/studio-notation-engine-n0]
-    paths: ['notation/**', 'Studio.cpp', 'PianoRoll.h', 'tests/notation/Integration.cpp', 'tests/notation/Capture.mm', 'CMakeLists.txt', '.github/workflows/notation-intel.yml']
+    paths: ['notation/**', 'Studio.cpp', 'PianoRoll.h', 'tests/notation/Integration.cpp', 'tests/notation/Capture.mm', 'CMakeLists.txt', 'StudioUI.h', 'AppearanceMetrics.h', 'tools/notation/publish.py', '.github/workflows/notation-intel.yml']
 permissions:
   contents: read
 jobs:
@@ -65,10 +65,12 @@ jobs:
           cp cmake/FluidSynth-LICENSE.txt build/Studio_artefacts/$STUDIO_CONFIG/Studio.app/Contents/Resources/Licenses/
           codesign --force --deep --sign - build/Studio_artefacts/$STUDIO_CONFIG/Studio.app
       - name: Verify Studio native document bundle
+        env:
+          STUDIO_EXPECTED_BUNDLE_ID: org.studioproject.tracktion.notation-experiment
         run: |
           app=build/Studio_artefacts/Release/Studio.app
           tools/verify-intel-studio.sh "$app"
-          for f in index.html engine.js editor.js style.css score.js; do
+          for f in index.html engine.js editor.js style.css score.js publish.py; do
             test -s "$app/Contents/Resources/Notation/$f"
           done
           codesign --verify --deep --strict "$app"
@@ -97,3 +99,8 @@ jobs:
           name: Studio-Notation-Clip
           path: ${{ runner.temp }}/studio-notation.png
           if-no-files-found: warn
+      - name: Build and run the existing regression suite
+        timeout-minutes: 24
+        run: |
+          cmake --build build --config Release --parallel 4
+          ctest --test-dir build -C Release --parallel 2 --output-on-failure --no-tests=error

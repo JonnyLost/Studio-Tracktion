@@ -29,7 +29,16 @@ int Window::runTest()
     roll.canWritePerformance = [] { return true; };
     roll.setClip (clip);
     roll.selectFromScore (target);
-    Window window (roll, [] (bool) {});
+    Window window (roll, [&] { return edit.get(); }, [&] (bool play)
+    {
+        if (play) edit->getTransport().play (false);
+        else edit->getTransport().stop (false, false);
+    });
+    DocumentWindow host ("Studio Notation integration test", Colours::black, 0);
+    host.setUsingNativeTitleBar (true);
+    host.setContentNonOwned (&window, false);
+    host.centreWithSize (1200, 690);
+    host.setVisible (true);
     auto wait = [] (auto ready, int attempts)
     {
         while (attempts-- > 0)
@@ -75,10 +84,52 @@ int Window::runTest()
     if (! wait ([&] { return std::abs (clip->getContentBeatAtTime (edit->getTransport().getPosition()).inBeats()-5.5) < .01; }, 100))
         return fail ("seek");
     if (! check ("!!document.getElementById('cursor')")) return fail ("cursor");
+    std::array<te::MidiClip::Ptr, 3> others;
+    for (int i = 0; i < 3; ++i)
+    {
+        auto extra = edit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr);
+        extra->setName (StringArray { "Flute", "Viola", "Cello" }[i]);
+        others[(size_t) i] = extra->insertMIDIClip ("Phrase", { 1_tp, 8_tp }, nullptr);
+        auto& line = others[(size_t) i]->getSequence();
+        for (int n = 0; n < 10; ++n)
+            line.addNote (60 - 5 * i + n % 3, te::BeatPosition::fromBeats (n + .045),
+                          te::BeatDuration::fromBeats (.9), 81, 0, nullptr);
+    }
+    window.browser.evaluateJavascript ("document.getElementById('ensemble').click()");
+    if (! check ("!!(clip?.ensemble && written?.parts.length===4 && pages[0]?.img)"))
+        return fail ("four real Tracktion staves");
+    auto& other = others[2]->getSequence();
+    auto bass = other.getNote (0)->state;
+    auto* original = seq.getNoteFor (target);
+    window.browser.evaluateJavascript ("selectStaff(written.parts[3].id,written.events.find(n=>n.part===written.parts[3].id).id);"
+                                       "document.getElementById('up').click()");
+    if (! wait ([&] { return other.getNoteFor (bass)->getNoteNumber() == 51; }, 120))
+        return fail ("ensemble edit routing");
+    if (original->getNoteNumber() != 75 || other.getNoteFor (bass)->getVelocity() != 81)
+        return fail ("ensemble data isolation");
+    if (! check ("document.getElementById('object').textContent.includes('D#3')"))
+        return fail ("ensemble selection");
+    others[2]->getSequence().addNote (57, te::BeatPosition::fromBeats (11.0),
+                                      te::BeatDuration::fromBeats (.75), 88, 0, nullptr);
+    if (! check ("written.events.some(n=>n.pitch===57 && n.part===written.parts[3].id)"))
+        return fail ("external MIDI edit refresh");
+
     const auto output = SystemStats::getEnvironmentVariable ("STUDIO_NOTATION_SCREENSHOT", {});
     if (output.isNotEmpty() && (! studioCaptureScore (output.toRawUTF8()) ||
         ! wait ([&] { return File (output).getSize() > 0; }, 100))) return fail ("WKWebView snapshot");
-    std::puts ("PASS Studio Notation, Tracktion clip, Piano Roll, pitch, undo/redo, expression and seek");
+    window.browser.evaluateJavascript ("queue(async()=>{await loadScore(Score.study());window.scoreLoaded=true;})");
+    if (! check ("window.scoreLoaded===true"))
+        return fail ("prepare independent score");
+    window.browser.evaluateJavascript ("document.getElementById('store').click()");
+    if (! wait ([&] { return edit->state.getChildWithName ("STUDIO_NOTATION_SCORE").isValid(); }, 120))
+        return fail ("persisted written score");
+    auto saved = ValueTree::fromXml (*edit->state.createXml()).getChildWithName ("STUDIO_NOTATION_SCORE");
+    if ((int) saved["version"] != 1 || ! saved["musicxml"].toString().contains ("<score-partwise")
+        || saved["id"].toString().isEmpty()) return fail ("written score XML round trip");
+    if (! edit->getUndoManager().undo() || edit->state.getChildWithName ("STUDIO_NOTATION_SCORE").isValid()
+        || ! edit->getUndoManager().redo() || ! edit->state.getChildWithName ("STUDIO_NOTATION_SCORE").isValid())
+        return fail ("written score project transaction");
+    std::puts ("PASS Studio notation, ensemble routing, Piano Roll, pitch, expression, seek and written score persistence");
     return 0;
 }
 }

@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const host = window.__JUCE__?.backend;
 const statusText = msg => $('status').textContent = msg;
 let engine, clip, written, mode='select', layout=0, zoom=1, pages=[], segments=[], measures=[];
-let serial=Promise.resolve(), dirty=false, tick=-1;
+let serial=Promise.resolve(), dirty=false, tick=-1, filter="", entryPart="", scrollScheduled=false;
 function queue(fn) {
     serial = serial.then(fn).catch(e => { console.error(e); statusText(e.message || String(e)); });
     return serial;
@@ -23,7 +23,7 @@ async function loadScore(xml,link=null) {
     statusText('Engraving…');
     const bytes=new TextEncoder().encode(xml);
     // Keep the local worker warm between clip revisions.
-    if (engine && link && clip) {
+    if (engine && link && document.body.classList.contains('bound')) {
         await engine.rpc('destroy',[]);
         await engine.rpc('load',['musicxml',bytes,[],true],[bytes.buffer]);
     } else {
@@ -31,28 +31,60 @@ async function loadScore(xml,link=null) {
         engine=await Engraver.load('musicxml',bytes);
         previous?.destroy(false);
     }
-    if (layout) await engine.setLayoutMode(layout);
+    await engine.setLayoutMode(layout);
     clip=link;
     document.body.classList.toggle('bound',!!clip);
-    $('mode').textContent=clip?'Tracktion   /   Active MIDI clip':'MusicXML   /   Independent score';
+    $('mode').textContent=clip?(clip.ensemble?'Tracktion / Ensemble':'Tracktion / Selected region'):'MusicXML / Written score';
     if (!clip) {tick=-1;send('detach');}
     dirty=false;
     tool('select');
     await render();
     if (clip) {
-        $('event').replaceChildren(new Option('Select event',''));
-        for(const n of written.events)
-            $('event').add(new Option(Score.name(n.pitch)+'   ·   beat '+(n.start+1).toFixed(3),n.id));
-        $('profile').textContent=clip.techniques.length?'Profile · '+clip.techniques.join(', '):'No linked profile';
-        choose(clip.selected);
-        statusText('Sixteenth-note display only. Shift-click a bar to seek. Undo affects the project.');
-    } else statusText('Select a note to edit it, or choose Note and click the staff. Export to keep changes.');
+        $('part').replaceChildren(...written.parts.map(p=>new Option(p.name,p.id)));
+        if(!written.parts.some(p=>p.id===entryPart)) entryPart=written.parts[0].id;
+        selectStaff(entryPart,clip.selected);
+        const notice=[];
+        if(clip.omitted) notice.push(clip.omitted+' other regions omitted.');
+        if(written.excluded) notice.push(written.excluded+' notes exceed four voices.');
+        statusText(notice.join(' ')||'Shift-click a bar to seek. Space uses the Studio transport.');
+    } else statusText('Select a note to edit. Option-click in Note mode to add a chord tone.');
+}
+
+function selectStaff(part,id) {
+    entryPart=part;
+    $('part').value=part;
+    const staff=written.parts.find(p=>p.id===part);
+    const list=written.events.filter(n=>n.part===part);
+    $('event').replaceChildren(new Option('Select event',''),
+        ...list.map(n=>new Option(Score.name(n.pitch)+' · beat '+(n.start+1).toFixed(3),n.id)));
+    $('profile').textContent=staff?.techniques?.length?staff.techniques.join(', '):'';
+    choose(id);
+}
+
+function updateFilter() {
+    const parts=clip.parts||[];
+    const families=[...new Set(parts.map(p=>Score.family(p.instrument)))].filter(f=>f!=='Other');
+    $('part-view').replaceChildren(new Option('Full score',''),
+        ...families.map(f=>new Option(f,f)), ...parts.map(p=>new Option(p.name,p.id)));
+    if(![...$('part-view').options].some(o=>o.value===filter)) filter='';
+    $('part-view').value=filter;
+}
+
+async function project(packet) {
+    clip=packet;
+    updateFilter();
+    written=Score.projection(packet,filter);
+    await loadScore(written.xml,packet);
 }
 
 function resize() {
     $('zoom').value=Math.round(zoom*100)+'%';
-    const unit = Math.max(620,Math.min(1060,$('view').clientWidth-64))/2977.2;
-    for(const p of pages) p.el.style.width=p.width*unit*zoom+'px';
+    const unit=Math.max(285,Math.min(1060,$('view').clientWidth-44))/2977.2;
+    for(const p of pages) {
+        p.el.style.width=p.width*unit*zoom+'px';
+        p.el.style.aspectRatio=p.width+'/'+p.height;
+    }
+    scheduleVisible();
 }
 function marker(id,box,pad=0) {
     $(id)?.remove();
@@ -71,47 +103,86 @@ async function highlight() {
     $('object').textContent=info?.selection?.type || 'Select a note or rest';
     marker('focus',box,8);
 }
+function freePage(page) {
+    if(page.url) URL.revokeObjectURL(page.url);
+    page.url=null;
+    page.img?.remove();
+    page.img=null;
+}
+async function drawPage(page) {
+    if(page.img || !pages.includes(page)) return;
+    const svg=await engine.saveSvg(page.index,false,false);
+    if(!pages.includes(page)) return;
+    const match=svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
+    if(!match) throw Error('Could not read the engraved page size.');
+    const [,width,height]=match.map(Number);
+    const img=document.createElement('img');
+    page.width=width;
+    page.height=height;
+    page.img=img;
+    page.url=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));
+    img.alt='Score page '+(page.index+1);
+    img.draggable=false;
+    img.src=page.url;
+    img.onclick=e=>{
+        $('view').focus({preventScroll:true});
+        const b=img.getBoundingClientRect();
+        const x=(e.clientX-b.left)*width/b.width, y=(e.clientY-b.top)*height/b.height;
+        queue(()=>pages.includes(page)&&point(page.index,x,y,e.shiftKey,e.altKey));
+    };
+    page.el.prepend(img);
+    resize();
+}
+function nearby(margin) {
+    const view=$('view').getBoundingClientRect();
+    return pages.filter(p=>{
+        const box=p.el.getBoundingClientRect();
+        return box.bottom>=view.top-margin && box.top<=view.bottom+margin;
+    });
+}
+function scheduleVisible() {
+    if(scrollScheduled) return;
+    scrollScheduled=true;
+    requestAnimationFrame(()=>queue(async()=>{
+        try {
+            const retain=new Set(nearby($('view').clientHeight));
+            for(const p of pages) if(!retain.has(p) && p.img) freePage(p);
+            const next=nearby(200).find(p=>!p.img);
+            if(next) await drawPage(next);
+        } finally { scrollScheduled=false; }
+        if(nearby(200).some(p=>!p.img)) scheduleVisible();
+    }));
+}
 async function render() {
     const meta=await engine.metadata();
-    measures=(await engine.measurePositions()).elements;
+    const geometry=await engine.measurePositions();
+    measures=geometry.elements;
     segments=(await engine.segmentPositions()).elements.filter(s=>s.geometryAvailable);
     $('title').textContent=clip?.name || meta.title || meta.parts[0]?.name || 'Untitled';
-    $('summary').textContent=meta.parts.length+' parts  ·  '+meta.measures+' bars';
+    $('summary').textContent=meta.parts.length+' '+(meta.parts.length===1?'part':'parts')+' · '+meta.measures+' bars';
     $('where').textContent=layout?'Continuous':meta.pages+' page'+(meta.pages===1?'':'s');
-    const all=[];
-    for(let i=0;i<meta.pages;++i) {
-        // Use the image sandbox. Imported markup never becomes executable DOM.
-        const svg=await engine.saveSvg(i,false,false);
-        const [,width,height]=svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
-        const el=document.createElement('div'),img=document.createElement('img');
-        const url=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));
+    const scroll={top:$('view').scrollTop,left:$('view').scrollLeft};
+    pages.forEach(freePage);
+    pages=Array.from({length:meta.pages},(_,index)=>{
+        const el=document.createElement('div');
         el.className='sheet';
-        img.alt='Score page '+(i+1);
-        img.draggable=false;
-        img.src=url;
-        img.style.aspectRatio=width+'/'+height;
-        img.onclick=e=>{
-            const b=img.getBoundingClientRect();
-            const x=(e.clientX-b.left)*width/b.width, y=(e.clientY-b.top)*height/b.height;
-            queue(()=>point(i,x,y,e.shiftKey));
-        };
-        el.append(img);
-        all.push({el,url,width:+width,height:+height});
-    }
-    pages.forEach(p=>URL.revokeObjectURL(p.url));
-    pages=all;
+        return {index,el,width:geometry.pageSize?.width||2977.2,height:geometry.pageSize?.height||4210};
+    });
     $('paper').replaceChildren(...pages.map(p=>p.el));
     resize();
+    $('view').scrollTo(scroll.left,scroll.top);
+    for(const p of nearby(0)) await drawPage(p);
     if(!clip) await highlight();
-    if(clip) cursor(tick);
+    else cursor(tick,false);
 }
+$('view').addEventListener('scroll',scheduleVisible,{passive:true});
 function choose(id) {
     const n=written?.events.find(e=>e.id===id);
     $('event').value=n?.id||'';
     $('object').textContent=n?Score.name(n.pitch)+'   ·   '+n.duration.toFixed(3)+' beats':'Select a performed note';
     marker('focus',n && segments.find(s=>s.writtenTick===n.at*120));
 }
-function cursor(beat) {
+function cursor(beat,follow=true) {
     tick=beat;
     if (!clip || beat<0 || beat>=clip.length) return marker('cursor');
     const i=segments.findLastIndex(s=>s.writtenTick<=beat*480);
@@ -121,7 +192,7 @@ function cursor(beat) {
     const dx=next && next.page===s.page && next.x>s.x?next.x-s.x:s.sx;
     marker('cursor',{...s,x:s.x+dx*phase});
     const a=$('cursor')?.getBoundingClientRect(),b=$('view').getBoundingClientRect();
-    if(a && (a.left<b.left || a.right>b.right || a.top<b.top || a.bottom>b.bottom))
+    if(follow && a && (a.left<b.left || a.right>b.right || a.top<b.top || a.bottom>b.bottom))
         $('cursor').scrollIntoView({block:'nearest',inline:'center'});
 }
 function tool(id) {
@@ -129,20 +200,24 @@ function tool(id) {
     for(const k of ['select','note','rest']) $(k).classList.toggle('active',k===mode);
     statusText(mode==='note' && clip?'Click a segment to insert the entry pitch.':'Click the score with the selected tool.');
 }
-async function point(page,x,y,shift) {
+async function point(page,x,y,shift,addChord=false) {
     if(clip) {
         const dist=s=>Math.abs(x-s.x)+Math.max(0,s.y-y,y-s.y-s.sy)*3;
         const m=measures.find(m=>m.page===page && x>=m.x && x<=m.x+m.sx && y>=m.y-120 && y<=m.y+m.sy+120);
         if(!m) return statusText('Click within a measure.');
         if(shift) return send('seek',{start:m.writtenTick/480});
+        const bar=written.bars.find(b=>b.first*120===m.writtenTick);
         const s=segments.filter(s=>s.page===page && s.writtenTick>=m.writtenTick &&
-            s.writtenTick<m.writtenTick+written.bar*120).sort((a,b)=>dist(a)-dist(b))[0];
+            (!bar||s.writtenTick<bar.last*120)).sort((a,b)=>dist(a)-dist(b))[0];
         if(!s) return;
-        if(mode==='note') return send('add',{start:s.writtenTick/480,pitch:+$('pitch').value,duration:2**(4-Number($('duration').value))});
+        if(mode==='note') return send('add',{part:entryPart,start:s.writtenTick/480,pitch:+$('pitch').value,duration:2**(4-Number($('duration').value))});
         const hit=await engine.hitTestScoreObject(page,x,y);
-        const candidates=written.events.filter(n=>n.at*120===s.writtenTick && n.voice===hit.location?.voiceIndex);
-        if(hit.kind!=='note'||candidates.length!==1) return statusText('Choose the exact performed note in the inspector for chords and tied notes.');
-        choose(candidates[0].id);
+        const location=hit.location||{};
+        const staff=written.parts[location.staffIndex]|| (written.parts.length===1?written.parts[0]:null);
+        let candidates=written.events.filter(n=>n.part===staff?.id && n.at*120===s.writtenTick && n.voice===location.voiceIndex);
+        if(candidates.length>1 && Number.isInteger(hit.pitch)) candidates=candidates.filter(n=>n.pitch===hit.pitch);
+        if(hit.kind!=='note'||candidates.length!==1) return statusText('Choose the staff and exact performed note in the inspector.');
+        selectStaff(candidates[0].part,candidates[0].id);
         return send('select');
     }
     if(mode==='select') {
@@ -156,7 +231,7 @@ async function point(page,x,y,shift) {
     let ok;
     try {
         await engine.setInputDurationType(+$('duration').value);
-        ok=mode==='rest'?await engine.enterRest():await engine.putNote(page,x,y,true);
+        ok=mode==='rest'?await engine.enterRest():await engine.putNote(page,x,y,!addChord);
     } finally { await engine.setNoteEntryMode(false); }
     await changed(ok);
 }
@@ -177,6 +252,18 @@ command('down','pitchDown','move',{steps:-1,delta:0});
 command('delete','deleteSelection');
 command('undo','undo');
 command('redo','redo');
+command('shorter','halfDuration','length',{delta:-.25});
+command('longer','doubleDuration','length',{delta:.25});
+command('tie','addTie');
+command('slur','addSlur');
+$('triplet').onclick=()=>queue(async()=>changed(await engine.addTuplet(3)));
+$('tempo').onchange=()=>{
+    const bpm=+$('tempo').value;
+    if(bpm>=20 && bpm<=400) queue(async()=>changed(await engine.addTempoText(bpm)));
+    $('tempo').value='';
+};
+$('part').onchange=()=>selectStaff($('part').value);
+$('part-view').onchange=()=>queue(async()=>{filter=$('part-view').value;await project(clip);});
 $('next').onclick=()=>queue(async()=>{await engine.selectNextChord();await highlight();});
 $('earlier').onclick=()=>send('move',{steps:0,delta:-.25});
 $('later').onclick=()=>send('move',{steps:0,delta:.25});
@@ -205,10 +292,20 @@ const actions={
 for(const [id,fn] of Object.entries(actions)) $(id).onchange=()=>{
     const value=$(id).value;
     $(id).value='';
-    if(value) queue(async()=>clip?send(id,{value}):changed(await fn(value)));
+    if(value) queue(async()=>{
+        if(clip) return send(id,{value:value==='clear'?'':value});
+        if(value==='clear') return statusText('Select the written mark and press Delete.');
+        if(id==='art' && !['accent','staccato','tenuto'].includes(value))
+            return changed(await engine.addStaffText(value));
+        await changed(await fn(value));
+    });
 };
 document.addEventListener('keydown',e=>{
-    if(e.target.matches('input,select')) return;
+    if(e.target.closest('input,select,button,summary')) return;
+    if(e.code==='Space' && host) {e.preventDefault();send('transport');return;}
+    if(clip && e.shiftKey && ['ArrowLeft','ArrowRight'].includes(e.key)) {
+        e.preventDefault();$(e.key==='ArrowLeft'?'earlier':'later').click();return;
+    }
     const action=({ArrowUp:'up',ArrowDown:'down',Backspace:'delete',Delete:'delete',Escape:'select'})[e.key]||
         ((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'?(e.shiftKey?'redo':'undo'):null);
     if(action) {e.preventDefault();$(action).click();}
@@ -233,20 +330,57 @@ $('file').onchange=()=>queue(async()=>{
     else statusText('Choose a MusicXML file up to 8 MiB.');
 });
 $('reload').onclick=()=>{if(canReplace()) send('reload');};
-$('play').onclick=()=>send('play');
-$('stop').onclick=()=>send('stop');
+$('ensemble').onclick=()=>{if(canReplace()) send('ensemble');};
+$('projectTools').addEventListener('click',event=>{
+    if(event.target.tagName==='BUTTON') $('projectTools').open=false;
+});
+$('publish').onclick=()=>{if(engine) $('publication').showModal();};
+$('close-publish').onclick=()=>$('publication').close();
+$('cancel-publish').onclick=()=>send('cancelPublish');
+$('publication-form').onsubmit=event=>{
+    event.preventDefault();
+    $('publication').close();
+    queue(async()=>{
+        const xml=await engine.saveXml();
+        $('cancel-publish').hidden=false;
+        send('publish',{xml,scope:$('publish-scope').value,format:$('publish-format').value,
+            paper:$('publish-paper').value,staff:+$('publish-staff').value,title:$('publish-title').value,
+            composer:$('publish-composer').value,changeTools:$('publish-tools').checked});
+    });
+};
+$('store').onclick=()=>queue(async()=>{
+    if(engine && !clip) send('storeScore',{xml:await engine.saveXml(),layout,zoom});
+});
+$('reopen').onclick=()=>{if(canReplace()) send('reopenScore');};
 window.addEventListener('resize',resize);
 if(host){
     document.body.classList.add('native');
     const listen=(name,fn)=>host.addEventListener(name,fn);
-    listen('clip',packet=>queue(async()=>{
-        written=Score.projection(packet);
-        await loadScore(written.xml,packet);
-    }));
+    listen('clip',packet=>queue(()=>project(packet)));
     listen('beat',value=>{tick=value;if(clip) cursor(value);});
-    listen('selection',id=>queue(()=>{if(clip) choose(id);}));
-    listen('notice',msg=>{if(msg==='MusicXML saved.') dirty=false;statusText(msg);});
-    listen('scale',v=>{document.documentElement.style.fontSize=(14*v/100)+'px';resize();});
+    listen('selection',id=>queue(()=>{
+        if(!clip) return;
+        const event=written.events.find(n=>n.id===id);
+        if(event) selectStaff(event.part,id);
+        else choose('');
+    }));
+    listen('notice',msg=>{if(msg==='MusicXML saved.'||msg.startsWith('Written score stored.')) dirty=false;statusText(msg);});
+    listen('appearance',config=>{
+        const css=document.documentElement.style;
+        css.fontSize=config.size+'px';
+        css.colorScheme=config.light?'light':'dark';
+        for(const [key,value] of Object.entries(config))
+            if(key!=='size'&&key!=='light') css.setProperty('--'+key,value);
+        resize();
+    });
+    listen('publishing',msg=>{$('cancel-publish').hidden=true;statusText(msg);});
+    listen('projectScore',data=>queue(async()=>{
+        zoom=Number(data.zoom)||1;
+        layout=data.layout===2?2:0;
+        $('line').classList.toggle('active',!!layout);
+        $('pages').classList.toggle('active',!layout);
+        await loadScore(data.musicxml);
+    }));
     listen('stale',msg=>{marker('cursor');statusText(msg);});
     listen('openXml',xml=>queue(()=>loadScore(xml)));
     listen('unavailable',msg=>queue(async()=>{if(!engine || clip) await loadScore(Score.study());statusText(msg);}));

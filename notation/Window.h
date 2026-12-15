@@ -2,19 +2,22 @@
 #pragma once
 #include "PianoRoll.h"
 #include "Bridge.h"
+#include "Publication.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 
 namespace studio::notation
 {
-class Window final : public juce::DocumentWindow, private juce::Timer
+class Window final : public juce::Component, private juce::Timer, private juce::ValueTree::Listener
 {
 public:
-    explicit Window (StudioPianoRoll&, std::function<void(bool)>);
+    using CurrentEdit = std::function<te::Edit*()>;
+    explicit Window (StudioPianoRoll&, CurrentEdit, std::function<void(bool)>);
     ~Window() override;
+    void resized() override;
+    std::function<void(te::MidiClip&)> onSelectRegion;
    #if STUDIO_SPATIAL_TESTS
     static int runTest();
    #endif
-    void closeButtonPressed() override;
 private:
     class Browser final : public juce::WebBrowserComponent
     {
@@ -26,26 +29,51 @@ private:
         }
         void newWindowAttemptingToLoad (const juce::String&) override {}
     };
+    struct Source
+    {
+        te::EditItemID id;
+        juce::ValueTree state;
+        double begin, end, offset;
+    };
     struct Row
     {
+        te::EditItemID clip;
         juce::ValueTree state;
         Note note;
-        juce::String id;
+        juce::String id, writtenId;
     };
     StudioPianoRoll& piano;
+    CurrentEdit currentEdit;
     std::function<void(bool)> transport;
     Browser browser;
     std::unique_ptr<juce::FileChooser> chooser;
-    juce::ValueTree source, selected;
+    std::unique_ptr<Publication> publication;
+    juce::File publisherTools;
+    juce::String lastProgress;
+    juce::ValueTree watched, selected;
+    std::vector<Source> sources;
     std::vector<Row> rows;
     juce::String revision;
-    double begin = 0, end = 0;
+    double origin = 0, length = 0;
     std::optional<double> lastBeat;
-    int scale = 0;
+    int scale = -1, textScale = -1, theme = -1;
+    bool ensemble = false, linked = false, changed = false;
+    std::optional<size_t> tempoHash;
+
     void receive (const juce::var&);
     void send (const char*, const juce::var&);
     void snapshot();
     void timerCallback() override;
     void xmlFile (bool save, juce::String content);
+    void projectScore (bool save, const juce::var&);
+    void publishScore (const juce::var&);
+    void choosePublicationFolder (juce::String, juce::StringArray);
+    void watch (juce::ValueTree);
+    bool current (const Source&, te::MidiClip&) const;
+    void clipChanged (juce::ValueTree);
+    void selectNote (te::MidiClip&, juce::ValueTree);
+    void valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier&) override { clipChanged (tree); }
+    void valueTreeChildAdded (juce::ValueTree& tree, juce::ValueTree& child) override { clipChanged (tree); clipChanged (child); }
+    void valueTreeChildRemoved (juce::ValueTree& tree, juce::ValueTree& child, int) override { clipChanged (tree); clipChanged (child); }
 };
 }

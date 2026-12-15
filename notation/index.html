@@ -4,7 +4,10 @@
 <title>Studio Notation</title><link rel="stylesheet" href="style.css"></head>
 <body>
 <header><strong><span>𝄞</span> Studio Notation</strong><div id="mode">Opening score…</div>
-<button id="reload" class="host">Piano Roll</button><button id="open">Open MusicXML</button><button id="save">Export MusicXML</button>
+<button id="reload" class="host">Selected Region</button><button id="ensemble" class="host">Ensemble</button><button id="open">Open MusicXML</button><button id="save">Export MusicXML</button>
+<details id="projectTools" class="host"><summary>Score file</summary><div class="file-menu">
+<button id="publish">Publish Score…</button><button id="store" class="free">Store in Project</button><button id="reopen">Open Project Score</button>
+</div></details>
 <input id="file" type="file" accept=".musicxml,.xml" hidden></header>
 <nav>
 <button id="undo" title="Undo">↶ Undo</button><button id="redo" title="Redo">↷ Redo</button>
@@ -15,11 +18,13 @@
 <div class="space"></div><button id="less" aria-label="Zoom out">−</button><output id="zoom">100%</output><button id="more" aria-label="Zoom in">+</button>
 </nav>
 <main>
-<section id="view"><div id="paper"></div></section>
+<section id="view" tabindex="0" aria-label="Score canvas"><div id="paper"></div></section>
 <aside>
 <h3>Score</h3><h2 id="title">Loading…</h2><p id="summary"></p>
 <div class="linked">
-<button id="play">▶ Play</button> <button id="stop">■ Stop</button>
+
+<label>View <select id="part-view" aria-label="Displayed staves"></select></label>
+<label>Staff <select id="part" aria-label="Entry staff"></select></label>
 <h3>Performed note</h3><select id="event" aria-label="Performed note"></select>
 <label>Entry pitch <input type="number" min="0" max="127" id="pitch" value="60"></label>
 <p id="profile"></p>
@@ -27,18 +32,33 @@
 <h3>Selection</h3><p id="object">Select a note or rest</p>
 <div class="row"><button id="down">↓ Pitch</button><button id="up">↑ Pitch</button></div>
 <div class="row linked"><button id="earlier">← 1/16</button><button id="later">1/16 →</button></div>
+<div class="row"><button id="shorter">Shorter</button><button id="longer">Longer</button></div>
+<div class="row free"><button id="tie">Tie</button><button id="slur">Slur</button><button id="triplet">Triplet</button></div>
 <div class="row"><button id="delete">Delete</button><button id="next" class="free">Next →</button></div>
 <label class="free">Voice <select id="voice"><option value="">Choose</option><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
 <h3>Expression</h3>
 <label>Dynamic <select id="dynamic"><option value="">Add</option><option>pp</option><option>p</option><option>mp</option><option>mf</option><option>f</option><option>ff</option></select></label>
-<label>Articulation <select id="art"><option value="">Add</option><option>accent</option><option>staccato</option><option>tenuto</option></select></label>
+<label>Articulation <select id="art"><option value="">Add</option><option value="clear">Clear</option><option>accent</option><option>staccato</option><option>tenuto</option><option>pizzicato</option><option>arco</option><option>spiccato</option>
+<option>marcato</option><option>tremolo</option><option>con sordino</option><option>senza sordino</option></select></label>
 <div class="free">
-<h3>Staff</h3>
+<h3>Staff</h3><label>Tempo <input id="tempo" aria-label="Tempo in beats per minute" type="number" min="20" max="400" placeholder="BPM"></label>
 <label>Clef <select id="clef"><option value="">Choose</option><option value="0">Treble</option><option value="10">Alto</option><option value="11">Tenor</option><option value="20">Bass</option></select></label>
 <label>Key <select id="key"><option value="">Choose</option></select></label>
 <label>Meter <select id="meter"><option value="">Choose</option><option>2/4</option><option>3/4</option><option>4/4</option><option>5/4</option><option>6/8</option><option>9/8</option></select></label>
 </div>
 </aside></main>
-<footer><span id="status" role="status">Loading local engraving engine…</span><span id="where"></span></footer>
+<dialog id="publication">
+<form id="publication-form">
+<h2>Publish Score</h2>
+<label>Output <select id="publish-scope"><option value="all">Score and parts</option><option value="conductor">Conductor score</option><option value="parts">Instrumental parts</option></select></label>
+<label>Format <select id="publish-format"><option value="both">PDF and SVG</option><option>pdf</option><option>svg</option></select></label>
+<label>Paper <select id="publish-paper"><option value="a4">A4</option><option value="letter">Letter</option><option value="a3">A3</option></select></label>
+<label>Staff size <input id="publish-staff" type="number" value="18" min="12" max="24" required></label>
+<label>Title <input id="publish-title" placeholder="Use score title" maxlength="180"></label>
+<label>Composer <input id="publish-composer" placeholder="Use score composer" maxlength="180"></label>
+<label>Choose LilyPond again <input id="publish-tools" type="checkbox"></label>
+<div class="row"><button type="button" id="close-publish">Close</button><button type="submit">Choose Output Folder…</button></div>
+</form></dialog>
+<footer><span id="status" role="status">Loading local engraving engine…</span><button class="host" id="cancel-publish" hidden>Cancel publishing</button><span id="where"></span></footer>
 <script src="score.js"></script><script src="engine.js"></script><script src="editor.js"></script>
 </body></html>
