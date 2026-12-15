@@ -28,6 +28,8 @@ CC11 changes amplitude. CC1 is offered when the loaded native instrument contain
 
 A Linux WebKit test kept the same visible SVG for five playback-only revisions of each linked fixture. At 10 staves, the metadata-only median was 8 ms, compared with 411 ms for a forced reload and visible image decode. At 16 staves, the medians were 5 ms and 505 ms. Studio events were simulated at the browser boundary. Pitch and rhythm edits still need rendering. [Raw results](linux-refresh.txt)
 
+In a separate Linux probe, hiding a 30-staff document cleared its page images and returning restored the same engine session. Summed process RSS for three visible-to-hidden cycles was 867→866, 858→858 and 859→789 MiB. WebKit retained process caches while the document stayed open.
+
 The Intel system WebKit benchmark exercises pitch edits, SVG decode, frame presentation, cold scroll and zoom. Each fixture contains eight measures. CPU percentage is relative to one core. [Current run](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49586618290) · [Raw results](intel-scale.json)
 
 | Staves | Load and layout | First paint | Edit median / p95 | Scroll / zoom | Peak / idle RSS | CPU |

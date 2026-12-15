@@ -282,6 +282,26 @@ with sync_playwright() as p:
     t.select_option('#native-dynamic-controller','1')
     t.get_by_role('button',name='Apply written dynamics to selected native sampler region').click()
     assert t.evaluate("sent.at(-1).op==='applyDynamics' && sent.at(-1).controller===1")
+    t.evaluate('''()=>{
+        ccPacket.parts[0].nativeMappings=[{label:'Sustain',token:'test-review'}];
+        ccPacket.revision='before-follow';
+        events.clip(ccPacket);
+    }''')
+    settle()
+    follow=t.locator('#native-follow-techniques')
+    assert follow.is_enabled() and not follow.is_checked()
+    follow.click()
+    assert not follow.is_checked()
+    assert t.evaluate("sent.at(-1).op==='followTechniques' && sent.at(-1).enabled")
+    t.evaluate('''()=>{
+        window.preFollowImage=pages[0].img;
+        ccPacket.parts[0].notes.find(note=>note.id==='pitch').followTechniques=true;
+        ccPacket.revision='accepted-follow';
+        events.clip(ccPacket);
+    }''')
+    settle()
+    assert follow.is_checked() and t.evaluate('pages[0].img===preFollowImage')
+    print('Authored CC1 and acknowledged technique-follow controls passed')
     for action in ('undo','redo'):
         click(action)
         assert t.evaluate('sent.at(-1).op')==action
