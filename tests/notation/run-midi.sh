@@ -16,4 +16,4 @@ for mod in juce_core juce_core_CompilationTime juce_events juce_data_structures 
 done
 g++ "${flags[@]}" -c "$root/tests/notation/midi.cpp" -o "$out/midi.o"
 g++ -Wl,--gc-sections "${objects[@]}" "$out/midi.o" -lpthread -ldl -lrt -o "$out/midi"
-"$out/midi"
+"$out/midi" "$root/assets/instrument-designer/catalog-v1.json"

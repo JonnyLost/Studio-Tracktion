@@ -7,13 +7,38 @@
 #include <tracktion_engine/utilities/tracktion_CrashTracer.cpp>
 #include <juce_graphics/colour/juce_Colour.cpp>
 #include "notation/Bridge.h"
+#include "tools/notation/TechniqueReview.h"
 #include <cassert>
 #include <iostream>
 
-int main()
+int main (int argc, char** argv)
 {
     using namespace tracktion;
     using namespace studio::notation;
+    assert (argc == 2);
+    studio::designer::Catalog catalog;
+    assert (catalog.load (juce::File (argv[1]).loadFileAsString()).wasOk());
+    studio::designer::Profile profile;
+    profile.instrument = "bowed-strings.violin";
+    using Decision = TechniqueReview::State;
+    juce::ValueTree written ("NOTE");
+    written.setProperty ("studioWrittenArt", "staccato", nullptr);
+    auto review = [&] { return reviewMark (catalog, profile, written, 1); };
+    assert (review().state == Decision::unassigned && review().semantic == "phrasing.staccato");
+    // Synthetic, explicit profile binding in a test. Never played.
+    profile.elements.push_back ({ juce::Uuid().toString(), "phrasing.staccato", "Short",
+                                  "articulation", "button", true, true, { "cc", 1, 22, 80 } });
+    const auto unchanged = written.createCopy();
+    assert (review().state == Decision::review && review().profileElement == profile.elements[0].id);
+    assert (written.isEquivalentTo (unchanged));
+    assert (reviewMark (catalog, profile, written, 2).state == Decision::unassigned);
+    auto other = profile.elements.front();
+    other.id = juce::Uuid().toString();
+    profile.elements.push_back (other);
+    assert (review().state == Decision::ambiguous);
+    written.setProperty ("studioPerformanceElement", "manual", nullptr);
+    assert (review().state == Decision::namedEvent);
+    std::cout << "PASS semantic review against " << catalog.techniqueCount() << " techniques\n";
     MidiList seq;
     juce::UndoManager um;
     auto start = BeatPosition::fromBeats (0.03625);

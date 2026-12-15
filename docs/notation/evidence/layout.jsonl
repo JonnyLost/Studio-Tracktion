@@ -1,0 +1,12 @@
+{"trial": 1, "staves": 10, "pages": 2, "pageOverflow": 0, "loadMs": 117, "firstPageMs": 105, "editMs": 10, "refreshLineMs": 194}
+{"trial": 1, "staves": 30, "pages": 3, "pageOverflow": 8, "loadMs": 278, "firstPageMs": 6, "editMs": 12, "refreshLineMs": 684}
+{"trial": 1, "staves": 60, "pages": 3, "pageOverflow": 8, "loadMs": 507, "firstPageMs": 4, "editMs": 14, "refreshLineMs": 341}
+{"trial": 1, "staves": 100, "pages": 3, "pageOverflow": 8, "loadMs": 350, "firstPageMs": 5, "editMs": 20, "refreshLineMs": 479}
+{"trial": 2, "staves": 10, "pages": 2, "pageOverflow": 0, "loadMs": 74, "firstPageMs": 37, "editMs": 5, "refreshLineMs": 58}
+{"trial": 2, "staves": 30, "pages": 3, "pageOverflow": 8, "loadMs": 116, "firstPageMs": 4, "editMs": 7, "refreshLineMs": 176}
+{"trial": 2, "staves": 60, "pages": 3, "pageOverflow": 8, "loadMs": 230, "firstPageMs": 5, "editMs": 15, "refreshLineMs": 321}
+{"trial": 2, "staves": 100, "pages": 3, "pageOverflow": 8, "loadMs": 344, "firstPageMs": 5, "editMs": 40, "refreshLineMs": 566}
+{"trial": 3, "staves": 10, "pages": 2, "pageOverflow": 0, "loadMs": 38, "firstPageMs": 31, "editMs": 3, "refreshLineMs": 51}
+{"trial": 3, "staves": 30, "pages": 3, "pageOverflow": 8, "loadMs": 106, "firstPageMs": 5, "editMs": 6, "refreshLineMs": 144}
+{"trial": 3, "staves": 60, "pages": 3, "pageOverflow": 8, "loadMs": 189, "firstPageMs": 4, "editMs": 12, "refreshLineMs": 281}
+{"trial": 3, "staves": 100, "pages": 3, "pageOverflow": 8, "loadMs": 386, "firstPageMs": 7, "editMs": 23, "refreshLineMs": 594}

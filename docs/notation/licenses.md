@@ -1,0 +1,31 @@
+# Licensing and dependency record
+
+Evaluation only. No production distribution, license election on the owner's behalf or permanent engine decision. The research ZIP is an ad hoc test build. Its Studio source archive and upstream links do not constitute a reviewed corresponding-source bundle.
+
+## What the experiment uses
+
+| Component | Evidence and obligations to resolve |
+|---|---|
+| Studio | [README](../../README.md) declares GPL-3.0-or-later. Preserve applicable copyright and warranty notices, modification history and [GPLv3](../../LICENSE). Include build, installation and modification scripts in any source package. |
+| Tracktion | [Pinned license](https://github.com/Tracktion/tracktion_engine/blob/c6293127cdc0a8488aea2ae0907f4709ee89c228/LICENSE.md) offers GPLv3 or later or commercial terms. Audit its third-party modules separately. |
+| JUCE | The [pinned revision](https://github.com/juce-framework/JUCE/blob/7ff644f65d7daa1428c34b9738ebb5c449dc9172/LICENSE.md) offers AGPLv3 or commercial terms. Confirm the actual Studio license path. GPLv3 §13 allows combination with AGPLv3 and extends the special network-interaction requirements to the combination. Check the JUCE SPDX inventory, product terms and any network deployment. |
+| MuseScore and OTS | The [OTS license](https://github.com/OurTextScores/OTS_WebEditor/blob/1511e516a8b23d282118b9884092aaa3added6a5/LICENSE) names GPL version 3. The JS worker, WASM and data come from that same revision, built from [MuseScore v4.7.4](https://github.com/musescore/MuseScore/tree/7688c005ad963ba09ee715aae53dbc7e8c9d5ef8), Emscripten 4.0.7 and [the OTS patches](https://github.com/OurTextScores/OTS_WebEditor/blob/1511e516a8b23d282118b9884092aaa3added6a5/engine/musescore/upstream.json). The local loader modifies the wrapper. Provide the matching preferred sources for all three resources, patches, bridge, wrapper and reproducible build/staging tools, including transitive code. |
+| OTS dependencies | [EngineOnly.cmake](https://github.com/OurTextScores/OTS_WebEditor/blob/1511e516a8b23d282118b9884092aaa3added6a5/engine/musescore/cmake/EngineOnly.cmake) uses engraving, Muse framework, MusicXML, MEI, MNX, Emscripten/embind and optional audio. The no-Qt patch uses FreeType and HarfBuzz. Audit the elected FreeType terms, permissive notices, runtime libraries and data. The prebuilt engine exposes unused synthesis functions. Studio supplies no soundfont and calls no audio functions. Before release reproduce a build with MS47_WITH_PLAYBACK disabled, compare exports, inventory static objects, and resolve LGPL replacement and relink obligations for any remaining FluidSynth code. |
+| Existing Studio playback | The project keeps its existing replaceable FluidSynth 2.4.4 library and dependent dylibs. Preserve its [license](../../cmake/FluidSynth-LICENSE.txt), notices, sources and the ability to replace and debug LGPL components. Verify the final signed bundle against those requirements. No new sample or commercial playback content. |
+| WebKit | Uses the OS framework. No WebKit runtime copied. Review platform signing, entitlements, plugin and distribution terms before release. |
+
+## Fonts actually in the OTS data pack
+
+[The extracted metadata](evidence/font-metadata.txt) lists 12 font files with hashes and their own notices. Eleven identify SIL Open Font License 1.1. These are Bravura and BravuraText, four Edwin faces, Leland and LelandText, mscore-BC, mscoreTab and PetalumaScript. Retain copyright and OFL text, respect reserved names on derivatives, license derived font software appropriately and do not sell the fonts alone. FreeSerif identifies GPLv3 or later with the GNU FreeFont embedding exception. Preserve its corresponding font source and notices when conveying the font. The engine reported a FreeSans fallback to FreeSerif during Linux tests.
+
+The document exception concerns embedding in output. It does not remove obligations on the program, font distribution, modifications, music copyright or other embedded assets. Verify font sources and downstream publisher terms independently. MusicXML, SVG and PDF examples use original synthetic music.
+
+## Other candidates and publishing
+
+- [Engrave](https://github.com/engrave-music/engrave/blob/0ed07c30c3cc1014f3d7f76a3f04b9d005b7aaa4/LICENSE.txt) is GPLv3 only. Its [inventory](https://github.com/engrave-music/engrave/blob/0ed07c30c3cc1014f3d7f76a3f04b9d005b7aaa4/THIRD_PARTY_NOTICES.md) covers Cairo under the chosen LGPL path, pixman, HarfBuzz, FreeType, zlib, libpng, loia and many fonts. Check pins against MODULE.bazel. The manifest pins loia 0.23.0 while the inventory describes 0.21.0. Static LGPL linkage requires particular attention to relinkable materials. Only the core probe was linked. Do not carry audio encoders or unneeded fonts into Studio.
+- [Lomse](https://github.com/lenmus/lomse/blob/2067a01cd652a723e22746683d271b43f8d2ff38/LICENSE) is MIT. Preserve its notice and check separate FreeType, compression, image and font licenses.
+- [LilyPond](https://lilypond.org/) and musicxml2ly 2.24.4 were invoked locally and separately. The toolchain is outside the Studio ZIP. If bundled, audit GPLv3, Guile and other LGPL components, Ghostscript's AGPLv3, Emmentaler and text-font permissions. Review all supplied notices, including GUST and URW terms. Use trusted MusicXML only. Run conversion in a resource-limited isolated environment before accepting third-party inputs. The converter produces executable LilyPond/Scheme input.
+
+## Distribution gate
+
+Treat the purpose-built host, wrapper, engine and communication protocol as a potentially combined work. A process, WebKit or WASM boundary alone does not resolve the issue. Neither a commercial JUCE nor Tracktion license grants MuseScore rights. Before conveying a production build, resolve compatibility, supply notices, source and required installation information, document exact build inputs and modifications, verify replacement rights and avoid additional contractual restrictions. Review distribution of every binary and data file with qualified counsel. An independent publishing tool communicating through standard MusicXML is easier to evaluate separately, but process separation provides no automatic exemption.

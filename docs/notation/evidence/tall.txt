@@ -1,0 +1,4 @@
+{'staves': 10, 'pages': 2, 'height': 4514.17, 'overflow': 0, 'measures': 8}
+{'staves': 30, 'pages': 2, 'height': 10963, 'overflow': 0, 'measures': 8}
+{'staves': 60, 'pages': 2, 'height': 20636.2, 'overflow': 0, 'measures': 8}
+{'staves': 100, 'pages': 2, 'height': 33533.9, 'overflow': 0, 'measures': 8}

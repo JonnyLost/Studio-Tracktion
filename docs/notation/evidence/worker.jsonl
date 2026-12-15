@@ -1,0 +1,4 @@
+{"staves": 10, "xmlAndLayoutMs": 119, "svgMs": 139, "decodeMs": 135, "svgChars": 621672, "wasmMiB": 64, "wallSec": 0.407, "cpuSec": 0.8, "cpuPercent": 197, "rssBeforeMiB": 868, "peakRssMiB": 881, "rssAfterMiB": 881}
+{"staves": 30, "xmlAndLayoutMs": 478, "svgMs": 327, "decodeMs": 189, "svgChars": 1810743, "wasmMiB": 64, "wallSec": 1.009, "cpuSec": 1.97, "cpuPercent": 195, "rssBeforeMiB": 874, "peakRssMiB": 955, "rssAfterMiB": 955}
+{"staves": 60, "xmlAndLayoutMs": 703, "svgMs": 391, "decodeMs": 244, "svgChars": 3577111, "wasmMiB": 64, "wallSec": 1.384, "cpuSec": 2.11, "cpuPercent": 152, "rssBeforeMiB": 955, "peakRssMiB": 1036, "rssAfterMiB": 1036}
+{"staves": 100, "xmlAndLayoutMs": 587, "svgMs": 496, "decodeMs": 643, "svgChars": 5982444, "wasmMiB": 64, "wallSec": 1.806, "cpuSec": 2.17, "cpuPercent": 120, "rssBeforeMiB": 1036, "peakRssMiB": 1093, "rssAfterMiB": 1093}

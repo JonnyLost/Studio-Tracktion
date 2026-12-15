@@ -1,0 +1,9 @@
+Clef, key, meter and second voice passed
+Pitch edit b'<pitch>\n          <step>D</step>\n          <octave>5</octave>\n          </pitch>\n        ' b'<pitch>\n          <step>D</step>\n          <alter>1</alter>\n          <octave>5</octave>\n          </pitch>\n        '
+Selection, undo, redo, articulation, dynamic passed
+Delete and note entry passed
+Rest entry passed
+MusicXML export/reopen, layout independence and zoom passed
+Selected {'op': 'select', 'revision': 'b', 'id': '0'}
+Mock host cursor, move, reload, two-way selection, seek passed
+PASS. No network requests or page errors.

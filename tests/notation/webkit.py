@@ -61,6 +61,17 @@ with sync_playwright() as p:
     t=open_page(False)
     settle()
     assert len(xml().findall('part'))==4
+    for field,value,path,expected_value in [
+        ('clef','20','.//clef/sign','F'), ('key','2','.//key/fifths','2'),
+        ('meter','3/4','.//time/beats','3'), ('voice','2',".//note[voice='2']/voice",'2')
+    ]:
+        t.mouse.click(*locate())
+        settle()
+        t.select_option('#'+field,value)
+        settle()
+        assert xml().findtext(path)==expected_value,field
+        click('undo')
+    print('Clef, key, meter and second voice passed')
     before=notes()
     t.mouse.click(*locate())
     settle()
