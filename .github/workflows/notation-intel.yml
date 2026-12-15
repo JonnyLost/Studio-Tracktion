@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [research/studio-notation-engine-n0]
-    paths: ['notation/**', 'Studio.cpp', 'PianoRoll.h', 'CMakeLists.txt', '.github/workflows/notation-intel.yml']
+    paths: ['notation/**', 'Studio.cpp', 'PianoRoll.h', 'tests/notation/Integration.cpp', 'tests/notation/Capture.mm', 'CMakeLists.txt', '.github/workflows/notation-intel.yml']
 permissions:
   contents: read
 jobs:
@@ -52,7 +52,7 @@ jobs:
           cmake --build "$RUNNER_TEMP/soundfont-smoke" --target StudioSoundFontTests --parallel 3
           ctest --test-dir "$RUNNER_TEMP/soundfont-smoke" --output-on-failure --no-tests=error
           cmake -S . -B build -G Xcode \
-            -DTRACKTION_ROOT="$RUNNER_TEMP/tracktion-engine" -DSTUDIO_OPTIMIZE_PROJECT_XML=ON -DSTUDIO_NOTATION=ON -DSTUDIO_NOTATION_ENGINE="$RUNNER_TEMP/score/engine.js" \
+            -DTRACKTION_ROOT="$RUNNER_TEMP/tracktion-engine" -DSTUDIO_OPTIMIZE_PROJECT_XML=ON -DBUILD_TESTING=ON -DSTUDIO_NOTATION=ON -DSTUDIO_NOTATION_ENGINE="$RUNNER_TEMP/score/engine.js" \
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/soundfont/install" \
             -DCMAKE_OSX_ARCHITECTURES=x86_64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
@@ -84,3 +84,16 @@ jobs:
             Studio-source.zip
             LICENSE
             notation/NOTICE.md
+      - name: Exercise the Tracktion to WebKit round trip inside Studio
+        timeout-minutes: 5
+        env:
+          STUDIO_NOTATION_SCREENSHOT: ${{ runner.temp }}/studio-notation.png
+        run: |
+          build/Studio_artefacts/Release/Studio.app/Contents/MacOS/Studio --studio-test-notation
+          test -s "$STUDIO_NOTATION_SCREENSHOT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Studio-Notation-Clip
+          path: ${{ runner.temp }}/studio-notation.png
+          if-no-files-found: warn

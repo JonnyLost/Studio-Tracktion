@@ -29,13 +29,13 @@ async function loadScore(xml,link=null) {
     } else {
         const previous=engine;
         engine=await Engraver.load('musicxml',bytes);
-        previous?.destroy();
+        previous?.destroy(false);
     }
     if (layout) await engine.setLayoutMode(layout);
     clip=link;
     document.body.classList.toggle('bound',!!clip);
     $('mode').textContent=clip?'Tracktion   /   Active MIDI clip':'MusicXML   /   Independent score';
-    if (!clip) send('detach');
+    if (!clip) {tick=-1;send('detach');}
     dirty=false;
     tool('select');
     await render();
@@ -81,7 +81,7 @@ async function render() {
     const all=[];
     for(let i=0;i<meta.pages;++i) {
         // Use the image sandbox. Imported markup never becomes executable DOM.
-        const svg=await engine.saveSvg(i,false,true);
+        const svg=await engine.saveSvg(i,false,false);
         const [,width,height]=svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
         const el=document.createElement('div'),img=document.createElement('img');
         const url=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));
@@ -120,6 +120,9 @@ function cursor(beat) {
     const phase=(beat*480-s.writtenTick)/Math.max(1,(next?.writtenTick??clip.length*480)-s.writtenTick);
     const dx=next && next.page===s.page && next.x>s.x?next.x-s.x:s.sx;
     marker('cursor',{...s,x:s.x+dx*phase});
+    const a=$('cursor')?.getBoundingClientRect(),b=$('view').getBoundingClientRect();
+    if(a && (a.left<b.left || a.right>b.right || a.top<b.top || a.bottom>b.bottom))
+        $('cursor').scrollIntoView({block:'nearest',inline:'center'});
 }
 function tool(id) {
     mode=id;
@@ -240,12 +243,12 @@ if(host){
         written=Score.projection(packet);
         await loadScore(written.xml,packet);
     }));
-    listen('beat',cursor);
-    listen('selection',id=>queue(()=>choose(id)));
+    listen('beat',value=>{tick=value;if(clip) cursor(value);});
+    listen('selection',id=>queue(()=>{if(clip) choose(id);}));
     listen('notice',msg=>{if(msg==='MusicXML saved.') dirty=false;statusText(msg);});
     listen('scale',v=>{document.documentElement.style.fontSize=(14*v/100)+'px';resize();});
-    listen('stale',statusText);
+    listen('stale',msg=>{marker('cursor');statusText(msg);});
     listen('openXml',xml=>queue(()=>loadScore(xml)));
-    listen('unavailable',msg=>queue(async()=>{if(!engine) await loadScore(Score.study());statusText(msg);}));
+    listen('unavailable',msg=>queue(async()=>{if(!engine || clip) await loadScore(Score.study());statusText(msg);}));
     send('ready');
 } else queue(()=>loadScore(Score.study()));

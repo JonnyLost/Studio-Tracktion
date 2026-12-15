@@ -82,7 +82,12 @@ void Window::timerCallback()
         return;
     }
     const auto now = c->edit.getTransport().getPosition();
-    send ("beat", sourceBeat (*c, now) - begin);
+    const auto beat = sourceBeat (*c, now) - begin;
+    if (! lastBeat || *lastBeat != beat)
+    {
+        lastBeat = beat;
+        send ("beat", beat);
+    }
     if (selected != piano.scoreSelection())
     {
         selected = piano.scoreSelection();
@@ -94,7 +99,9 @@ void Window::timerCallback()
 
 void Window::snapshot()
 {
+    auto previous = std::move (rows);
     rows.clear();
+    lastBeat.reset();
     source = {};
     auto* c = piano.getClip();
     if (! c || ! designer::supportedPerformanceClip (*c))
@@ -120,15 +127,19 @@ void Window::snapshot()
         for (const auto& e : profile->elements)
             techniques.add (e.label + " / " + e.semantic);
     o->setProperty ("techniques", techniques);
-    StringArray used;
+    std::set<String> used;
     for (auto* n : c->getSequence().getNotes())
     {
         auto v = performed (*n);
         if (designer::isNamedEvent (n->state) || reservedPitch (*c, v.pitch, profile)
             || v.start < begin || v.start >= end) continue;
         String id = n->state["studioScoreId"].toString();
-        if (id.isEmpty() || used.contains (id)) id = Uuid().toString();
-        used.add (id);
+        // Read-only projection never marks a project dirty. Retain temporary
+        // IDs on refresh, promote the touched ID in the same undo transaction.
+        if (id.isEmpty() && rows.size() < previous.size() && previous[rows.size()].state == n->state)
+            id = previous[rows.size()].id;
+        if (id.isEmpty() || used.count (id)) id = Uuid().toString();
+        used.insert (id);
         rows.push_back ({ n->state, v, id });
         var item (new DynamicObject());
         auto* data = item.getDynamicObject();
@@ -177,8 +188,9 @@ void Window::receive (const var& v)
     }
     auto& seq = c->getSequence();
     Row* row = nullptr;
-    for (auto& r : rows)
-        if (r.id == v["id"].toString()) { row = &r; break; }
+    if (op != "add")
+        for (auto& r : rows)
+            if (r.id == v["id"].toString()) { row = &r; break; }
     auto* n = row ? seq.getNoteFor (row->state) : nullptr;
     if (op != "add" && (! n || performed (*n) != row->note || designer::isNamedEvent (n->state)))
         return send ("stale", "Note changed. Reload from Piano Roll.");
@@ -200,10 +212,9 @@ void Window::receive (const var& v)
         if (op != "add" && op != "move" && op != "delete") return;
         if (noteart::assigned (n ? n->state : ValueTree()))
             return send ("notice", "Edit assigned performance notes in Piano Roll.");
-        if (op != "delete")
-            for (auto* event : seq.getNotes())
-                if (noteart::assigned (event->state))
-                    return send ("notice", "Edit clips with generated switches in Piano Roll.");
+        for (auto* event : seq.getNotes())
+            if (noteart::assigned (event->state))
+                return send ("notice", "Edit clips with generated switches in Piano Roll.");
     }
     Note target {};
     if (op == "move" || op == "add")
@@ -214,7 +225,8 @@ void Window::receive (const var& v)
         if (! valid (target, begin, end) || reservedPitch (*c, target.pitch, profile))
             return send ("notice", "Outside clip or reserved instrument pitch.");
         for (auto* other : seq.getNotes())
-            if (other != n && overlaps (target, performed (*other)))
+            if (other != n && (overlaps (target, performed (*other))
+                || (designer::isNamedEvent (other->state) && other->getNoteNumber() == target.pitch)))
                 return send ("notice", "That pitch overlaps another event.");
     }
     um->beginNewTransaction ("Studio Notation");
@@ -240,7 +252,9 @@ void Window::receive (const var& v)
 void Window::xmlFile (bool save, String xml)
 {
     if (chooser || (save && xml.isEmpty())) return;
-    chooser = std::make_unique<FileChooser> (save ? "Export MusicXML" : "Open MusicXML", File(), "*.musicxml;*.xml");
+    const auto suggestion = File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("Score.musicxml");
+    chooser = std::make_unique<FileChooser> (save ? "Export MusicXML" : "Open MusicXML",
+                                             save ? suggestion : File(), "*.musicxml;*.xml");
     const int mode = save ? FileBrowserComponent::saveMode | FileBrowserComponent::warnAboutOverwriting
                           : FileBrowserComponent::openMode;
     chooser->launchAsync (mode | FileBrowserComponent::canSelectFiles,

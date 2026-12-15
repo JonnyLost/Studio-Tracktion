@@ -24,29 +24,45 @@ def get(name, digest):
     return content
 
 
-# Decode inside the worker. Opaque WebKit origins reject cross-worker blob fetches. Never fetch file://
+# Transfer the verified bytes. Opaque WebKit origins reject cross-worker blob fetches. Never fetch file://
 # URLs from a worker or require a local server, CDN, or relaxed file security.
 source = get('webmscore.webpack.mjs', '44a133e67ae80c70f35e6881f6ee3de290d881f3dfd885e44f89665c4d3f0fe2').decode()
-for ext, digest, mime in [
-    ('wasm', 'bc2ada322c188c9f4ba76297e571377821fe7fcd60a5d2eef6b32914d4c549de', 'application/wasm'),
-    ('data', 'ee4213e9bc985f0dce6d43b418c66cd6a717a416899872c1a8dda40f5722a206', 'application/octet-stream')
+assets = {}
+for ext, digest in [
+    ('wasm', 'bc2ada322c188c9f4ba76297e571377821fe7fcd60a5d2eef6b32914d4c549de'),
+    ('data', 'ee4213e9bc985f0dce6d43b418c66cd6a717a416899872c1a8dda40f5722a206')
 ]:
     filename = 'webmscore.lib.' + ext
-    encoded = base64.b64encode(get(filename, digest)).decode()
-    key = "wasmBinary" if ext == "wasm" else "getPreloadedPackage"
-    value = "localAsset('" + encoded + "')"
-    if ext == "data":
-        value = "()=>" + value + ".buffer"
-    anchor = "  moduleOptions.getArguments ="
-    assert source.count(anchor) == 1
-    source = source.replace(anchor, f"  moduleOptions.{key} = {value};\n" + anchor)
-source = source.replace("const WebMscoreWorker = function () {", """const WebMscoreWorker = function () {
-function localAsset(text) {
-    const raw = atob(text), bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-    return bytes;
-}""")
-source = source.replace('export { WebMscoreW as default };', 'window.Engraver = WebMscoreW;')
+    assets[ext] = base64.b64encode(get(filename, digest)).decode()
+
+
+def adapt(pattern, replacement):
+    global source
+    if source.count(pattern) != 1:
+        raise ValueError('Unexpected OTS wrapper structure')
+    source = source.replace(pattern, replacement)
+
+
+# Do not stringify 36 MiB of inline literals inside WebMscoreWorker. Transfer
+# ArrayBuffers before the ready RPC. Worker messages preserve FIFO order.
+adapt("'('+WebMscoreWorker.toString()+')()'",
+      "'self.onmessage = ({data: assets}) => ('+WebMscoreWorker.toString()+')(assets)'")
+adapt('const WebMscoreWorker = function () {', 'const WebMscoreWorker = function (assets) {')
+adapt('  moduleOptions.getArguments =', """  moduleOptions.wasmBinary = assets.wasm;
+  moduleOptions.getPreloadedPackage = () => assets.data;
+  moduleOptions.getArguments =""")
+adapt('this.worker=new Worker(url);', """this.worker=new Worker(url);
+const initial = localAssets();
+this.worker.postMessage(initial, [initial.wasm, initial.data]);""")
+adapt('export { WebMscoreW as default };', 'window.Engraver = WebMscoreW;')
 (out / 'engine.js').write_text("""// Adapted for Studio offline loading from OurTextScores/OTS_WebEditor
-// GPL-3.0, see notation/README.md and stage.py for provenance and modifications.
-""" + source)
+// GPL-3.0, see notation/NOTICE.md and stage.py for provenance and modifications.
+function localAssets() {
+    function decode(text) {
+        const raw = atob(text), bytes = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        return bytes.buffer;
+    }
+    return {wasm:decode('%s'),data:decode('%s')};
+}
+""" % (assets['wasm'],assets['data']) + source)

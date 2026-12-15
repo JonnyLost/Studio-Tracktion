@@ -11,6 +11,9 @@ class Window final : public juce::DocumentWindow, private juce::Timer
 public:
     explicit Window (StudioPianoRoll&, std::function<void(bool)>);
     ~Window() override;
+   #if STUDIO_SPATIAL_TESTS
+    static int runTest();
+   #endif
     void closeButtonPressed() override;
 private:
     class Browser final : public juce::WebBrowserComponent
@@ -37,6 +40,7 @@ private:
     std::vector<Row> rows;
     juce::String revision;
     double begin = 0, end = 0;
+    std::optional<double> lastBeat;
     int scale = 0;
     void receive (const juce::var&);
     void send (const char*, const juce::var&);

@@ -12067,6 +12067,14 @@ public:
     {
        #if STUDIO_SPATIAL_TESTS
         #if JUCE_MAC
+       #if STUDIO_NOTATION
+        if (commandLine == "--studio-test-notation")
+        {
+            setApplicationReturnValue (studio::notation::Window::runTest());
+            quit();
+            return;
+        }
+       #endif
         if (commandLine == "--studio-test-dls-playback")
         {
             StudioView view;

@@ -19,6 +19,10 @@ const Score = (() => {
         const sorted = clip.notes.map(n => ({...n, at: Math.min(count*bar-1, Math.round(n.start*4)),
             len: Math.max(1, Math.round(n.duration*4))})).sort((a,b) => a.at-b.at || b.len-a.len);
         for (const n of sorted) {
+            // Fill short release gaps before a beat on the written copy only.
+            const beat = Math.round(n.duration);
+            if (beat >= 1 && n.duration < beat && beat-n.duration <= .16)
+                n.len = beat*4;
             n.end = Math.min(count*bar,n.at+n.len);
             let i = lanes.findIndex(l => l.length && l.at(-1).at===n.at && l.at(-1).end===n.end);
             if (i < 0) {
@@ -31,8 +35,10 @@ const Score = (() => {
             events.push({...n,voice:i});
         }
         const bass = sorted.length && sorted.reduce((a,n)=>a+n.pitch,0)/sorted.length < 57;
-        let xml = '<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>'+
-            escape(clip.name || 'Instrument')+'</part-name></score-part></part-list><part id="P1">';
+        const title = escape(clip.name || 'Instrument');
+        let xml = '<score-partwise version="4.0"><work><work-title>'+title+
+            '</work-title></work><part-list><score-part id="P1"><part-name>'+
+            title+'</part-name></score-part></part-list><part id="P1">';
         for (let m=0; m<count; ++m) {
             const first = m*bar, last = first+bar;
             xml += '<measure number="'+(m+1)+'">';
