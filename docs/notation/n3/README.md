@@ -11,10 +11,33 @@ The research branch started at `1a41f8d57c62dc18996a5c5b0dd719d78a25115a` on the
 | Score entry | Click a staff or enter A–G with the score canvas focused. Shift+A–G adds a chord tone at the previous entry position. Option-click adds a chord tone at the clicked position. Whole through 128th durations. Linked entry supports dotted and double-dotted values | Linked rest entry advances the cursor through silence. Existing performed notes stay intact. Independent MusicXML accepts written rests and single dots. Courtesy accidentals and linked ties, slurs and tuplets are still open |
 | MIDI step entry | Enabled physical Tracktion MIDI inputs can enter notes and chords while the transport is stopped. An attack keeps its original velocity. Normal recording still uses Studio's transport | Physical keyboard compatibility and chord timing need MacBook acceptance. The automated MIDI step test injects note-on and note-off messages |
 | Score setup | New Score sets title, subtitle, composer, rights, key, meter, tempo and initial measure count. Templates create one MIDI region and one built-in Studio Synth instance per part | Solo flute, piano, string quartet, brass quintet, chamber orchestra and a 13-part orchestra. Universal Instrument catalog identities label parts. The built-in sounds are factory patches. Garritan assignment, arbitrary instrumentation, pickup measures and staff and measure structural edits remain open |
-| Written and sounding data | Written staff pitch, written/concert switch, durable IDs for new notes, attack velocity, and distinct written enharmonic spelling. Existing timing, controllers and keyswitches stay with Tracktion | Piano uses two braced MIDI staves. Single-instrument grand staves and cross-staff notation are available through independent MusicXML interchange. Linked voices are inferred from overlap. Persistent voice identities and the full linked score model remain open |
+| Written and sounding data | Written staff pitch, written/concert switch, durable IDs for new notes, attack velocity, and distinct written enharmonic spelling. Existing timing, controllers and keyswitches stay with Tracktion | Piano uses two braced MIDI staves. Independent grand-staff MusicXML import and export passed. Linked voices are inferred from overlap. Cross-staff editing, persistent voice identities and the full linked score model remain open |
 | Workspace | Split and Expanded, cream paper, Studio appearance, staff and family filters, notation zoom, and shared transport. An independent-score palette exposes the engraver's hairpin, pedal, grace-note and clipboard operations | No configurable shortcut editor. The independent-score engine owns its object and range selection |
 | Performance and publishing | The technique review prototype and local LilyPond workflow remain available. Publish the restored linked score as conductor and individual parts, PDF and SVG | The technique review has no automatic playback generation. Publishing requires local LilyPond and Python. Preview uses generated files |
 | Candidate engine | MuseScore/WebKit remains the interactive engine. The native Engrave helper has independent test and recovery paths | Full score reloads still occur on linked edits. Native Engrave remains outside the app. Use equivalent end-to-end results before selecting an engine |
+
+## Test evidence
+
+- Linux WPE WebKit exercised actual engraving, linked entry packets, standalone keyboard advancement, selection and MusicXML round trips. The tests used simulated Studio events at the browser boundary. Visible-page tests opened one of nine pages and released it after scrolling to the last page. [Results](linux-results.txt)
+- The transposing brass sample passed at 1280×720, 1366×768 and 1920×1080. LilyPond 2.24.4 produced six PDF and six SVG files for the conductor and five parts. [Setup screenshot](new-score-dialog.png) · [Brass score screenshot](brass-1366.png) · [MusicXML](brass.musicxml) · [Conductor PDF](brass-conductor.pdf)
+
+## Intel system WebKit performance
+
+This run used macOS 15.8.3 with the N3 application resources and eight measures per fixture. First paint includes SVG decode and two frame callbacks. Edit p95 is the slowest of eight pitch edits. RSS is summed across the host and new WebKit processes. CPU percent is relative to one core. [Actions run](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49526332181) · [Raw observations](intel-scale.json)
+
+| Staves | Load/layout | First paint | Edit median / p95 | Page scroll / zoom | Peak / idle RSS | CPU |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10 | 301 ms | 1160 ms | 306 / 380 ms | 121 / 66 ms | 653 / 653 MiB | 253% |
+| 30 | 434 ms | 2239 ms | 854.5 / 2164 ms | 178 / 62 ms | 737 / 735 MiB | 139% |
+| 60 | 1321 ms | 2590 ms | 1528.5 / 2278 ms | 196 / 66 ms | 900 / 893 MiB | 119% |
+| 100 | 867 ms | 3040 ms | 2098.5 / 2332 ms | 528 / 46 ms | 1009 / 1000 MiB | 106% |
+
+
+The complete run peaked at **1,179 MiB** summed RSS and used 93.88 CPU seconds over 74.97 wall seconds. The 100-staff workload still takes seconds per edit. The benchmark ran without Studio audio. The first N3 scaling run exceeded its 90-second harness timeout. The refined run completed with a longer harness timeout and a phase indicator. [Initial scaling run](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49525050303)
+
+## Engrave and MuseScore comparison
+
+Both engines loaded the same 10-, 30-, 60- and 100-staff MusicXML files in this Linux diagnostic. Each first page used the same 1280×800 WPE WebKit viewport and image decode and frame callbacks. The native case includes helper calls, SVG file transfer and presentation. The MuseScore case includes worker calls and presentation. Engrave loaded faster in all four trials. At 100 staves it took longer to present the first page and had nearly the same edit median. SVG layouts and output dimensions differ. The Linux native-only helper peaked at 72.6 MiB excluding the display process. These measurements cover one page on Linux and do not establish Intel Studio gains. [Harness](../../../tests/notation/compare_presented.py) · [Results](linux-presented.jsonl) · [Native protocol results](linux-native.txt)
 
 ## MacBook acceptance
 

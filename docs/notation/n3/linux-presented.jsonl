@@ -1,0 +1,8 @@
+{"engine": "Engrave", "staves": 10, "loadMs": 7.7, "firstFromLoadMs": 804.9, "editMedianMs": 157.1, "editP95Ms": 262.8, "svgBytes": 335750, "svgDimensions": [892, 902]}
+{"engine": "MuseScore", "staves": 10, "loadMs": 194.5, "firstFromLoadMs": 695.6, "editMedianMs": 259.5, "editP95Ms": 337.4, "svgBytes": 573634, "svgDimensions": [4464, 4514]}
+{"engine": "Engrave", "staves": 30, "loadMs": 13.8, "firstFromLoadMs": 535.8, "editMedianMs": 499.8, "editP95Ms": 655.7, "svgBytes": 911204, "svgDimensions": [892, 2192]}
+{"engine": "MuseScore", "staves": 30, "loadMs": 255.7, "firstFromLoadMs": 904.9, "editMedianMs": 580.9, "editP95Ms": 718.9, "svgBytes": 1656491, "svgDimensions": [4464, 10963]}
+{"engine": "Engrave", "staves": 60, "loadMs": 29.1, "firstFromLoadMs": 836.6, "editMedianMs": 889.4, "editP95Ms": 1151.5, "svgBytes": 1757332, "svgDimensions": [892, 4127]}
+{"engine": "MuseScore", "staves": 60, "loadMs": 320.5, "firstFromLoadMs": 1835.6, "editMedianMs": 1474.0, "editP95Ms": 1786.1, "svgBytes": 3266616, "svgDimensions": [4464, 20636]}
+{"engine": "Engrave", "staves": 100, "loadMs": 140.2, "firstFromLoadMs": 3430.2, "editMedianMs": 2443.6, "editP95Ms": 3006.3, "svgBytes": 2900616, "svgDimensions": [892, 6706]}
+{"engine": "MuseScore", "staves": 100, "loadMs": 693.4, "firstFromLoadMs": 2799.3, "editMedianMs": 2382.2, "editP95Ms": 2735.8, "svgBytes": 5459333, "svgDimensions": [4464, 33533]}

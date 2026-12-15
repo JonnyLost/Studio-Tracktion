@@ -1,0 +1,37 @@
+Studio Notation N3
+Application source 6b0a63d953e5ef154835e91843e1a098cfa8044e
+WPE WebKit uses actual pinned MuseScore wasm. Studio commands at its host boundary are simulated.
+Clef, key, meter and second voice passed
+Pitch edit b'<pitch>\n          <step>D</step>\n          <octave>5</octave>\n          </pitch>\n        ' b'<pitch>\n          <step>D</step>\n          <alter>1</alter>\n          <octave>5</octave>\n          </pitch>\n        '
+Selection, undo, redo, articulation, dynamic passed
+Delete and note entry passed
+Rest entry passed
+MusicXML export/reopen, layout independence and zoom passed
+Independent A–G, Shift chord tone, entry cursor and measure advancement passed
+Selected {'op': 'select', 'revision': 'b', 'id': '0'}
+Mock host cursor, move, reload, two-way selection, seek passed
+Mock host horizontal moves, marks, deletion, entry and transport requests passed
+Four voices, chord, ties, marks, profile, rests and 6/8 survived engraving and XML export
+New Score form, transposing brass projection and three viewport sizes passed
+PASS. No network requests or page errors.
+PASS score ties, slurs, triplets, duration, tempo, chord entry and history
+PASS four rendered staves, group and part views, linked commands, loop cursor, meter, tempo, frame landmarks and theme event
+PASS stored score restore, project save request and publishing form/cancellation
+PASS visible-page fetching and off-screen eviction (1 of 9 at open)
+PASS Close Score clears the engraving resources and allows a new worker
+PASS exact distinct chord pitches via notehead hit geometry and selection MIME
+PASS crescendo, diminuendo and pedal markers in MusicXML from engine API
+PASS per-staff system bands and disjoint first/last page measure ranges
+PASS independent grand-staff MusicXML import and re-export
+PASS staff pitch, written key, score metadata and double-dotted 128th duration
+PASS projection, display quantisation, escaping, chords, voices, rests, ties and meter
+Appearance metrics and adaptive allocation matrix passed (21 scale/text combinations).
+Film cue delivery ranges and safe filenames passed
+Frame-anchored film cue sheet checks passed
+Picture sync state, loop, drift, stop and seek checks passed
+Film scoring timing, spotting, and persistence passed
+Explicit family stems, stable track IDs, omissions and overlap checks passed
+O1–O10 ostinato core: 68526 checks passed
+PASS composer overrides, slur policy, exact articulations, pedal and manual-expression protection
+PASS semantic review against 433 techniques
+PASS Tracktion MIDI and JUCE undo, XML and performance invariants
