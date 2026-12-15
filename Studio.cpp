@@ -3723,7 +3723,7 @@ private:
         if (workspace == Workspace::notation && ! compact && edit && ! notationWindow)
         {
             notationWindow = std::make_unique<studio::notation::Window> (piano, [this] { return edit.get(); },
-                [this] (bool start) { if (start) play.onClick(); else stop.onClick(); });
+                [this] (bool start) { if (start) play.onClick(); else stop.onClick(); }, true);
             notationWindow->onSelectRegion = [this] (te::MidiClip& clip)
             {
                 if (! selection.isSelected (&clip)) selection.selectOnly (&clip);
@@ -10330,21 +10330,31 @@ int StudioView::runNotationDockReview()
     setDockMode (DockMode::expanded);
     if (! notationWindow->isShowing() || notationWindow->getHeight() < splitHeight)
         return fail ("expanded layout");
-    auto ready = std::make_shared<bool> (false);
-    for (int i = 0; i < 450 && ! *ready; ++i)
+    if (notationWindow->getWidth() < 300 || notationWindow->getHeight() < 150)
+        return fail ("expanded dock has insufficient bounds");
+    auto state = std::make_shared<String>();
+    StringArray observed;
+    const auto ready = [&]
     {
-        notationWindow->checkDockedScore ([ready] (bool value) { if (value) *ready = true; });
-        MessageManager::getInstance()->runDispatchLoopUntil (100);
+        observed = StringArray::fromTokens (*state, "|", "");
+        return observed.size() >= 5 && observed[0] == "true" && observed[1] == "4"
+            && observed[2] == "true" && observed[3].getIntValue() > 1 && observed[4] == "rgb(8, 8, 8)";
+    };
+    for (int i = 0; i < 200 && ! ready(); ++i)
+    {
+        notationWindow->inspectDockedScore ([state] (String snapshot) { *state = std::move (snapshot); });
+        MessageManager::getInstance()->runDispatchLoopUntil (150);
     }
-    if (! *ready) return fail ("four staves, picture landmarks and Deep Black in the dock");
     const auto output = SystemStats::getEnvironmentVariable ("STUDIO_NOTATION_DOCK_SCREENSHOT", {});
-    if (output.isNotEmpty())
-    {
-        if (! studioCaptureScore (output.toRawUTF8())) return fail ("capture docked score");
+    if (output.isNotEmpty() && studioCaptureScore (output.toRawUTF8()))
         for (int i = 0; i < 100 && File (output).getSize() == 0; ++i)
             MessageManager::getInstance()->runDispatchLoopUntil (100);
-        if (File (output).getSize() == 0) return fail ("write dock screenshot");
+    if (! ready())
+    {
+        std::fprintf (stderr, "Dock WebKit: %s\n", state->toRawUTF8());
+        return fail ("four staves, picture landmarks and Deep Black in the dock");
     }
+    if (output.isNotEmpty() && File (output).getSize() == 0) return fail ("write dock screenshot");
     showWorkspace (Workspace::piano);
     if (notationWindow->isVisible() || ! piano.isVisible()) return fail ("return to Piano Roll");
     std::puts ("PASS Studio Navigate, Split and Expanded notation, Deep Black and Film Scoring landmarks");

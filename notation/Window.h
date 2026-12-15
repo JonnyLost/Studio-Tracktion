@@ -11,13 +11,13 @@ class Window final : public juce::Component, private juce::Timer, private juce::
 {
 public:
     using CurrentEdit = std::function<te::Edit*()>;
-    explicit Window (StudioPianoRoll&, CurrentEdit, std::function<void(bool)>);
+    explicit Window (StudioPianoRoll&, CurrentEdit, std::function<void(bool)>, bool openEnsemble = false);
     ~Window() override;
     void resized() override;
     std::function<void(te::MidiClip&)> onSelectRegion;
    #if STUDIO_SPATIAL_TESTS
     static int runTest();
-    void checkDockedScore (std::function<void(bool)>);
+    void inspectDockedScore (std::function<void(juce::String)>);
    #endif
 private:
     class Browser final : public juce::WebBrowserComponent
@@ -60,6 +60,7 @@ private:
     std::optional<double> lastBeat;
     int scale = -1, textScale = -1, theme = -1;
     bool ensemble = false, linked = false, changed = false;
+    bool startedNavigation = false, pendingInitialScore = false;
     std::optional<size_t> tempoHash;
 
     void receive (const juce::var&);

@@ -52,29 +52,33 @@ bool reservedPitch (te::MidiClip& c, int pitch, const std::optional<designer::Pr
 }
 }
 
-Window::Window (StudioPianoRoll& p, CurrentEdit getEdit, std::function<void(bool)> action)
+Window::Window (StudioPianoRoll& p, CurrentEdit getEdit, std::function<void(bool)> action, bool openEnsemble)
     : piano (p), currentEdit (std::move (getEdit)), transport (std::move (action)),
       browser (Browser::Options{}.withNativeIntegrationEnabled().withKeepPageLoadedWhenBrowserIsHidden()
                .withResourceProvider (resource)
-               .withEventListener ("notation", [this] (var v) { receive (v); }))
+               .withEventListener ("notation", [this] (var v) { receive (v); })),
+      ensemble (openEnsemble)
 {
     addAndMakeVisible (browser);
-    browser.goToURL (Browser::getResourceProviderRoot());
+    startTimerHz (20);
 }
 
 Window::~Window() { stopTimer(); watch ({}); }
 void Window::resized() { browser.setBounds (getLocalBounds()); }
 
 #if STUDIO_SPATIAL_TESTS
-void Window::checkDockedScore (std::function<void(bool)> callback)
+void Window::inspectDockedScore (std::function<void(String)> callback)
 {
-    browser.evaluateJavascript ("!!(clip?.ensemble && written?.parts.length===4 && pages[0]?.img?.complete "
-                                "&& document.getElementById('picture').options.length>1 "
-                                "&& getComputedStyle(document.body).backgroundColor==='rgb(8, 8, 8)')",
-        [callback = std::move (callback)] (auto result)
-        {
-            if (const auto* value = result.getResult()) callback ((bool) *value);
-        });
+    browser.evaluateJavascript (R"JS(
+        typeof clip==='undefined' ? 'loading '+document.readyState :
+        [clip?.ensemble, written?.parts.length, !!pages[0]?.img?.complete,
+         document.getElementById('picture')?.options.length,
+         getComputedStyle(document.body).backgroundColor,
+         document.getElementById('status')?.textContent].join('|')
+    )JS", [callback = std::move (callback)] (auto result)
+    {
+        if (const auto* value = result.getResult()) callback (value->toString());
+    });
 }
 #endif
 
@@ -128,7 +132,15 @@ void Window::timerCallback()
             send ("notice", progress);
         }
     }
-    if (! isShowing()) return;
+    if (! isShowing() || browser.getLocalBounds().isEmpty()) return;
+    if (! startedNavigation)
+    {
+        // A JUCE dock can be constructed before the native child has a peer
+        // or its final bounds. Start WebKit once the panel is actually shown.
+        startedNavigation = true;
+        browser.goToURL (Browser::getResourceProviderRoot());
+        return;
+    }
     auto* edit = currentEdit();
     if (! edit || edit->state != watched) return;
     if (scale != appearance.interfacePercent() || textScale != appearance.textPercent() || theme != activeTheme)
@@ -145,6 +157,12 @@ void Window::timerCallback()
                 {"accent", themes::action}, {"focus", themes::focus} })
             data->setProperty (key, "#" + Colour (palette.argb[role]).toDisplayString (false));
         send ("appearance", var (data.get()));
+    }
+    if (pendingInitialScore)
+    {
+        pendingInitialScore = false;
+        if (edit->state.getChildWithName ("STUDIO_NOTATION_SCORE").isValid()) return projectScore (false, {});
+        return snapshot();
     }
     if (! linked) return;
     const auto hash = edit->tempoSequence.getInternalSequence().hash();
@@ -379,11 +397,9 @@ void Window::receive (const var& v)
     if (op == "ready")
     {
         watch (edit->state);
-        startTimerHz (20);
-        timerCallback();
-        if (edit->state.getChildWithName ("STUDIO_NOTATION_SCORE").isValid()) return projectScore (false, {});
-        ensemble = piano.getClip() == nullptr;
-        return snapshot();
+        scale = textScale = theme = -1;
+        pendingInitialScore = true;
+        return;
     }
     if (edit->state != watched) return;
     auto& timeline = edit->getTransport();
