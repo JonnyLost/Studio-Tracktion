@@ -711,7 +711,12 @@ public:
             addChildComponent (button);
             button.setButtonText (entry.label);
             button.setTitle (String ("Workspace: ") + entry.label);
+           #if STUDIO_NOTATION
+            button.setTooltip (entry.activity == studio::Activity::score
+                ? "Open the dedicated musical Score workspace." : entry.help);
+           #else
             button.setTooltip (entry.help);
+           #endif
             button.onClick = [this, entry] { selectActivity (entry.activity); };
         }
         addChildComponent (activityMenuButton);
@@ -1919,6 +1924,9 @@ public:
         // The right Inspector owns an actual column, never an overlay. Both
         // arrangement and lower production workspace receive the same
         // reduced width before any layout or ruler calculations.
+       #if STUDIO_NOTATION
+        const auto scoreCanvas = area;
+       #endif
         const bool performanceInspector = inspectorOpen && workflowTrack() != nullptr
             && dynamic_cast<te::ExternalPlugin*> (studio::findInstrument (*workflowTrack())) != nullptr;
         const auto sides=m.sideAllocation(area.getWidth(),libraryOpen,inspectorOpen,
@@ -1996,6 +2004,9 @@ public:
 
         rulerRow = area.removeFromTop (m.control (26) + m.control (18));
         timeline.setBounds (area);
+       #if STUDIO_NOTATION
+        timeline.setVisible (! dedicatedScore);
+       #endif
         sizeEditor();
         // Right-side Tracktion plug-in initials are disabled; the musical
         // ruler must use the same content width as the arrangement clips.
@@ -2011,6 +2022,25 @@ public:
         inspectorDrawer.setBounds (inspectorRegion);
         inspectorDrawer.setVisible (inspectorOpen && !inspectorRegion.isEmpty());
         if (inspectorDrawer.isVisible()) inspectorDrawer.toFront (false);
+       #if STUDIO_NOTATION
+        if (dedicatedScore && notationWindow)
+        {
+            // Occupy the entire main canvas, independent of the dock height,
+            // side columns and keyboard allocation. The shared rail, project
+            // controls and transport remain available for returning to the DAW.
+            browser.setVisible (false);
+            inspectorDrawer.setVisible (false);
+            performance.setVisible (false);
+            articulationStrip.setVisible (false);
+            universalStrip.setVisible (false);
+            if (dockedKeyboard.isVisible()) dockedKeyboard.releaseNotes();
+            dockedKeyboard.setVisible (false);
+            keyboardDockSurround.setVisible (false);
+            keyboardDivider.setVisible (false);
+            notationWindow->setBounds (scoreCanvas);
+            notationWindow->toFront (false);
+        }
+       #endif
         environmentWelcome.setBounds (getLocalBounds());
         if (environmentWelcome.isVisible()) environmentWelcome.toFront (false);
         else environmentWelcome.layoutJournalInStudio (*this);
@@ -3237,6 +3267,13 @@ private:
     StudioPianoRoll piano;
    #if STUDIO_NOTATION
     std::unique_ptr<studio::notation::Window> notationWindow;
+    // Score is a main-canvas presentation, distinct from the arrangement dock.
+    // Keep the same editor instance and project when changing presentation.
+    bool dedicatedScore = false;
+    Workspace beforeScoreWorkspace = Workspace::closed;
+    DockMode beforeScoreDock = DockMode::split;
+    int beforeScoreHeight = 0;
+    std::optional<studio::Activity> beforeScoreActivity;
     studio::RailButton notationButton { "Notation", studio::RailIcon::notation };
    #endif
     StudioAudioEditor audioEditor;
@@ -3461,7 +3498,7 @@ private:
        #endif
 
        #if STUDIO_NOTATION
-        if (notationWindow && notationWindow->isVisible())
+        if (notationWindow && notationWindow->isVisible() && ! dedicatedScore)
             notationWindow->setBounds (body);
        #endif
         const bool dockedMonitor = monitor.getParentComponent() == &workspaceBody && monitor.isVisible();
@@ -3554,6 +3591,34 @@ private:
         // never arms a track, changes routing or starts transport.
         if (edit == nullptr || environmentWelcome.isVisible()) return;
         using A = studio::Activity;
+       #if STUDIO_NOTATION
+        if (activity == A::score)
+        {
+            if (dedicatedScore) return;
+            beforeScoreWorkspace = workspace;
+            beforeScoreDock = dockMode;
+            beforeScoreHeight = workspaceHeight;
+            beforeScoreActivity = activeActivity;
+            showWorkspace (Workspace::notation);
+            dedicatedScore = true;
+            activeActivity = A::score;
+            updateActivityControls();
+            syncWorkspace();
+            return;
+        }
+        if (dedicatedScore && activity == A::compose)
+        {
+            dedicatedScore = false;
+            showWorkspace (beforeScoreWorkspace);
+            dockMode = beforeScoreDock;
+            workspaceHeight = beforeScoreHeight;
+            activeActivity = beforeScoreActivity;
+            updateActivityControls();
+            syncWorkspace();
+            return;
+        }
+        dedicatedScore = false;
+       #endif
         if (dockMode != DockMode::split) setDockMode (DockMode::split);
         setLibraryOpen (false);
         switch (activity)
@@ -3631,6 +3696,9 @@ private:
 
     void setDockMode (DockMode mode)
     {
+       #if STUDIO_NOTATION
+        if (dedicatedScore) return;
+       #endif
         if (workspace == Workspace::filmScoring && mode != DockMode::split) return;
         if (dockMode == mode) return;
         rememberWorkspaceScroll();
@@ -3656,6 +3724,7 @@ private:
         if (next == Workspace::instruments) { setLibraryOpen (true); return; }
        #if STUDIO_NOTATION
         if (next == Workspace::notation && ! edit) return;
+        dedicatedScore = false;
        #endif
         const bool changing = workspace != next;
         if (changing) rememberWorkspaceScroll();
@@ -3720,7 +3789,7 @@ private:
         }
 
        #if STUDIO_NOTATION
-        if (workspace == Workspace::notation && ! compact && edit && ! notationWindow)
+        if (workspace == Workspace::notation && (! compact || dedicatedScore) && edit && ! notationWindow)
         {
             notationWindow = std::make_unique<studio::notation::Window> (piano, [this] { return edit.get(); },
                 [this] (bool start) { if (start) play.onClick(); else stop.onClick(); }, true);
@@ -3730,7 +3799,7 @@ private:
             };
             addChildComponent (*notationWindow);
         }
-        if (notationWindow) notationWindow->setVisible (workspace == Workspace::notation && ! compact);
+        if (notationWindow) notationWindow->setVisible (workspace == Workspace::notation && (! compact || dedicatedScore));
        #endif
         instrumentWorkspace.setVisible (workspace == Workspace::instrumentEditor && ! compact);
         channelInspector.setVisible (inspecting && ! compact);
@@ -10360,6 +10429,19 @@ int StudioView::runNotationDockReview()
     if (output.isNotEmpty() && File (output).getSize() == 0) return fail ("write dock screenshot");
     showWorkspace (Workspace::piano);
     if (notationWindow->isVisible() || ! piano.isVisible()) return fail ("return to Piano Roll");
+    const auto savedDock = dockMode;
+    const auto savedDockHeight = workspaceHeight;
+    auto* editorBefore = notationWindow.get();
+    selectActivity (studio::Activity::score);
+    if (! dedicatedScore || ! notationWindow->isShowing() || timeline.isVisible()
+        || notationWindow.get() != editorBefore || notationWindow->getHeight() <= splitHeight)
+        return fail ("dedicated Score presentation");
+    selectActivity (studio::Activity::compose);
+    if (dedicatedScore || notationWindow->isVisible() || ! timeline.isVisible()
+        || ! piano.isVisible() || dockMode != savedDock || workspaceHeight != savedDockHeight)
+        return fail ("restore prior DAW layout");
+    showWorkspace (Workspace::filmScoring);
+    if (! filmWorkspace.isVisible()) return fail ("Film Scoring remains accessible");
     std::puts ("PASS Studio Navigate, Split and Expanded notation, Deep Black and Film Scoring landmarks");
     return 0;
 }
@@ -11682,7 +11764,14 @@ int StudioView::runInterfaceReview (const File& output)
             case A::record: if (workspace != Workspace::closed) return fail ("Record workspace"); break;
             case A::design: if (workspace != Workspace::instrumentEditor && ! libraryOpen) return fail ("Design workspace"); break;
             case A::mix: if (workspace != Workspace::mix || ! mixer.isVisible()) return fail ("Mix workspace"); break;
-            case A::score: if (workspace != Workspace::filmScoring || dockMode != DockMode::split) return fail ("Score workspace"); break;
+            case A::score:
+               #if STUDIO_NOTATION
+                if (workspace != Workspace::notation || ! dedicatedScore || ! notationWindow
+                    || ! notationWindow->isVisible() || timeline.isVisible()) return fail ("Dedicated Score workspace");
+               #else
+                if (workspace != Workspace::filmScoring || dockMode != DockMode::split) return fail ("Score workspace");
+               #endif
+                break;
         }
     }
     showWorkspace (Workspace::closed);
