@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "notation/Window.h"
 #include "StudioSynth.h"
+#include "notation/Expression.h"
+#include <cmath>
 #include <atomic>
 #include <cstdio>
 #include <thread>
@@ -20,6 +22,7 @@ int Window::runTest()
     TemporaryFile scratch (".tracktionedit");
     te::Engine engine (std::make_unique<te::PropertyStorage> ("Studio notation test"), {}, std::make_unique<Offline>());
     studio::synth::registerPlugin (engine);
+    studio::sampler::registerPlugin (engine);
     auto& devices = engine.getDeviceManager();
     devices.setCpuLimitBeforeMuting (1000);
     auto& audio = devices.getHostedAudioDeviceInterface();
@@ -388,6 +391,176 @@ int Window::runTest()
         || scoreReopened->state.getChildWithName ("STUDIO_COMPOSED_SCORE")["name"].toString() != "Morning quartet")
         return fail ("reopen the composed score and its four notes");
     std::puts ("PASS New Score, native instruments, direct staff and keyboard entry, injected MIDI step chord, playback and reopen");
+
+    // N4: synthetic original recording, no installed commercial library
+    // required. Exercise the same native bridge commands the palette sends.
+    TemporaryFile sampleFile (".wav");
+    {
+        WavAudioFormat format;
+        auto stream = sampleFile.getFile().createOutputStream();
+        if (! stream) return fail ("create expressive sampler recording");
+        auto writer = format.createWriterFor (stream, AudioFormatWriterOptions().withSampleRate (rate)
+            .withNumChannels (1).withBitsPerSample (24));
+        if (! writer) return fail ("open expressive sampler recording");
+        AudioBuffer<float> tone (1, rate * 2);
+        for (int i = 0; i < tone.getNumSamples(); ++i)
+            tone.setSample (0, i, .25f * std::sin (6.283185307179586 * 261.626 * i / rate));
+        if (! writer->writeFromAudioSampleBuffer (tone, 0, tone.getNumSamples()))
+            return fail ("write expressive sampler recording");
+    }
+    TemporaryFile expressionFile (".tracktionedit");
+    auto expressionEdit = te::createEmptyEdit (engine, expressionFile.getFile());
+    expressionEdit->clickTrackEnabled = false;
+    auto voiceTrack = expressionEdit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*expressionEdit), nullptr);
+    if (! voiceTrack) return fail ("create expressive sampler track");
+    voiceTrack->setName ("Notation expression fixture");
+    auto samplerPlugin = expressionEdit->getPluginCache().createNewPlugin (studio::sampler::Plugin::xmlTypeName, {});
+    auto* native = dynamic_cast<studio::sampler::Plugin*> (samplerPlugin.get());
+    if (! native) return fail ("create native sampler for notation");
+    voiceTrack->pluginList.insertPlugin (samplerPlugin, 0, nullptr);
+    voiceTrack->getOutput().setOutputToDefaultDevice (false);
+    studio::sampler::Instrument model;
+    if (studio::sampler::Plugin::prepareSample ({}, sampleFile.getFile(), -1, model).failed() || model.zones.size() != 1)
+        return fail ("prepare native expression fixture");
+    model.name = "Original notation fixture";
+    model.groups.clear();
+    model.zones.push_back (model.zones.front());
+    for (int i = 0; i < 2; ++i)
+    {
+        studio::sampler::InstrumentGroup group { i, i == 0 ? "Sustain" : "Pizzicato" };
+        group.playback.id = i;
+        group.playback.trigger = studio::sampler::GroupTrigger::keyswitch;
+        group.playback.key = 24 + i;
+        model.groups.push_back (group);
+        auto& zone = model.zones[(size_t) i];
+        zone.folder = i;
+        zone.mapping.root = 60; zone.mapping.low = 48; zone.mapping.high = 84;
+        zone.mapping.oneShot = false; zone.mapping.loop = false;
+    }
+    native->commitImport (std::move (model));
+    auto voice = voiceTrack->insertMIDIClip ("Written expression", { 0_tp, 4_tp }, nullptr);
+    if (! voice) return fail ("create written expression region");
+    voice->setMidiChannel (te::MidiChannel (1));
+    auto& performed = voice->getSequence();
+    std::array<ValueTree, 4> musical;
+    for (int i = 0; i < 4; ++i)
+    {
+        auto* note = performed.addNote (60, te::BeatPosition::fromBeats (i * 2.0),
+            te::BeatDuration::fromBeats (1.0), 93, 0, nullptr);
+        if (! note) return fail ("create expressive note");
+        musical[(size_t) i] = note->state;
+        note->state.setProperty ("studioScoreId", Uuid().toString(), nullptr);
+        note->state.setProperty ("studioWrittenDynamic", StringArray { "p", "ff", "p", "f" }[i], nullptr);
+    }
+    musical[0].setProperty ("studioWrittenArt", "arco", nullptr);
+    musical[2].setProperty ("studioWrittenArt", "pizzicato", nullptr);
+    musical[3].setProperty ("studioWrittenArt", "arco", nullptr);
+    const auto nativeMaps = noteart::mappings (*voice);
+    const auto sustain = std::find_if (nativeMaps.begin(), nativeMaps.end(), [] (const auto& a) { return a.name == "Sustain"; });
+    if (nativeMaps.size() != 2 || sustain == nativeMaps.end()) return fail ("authored groups available for review");
+    roll.setClip (voice.get());
+    shownEdit = expressionEdit.get();
+    const ScopeGuard restoreExpression { [&] { roll.setClip (nullptr); shownEdit = composed.get(); window.watch (composed->state); } };
+    window.watch (expressionEdit->state);
+    window.ensemble = true;
+    window.snapshot();
+    auto issue = [&] (const char* op, const ValueTree& state, String value = {}, String kind = {}, String end = {})
+    {
+        const auto row = std::find_if (window.rows.begin(), window.rows.end(),
+            [&] (const auto& item) { return item.state == state; });
+        if (row == window.rows.end()) return false;
+        var command (new DynamicObject());
+        auto* p = command.getDynamicObject();
+        p->setProperty ("op", op); p->setProperty ("id", row->id); p->setProperty ("revision", window.revision);
+        p->setProperty ("value", value); p->setProperty ("kind", kind); p->setProperty ("end", end);
+        window.receive (command);
+        return true;
+    };
+    const auto targetId = voice->itemID.toString() + "/" + musical[1]["studioScoreId"].toString();
+    if (! issue ("span", musical[0], {}, "crescendo", targetId)
+        || musical[0]["studioHairpinEnd"] != musical[1]["studioScoreId"])
+        return fail ("persistent linked hairpin anchor");
+    const auto token = techniqueToken (*native, *sustain);
+    if (! issue ("bindTechnique", musical[0], token) || ! issue ("bindTechnique", musical[3], token)
+        || musical[0][techniqueBinding].toString() != token || musical[3][techniqueBinding].toString() != token)
+        return fail ("explicit arco mapping to authored sustain group");
+    if (! issue ("applyTechniques", musical[0])) return fail ("apply native written techniques command");
+    auto switchCount = [&]
+    {
+        int count = 0;
+        for (auto* n : performed.getNotes()) if (noteart::generated (n->state)) ++count;
+        return count;
+    };
+    if (switchCount() != 4 || noteart::label (musical[0]) != "Sustain" || noteart::label (musical[1]) != "Sustain"
+        || noteart::label (musical[2]) != "Pizzicato" || noteart::label (musical[3]) != "Sustain")
+        return fail ("verified sustained technique inheritance and arco return");
+    if (! issue ("applyTechniques", musical[0]) || switchCount() != 4)
+        return fail ("technique generation must be idempotent");
+    if (! issue ("clearTechniques", musical[0]) || switchCount() != 0 || noteart::assigned (musical[0]))
+        return fail ("clear only generated techniques");
+    if (! issue ("applyTechniques", musical[0]) || switchCount() != 4)
+        return fail ("reapply cleared techniques");
+    auto* manual = performed.addControllerEvent (1_bp, 11, 72 << 7, nullptr);
+    if (! manual) return fail ("create manual expression");
+    const auto manualState = manual->state;
+    window.snapshot();
+    if (! issue ("applyDynamics", musical[0]) || performed.getControllerEvents().size() != 1
+        || (bool) manualState.getProperty ("studioNotationGeneratedDynamics", false))
+        return fail ("protect manual expression against notation");
+    performed.removeControllerEvent (*manual, nullptr);
+    window.snapshot();
+    if (! issue ("applyDynamics", musical[0])) return fail ("apply native written dynamics command");
+    const auto ccCount = performed.getControllerEvents().size();
+    if (ccCount < 12 || ! issue ("applyDynamics", musical[0]) || performed.getControllerEvents().size() != ccCount)
+        return fail ("hairpin expression generation and reapply idempotence");
+    for (int i = 0; i < 4; ++i)
+    {
+        auto* note = performed.getNoteFor (musical[(size_t) i]);
+        if (! note || note->getVelocity() != 93 || note->getStartBeat().inBeats() != i * 2.0
+            || note->getLengthBeats().inBeats() != 1.0)
+            return fail ("generated expression preserves performed notes");
+    }
+    expressionEdit->dispatchPendingUpdatesSynchronously();
+    auto& expressionTransport = expressionEdit->getTransport();
+    expressionTransport.ensureContextAllocated (true);
+    expressionTransport.setPosition (0_tp);
+    expressionTransport.play (false);
+    if (! wait ([&] { return expressionTransport.isPlaying(); }, 80))
+        return fail ("start written native sampler playback");
+    std::array<float, 4> peaks {};
+    std::array<bool, 4> keys {};
+    for (int i = 0; i < 780; ++i)
+    {
+        buffer.clear(); midi.clear();
+        audio.processBlock (buffer, midi);
+        const double at = expressionEdit->tempoSequence.toBeats (expressionTransport.getPosition()).inBeats();
+        const int index = (int) std::floor (at / 2.0);
+        if (index >= 0 && index < 4 && at - index * 2.0 > .20 && at - index * 2.0 < .65)
+        {
+            peaks[(size_t) index] = jmax (peaks[(size_t) index], buffer.getRMSLevel (0, 0, blockSize));
+            keys[(size_t) index] = keys[(size_t) index] || native->activeKeyswitch (1) == (index == 2 ? 25 : 24);
+        }
+        if (i % 12 == 0) MessageManager::getInstance()->runDispatchLoopUntil (2);
+    }
+    expressionTransport.stop (false, false);
+    std::printf ("N4 native expression RMS p/ramp %.6f ff %.6f pizz %.6f arco %.6f; keys %d %d %d %d\n",
+        (double) peaks[0], (double) peaks[1], (double) peaks[2], (double) peaks[3],
+        (int) keys[0], (int) keys[1], (int) keys[2], (int) keys[3]);
+    if (! std::all_of (keys.begin(), keys.end(), [] (bool b) { return b; })
+        || ! std::all_of (peaks.begin(), peaks.end(), [] (float p) { return std::isfinite (p) && p > .0001f; })
+        || peaks[1] < peaks[0] * 1.35f)
+        return fail ("audible native CC11 contrast and authored keyswitch playback");
+    if (! te::EditFileOperations (*expressionEdit).writeToFile (expressionFile.getFile(), false))
+        return fail ("save written native expression");
+    auto expressionReopened = te::loadEditFromFile (engine, expressionFile.getFile());
+    auto* voiceReopened = expressionReopened ? dynamic_cast<te::MidiClip*> (te::findClipForID (*expressionReopened, voice->itemID)) : nullptr;
+    if (! voiceReopened || voiceReopened->getSequence().getControllerEvents().size() != ccCount)
+        return fail ("reopen generated expression");
+    int retainedMarks = 0;
+    for (auto* note : voiceReopened->getSequence().getNotes())
+        if ((bool) note->state[techniqueOwned]) ++retainedMarks;
+    if (retainedMarks != 4) return fail ("reopen notation-generated technique ownership");
+    std::puts ("PASS N4 persistent hairpin, protected manual expression, native CC11 contrast, verified pizzicato/arco switches and reopen");
     return 0;
 }
 }
