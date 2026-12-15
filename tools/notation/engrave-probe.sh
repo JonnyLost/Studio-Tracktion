@@ -16,6 +16,33 @@ opts=(--config=release --jobs=3 --keep_going)
 if [[ "$(uname)" == Darwin ]]; then
     # The Darwin SDK declares strtod_l in xlocale.h. Enable Cairo's existing guard.
     opts+=('--per_file_copt=cairo-misc[.]c$@-DHAVE_XLOCALE_H=1')
+    # Loia 0.23.0 uses absolute CLOCK_MONOTONIC deadlines. Darwin supplies
+    # a relative wait instead. Convert the remaining duration at the call.
+    cat > loia-darwin.patch <<'PATCH'
+--- a/src/sync.cpp
++++ b/src/sync.cpp
+@@ -148,5 +148,4 @@
+     pthread_condattr_t attr;
+     pthread_condattr_init(&attr);
+-    pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+     pthread_cond_init(as_pc(storage_), &attr);
+     pthread_condattr_destroy(&attr);
+@@ -159,4 +158,4 @@
+ bool CondVar::wait_until_raw(detail::RawMutex &mu, TimePoint deadline) noexcept {
+-    const i64 ns = deadline.since_epoch().as_ns();
++    const i64 ns = (deadline - SteadyClock::now()).as_ns();
+     if (ns <= 0) {
+         return false;
+@@ -165,5 +164,5 @@
+     ts.tv_sec = static_cast<time_t>(ns / 1'000'000'000LL);
+     ts.tv_nsec = static_cast<long>(ns % 1'000'000'000LL);
+-    const int rc = pthread_cond_timedwait(as_pc(storage_), as_pm(mu.storage_), &ts);
++    const int rc = pthread_cond_timedwait_relative_np(as_pc(storage_), as_pm(mu.storage_), &ts);
+     return rc != ETIMEDOUT;
+ }
+PATCH
+    echo 'exports_files(["loia-darwin.patch"])' >> BUILD.bazel
+    printf '\nsingle_version_override(module_name="loia", version="0.23.0", patches=["//:loia-darwin.patch"], patch_strip=1)\n' >> MODULE.bazel
     # Do not inject Linux __cxa_* symbols into a Mac application. Try the
     # matching platform C++ ABI and avoid ELF-specific identical-code folding.
     python3 - <<'PY'
