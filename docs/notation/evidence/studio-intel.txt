@@ -1,0 +1,19 @@
+https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49437418074/job/152177887281
+macos-15-intel, macOS 15.8.3
+Archive source commit 4b60bfa593383efcefb823d57e4956ac70987f01
+Selected workflow output
+2026-12-15T01:25:55.6637590Z 1/1 Test #1: StudioSoundFont ..................   Passed    0.39 sec
+2026-12-15T01:42:57.9763260Z ** BUILD SUCCEEDED **
+2026-12-15T01:43:40.7518890Z PASS Studio Notation, Tracktion clip, Piano Roll, pitch, undo/redo, expression and seek
+
+Independent inspection of downloaded artifact 16832709152
+Artifact SHA256 390d77a893975fff383c505f8f006d79ea566a4fc17f5bc7d192d2249346396e
+Application zip SHA256 6e8e2b4c7476e2cfb6332898ecc0ff784ddd8f2f57a1719bc12483227d2ae94c
+editor.js 12241 5623fc0e65d8b3515b170cfeb9602af0808df49d20a9334ae3dc13e778c21bbd
+score.js 6795 adab5f37a87076882cb95672fb6977f07ac585405cc882501fd309e85c87e16a
+style.css 2633 52b355dcc50f852e293a053147cda0d01fff135f37496350fb2d0a05d5dae761
+index.html 3534 3214d8d90983eb8cb3516bc263d41dc359a138098dc4e968ef73f870ac673766
+engine.js 36848541 8adbaff0442010b71dd32017982cb812ef65f9f65e72ac3e5c1e20d5815f85be
+org.studioproject.tracktion 14.0 48069808
+Mach-O x86_64 target macOS 14.0
+PASS CRC, source and offline assets

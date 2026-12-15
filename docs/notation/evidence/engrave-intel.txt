@@ -1,0 +1,9 @@
+https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49439310635/job/152184325593
+macos-15-intel, macOS 15.8.3 (24H241)
+Studio research revision d2a765e2aea8e8d0dd78fc359794429d9e953d2e
+Engrave revision 0ed07c30c3cc1014f3d7f76a3f04b9d005b7aaa4
+Selected workflow output
+2026-12-15T01:34:26.8814310Z PASS offline MusicXML, SVG and pitch edit 𝄞 Studio Notation
+2026-12-15T01:42:21.4577270Z INFO: Elapsed time: 426.622s, Critical Path: 49.00s
+2026-12-15T01:42:21.4585700Z INFO: Build completed successfully, 1388 total actions
+2026-12-15T01:42:21.9059840Z PASS revision 2, 12 measures, 224493 SVG bytes, 80430 XML bytes
