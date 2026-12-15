@@ -41,7 +41,7 @@ private:
     void startConversion (bool batch);
     void chooseNativeGpo();
     void chooseNativeAssembly();
-    void startNativeGpo (juce::File installation, juce::File wavs, juce::File conversionReport, juce::File output, bool candidates);
+    void startNativeGpo (juce::File installation, juce::File wavs, juce::File conversionReport, juce::File output, bool candidates, bool gos=false);
     void startRelink (const juce::File& preset, const juce::File& newRoot);
     void timerCallback() override;
     void refreshButtons();
@@ -77,7 +77,7 @@ private:
     juce::TextButton choose { "Import Library Folder" }, recoverGarritan { "Import Garritan Library" }, chooseInstrument { "Import Instrument" },
         builder { "Build from Samples" }, resume { "Rescan / Resume" }, locate { "Locate Missing Samples" },
         relink { "Relink Studio Preset" }, convertOne { "Convert Selected" }, batchConvert { "Batch Convert" },
-        nativeGpo { "GPO4 / GPO5 Native Translator" }, nativeAssembly { "Assemble GPO4 / GPO5 Library" }, cancel { "Cancel" }, reveal { "View Compatibility Report" }, contentFolder { "Content Folder" };
+        nativeGpo { "GPO4 / GPO5 / GOS Native Translator" }, nativeAssembly { "Assemble GPO4 / GPO5 Library" }, cancel { "Cancel" }, reveal { "View Compatibility Report" }, contentFolder { "Content Folder" };
     juce::ToggleButton partial { "Approve partial mappings" };
     juce::ComboBox libraryProfile;
     juce::Label definitionPath,recordingPath,destinationPath;

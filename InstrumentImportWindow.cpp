@@ -356,7 +356,26 @@ void ImportWindow::startVerification(const File& raw,const File& wav,String suff
 void ImportWindow::chooseNativeGpo()
 {
     if(task||chooser)return;
-    choosePath("Choose GPO4 or GPO5 folder containing Banks and Instruments",true,[this](File installation){
+    choosePath("Choose GPO4, GPO5 or standalone GOS folder containing Banks and Instruments",true,[this](File installation){
+        if(installation.getChildFile("Banks/Standard/GOS.bank.xml").existsAsFile()){
+            choosePath("Choose original GOS_Samples folder (WAV hierarchy)",true,[this,installation](File wavs){
+                choosePath("Choose separate GOS native review output parent",true,[this,installation,wavs](File output){
+                    const auto safe=Component::SafePointer<ImportWindow>(this);
+                    auto* dialog=new AlertWindow("Standalone GOS native translation",
+                        "Original GOS recordings will be verified directly. This creates review presets only, not a registered library. "
+                        "Unsupported mappings may be blocked; review candidates can have documented approximations. Original files remain unchanged.",
+                        MessageBoxIconType::NoIcon);
+                    dialog->addButton("Generate review candidates",1);
+                    dialog->addButton("Strict mappings only",2);
+                    dialog->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));
+                    dialog->enterModalState(true,ModalCallbackFunction::create([safe,installation,wavs,output](int result){
+                        if(safe!=nullptr&&result>0)safe->startNativeGpo(installation,wavs,File(),output,result==1,true);
+                    }),true);
+                    dialog->setVisible(true);
+                });
+            });
+            return;
+        }
         choosePath("Choose converted WAV folder (full original hierarchy)",true,[this,installation](File wavs){
             choosePath("Choose GPO4 conversion JSON or reconciled GPO5 NL7.2 JSON",false,[this,installation,wavs](File conversionReport){
                 choosePath("Choose separate native translation review output parent",true,[this,installation,wavs,conversionReport](File output){
@@ -422,7 +441,7 @@ void ImportWindow::chooseNativeAssembly()
     });
 }
 
-void ImportWindow::startNativeGpo(File installation,File wavs,File conversionReport,File output,bool candidates)
+void ImportWindow::startNativeGpo(File installation,File wavs,File conversionReport,File output,bool candidates,bool gos)
 {
     if(task)return;
     // NL5 owns library registration; do not write into active catalog/content roots.
@@ -431,9 +450,9 @@ void ImportWindow::startNativeGpo(File installation,File wavs,File conversionRep
     }
     inventory={};instruments.clear(dontSendNotification);report=File();results.clear();
     task=std::make_unique<Task>();auto* job=task.get();job->kind=Task::Kind::nativeGpo;
-    job->worker=std::thread([job,installation,wavs,conversionReport,output,candidates]{
+    job->worker=std::thread([job,installation,wavs,conversionReport,output,candidates,gos]{
         nativegpo::Summary summary;
-        const auto result=nativegpo::run({installation,wavs,conversionReport,output},candidates,
+        const auto result=nativegpo::run({installation,wavs,conversionReport,output,gos},candidates,
             job->progress.cancelled,job->progress.completed,job->progress.instrumentPercent,summary);
         job->report=summary.report;job->imported=summary.candidates;job->total=summary.programs;
         job->error=result.getErrorMessage();
@@ -445,7 +464,7 @@ void ImportWindow::startNativeGpo(File installation,File wavs,File conversionRep
             +"\nReview the compatibility report before library assembly. No factory registration performed.");
         job->done.store(true,std::memory_order_release);
     });
-    status.setText("Translating Garritan Standard bank programs...",dontSendNotification);
+    status.setText(gos?"Translating standalone GOS review programs...":"Translating Garritan Standard bank programs...",dontSendNotification);
     refreshButtons();startTimer(100);
 }
 

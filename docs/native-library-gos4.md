@@ -40,3 +40,25 @@ legacy isolation, loop metadata, malformed loops, truncation, nonfinite data,
 and cancellation. Actual local GOS WAVs are not available to CI; the eight
 trills remain pending local verification. The production GOS receipt,
 file SHA-256 validation and translator hookup remain GOS4.3 work.
+
+## GOS4.3 — standalone translation review path
+
+Native translator now has an explicit standalone GOS input mode. Select the
+installation root containing Banks/Standard/GOS.bank.xml and Instruments,
+original GOS_Samples root, and a separate review output parent. The existing
+GPO4/GPO5 receipt workflow remains unchanged. GOS uses ordered bank macros,
+case-insensitive full relative path resolution, bounded nested includes, and
+local original WAV verification on first reference (format, full signal scan,
+loop evidence, SHA-256, stable size/time). No basename guessing or GPO-specific
+repair assumptions. Unsupported loop types, nonzero fractions/play counts,
+multiple loops and over-unity audio are conservatively blocked pending review.
+Native SFZ preparation generates review-only .studiosampler candidates and
+roundtrips them; missing/omitted regions block the program. Separate
+STUDIO_GOS4_REPORT records source identities, duplicate registration counts,
+verified WAV metadata, dependency hashes, candidate and blocked programs.
+Existing assembly must not accept this review schema until a dedicated GOS
+assembly profile exists. Source files are not copied or changed. UI selects
+GOS path when the standalone bank exists; explicit review confirmation.
+Synthetic fixture exercises duplicate registrations, case-resolved original
+WAV, missing sample failure, native preset reopen. Owner real-library run,
+unsupported opcodes, actual float playback and listening remain pending.

@@ -610,6 +610,38 @@ int runLibraryTest()
         std::puts("GOS4: scoped bank normalization, ordered definitions and duplicate provenance.");
     }
     {
+        const auto install=sandbox.getChildFile("Synthetic standalone GOS");
+        const auto defs=install.getChildFile("Instruments");
+        const auto banks=install.getChildFile("Banks").getChildFile("Standard");
+        const auto wavs=sandbox.getChildFile("Synthetic GOS WAVs");
+        const auto output=sandbox.getChildFile("Synthetic GOS Review");
+        if(defs.createDirectory().failed()||banks.createDirectory().failed()||wavs.createDirectory().failed()
+            ||output.createDirectory().failed()||!sample.copyFileTo(wavs.getChildFile("Tone.wav"))
+            ||!defs.getChildFile("Good.sfz").replaceWithText("<control> default_path=$sample_dir\n<region> key=60 sample=tone.WAV\n")
+            ||!defs.getChildFile("Missing.sfz").replaceWithText("<control> default_path=$sample_dir\n<region> key=60 sample=absent.wav\n")
+            ||!banks.getChildFile("GOS.bank.xml").replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Orchestral Strings">
+<AriaProgram name="Strings/Good"><AriaElement path="../../Instruments/Good.sfz"/></AriaProgram>
+<AriaProgram name="Strings/Good"><AriaElement path="../../Instruments/Good.sfz"/></AriaProgram>
+<AriaProgram name="Strings/Missing"><AriaElement path="../../Instruments/Missing.sfz"/></AriaProgram>
+</AriaBank>)xml"))return fail("GOS4.3 review fixture");
+        std::atomic<bool> abort{false};std::atomic<int> processed{0},pct{0};
+        nativegpo::Summary result;
+        const auto converted=nativegpo::run({install,wavs,File(),output,true},true,abort,processed,pct,result);
+        if(converted.failed()||result.programs!=2||result.candidates!=1||result.blocked!=1||result.verified!=1){
+            std::fprintf(stderr,"GOS4.3: %s\n%s\n",converted.getErrorMessage().toRawUTF8(),result.report.loadFileAsString().toRawUTF8());
+            return fail("GOS4.3 review conversion");
+        }
+        const auto report=XmlDocument::parse(result.report);
+        const auto presets=result.directory.findChildFiles(File::findFiles,false,"*.studiosampler");
+        sampler::Instrument reopened;
+        if(!report||!report->hasTagName("STUDIO_GOS4_REPORT")||presets.size()!=1
+            ||sampler::Plugin::preparePreset(presets[0],{},reopened).failed()||reopened.zones.size()!=1
+            ||reopened.sourceLibrary!="GOS - GOS4 review"
+            ||reopened.zones[0].file!=wavs.getChildFile("Tone.wav"))
+            return fail("GOS4.3 native preset review roundtrip");
+        std::puts("GOS4.3: standalone bank, local verified WAV, case resolution, blocked missing sample and native preset roundtrip.");
+    }
+    {
         const auto offsetSource=sandbox.getChildFile("Offset.sfz");
         const auto region=String("<region> key=60 offset=16 offset_oncc64=128 sample=")
             +sample.getRelativePathFrom(sandbox)+"\n";
