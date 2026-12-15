@@ -162,8 +162,22 @@ with sync_playwright() as p:
     packet=dict(name='First violins',length=16,revision='a',numerator=4,denominator=4,
         notes=[dict(id=str(i),pitch=n,start=i+.03,duration=.96) for i,n in
                enumerate([67,71,74,76,74,72,71,69,67,66,62,64,67,69,71,74])],techniques=[],selected='2')
-    t.evaluate('c=>events.clip(c)',packet)
+    t.evaluate('events.unavailable("Open a MIDI region.")')
     settle()
+    t.evaluate('''packet=>{
+        const original=Engraver.load;
+        const wait=new Promise(resolve=>window.resumeScoreLoad=resolve);
+        Engraver.load=(...args)=>wait.then(()=>original.apply(Engraver,args));
+        window.staleImage=pages[0].img;
+        events.clip(packet);
+    }''',packet)
+    t.wait_for_function("document.getElementById('view').getAttribute('aria-busy')==='true'")
+    t.evaluate("document.getElementById('note').click()")
+    assert t.evaluate("mode==='select' && pages[0].img===staleImage")
+    t.evaluate("resumeScoreLoad()")
+    settle()
+    assert t.evaluate("!$('view').hasAttribute('aria-busy') && pages[0].img!==staleImage && staffBands.length>0")
+    print('Score entry waits for new staff geometry when the previous page is still visible')
     assert t.input_value('#event')=='2'
     t.evaluate('events.beat(5.5)')
     assert t.query_selector('#cursor')

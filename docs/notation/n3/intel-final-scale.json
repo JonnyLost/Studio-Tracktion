@@ -1,0 +1,187 @@
+{
+  "source": "ec1e1cc30524c4975218d2bf6a34b4c46f443785",
+  "actions": 49529532992,
+  "timings": [
+    {
+      "staves": 10,
+      "pages": 2,
+      "renderedAtFirstPaint": 1,
+      "loadAndLayoutMs": 204,
+      "firstVisibleMs": 1380,
+      "firstPaintFromLoadMs": 1584,
+      "editMedianMs": 607.5,
+      "editP95Ms": 1778,
+      "coldScrollMs": 588,
+      "zoomMs": 200,
+      "edit": [
+        1778,
+        1197,
+        586,
+        394,
+        629,
+        351,
+        511,
+        748
+      ],
+      "command": [
+        73,
+        362,
+        33,
+        71,
+        97,
+        48,
+        39,
+        235
+      ],
+      "startEpochMs": 1797334145773,
+      "idleEpochMs": 1797334156426,
+      "endEpochMs": 1797334157127
+    },
+    {
+      "staves": 30,
+      "pages": 2,
+      "renderedAtFirstPaint": 1,
+      "loadAndLayoutMs": 423,
+      "firstVisibleMs": 1839,
+      "firstPaintFromLoadMs": 2262,
+      "editMedianMs": 1016.5,
+      "editP95Ms": 3055,
+      "coldScrollMs": 489,
+      "zoomMs": 121,
+      "edit": [
+        3055,
+        1092,
+        850,
+        674,
+        1447,
+        944,
+        718,
+        1089
+      ],
+      "command": [
+        128,
+        155,
+        121,
+        129,
+        242,
+        160,
+        82,
+        233
+      ],
+      "startEpochMs": 1797334157138,
+      "idleEpochMs": 1797334172215,
+      "endEpochMs": 1797334172915
+    },
+    {
+      "staves": 60,
+      "pages": 2,
+      "renderedAtFirstPaint": 1,
+      "loadAndLayoutMs": 1488,
+      "firstVisibleMs": 1765,
+      "firstPaintFromLoadMs": 3253,
+      "editMedianMs": 1749,
+      "editP95Ms": 2336,
+      "coldScrollMs": 1089,
+      "zoomMs": 114,
+      "edit": [
+        1626,
+        1945,
+        1872,
+        2001,
+        1577,
+        1456,
+        1486,
+        2336
+      ],
+      "command": [
+        223,
+        282,
+        268,
+        299,
+        242,
+        288,
+        202,
+        735
+      ],
+      "startEpochMs": 1797334172930,
+      "idleEpochMs": 1797334197248,
+      "endEpochMs": 1797334197949
+    },
+    {
+      "staves": 100,
+      "pages": 2,
+      "renderedAtFirstPaint": 1,
+      "loadAndLayoutMs": 1906,
+      "firstVisibleMs": 2743,
+      "firstPaintFromLoadMs": 4649,
+      "editMedianMs": 3256.5,
+      "editP95Ms": 5373,
+      "coldScrollMs": 701,
+      "zoomMs": 425,
+      "edit": [
+        2774,
+        3620,
+        3368,
+        3009,
+        2995,
+        5373,
+        3337,
+        3176
+      ],
+      "command": [
+        499,
+        528,
+        665,
+        445,
+        680,
+        471,
+        480,
+        505
+      ],
+      "startEpochMs": 1797334197960,
+      "idleEpochMs": 1797334240156,
+      "endEpochMs": 1797334240857
+    }
+  ],
+  "memoryAndCpu": [
+    {
+      "staves": 10,
+      "peakMiB": 647,
+      "idleMedianMiB": 647,
+      "idleSamples": 2,
+      "cpuSeconds": 21.89,
+      "cpuPercent": 195
+    },
+    {
+      "staves": 30,
+      "peakMiB": 741,
+      "idleMedianMiB": 737,
+      "idleSamples": 1,
+      "cpuSeconds": 18.07,
+      "cpuPercent": 120
+    },
+    {
+      "staves": 60,
+      "peakMiB": 810,
+      "idleMedianMiB": 800,
+      "idleSamples": 2,
+      "cpuSeconds": 27.47,
+      "cpuPercent": 112
+    },
+    {
+      "staves": 100,
+      "peakMiB": 947,
+      "idleMedianMiB": 934,
+      "idleSamples": 1,
+      "cpuSeconds": 45.42,
+      "cpuPercent": 107
+    }
+  ],
+  "total": {
+    "processes": 4,
+    "peakMiB": 1045,
+    "cpuSeconds": 137.53,
+    "wallSeconds": 122.48,
+    "cpuPercent": 112
+  }
+}

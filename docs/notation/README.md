@@ -1,5 +1,7 @@
 # Studio Notation · N0B–N2 research
 
+[N3 score-first composition, test results and MacBook acceptance](n3/README.md)
+
 Department 04 · Composition & Film Scoring · December 15, 2026
 
 **Current development** — See the [overnight acceptance package](overnight/README.md) for the docked ensemble build. This page preserves the N0B–N2 baseline.

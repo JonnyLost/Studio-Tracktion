@@ -1,5 +1,5 @@
 Studio Notation N3
-Application source 6b0a63d953e5ef154835e91843e1a098cfa8044e
+Application source ec1e1cc30524c4975218d2bf6a34b4c46f443785
 WPE WebKit uses actual pinned MuseScore wasm. Studio commands at its host boundary are simulated.
 Clef, key, meter and second voice passed
 Pitch edit b'<pitch>\n          <step>D</step>\n          <octave>5</octave>\n          </pitch>\n        ' b'<pitch>\n          <step>D</step>\n          <alter>1</alter>\n          <octave>5</octave>\n          </pitch>\n        '
@@ -8,6 +8,7 @@ Delete and note entry passed
 Rest entry passed
 MusicXML export/reopen, layout independence and zoom passed
 Independent A–G, Shift chord tone, entry cursor and measure advancement passed
+Score entry waits for new staff geometry when the previous page is still visible
 Selected {'op': 'select', 'revision': 'b', 'id': '0'}
 Mock host cursor, move, reload, two-way selection, seek passed
 Mock host horizontal moves, marks, deletion, entry and transport requests passed
