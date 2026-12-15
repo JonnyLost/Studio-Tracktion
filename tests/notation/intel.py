@@ -44,10 +44,10 @@ for row in data:
     idle = [s for s in phase if s[0] >= row['idleEpochMs']]
     assert len(phase) >= 2 and idle, row['staves']
     cpu = phase[-1][2] - phase[0][2]
-    elapsed = (phase[-1][0] - phase[0][0])/1000
+    phase_elapsed = (phase[-1][0] - phase[0][0])/1000
     print('INTEL_PHASE',json.dumps(dict(staves=row['staves'],peakMiB=round(max(s[1] for s in phase)/1024),
           idleMedianMiB=round(median(s[1] for s in idle)/1024),idleSamples=len(idle),
-          cpuSeconds=round(cpu,2),cpuPercent=round(100*cpu/elapsed))))
+          cpuSeconds=round(cpu,2),cpuPercent=round(100*cpu/phase_elapsed))))
 print('INTEL_TOTAL',json.dumps(dict(processes=len(cpu_by_pid),peakMiB=round(peak/1024),
       cpuSeconds=round(sum(cpu_by_pid.values()),2),wallSeconds=round(elapsed,2),
       cpuPercent=round(sum(cpu_by_pid.values())*100/elapsed))))

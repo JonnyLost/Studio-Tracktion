@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const host = window.__JUCE__?.backend;
 const statusText = msg => $('status').textContent = msg;
 let engine, clip, written, mode='select', layout=0, zoom=1, pages=[], segments=[], measures=[];
-let serial=Promise.resolve(), dirty=false, tick=-1, filter="", entryPart="", scrollScheduled=false;
+let serial=Promise.resolve(), dirty=false, tick=-1, filter="", entryPart="", concert=false, scrollScheduled=false;
 function queue(fn) {
     serial = serial.then(fn).catch(e => { console.error(e); statusText(e.message || String(e)); });
     return serial;
@@ -40,9 +40,12 @@ async function loadScore(xml,link=null) {
     tool('select');
     await render();
     if (clip) {
+        $('picture-row').hidden=!(clip.picture?.length);
+        $('picture').replaceChildren(new Option('Go to cue or hit',''),
+            ...(clip.picture||[]).map(([at,label,tc])=>new Option(label+' · '+tc,at)));
         $('part').replaceChildren(...written.parts.map(p=>new Option(p.name,p.id)));
         if(!written.parts.some(p=>p.id===entryPart)) entryPart=written.parts[0].id;
-        selectStaff(entryPart,clip.selected);
+        selectStaff(written.events.find(e=>e.id===clip.selected)?.part||entryPart,clip.selected);
         const notice=[];
         if(clip.omitted) notice.push(clip.omitted+' other regions omitted.');
         if(written.excluded) notice.push(written.excluded+' notes exceed four voices.');
@@ -57,6 +60,7 @@ function selectStaff(part,id) {
     const list=written.events.filter(n=>n.part===part);
     $('event').replaceChildren(new Option('Select event',''),
         ...list.map(n=>new Option(Score.name(n.pitch)+' · beat '+(n.start+1).toFixed(3),n.id)));
+    $('transpose').value=String(staff?.transpose||0);
     $('profile').textContent=staff?.techniques?.length?staff.techniques.join(', '):'';
     choose(id);
 }
@@ -73,7 +77,7 @@ function updateFilter() {
 async function project(packet) {
     clip=packet;
     updateFilter();
-    written=Score.projection(packet,filter);
+    written=Score.projection(packet,filter,concert);
     await loadScore(written.xml,packet);
 }
 
@@ -179,7 +183,12 @@ $('view').addEventListener('scroll',scheduleVisible,{passive:true});
 function choose(id) {
     const n=written?.events.find(e=>e.id===id);
     $('event').value=n?.id||'';
-    $('object').textContent=n?Score.name(n.pitch)+'   ·   '+n.duration.toFixed(3)+' beats':'Select a performed note';
+    const shown=n ? Score.name(n.displayedPitch,n.spelling==='flat') : '';
+    $('object').textContent=n?
+        shown+(n.pitch!==n.displayedPitch?' / MIDI '+Score.name(n.pitch):'')+' · '+n.duration.toFixed(3)+' beats':
+        'Select a performed note';
+    $('spelling').value=n?.spelling||'';
+    $('written-duration').value=String(n?.writtenDuration||0);
     marker('focus',n && segments.find(s=>s.writtenTick===n.at*120));
 }
 function cursor(beat,follow=true) {
@@ -215,7 +224,10 @@ async function point(page,x,y,shift,addChord=false) {
         const location=hit.location||{};
         const staff=written.parts[location.staffIndex]|| (written.parts.length===1?written.parts[0]:null);
         let candidates=written.events.filter(n=>n.part===staff?.id && n.at*120===s.writtenTick && n.voice===location.voiceIndex);
-        if(candidates.length>1 && Number.isInteger(hit.pitch)) candidates=candidates.filter(n=>n.pitch===hit.pitch);
+        if(candidates.length>1) {
+            const pitch=hit.pitch ?? hit.note?.pitch ?? hit.details?.pitch;
+            if(Number.isInteger(pitch)) candidates=candidates.filter(n=>n.pitch===pitch||n.displayedPitch===pitch);
+        }
         if(hit.kind!=='note'||candidates.length!==1) return statusText('Choose the staff and exact performed note in the inspector.');
         selectStaff(candidates[0].part,candidates[0].id);
         return send('select');
@@ -243,6 +255,7 @@ async function changed(ok) {
 }
 function command(id,method,op=id,data={}) {
     $(id).onclick=()=>queue(async()=>{
+        if(!engine) return;
         if(clip) return send(op,data);
         await changed(await engine[method]());
     });
@@ -262,7 +275,16 @@ $('tempo').onchange=()=>{
     if(bpm>=20 && bpm<=400) queue(async()=>changed(await engine.addTempoText(bpm)));
     $('tempo').value='';
 };
+$('picture').onchange=()=>{
+    const at=$('picture').value;
+    if(at!=='') send('seek',{start:Number(at)});
+    $('picture').value='';
+};
 $('part').onchange=()=>selectStaff($('part').value);
+$('pitch-view').onchange=()=>queue(async()=>{concert=$('pitch-view').value==='concert';await project(clip);});
+$('transpose').onchange=()=>send('transpose',{part:entryPart,value:Number($('transpose').value)});
+$('spelling').onchange=()=>{if($('event').value) send('spelling',{value:$('spelling').value});};
+$('written-duration').onchange=()=>{if($('event').value) send('writtenDuration',{value:$('written-duration').value});};
 $('part-view').onchange=()=>queue(async()=>{filter=$('part-view').value;await project(clip);});
 $('next').onclick=()=>queue(async()=>{await engine.selectNextChord();await highlight();});
 $('earlier').onclick=()=>send('move',{steps:0,delta:-.25});
@@ -273,7 +295,7 @@ for(const [id,sign] of [['more',1],['less',-1]]) $(id).onclick=()=>{
     zoom=Math.min(3,Math.max(.4,zoom+sign*.1));resize();
 };
 for(const [id,value] of [['line',2],['pages',0]]) $(id).onclick=()=>queue(async()=>{
-    if(layout===value) return;
+    if(!engine || layout===value) return;
     await engine.setLayoutMode(value);
     layout=value;
     $('line').classList.toggle('active',!!layout);
@@ -311,6 +333,7 @@ document.addEventListener('keydown',e=>{
     if(action) {e.preventDefault();$(action).click();}
 });
 $('save').onclick=()=>queue(async()=>{
+    if(!engine) return;
     const xml=await engine.saveXml();
     if(host) return send('save',{xml});
     const link=document.createElement('a');
@@ -352,6 +375,25 @@ $('store').onclick=()=>queue(async()=>{
     if(engine && !clip) send('storeScore',{xml:await engine.saveXml(),layout,zoom});
 });
 $('reopen').onclick=()=>{if(canReplace()) send('reopenScore');};
+$('release').onclick=()=>{
+    if(!canReplace()) return;
+    queue(async()=>{
+        if(engine) await engine.destroy(false);
+        engine=clip=written=null;
+        pages.forEach(freePage);
+        pages=[]; segments=[]; measures=[];
+        $('paper').replaceChildren();
+        document.body.classList.remove('bound');
+        $('mode').textContent='No score open';
+        $('title').textContent='';
+        $('summary').textContent='';
+        $('object').textContent='';
+        $('where').textContent='';
+        dirty=false;
+        send('detach');
+        statusText('Open MusicXML, Ensemble or Selected Region to resume.');
+    });
+};
 window.addEventListener('resize',resize);
 if(host){
     document.body.classList.add('native');

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "notation/Window.h"
+#include "StudioSynth.h"
+#include <atomic>
 #include <cstdio>
+#include <thread>
 
 extern "C" bool studioCaptureScore (const char*);
 namespace studio::notation
@@ -10,12 +13,37 @@ using namespace te::literals;
 
 int Window::runTest()
 {
+    struct Offline final : te::EngineBehaviour
+    {
+        bool autoInitialiseDeviceManager() override { return false; }
+    };
     TemporaryFile scratch (".tracktionedit");
-    te::Engine engine ("Studio notation test");
+    te::Engine engine (std::make_unique<te::PropertyStorage> ("Studio notation test"), {}, std::make_unique<Offline>());
+    studio::synth::registerPlugin (engine);
+    auto& devices = engine.getDeviceManager();
+    devices.setCpuLimitBeforeMuting (1000);
+    auto& audio = devices.getHostedAudioDeviceInterface();
+    constexpr int rate = 48000, blockSize = 256;
+    audio.initialise ({ .sampleRate = rate, .blockSize = blockSize, .inputChannels = 0, .outputChannels = 2 });
+    audio.prepareToPlay (rate, blockSize);
+    devices.rescanMidiDeviceList();
+    for (int i = 0; i < 10 && devices.getNumMidiInDevices() == 0; ++i)
+        MessageManager::getInstance()->runDispatchLoopUntil (20);
+    for (auto& input : devices.getMidiInDevices())
+        if (te::HostedAudioDeviceInterface::isHostedMidiInputDevice (*input)) input->setEnabled (true);
+    MessageManager::getInstance()->runDispatchLoopUntil (20);
+    devices.dispatchPendingUpdates();
     auto edit = te::createEmptyEdit (engine, scratch.getFile());
+    edit->clickTrackEnabled = false;
     auto track = edit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr);
     auto clip = track->insertMIDIClip ("First violins", { 0_tp, 8_tp }, nullptr);
     if (! clip) return 1;
+    const auto synth = edit->getPluginCache().createNewPlugin (studio::synth::Plugin::xmlTypeName, {});
+    auto* instrument = dynamic_cast<studio::synth::Plugin*> (synth.get());
+    if (! instrument || studio::synth::catalog().sounds.empty()
+        || instrument->selectFactory (studio::synth::catalog().sounds.front()).failed()) return 1;
+    track->pluginList.insertPlugin (synth, 0, nullptr);
+    track->getOutput().setOutputToDefaultDevice (false);
     auto& seq = clip->getSequence();
     int beat = 0;
     for (int pitch : { 67, 71, 74, 76, 74, 72, 71, 69, 67, 66, 62, 64, 67, 69, 71, 74 })
@@ -114,6 +142,104 @@ int Window::runTest()
     if (! check ("written.events.some(n=>n.pitch===57 && n.part===written.parts[3].id)"))
         return fail ("external MIDI edit refresh");
 
+    // A split keeps the source MIDI data attached to two distinct regions.
+    auto* originalBass = others[2].get();
+    auto* bassTrack = originalBass->getAudioTrack();
+    auto* right = dynamic_cast<te::MidiClip*> (bassTrack->splitClip (*originalBass, 4_tp));
+    if (! right || ! check ("written.parts[3].regions.length===2"))
+        return fail ("split-region ensemble refresh");
+    const auto copySpec = te::ClipCopy::fromClip (*originalBass).withNewItemID (*edit);
+    auto copiedTrack = edit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr);
+    copiedTrack->setName ("Cello copy");
+    auto* copy = dynamic_cast<te::MidiClip*> (te::insertClipCopy (*copiedTrack, copySpec));
+    if (! copy || copy->itemID == originalBass->itemID
+        || ! check ("written.parts.length===5 && new Set(written.events.map(n=>n.id)).size===written.events.length"))
+        return fail ("copied clip IDs scoped to their own region and staff");
+    if (! check ("written.events.some(n=>n.pitch===51)")) return fail ("original edit after splitting");
+
+    auto& tr = edit->getTransport();
+    edit->dispatchPendingUpdatesSynchronously();
+    tr.ensureContextAllocated (true);
+    tr.setPosition (1_tp);
+    window.browser.evaluateJavascript ("send('transport')");
+    if (! wait ([&] { return tr.isPlaying(); }, 100)) return fail ("notation transport start");
+    AudioBuffer<float> buffer (2, blockSize);
+    MidiBuffer midi;
+    float peak = 0.f;
+    for (int i = 0; i < 148; ++i)
+    {
+        buffer.clear();
+        midi.clear();
+        audio.processBlock (buffer, midi);
+        peak = jmax (peak, buffer.getMagnitude (0, blockSize));
+        if ((i % 12) == 0) MessageManager::getInstance()->runDispatchLoopUntil (2);
+    }
+    if (! std::isfinite (peak) || peak < .0005f) return fail ("edited MIDI was silent in the Studio synth");
+    window.browser.evaluateJavascript ("send('transport')");
+    if (! wait ([&] { return ! tr.isPlaying(); }, 100)) return fail ("notation transport stop");
+    std::printf ("Studio synth peak %.5f during score playback\n", (double) peak);
+
+    // Use the existing hosted MIDI input, with an armed Tracktion track
+    // and real record transport. No keyboard or audio device is required.
+    tr.ensureContextAllocated (true);
+    bool armed = false;
+    if (auto* context = tr.getCurrentPlaybackContext())
+        for (auto* input : context->getAllInputs())
+            if (auto* device = dynamic_cast<te::MidiInputDevice*> (&input->owner);
+                device && te::HostedAudioDeviceInterface::isHostedMidiInputDevice (*device))
+            {
+                device->mergeRecordings = false;
+                device->replaceExistingClips = false;
+                if (input->setTarget (copiedTrack->itemID, true, &edit->getUndoManager(), 0).has_value())
+                {
+                    input->setRecordingEnabled (copiedTrack->itemID, true);
+                    armed = true;
+                }
+                break;
+            }
+    if (! armed) return fail ("arm hosted MIDI input");
+    edit->dispatchPendingUpdatesSynchronously();
+    edit->setCountInMode (te::Edit::CountIn::none);
+    tr.setPosition (10_tp);
+    {
+        std::atomic<int> pending { 0 };
+        std::atomic<bool> running { true };
+        std::thread pump ([&]
+        {
+            AudioBuffer<float> block (2, blockSize);
+            MidiBuffer events;
+            while (running.load())
+            {
+                const auto message = pending.exchange (0);
+                if (message == 1) events.addEvent (MidiMessage::noteOn (1, 87, (uint8) 101), 0);
+                if (message == 2) events.addEvent (MidiMessage::noteOff (1, 87), 0);
+                block.clear();
+                audio.processBlock (block, events);
+                events.clear();
+                std::this_thread::sleep_for (std::chrono::milliseconds (5));
+            }
+        });
+        const ScopeGuard join { [&] { running.store (false); pump.join(); } };
+        tr.record (false);
+        if (! tr.isRecording()) return fail ("begin hosted MIDI recording");
+        auto* recording = tr.getCurrentPlaybackContext();
+        if (! recording || ! wait ([&] { return recording->getUnloopedPosition() >= 10.15_tp; }, 55))
+            return fail ("advance recording position");
+        pending.store (1);
+        if (! wait ([&] { return recording->getUnloopedPosition() >= 10.45_tp && pending.load() == 0; }, 55))
+            return fail ("record MIDI note-on");
+        pending.store (2);
+        if (! wait ([&] { return recording->getUnloopedPosition() >= 10.65_tp && pending.load() == 0; }, 55))
+            return fail ("record MIDI note-off");
+        tr.stop (false, false);
+        if (! wait ([&] { return ! tr.isRecording() && ! tr.isPlaying(); }, 60)) return fail ("stop recording");
+    }
+    edit->dispatchPendingUpdatesSynchronously();
+    if (! check ("written.events.some(n=>n.pitch===87)")) return fail ("recorded note appears in ensemble");
+    std::puts ("Hosted MIDI recording appeared in the linked ensemble.");
+
+    tr.setPosition (0_tp);
+    window.browser.evaluateJavascript ("document.getElementById('view').scrollTo(0,0)");
     const auto output = SystemStats::getEnvironmentVariable ("STUDIO_NOTATION_SCREENSHOT", {});
     if (output.isNotEmpty() && (! studioCaptureScore (output.toRawUTF8()) ||
         ! wait ([&] { return File (output).getSize() > 0; }, 100))) return fail ("WKWebView snapshot");
@@ -129,7 +255,20 @@ int Window::runTest()
     if (! edit->getUndoManager().undo() || edit->state.getChildWithName ("STUDIO_NOTATION_SCORE").isValid()
         || ! edit->getUndoManager().redo() || ! edit->state.getChildWithName ("STUDIO_NOTATION_SCORE").isValid())
         return fail ("written score project transaction");
-    std::puts ("PASS Studio notation, ensemble routing, Piano Roll, pitch, expression, seek and written score persistence");
+    const auto project = scratch.getFile();
+    if (! te::EditFileOperations (*edit).writeToFile (project, false)
+        || ! te::EditFileOperations (*edit).writeToFile (project, false))
+        return fail ("repeated project save");
+    auto reopened = te::loadEditFromFile (engine, project);
+    if (! reopened || ! reopened->state.getChildWithName ("STUDIO_NOTATION_SCORE").isEquivalentTo (saved))
+        return fail ("stored written score reopened from disk");
+    auto* restoredClip = dynamic_cast<te::MidiClip*> (te::findClipForID (*reopened, clip->itemID));
+    if (! restoredClip) return fail ("performed region reopened from disk");
+    bool retained = false;
+    for (auto* note : restoredClip->getSequence().getNotes())
+        if (note->state["studioScoreId"] == target["studioScoreId"]) retained = note->getNoteNumber() == 75;
+    if (! retained) return fail ("linked identity and performed MIDI reopened");
+    std::puts ("PASS Studio notation, audio, ensemble routing, region splitting/copy, Piano Roll, seek and project save/reopen");
     return 0;
 }
 }

@@ -2,6 +2,8 @@
 #include "Window.h"
 #include "NoteArticulations.h"
 #include "StudioUI.h"
+#include "FilmScoringState.h"
+#include "FilmScoringCueSheet.h"
 
 namespace studio::notation
 {
@@ -63,6 +65,19 @@ Window::Window (StudioPianoRoll& p, CurrentEdit getEdit, std::function<void(bool
 Window::~Window() { stopTimer(); watch ({}); }
 void Window::resized() { browser.setBounds (getLocalBounds()); }
 
+#if STUDIO_SPATIAL_TESTS
+void Window::checkDockedScore (std::function<void(bool)> callback)
+{
+    browser.evaluateJavascript ("!!(clip?.ensemble && written?.parts.length===4 && pages[0]?.img?.complete "
+                                "&& document.getElementById('picture').options.length>1 "
+                                "&& getComputedStyle(document.body).backgroundColor==='rgb(8, 8, 8)')",
+        [callback = std::move (callback)] (auto result)
+        {
+            if (const auto* value = result.getResult()) callback ((bool) *value);
+        });
+}
+#endif
+
 void Window::send (const char* name, const var& data)
 {
     browser.emitEventIfBrowserIsVisible (Identifier (name), data);
@@ -80,7 +95,7 @@ void Window::clipChanged (ValueTree tree)
 {
     for (; tree.isValid() && tree != watched; tree = tree.getParent())
         if (tree.hasType ("MIDICLIP") || tree.hasType ("TEMPOSEQUENCE")
-            || tree.hasType ("TRACK") || tree.hasType ("FOLDERTRACK"))
+            || tree.hasType ("TRACK") || tree.hasType ("FOLDERTRACK") || tree.hasType ("STUDIO_FILM_SCORING"))
         {
             // Ignore plug-in parameter, automation and meter updates.
             changed = true;
@@ -175,37 +190,62 @@ void Window::snapshot()
         return clip && designer::supportedPerformanceClip (*clip)
             && clip->getSequence().getNumNotes() <= 8192;
     };
-    std::vector<te::MidiClip*> clips;
+    struct Staff
+    {
+        te::AudioTrack* track;
+        String id;
+        std::vector<te::MidiClip*> clips;
+    };
+    std::vector<Staff> staves;
     int omitted = 0;
+    int regionCount = 0;
     if (ensemble)
     {
-        // This projection starts with one linear region per track. A selected
-        // region has priority on its own track; otherwise use the first eligible one.
         for (auto* track : te::getAudioTracks (*edit))
         {
+            Staff staff { track, track->itemID.toString(), {} };
             auto* active = piano.getClip();
-            auto* chosen = eligible (active) && active->getAudioTrack() == track ? active : nullptr;
+            if (eligible (active) && active->getAudioTrack() == track
+                && staves.size() < 16 && regionCount < 64)
+            {
+                staff.clips.push_back (active);
+                ++regionCount;
+            }
             for (auto* item : track->getClips())
-                if (auto* clip = dynamic_cast<te::MidiClip*> (item); clip != nullptr && clip != chosen)
+            {
+                auto* clip = dynamic_cast<te::MidiClip*> (item);
+                if (! clip || (clip == active && ! staff.clips.empty() && staff.clips.front() == active)) continue;
+                const auto position = clip->getPosition();
+                const auto overlapsRegion = [&] (const auto* itemInStaff)
                 {
-                    if (! chosen && eligible (clip)) chosen = clip;
-                    else ++omitted;
+                    const auto other = itemInStaff->getPosition();
+                    return position.getStart() < other.getEnd() && other.getStart() < position.getEnd();
+                };
+                if (! eligible (clip) || staves.size() >= 16 || regionCount >= 64
+                    || std::any_of (staff.clips.begin(), staff.clips.end(), overlapsRegion))
+                    ++omitted;
+                else
+                {
+                    staff.clips.push_back (clip);
+                    ++regionCount;
                 }
-            if (chosen && clips.size() < 16) clips.push_back (chosen);
-            else if (chosen) ++omitted;
+            }
+            if (! staff.clips.empty()) staves.push_back (std::move (staff));
         }
     }
     else if (auto* active = piano.getClip(); eligible (active) && &active->edit == edit)
-        clips.push_back (active);
+        staves.push_back ({ active->getAudioTrack(), active->itemID.toString(), { active } });
 
-    if (clips.empty()) return unavailable ("Select an eligible linear MIDI region in Studio, or open MusicXML.");
+    if (staves.empty()) return unavailable ("Select an eligible linear MIDI region in Studio, or open MusicXML.");
     auto& tempo = edit->tempoSequence;
-    auto first = clips.front()->getPosition().getStart(), last = clips.front()->getPosition().getEnd();
-    for (auto* clip : clips)
-    {
-        first = jmin (first, clip->getPosition().getStart());
-        last = jmax (last, clip->getPosition().getEnd());
-    }
+    auto first = staves.front().clips.front()->getPosition().getStart();
+    auto last = staves.front().clips.front()->getPosition().getEnd();
+    for (const auto& staff : staves)
+        for (auto* clip : staff.clips)
+        {
+            first = jmin (first, clip->getPosition().getStart());
+            last = jmax (last, clip->getPosition().getEnd());
+        }
     auto bar = tempo.toBarsAndBeats (first);
     bar.beats = {};
     origin = ensemble ? tempo.toBeats (bar).inBeats() : tempo.toBeats (first).inBeats();
@@ -219,7 +259,7 @@ void Window::snapshot()
     var packet (new DynamicObject());
     auto* o = packet.getDynamicObject();
     o->setProperty ("revision", revision);
-    o->setProperty ("name", ensemble ? String ("Ensemble") : clips.front()->getName());
+    o->setProperty ("name", ensemble ? String ("Ensemble") : staves.front().clips.front()->getName());
     o->setProperty ("length", length);
     o->setProperty ("ensemble", ensemble);
     o->setProperty ("omitted", omitted);
@@ -237,62 +277,86 @@ void Window::snapshot()
             tempi.add (Array<var> { at, t->getBpm() });
     o->setProperty ("meters", meters);
     o->setProperty ("tempi", tempi);
+    const auto film = studio::film::decode (edit->state);
+    Array<var> landmarks;
+    const auto addLandmark = [&] (const std::string& name, int64_t frame, bool cue)
+    {
+        if (landmarks.size() >= 256) return;
+        const double time = film.timelineSeconds (frame);
+        const double beat = tempo.toBeats (te::TimePosition::fromSeconds (time)).inBeats() - origin;
+        if (time < 0 || beat < 0 || beat >= length) return;
+        landmarks.add (Array<var> { beat, String (name).substring (0, 140),
+            String (studio::film::cueTimecode (frame, film.rate)), cue });
+    };
+    for (const auto& cue : film.cues)
+        addLandmark (cue.title.empty() ? cue.id : cue.title, cue.startPictureFrame, true);
+    for (const auto& spot : film.spots)
+        addLandmark (spot.name.empty() ? spot.id : spot.name, spot.pictureFrame, false);
+    o->setProperty ("picture", landmarks);
 
     // Reuse temporary IDs by ValueTree identity within a clip. Persisted IDs
     // are scoped to their Tracktion clip so a copied region cannot alias it.
     std::map<String, std::vector<const Row*>> previousByClip;
     for (const auto& row : previous)
         previousByClip[row.clip.toString()].push_back (&row);
-    for (auto* c : clips)
+    for (const auto& staff : staves)
     {
-        const auto label = c->itemID.toString();
-        const auto position = c->getPosition();
-        const auto offset = c->getContentStartBeat().inBeats() - origin;
-        const double begin = sourceBeat (*c, position.getStart()), end = sourceBeat (*c, position.getEnd());
-        sources.push_back ({ c->itemID, c->getSequence().state, begin, end, offset });
-        const auto profile = piano.performanceProfile (*c);
+        auto* track = staff.track;
+        const auto profile = piano.performanceProfile (*staff.clips.front());
         var part (new DynamicObject());
         auto* p = part.getDynamicObject();
-        p->setProperty ("id", label);
-        auto* track = c->getAudioTrack();
+        p->setProperty ("id", staff.id);
         p->setProperty ("track", track ? track->itemID.toString() : String());
-        p->setProperty ("name", profile ? profile->name : (ensemble && track ? track->getName() : c->getName()));
+        p->setProperty ("name", profile ? profile->name : (ensemble && track ? track->getName() : staff.clips.front()->getName()));
         p->setProperty ("instrument", profile ? profile->instrument : String());
-        p->setProperty ("begin", begin + offset);
-        p->setProperty ("end", end + offset);
-        Array<var> techniques, notes;
+        p->setProperty ("transpose", track ? (int) track->state["studioNotationTranspose"] : 0);
+        Array<var> techniques, notes, regions;
         if (profile)
             for (const auto& e : profile->elements) techniques.add (e.label + " / " + e.semantic);
         p->setProperty ("techniques", techniques);
-        const auto& old = previousByClip[label];
-        size_t index = 0;
-        std::set<String> used;
-        for (auto* n : c->getSequence().getNotes())
+        for (auto* c : staff.clips)
         {
-            const auto note = performed (*n);
-            if (designer::isNamedEvent (n->state) || reservedPitch (*c, note.pitch, profile)
-                || note.start < begin || note.start >= end) continue;
-            String writtenId = n->state["studioScoreId"].toString();
-            if (writtenId.isEmpty() && index < old.size() && old[index]->state == n->state)
-                writtenId = old[index]->writtenId;
-            ++index;
-            if (writtenId.isEmpty() || used.count (writtenId)) writtenId = Uuid().toString();
-            used.insert (writtenId);
-            const auto id = label + "/" + writtenId;
-            rows.push_back ({ c->itemID, n->state, note, id, writtenId });
-            if (rows.size() > 16384) return unavailable ("Reduce the ensemble to at most 16384 notes.");
-            var item (new DynamicObject());
-            auto* data = item.getDynamicObject();
-            data->setProperty ("id", id);
-            data->setProperty ("start", note.start + offset);
-            data->setProperty ("duration", note.length);
-            data->setProperty ("displayDuration", jmin (note.length, end - note.start));
-            data->setProperty ("pitch", note.pitch);
-            data->setProperty ("art", n->state["studioWrittenArt"].toString());
-            data->setProperty ("dynamic", n->state["studioWrittenDynamic"].toString());
-            notes.add (item);
-            if (selected == n->state) o->setProperty ("selected", id);
+            const auto label = c->itemID.toString();
+            const auto position = c->getPosition();
+            const auto offset = c->getContentStartBeat().inBeats() - origin;
+            const double begin = sourceBeat (*c, position.getStart()), end = sourceBeat (*c, position.getEnd());
+            sources.push_back ({ c->itemID, staff.id, c->getSequence().state, begin, end, offset });
+            regions.add (Array<var> { label, begin + offset, end + offset });
+            const auto& old = previousByClip[label];
+            size_t index = 0;
+            std::set<String> used;
+            for (auto* n : c->getSequence().getNotes())
+            {
+                const auto note = performed (*n);
+                if (designer::isNamedEvent (n->state) || reservedPitch (*c, note.pitch, profile)
+                    || note.start < begin || note.start >= end) continue;
+                String writtenId = n->state["studioScoreId"].toString();
+                if (writtenId.isEmpty() && index < old.size() && old[index]->state == n->state)
+                    writtenId = old[index]->writtenId;
+                ++index;
+                if (writtenId.isEmpty() || used.count (writtenId)) writtenId = Uuid().toString();
+                used.insert (writtenId);
+                const auto id = label + "/" + writtenId;
+                rows.push_back ({ c->itemID, n->state, note, id, writtenId });
+                if (rows.size() > 16384) return unavailable ("Reduce the ensemble to at most 16384 notes.");
+                var item (new DynamicObject());
+                auto* data = item.getDynamicObject();
+                data->setProperty ("id", id);
+                data->setProperty ("start", note.start + offset);
+                data->setProperty ("duration", note.length);
+                const double nominal = (double) n->state["studioWrittenDuration"];
+                const bool specified = nominal > 0;
+                data->setProperty ("displayDuration", jmin (specified ? nominal : note.length, end - note.start));
+                data->setProperty ("writtenDuration", nominal);
+                data->setProperty ("spelling", n->state["studioWrittenSpelling"].toString());
+                data->setProperty ("pitch", note.pitch);
+                data->setProperty ("art", n->state["studioWrittenArt"].toString());
+                data->setProperty ("dynamic", n->state["studioWrittenDynamic"].toString());
+                notes.add (item);
+                if (selected == n->state) o->setProperty ("selected", id);
+            }
         }
+        p->setProperty ("regions", regions);
         p->setProperty ("notes", notes);
         parts.add (part);
     }
@@ -357,15 +421,33 @@ void Window::receive (const var& v)
         if (op == "undo") edit->undo(); else edit->redo();
         return snapshot();
     }
+    const auto staffId = v["part"].toString();
+    if (op == "transpose")
+    {
+        if (! piano.canWritePerformance() || timeline.isPlaying()) return send ("notice", "Stop playback to edit the staff.");
+        auto s = std::find_if (sources.begin(), sources.end(), [&] (const auto& item) { return item.staff == staffId; });
+        auto* clip = s == sources.end() ? nullptr : dynamic_cast<te::MidiClip*> (te::findClipForID (*edit, s->id));
+        if (! clip || ! clip->getAudioTrack()) return;
+        const int value = (int) v["value"];
+        if (value != 0 && value != 2 && value != 7 && value != 9) return;
+        auto& undo = edit->getUndoManager();
+        undo.beginNewTransaction ("Written staff transposition");
+        clip->getAudioTrack()->state.setProperty ("studioNotationTranspose", value, &undo);
+        undo.beginNewTransaction();
+        return snapshot();
+    }
     Row* row = nullptr;
     if (op != "add")
         for (auto& r : rows)
             if (r.id == v["id"].toString()) { row = &r; break; }
     const auto source = std::find_if (sources.begin(), sources.end(), [&] (const auto& s)
     {
-        return row ? s.id == row->clip : s.id.toString() == v["part"].toString();
+        if (row) return s.id == row->clip;
+        const double beat = (double) v["start"] - s.offset;
+        return op == "add" && s.staff == staffId && beat >= s.begin && beat < s.end;
     });
     auto* c = source != sources.end() ? dynamic_cast<te::MidiClip*> (te::findClipForID (*edit, source->id)) : nullptr;
+    if (! c && op == "add") return send ("notice", "Choose a position inside a region on the entry staff.");
     if (! c || ! current (*source, *c) || (op != "add" && ! row) || changed)
         return send ("notice", "Region changed. Wait for the score to refresh.");
     auto& seq = c->getSequence();
@@ -384,7 +466,13 @@ void Window::receive (const var& v)
     auto* um = c->getUndoManager();
     if (! um) return;
     const String value = v["value"].toString();
+    const bool written = op == "spelling" || op == "writtenDuration";
     const bool mark = op == "art" || op == "dynamic";
+    if (written)
+    {
+        if (op == "spelling" && value != "flat" && value != "sharp" && value.isNotEmpty()) return;
+        if (op == "writtenDuration" && ! StringArray { "0", "0.25", "0.5", "1", "2", "4" }.contains (value)) return;
+    }
     if (mark)
     {
         const StringArray allowed = op == "art" ? StringArray { "", "accent", "staccato", "tenuto", "up-bow",
@@ -393,7 +481,7 @@ void Window::receive (const var& v)
                                                 : StringArray { "", "pp", "p", "mp", "mf", "f", "ff" };
         if (! allowed.contains (value)) return;
     }
-    else
+    else if (! written)
     {
         if (op != "add" && op != "move" && op != "delete" && op != "length") return;
         for (auto* event : seq.getNotes())
@@ -424,6 +512,8 @@ void Window::receive (const var& v)
             n->setStartAndLength (te::BeatPosition::fromBeats (target.start), te::BeatDuration::fromBeats (target.length), um);
         if (target.pitch != row->note.pitch) n->setNoteNumber (target.pitch, um);
     }
+    else if (op == "spelling") n->state.setProperty ("studioWrittenSpelling", value, um);
+    else if (op == "writtenDuration") n->state.setProperty ("studioWrittenDuration", value.getDoubleValue(), um);
     else n->state.setProperty (op == "art" ? "studioWrittenArt" : "studioWrittenDynamic", value, um);
     if (n) n->state.setProperty ("studioScoreId", row ? row->writtenId : Uuid().toString(), um);
     um->beginNewTransaction();

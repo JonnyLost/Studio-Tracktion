@@ -648,6 +648,9 @@ public:
    #if STUDIO_SPATIAL_TESTS
     int runInterfaceReview (const File& output);
     int runNativeProjectReview();
+   #if STUDIO_NOTATION
+    int runNotationDockReview();
+   #endif
     int runInstrumentWorkspaceReview (const File& output);
     int runAdaptiveWorkspaceReview (const File& output);
     int runSeatingProjectReview (const File& output);
@@ -10278,6 +10281,77 @@ int StudioView::runSeatingProjectReview (const File& output)
     return 0;
 }
 
+#if STUDIO_NOTATION
+extern "C" bool studioCaptureScore (const char*);
+
+int StudioView::runNotationDockReview()
+{
+    stopTimer();
+    environmentWelcome.dismiss();
+    const auto fail = [] (const char* reason)
+    {
+        std::fprintf (stderr, "Studio notation dock: %s\n", reason);
+        return 1;
+    };
+    DocumentWindow host ("Studio Notation dock review", studio::colours::canvas, 0);
+    host.setUsingNativeTitleBar (true);
+    host.setContentNonOwned (this, false);
+    host.centreWithSize (1366, 742);
+    host.setVisible (true);
+    const auto folder = File::getSpecialLocation (File::tempDirectory).getNonexistentChildFile ("Studio Notation Dock", {}, false);
+    if (folder.createDirectory().failed()) return fail ("test project directory");
+    const ScopeGuard cleanup { [folder] { folder.deleteRecursively(); } };
+    loadProject (folder.getChildFile ("Notation Dock.tracktionedit"), true);
+    if (! edit) return fail ("create project");
+    for (int i = 0; i < 4; ++i)
+    {
+        auto* track = i == 0 ? te::getAudioTracks (*edit).getFirst()
+                             : addTrack (StringArray { "Flute", "Clarinet", "Viola", "Cello" }[i]);
+        if (! track) return fail ("create staff");
+        track->setName (StringArray { "Flute", "Clarinet", "Viola", "Cello" }[i]);
+        auto clip = track->insertMIDIClip ("Phrase", { 0_tp, 6_tp }, nullptr);
+        if (! clip) return fail ("create MIDI region");
+        for (int beat = 0; beat < 12; ++beat)
+            clip->getSequence().addNote (76 - 7 * i + beat % 4, te::BeatPosition::fromBeats (beat + .03),
+                                         te::BeatDuration::fromBeats (.9), 92, 0, nullptr);
+    }
+    studio::film::Project picture;
+    picture.addCue ({ "1M1", "1M1 Arrival", "", 0, 96 });
+    picture.addSpot ({ "hit1", "1M1", "Door closes", "", 56 });
+    studio::film::store (edit->state, picture, nullptr);
+    piano.setClip (nullptr);
+    applyTheme (studio::themes::deepBlackIndex, false);
+    applyAppearance (100, 100, false);
+    applicationMenuSelected (mNotation);
+    if (! notationWindow || ! notationWindow->isShowing() || workspace != Workspace::notation
+        || dockMode != DockMode::split || play.getBounds().isEmpty())
+        return fail ("Navigate entry and split layout");
+    const int splitHeight = notationWindow->getHeight();
+    setDockMode (DockMode::expanded);
+    if (! notationWindow->isShowing() || notationWindow->getHeight() < splitHeight)
+        return fail ("expanded layout");
+    auto ready = std::make_shared<bool> (false);
+    for (int i = 0; i < 450 && ! *ready; ++i)
+    {
+        notationWindow->checkDockedScore ([ready] (bool value) { if (value) *ready = true; });
+        MessageManager::getInstance()->runDispatchLoopUntil (100);
+    }
+    if (! *ready) return fail ("four staves, picture landmarks and Deep Black in the dock");
+    const auto output = SystemStats::getEnvironmentVariable ("STUDIO_NOTATION_DOCK_SCREENSHOT", {});
+    if (output.isNotEmpty())
+    {
+        if (! studioCaptureScore (output.toRawUTF8())) return fail ("capture docked score");
+        for (int i = 0; i < 100 && File (output).getSize() == 0; ++i)
+            MessageManager::getInstance()->runDispatchLoopUntil (100);
+        if (File (output).getSize() == 0) return fail ("write dock screenshot");
+    }
+    showWorkspace (Workspace::piano);
+    if (notationWindow->isVisible() || ! piano.isVisible()) return fail ("return to Piano Roll");
+    std::puts ("PASS Studio Navigate, Split and Expanded notation, Deep Black and Film Scoring landmarks");
+    return 0;
+}
+#endif
+
 int StudioView::runFilmScoringReview (const File& output)
 {
     stopTimer();
@@ -12090,7 +12164,14 @@ class StudioApplication final : public JUCEApplication
     };
 
 public:
-    const String getApplicationName() override { return "Studio"; }
+    const String getApplicationName() override
+    {
+       #if STUDIO_NOTATION
+        return "Studio Notation Experiment";
+       #else
+        return "Studio";
+       #endif
+    }
     const String getApplicationVersion() override { return "0.2.0"; }
     bool moreThanOneInstanceAllowed() override { return false; }
     void initialise (const String& commandLine) override
@@ -12098,6 +12179,13 @@ public:
        #if STUDIO_SPATIAL_TESTS
         #if JUCE_MAC
        #if STUDIO_NOTATION
+        if (commandLine == "--studio-test-notation-dock")
+        {
+            StudioView view (false);
+            setApplicationReturnValue (view.runNotationDockReview());
+            quit();
+            return;
+        }
         if (commandLine == "--studio-test-notation")
         {
             setApplicationReturnValue (studio::notation::Window::runTest());

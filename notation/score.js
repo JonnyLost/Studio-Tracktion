@@ -3,11 +3,12 @@
 const Score = (() => {
     const escape = text => text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
     const names = 'C C# D D# E F F# G G# A A# B'.split(' ');
-    const name = pitch => names[pitch % 12] + (Math.floor(pitch / 12) - 1);
+    const flats = 'C Db D Eb E F Gb G Ab A Bb B'.split(' ');
+    const name = (pitch,flat=false) => (flat?flats:names)[pitch % 12] + (Math.floor(pitch / 12) - 1);
     const durations = [[16,'whole'],[8,'half'],[4,'quarter'],[2,'eighth'],[1,'16th']];
-    function pitchXML(pitch) {
-        const key = names[pitch % 12];
-        return '<pitch><step>'+key[0]+'</step>'+(key.length>1?'<alter>1</alter>':'')+
+    function pitchXML(pitch, flat=false) {
+        const key=(flat?flats:names)[pitch % 12];
+        return '<pitch><step>'+key[0]+'</step>'+(key.length>1?(flat?'<alter>-1</alter>':'<alter>1</alter>'):'')+
             '<octave>'+(Math.floor(pitch/12)-1)+'</octave></pitch>';
     }
 
@@ -37,7 +38,7 @@ const Score = (() => {
         return '<direction><direction-type><'+kind+'>'+label+'</'+kind+'></direction-type>'+
             (offset?'<offset>'+offset+'</offset>':'')+sound+'</direction>';
     }
-    function projectPart(part, bars, tempo) {
+    function projectPart(part, bars, tempo, picture) {
         const end=bars.at(-1).last;
         const lanes=[[]],events=[];
         const notes=part.notes.map(n=>{
@@ -45,7 +46,8 @@ const Score = (() => {
             const nearBeat=Math.round(duration);
             const len=nearBeat>=1 && duration<nearBeat && nearBeat-duration<=.16?nearBeat*4:grid(duration);
             const at=Math.max(0,Math.min(end-1,grid(n.start)));
-            return {...n,at,len:Math.max(1,len),end:Math.min(end,at+Math.max(1,len))};
+            const displayedPitch=n.pitch+(part.transpose||0);
+            return {...n,displayedPitch,at,len:Math.max(1,len),end:Math.min(end,at+Math.max(1,len))};
         }).sort((a,b)=>a.at-b.at||b.len-a.len);
         let excluded=0;
         for(const n of notes) {
@@ -62,17 +64,25 @@ const Score = (() => {
             events.push({...n,voice,part:part.id});
         }
         const bass=notes.length && notes.reduce((sum,n)=>sum+n.pitch,0)/notes.length<57;
+        const offset=Number(part.transpose)||0;
+        const diatonic=({2:-1,7:-4,9:-5})[offset];
+        const transpose=diatonic?'<transpose><diatonic>'+diatonic+'</diatonic><chromatic>'+(-offset)+'</chromatic></transpose>':'';
         let xml='';
         bars.forEach(({first,last,n,d,partial},index)=>{
             const meter=!index || n!==bars[index-1].n || d!==bars[index-1].d;
             xml+='<measure number="'+(index+1)+'"'+(partial?' implicit="yes"':'')+'>';
             if(!index || meter) xml+='<attributes>'+(!index?'<divisions>4</divisions>':'')+
                 (meter?'<time><beats>'+n+'</beats><beat-type>'+d+'</beat-type></time>':'')+
-                (!index?'<clef>'+(bass?'<sign>F</sign><line>4</line>':'<sign>G</sign><line>2</line>')+'</clef>':'')+'</attributes>';
+                (!index?'<clef>'+(bass?'<sign>F</sign><line>4</line>':'<sign>G</sign><line>2</line>')+'</clef>'+transpose:'')+'</attributes>';
             for(const [beat,bpm] of tempo) {
                 const tick=grid(beat);
                 if(tick>=first && tick<last) xml+=direction('<beat-unit>quarter</beat-unit><per-minute>'+
                     Number(bpm).toFixed(1)+'</per-minute>','metronome',tick-first,'<sound tempo="'+Number(bpm).toFixed(3)+'"/>');
+            }
+            for(const [beat,label,timecode,cue] of picture) {
+                const tick=grid(beat);
+                if(tick>=first && tick<last)
+                    xml+=direction(escape(label+' '+timecode),cue?'rehearsal':'words',tick-first);
             }
             lanes.forEach((lane,voice)=>{
                 if(voice) xml+='<backup><duration>'+(last-first)+'</duration></backup>';
@@ -88,7 +98,7 @@ const Score = (() => {
                             if(!from && techniques.has(event?.art)) xml+=direction(escape(event.art));
                             const articulation=!from && /^(staccato|accent|tenuto|strong-accent)$/.test(event?.art)
                                 ? '<articulations><'+event.art+'/></articulations>':'';
-                            xml+='<note>'+(k?'<chord/>':'')+(event?pitchXML(event.pitch):'<rest/>')+
+                            xml+='<note>'+(k?'<chord/>':'')+(event?pitchXML(event.displayedPitch,event.spelling==='flat'):'<rest/>')+
                                 '<duration>'+dur+'</duration>'+ties('tie')+'<voice>'+(voice+1)+'</voice><type>'+type+'</type>'+
                                 (articulation||from||to?'<notations>'+ties('tied')+articulation+'</notations>':'')+'</note>';
                         }
@@ -109,9 +119,10 @@ const Score = (() => {
     }
     function family(instrument) {
         return ({'bowed-strings':'Strings','plucked-strings':'Plucked strings',woodwinds:'Woodwinds',
+            flutes:'Woodwinds','double-reeds':'Woodwinds','single-reeds':'Woodwinds',
             brass:'Brass',percussion:'Percussion',keyboards:'Keyboards',voices:'Voices'})[instrument?.split('.')[0]]||'Other';
     }
-    function projection(score, filter='') {
+    function projection(score, filter='', concert=false) {
         const bars=measures(score);
         const real=score.parts||[{id:'P1',name:score.name,notes:score.notes,techniques:score.techniques}];
         const visible=real.filter(p=>!filter||p.id===filter||family(p.instrument)===filter);
@@ -126,7 +137,7 @@ const Score = (() => {
             if(opens) list+='<part-group type="start" number="1"><group-name>'+group+'</group-name><group-symbol>bracket</group-symbol></part-group>';
             list+='<score-part id="'+id+'"><part-name>'+label+'</part-name></score-part>';
             if(closes) list+='<part-group type="stop" number="1"/>';
-            const part=projectPart(p,bars,i===0?score.tempi||[]:[]);
+            const part=projectPart(concert?{...p,transpose:0}:p,bars,i===0?score.tempi||[]:[],i===0?score.picture||[]:[]);
             body+='<part id="'+id+'">'+part.xml+'</part>';
             for(const e of part.events) events.push(e);
             excluded+=part.excluded;

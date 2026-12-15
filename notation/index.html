@@ -6,7 +6,7 @@
 <header><strong><span>𝄞</span> Studio Notation</strong><div id="mode">Opening score…</div>
 <button id="reload" class="host">Selected Region</button><button id="ensemble" class="host">Ensemble</button><button id="open">Open MusicXML</button><button id="save">Export MusicXML</button>
 <details id="projectTools" class="host"><summary>Score file</summary><div class="file-menu">
-<button id="publish">Publish Score…</button><button id="store" class="free">Store in Project</button><button id="reopen">Open Project Score</button>
+<button id="publish">Publish Score…</button><button id="store" class="free">Store in Project</button><button id="reopen">Open Project Score</button><button id="release">Close Score</button>
 </div></details>
 <input id="file" type="file" accept=".musicxml,.xml" hidden></header>
 <nav>
@@ -25,12 +25,19 @@
 
 <label>View <select id="part-view" aria-label="Displayed staves"></select></label>
 <label>Staff <select id="part" aria-label="Entry staff"></select></label>
+<label>Pitch view <select id="pitch-view"><option value="written">Written</option><option value="concert">Concert</option></select></label>
+<label>Staff in <select id="transpose"><option value="0">C</option><option value="2">B♭</option><option value="7">F</option><option value="9">E♭</option></select></label>
+<label id="picture-row" hidden>Picture <select id="picture"></select></label>
 <h3>Performed note</h3><select id="event" aria-label="Performed note"></select>
 <label>Entry pitch <input type="number" min="0" max="127" id="pitch" value="60"></label>
 <p id="profile"></p>
 </div>
 <h3>Selection</h3><p id="object">Select a note or rest</p>
 <div class="row"><button id="down">↓ Pitch</button><button id="up">↑ Pitch</button></div>
+<label class="linked">Spelling <select id="spelling"><option value="">Auto</option><option>sharp</option><option>flat</option></select></label>
+<label class="linked">Written value <select id="written-duration">
+<option value="0">From MIDI</option><option value="4">Whole</option><option value="2">Half</option><option value="1">Quarter</option>
+<option value="0.5">Eighth</option><option value="0.25">16th</option></select></label>
 <div class="row linked"><button id="earlier">← 1/16</button><button id="later">1/16 →</button></div>
 <div class="row"><button id="shorter">Shorter</button><button id="longer">Longer</button></div>
 <div class="row free"><button id="tie">Tie</button><button id="slur">Slur</button><button id="triplet">Triplet</button></div>

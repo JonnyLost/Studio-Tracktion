@@ -17,6 +17,7 @@ public:
     std::function<void(te::MidiClip&)> onSelectRegion;
    #if STUDIO_SPATIAL_TESTS
     static int runTest();
+    void checkDockedScore (std::function<void(bool)>);
    #endif
 private:
     class Browser final : public juce::WebBrowserComponent
@@ -32,6 +33,7 @@ private:
     struct Source
     {
         te::EditItemID id;
+        juce::String staff;
         juce::ValueTree state;
         double begin, end, offset;
     };

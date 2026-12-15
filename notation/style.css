@@ -48,3 +48,5 @@ summary{cursor:pointer;font-size:.9rem}
 @media(max-width:900px){aside{padding:0 .65rem .8rem}#paper{padding:.85rem}header,nav,footer{padding:.35rem .55rem}i,strong{margin:0}}
 dialog{color:var(--text);background:var(--panel);border:1px solid var(--edge);border-radius:8px;width:min(28rem,94%);max-height:93vh;overflow:auto;padding:1.1rem}
 dialog::backdrop{background:#0008}
+
+#picture-row[hidden]{display:none}
