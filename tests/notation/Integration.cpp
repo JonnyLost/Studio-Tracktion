@@ -397,7 +397,7 @@ int Window::runTest()
     TemporaryFile sampleFile (".wav");
     {
         WavAudioFormat format;
-        auto stream = sampleFile.getFile().createOutputStream();
+        std::unique_ptr<OutputStream> stream = sampleFile.getFile().createOutputStream();
         if (! stream) return fail ("create expressive sampler recording");
         auto writer = format.createWriterFor (stream, AudioFormatWriterOptions().withSampleRate (rate)
             .withNumChannels (1).withBitsPerSample (24));
