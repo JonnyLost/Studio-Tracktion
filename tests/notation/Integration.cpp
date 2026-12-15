@@ -643,6 +643,15 @@ int Window::runTest()
         if ((bool) note->state[techniqueOwned]) ++retainedMarks;
     if (retainedMarks != 4) return fail ("reopen notation-generated technique ownership");
     std::puts ("PASS N4 persistent hairpin, protected manual expression, native CC11 contrast, verified pizzicato/arco switches and reopen");
+    const auto refreshAfterPlayback = [&]
+    {
+        if (! wait ([&] { return ! expressionTransport.isPlaying() && ! expressionTransport.isRecording(); }, 50))
+            return false;
+        expressionEdit->dispatchPendingUpdatesSynchronously();
+        window.snapshot();
+        return true;
+    };
+    if (! refreshAfterPlayback()) return fail ("settle the expression editor after playback and reopen");
     TemporaryFile presetFile (".studiosampler");
     if (native->savePreset (presetFile.getFile()).failed()) return fail ("save original native fixture preset");
     if (! issue ("applyDynamics", musical[0], {}, {}, {}, 0.0, false, 1)
@@ -651,7 +660,11 @@ int Window::runTest()
             [] (const auto* event) { return event->getType() == 1; }))
         return fail ("unsupported CC1 request leaves the prior CC11 performance intact");
     if (! issue ("clearDynamics", musical[0]) || ! performed.getControllerEvents().isEmpty())
+    {
+        std::fprintf (stderr, "Hosted dynamics remained at %d points after clear. Transport %d, dirty region %d\n",
+            performed.getControllerEvents().size(), (int) expressionTransport.isPlaying(), (int) window.changed);
         return fail ("clear score-owned dynamics before choosing authored modulation");
+    }
     auto responsive = native->instrument();
     responsive.zones.push_back (responsive.zones.front());
     for (size_t index : { 0u, 2u })
@@ -708,6 +721,7 @@ int Window::runTest()
     if (! std::isfinite (quietLayer) || ! std::isfinite (loudLayer)
         || quietLayer < .0001f || loudLayer < quietLayer * 1.6f)
         return fail ("authored routing audibly crossfades native layers");
+    if (! refreshAfterPlayback()) return fail ("settle the authored modulation editor after playback");
     if (! issue ("clearDynamics", musical[0]) || performed.getControllerEvents().size() != 1
         || performed.getControllerEvents().getFirst() != manualGain)
         return fail ("clear CC1 generated data without touching manual CC11");

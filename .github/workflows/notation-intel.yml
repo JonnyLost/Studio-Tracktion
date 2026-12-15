@@ -92,7 +92,8 @@ jobs:
           STUDIO_NOTATION_SCREENSHOT: ${{ runner.temp }}/studio-notation.png
           STUDIO_NOTATION_COMPOSITION_SCREENSHOT: ${{ runner.temp }}/studio-notation-composition.png
         run: |
-          build/Studio_artefacts/Release/Studio.app/Contents/MacOS/Studio --studio-test-notation
+          set -o pipefail
+          build/Studio_artefacts/Release/Studio.app/Contents/MacOS/Studio --studio-test-notation 2>&1 | tee "$RUNNER_TEMP/studio-notation-test.txt"
           test -s "$STUDIO_NOTATION_SCREENSHOT"
           test -s "$STUDIO_NOTATION_COMPOSITION_SCREENSHOT"
       - name: Exercise the notation dock in Studio
@@ -111,6 +112,7 @@ jobs:
             ${{ runner.temp }}/studio-notation.png
             ${{ runner.temp }}/studio-notation-dock.png
             ${{ runner.temp }}/studio-notation-composition.png
+            ${{ runner.temp }}/studio-notation-test.txt
           if-no-files-found: warn
       - name: Build and run the existing regression suite
         if: ${{ !cancelled() && steps.studio-build.outcome == 'success' }}
