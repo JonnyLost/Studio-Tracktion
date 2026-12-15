@@ -634,11 +634,30 @@ int runLibraryTest()
         const auto report=XmlDocument::parse(result.report);
         const auto presets=result.directory.findChildFiles(File::findFiles,false,"*.studiosampler");
         sampler::Instrument reopened;
-        if(!report||!report->hasTagName("STUDIO_GOS4_REPORT")||presets.size()!=1
-            ||sampler::Plugin::preparePreset(presets[0],{},reopened).failed()||reopened.zones.size()!=1
-            ||reopened.sourceLibrary!="GOS - GOS4 review"
-            ||reopened.zones[0].file!=wavs.getChildFile("Tone.wav"))
-            return fail("GOS4.3 native preset review roundtrip");
+        if(!report||!report->hasTagName("STUDIO_GOS4_REPORT")||presets.size()!=1)
+            return fail("GOS4.3 review report schema or preset count");
+        const auto loaded=sampler::Plugin::preparePreset(presets[0],{},reopened);
+        if(loaded.failed()){
+            std::fprintf(stderr,"GOS4.3 preset reload: %s\n",loaded.getErrorMessage().toRawUTF8());
+            return fail("GOS4.3 native preset reload");
+        }
+        if(reopened.zones.size()!=1||reopened.sourceLibrary!="GOS - GOS4 review"
+            ||!reopened.sourceInstrument.endsWith(":Strings/Good"))
+            return fail("GOS4.3 reopened zone count or source identity");
+        const auto& zone=reopened.zones[0];
+        // The translator canonicalizes roots. macOS temporary paths may have
+        // /var versus /private/var spellings for the same original recording.
+        std::error_code pathError;
+        if(!std::filesystem::equivalent(recovery::localPath(zone.file),
+                recovery::localPath(wavs.getChildFile("Tone.wav")),pathError)||pathError){
+            std::fprintf(stderr,"GOS4.3 reopened path: %s; expected: %s\n",
+                zone.file.getFullPathName().toRawUTF8(),wavs.getChildFile("Tone.wav").getFullPathName().toRawUTF8());
+            return fail("GOS4.3 reopened original recording identity");
+        }
+        if(!zone.mapping.sample||zone.problem.isNotEmpty()||zone.mapping.sample->frameCount()!=4800
+            ||zone.mapping.sample->rate!=48000||zone.mapping.sample->left.empty()
+            ||std::abs(zone.mapping.sample->left.front()-0.25f)>0.0001f)
+            return fail("GOS4.3 reopened decoded sample, length, rate or signal");
         std::puts("GOS4.3: standalone bank, local verified WAV, case resolution, blocked missing sample and native preset roundtrip.");
     }
     {
