@@ -113,6 +113,9 @@ with sync_playwright() as p:
     assert t.evaluate("sent.at(-1).op")=="transport"
     t.evaluate("window.beforeCursor=pages[0].img;events.beat(4.1)")
     assert t.query_selector("#cursor")
+    first_cursor=t.eval_on_selector("#cursor","node=>node.style.left")
+    t.evaluate("events.beat(1.1)")  # Simulate a loop wrapping backward.
+    assert t.eval_on_selector("#cursor","node=>node.style.left") != first_cursor
     assert t.evaluate("window.beforeCursor===pages[0].img")
 
     t.evaluate("""events.appearance({size:15,light:false,canvas:'#050505',rail:'#080808',
@@ -122,7 +125,7 @@ with sync_playwright() as p:
     assert t.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(5, 5, 5)"
     assert t.evaluate("getComputedStyle(document.querySelector('.sheet')).backgroundColor")=="rgb(255, 253, 247)"
     t.screenshot(path=args.screens/"ensemble-webkit.png")
-    print("PASS four rendered staves, group and part views, linked commands, meter, tempo, frame landmarks and theme event")
+    print("PASS four rendered staves, group and part views, linked commands, loop cursor, meter, tempo, frame landmarks and theme event")
 
     t.evaluate("s=>events.projectScore({musicxml:s,layout:0,zoom:.9})",score)
     settle()

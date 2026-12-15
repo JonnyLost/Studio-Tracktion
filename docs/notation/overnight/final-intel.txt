@@ -1,0 +1,16 @@
+https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49457546782/job/152246237142
+macos-15-intel
+Application source dda805162db1992ea0066f0cb0253ee9ecd2e7a7
+Selected workflow output
+2026-12-15T03:53:15.0848680Z 1/1 Test #1: StudioSoundFont ..................   Passed    0.71 sec
+2026-12-15T04:22:17.2113230Z ** BUILD SUCCEEDED **
+2026-12-15T04:23:14.3736190Z Studio synth peak 0.01657 during score playback
+2026-12-15T04:23:14.4744930Z Hosted MIDI recording appeared in the linked ensemble.
+2026-12-15T04:23:14.5669250Z PASS Studio notation, audio, ensemble routing, region splitting/copy, Piano Roll, seek and project save/reopen
+2026-12-15T04:23:23.3116160Z PASS Studio Navigate, Split and Expanded notation, Deep Black and Film Scoring landmarks
+2026-12-15T04:29:16.5757030Z ** BUILD SUCCEEDED **
+2026-12-15T04:29:17.9428680Z  4/68 Test  #4: StudioSoundFont ....................   Passed    0.35 sec
+2026-12-15T04:30:09.1019020Z 49/68 Test #49: StudioComposerTransport ............   Passed    7.97 sec
+2026-12-15T04:31:40.1993770Z 58/68 Test #58: StudioNotationDock .................   Passed    6.24 sec
+2026-12-15T04:32:30.5219070Z 63/68 Test #63: StudioDlsPlayback ..................   Passed    5.05 sec
+2026-12-15T04:32:43.3030060Z 100% tests passed out of 68
