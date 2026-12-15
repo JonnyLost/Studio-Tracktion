@@ -93,6 +93,7 @@ void Window::watch (ValueTree root)
 {
     if (root == watched) return;
     watched.removeListener (this);
+    nativeDynamics.clear();
     watched = std::move (root);
     watched.addListener (this);
 }
@@ -371,6 +372,11 @@ void Window::snapshot()
         p->setProperty ("transpose", track ? (int) track->state["studioNotationTranspose"] : 0);
         Array<var> techniques, notes, regions, nativeMappings;
         if (auto* native = noteart::nativeSampler (*staff.clips.front()))
+        {
+            auto& cached = nativeDynamics[native->itemID.toString()];
+            if (cached.state != native->state || cached.revision != native->changeCount())
+                cached = { native->state, native->changeCount(), authoredDynamicsDefault (*native).has_value() };
+            p->setProperty ("authoredDynamics", cached.authored);
             for (const auto& mapping : noteart::mappings (*staff.clips.front()))
             {
                 var item (new DynamicObject());
@@ -378,6 +384,7 @@ void Window::snapshot()
                 item.getDynamicObject()->setProperty ("token", techniqueToken (*native, mapping));
                 nativeMappings.add (item);
             }
+        }
         p->setProperty ("nativeMappings", nativeMappings);
         if (profile)
             for (const auto& e : profile->elements) techniques.add (e.label + " / " + e.semantic);
@@ -775,30 +782,39 @@ void Window::receive (const var& v)
         um->beginNewTransaction();
         return snapshot();
     }
-    // N4.4 first explicit interpretation path: native sampler CC11 controls
-    // amplitude in SamplerEngine. Do not infer CC1, keyswitches or external
-    // instrument bindings. Only an explicitly applied, unambiguous single
-    // linear native-sampler clip is eligible. Never touch manual CC11.
+    // CC11 is gain. CC1 uses the loaded patch's authored curves only
+    // when explicitly chosen and verified against that patch.
     if (op == "applyDynamics" || op == "clearDynamics")
     {
         constexpr auto generated = "studioNotationGeneratedDynamics";
         const bool apply = op == "applyDynamics";
+        const int controller = (int) v["controller"] == 1 ? 1 : 11;
+        const auto controllerName = "CC" + String (controller);
+        int initial = 86;
         Array<ValueTree> owned;
         bool manualExpression = false;
         for (auto* event : seq.getControllerEvents())
         {
-            if (event->getType() != 11) continue;
+            if (event->getType() != 1 && event->getType() != 11) continue;
             if ((bool) event->state[generated]) owned.add (event->state);
-            else manualExpression = true;
+            else if (event->getType() == controller) manualExpression = true;
         }
         std::map<double, int> plan;
         if (apply)
         {
             auto* track = c->getAudioTrack();
-            if (! noteart::nativeSampler (*c) || ! track || track->getClips().size() != 1)
+            auto* native = noteart::nativeSampler (*c);
+            if (! native || ! track || track->getClips().size() != 1)
                 return send ("notice", "Apply dynamics currently requires one linear region on a native sampler track.");
+            if (controller == 1)
+            {
+                const auto authoredInitial = authoredDynamicsDefault (*native);
+                if (! authoredInitial)
+                    return send ("notice", "The loaded preset has no supported authored CC1 curves. CC11 gain is available.");
+                initial = *authoredInitial;
+            }
             if (manualExpression)
-                return send ("notice", "Existing CC11 expression is preserved. Clear or move it explicitly before applying score dynamics.");
+                return send ("notice", "Existing " + controllerName + " is preserved. Choose another supported controller to apply score dynamics.");
             const std::map<String, int> levels { { "pp", 34 }, { "p", 50 }, { "mp", 68 },
                                                 { "mf", 86 }, { "f", 106 }, { "ff", 127 } };
             for (auto* note : seq.getNotes())
@@ -848,7 +864,7 @@ void Window::receive (const var& v)
                 const auto next = plan.upper_bound (ramp.begin);
                 if (next != plan.end() && next->first < ramp.end)
                     return send ("notice", "A written dynamic lies inside a hairpin. Split the marking at that note.");
-                const int from = next == plan.begin() ? 86 : std::prev (next)->second;
+                const int from = next == plan.begin() ? initial : std::prev (next)->second;
                 const auto explicitEnd = plan.find (ramp.end);
                 const int to = explicitEnd == plan.end() ? jlimit (1, 127, from + (ramp.up ? 24 : -24)) : explicitEnd->second;
                 if ((ramp.up && to <= from) || (! ramp.up && to >= from))
@@ -869,7 +885,7 @@ void Window::receive (const var& v)
             // the clip start take precedence.
             if (! designer::fits (*c, source->begin))
                 return send ("notice", "This region's initial expression position is unsupported.");
-            plan.try_emplace (source->begin, 86);
+            plan.try_emplace (source->begin, initial);
         }
         if (owned.isEmpty() && plan.empty()) return send ("notice", "No score-generated dynamics to clear.");
         um->beginNewTransaction (apply ? "Apply written dynamics" : "Clear score-generated dynamics");
@@ -878,7 +894,7 @@ void Window::receive (const var& v)
                 if (event->state == state) { seq.removeControllerEvent (*event, um); break; }
         for (const auto& [beat, level] : plan)
         {
-            auto* event = seq.addControllerEvent (te::BeatPosition::fromBeats (beat), 11, level << 7, um);
+            auto* event = seq.addControllerEvent (te::BeatPosition::fromBeats (beat), controller, level << 7, um);
             if (! event)
             {
                 um->undoCurrentTransactionOnly();
@@ -891,8 +907,10 @@ void Window::receive (const var& v)
         piano.refresh();
         if (piano.onMidiChanged) piano.onMidiChanged();
         snapshot();
-        return send ("notice", apply ? "Applied score dynamics as native sampler CC11 gain. Reapply after editing marks."
-                                     : "Removed only score-generated CC11 dynamics.");
+        return send ("notice", apply ? ("Applied score dynamics through " + controllerName +
+                                       (controller == 1 ? " authored modulation." : " gain.") +
+                                       " Reapply after editing marks.")
+                                     : "Removed only score-generated dynamics.");
     }
     const String value = v["value"].toString();
     const bool written = op == "spelling" || op == "writtenDuration";

@@ -24,6 +24,43 @@ inline bool sustainedTechnique (const String& mark)
 {
     return StringArray { "pizzicato", "arco", "con sordino", "senza sordino", "tremolo" }.contains (mark);
 }
+// Accept only a common authored starting value and a varying gain table in
+// the loaded preset. CC1 gates or unrelated modulation must remain manual.
+inline std::optional<int> authoredDynamicsDefault (const sampler::Plugin& plugin)
+{
+    const auto& instrument = plugin.instrument();
+    for (const auto& group : instrument.groups)
+    {
+        const auto& playback = group.playback;
+        if (playback.trigger == sampler::GroupTrigger::controller && playback.controller == 1) return {};
+        for (int i = 0; i < playback.extraCcCount; ++i)
+            if (playback.extraCc[(size_t) i].controller == 1) return {};
+    }
+    std::optional<int> initial;
+    bool varying = false;
+    for (const auto& region : instrument.zones)
+    {
+        const auto& zone = region.mapping;
+        if (! zone.sample) continue;
+        if (zone.offsetController == 1) return {};
+        const auto& parameters = zone.sfz;
+        if (! parameters.enabled) continue;
+        if (parameters.mod.active)
+            for (int i = 0; i < parameters.mod.count; ++i)
+            {
+                const auto& route = parameters.mod.routes[(size_t) i];
+                if (route.source == 1 && route.target != sampler::modVolume && route.target != sampler::modAmplitude)
+                    return {};
+            }
+        if (! parameters.cc1GainEnabled) continue;
+        if (initial.has_value() && *initial != parameters.cc1Default) return {};
+        initial = parameters.cc1Default;
+        const auto [low, high] = std::minmax_element (parameters.cc1Gain.begin(), parameters.cc1Gain.end());
+        varying |= (*high - *low) > .0001f;
+    }
+    return varying ? initial : std::nullopt;
+}
+
 inline String techniqueToken (const sampler::Plugin& plugin, const ArticulationMapping& a)
 {
     const auto& model = plugin.instrument();

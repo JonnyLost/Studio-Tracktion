@@ -229,6 +229,9 @@ function choose(id) {
     const binding=$('native-technique-binding');
     if(binding){
         const staff=written?.parts.find(p=>p.id===n?.part);
+        const dynamicController=$('native-dynamic-controller');
+        dynamicController.querySelector('option[value="1"]').disabled=!staff?.authoredDynamics;
+        if(dynamicController.value==='1' && !staff?.authoredDynamics) dynamicController.value='11';
         binding.replaceChildren(new Option('Exact catalog match',''),...(staff?.nativeMappings||[])
             .map(m=>new Option(m.label,m.token)));
         if(n?.techniqueBinding && !Array.from(binding.options).some(o=>o.value===n.techniqueBinding))
@@ -631,7 +634,7 @@ function installTraditionalPalette() {
     for(const [id,label,glyph] of [['tie','Tie','Tie'],['slur','Slur','Slur'],['triplet','Triplet','3'],['crescendo','Crescendo','<'],['diminuendo','Diminuendo','>'],['pedal','Pedal','Ped.'],['grace','Grace note','Grace']])
         button(phrasing,label,glyph,()=>$(id).click());
     const hint=document.createElement('p');hint.className='linked';
-    hint.textContent='Select two notes to add a hairpin, slur or written tie. Apply dynamics generates native sampler CC11 gain. Apply techniques uses verified authored groups for sustained markings. Manual expression is protected. Reapply after editing marks; slurs remain notation-only.';
+    hint.textContent='Select two notes to add a hairpin, slur or written tie. Apply dynamics generates native sampler CC11 gain or a supported authored CC1 curve. Apply techniques uses verified authored groups for sustained markings. Manual expression is protected. Reapply after editing marks; slurs remain notation-only.';
     const spans=group('Linked score phrasing',palettes);
     spans.classList.add('linked');
     let pendingSpan=null;
@@ -666,9 +669,17 @@ function installTraditionalPalette() {
     palettes.append(hint);
     const interpretation=group('Score dynamics playback',palettes);
     interpretation.classList.add('linked','notation-dynamics');
+    const dynamicLabel=document.createElement('label');
+    dynamicLabel.textContent='Dynamics output';
+    const dynamicController=document.createElement('select');dynamicController.id='native-dynamic-controller';
+    dynamicController.add(new Option('CC11 gain','11'));
+    const authored=new Option('Authored CC1','1');
+    authored.disabled=true;
+    dynamicController.add(authored);
+    dynamicLabel.append(dynamicController);interpretation.append(dynamicLabel);
     button(interpretation,'Apply written dynamics to selected native sampler region','Apply dynamics',()=>{
         if(!$('event').value) return statusText('Select a note in the target region first.');
-        send('applyDynamics');
+        send('applyDynamics',{controller:Number(dynamicController.value)});
     });
     button(interpretation,'Remove only score-generated dynamics','Clear generated',()=>{
         if(!$('event').value) return statusText('Select a note in the target region first.');

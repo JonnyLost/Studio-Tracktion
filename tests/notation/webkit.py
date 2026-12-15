@@ -275,6 +275,13 @@ with sync_playwright() as p:
     settle()
     assert t.evaluate('entryBeat')==5 and t.evaluate('sent.at(-1)')==midi_entry
     click('select')
+    t.evaluate("window.ccPacket=JSON.parse(JSON.stringify(clip));ccPacket.parts=[{id:'P1',name:'First violins',authoredDynamics:true,notes:ccPacket.notes}];events.clip(ccPacket)")
+    settle()
+    t.evaluate("selectStaff('P1','pitch')")
+    assert t.locator('#native-dynamic-controller option[value="1"]').is_enabled()
+    t.select_option('#native-dynamic-controller','1')
+    t.get_by_role('button',name='Apply written dynamics to selected native sampler region').click()
+    assert t.evaluate("sent.at(-1).op==='applyDynamics' && sent.at(-1).controller===1")
     for action in ('undo','redo'):
         click(action)
         assert t.evaluate('sent.at(-1).op')==action

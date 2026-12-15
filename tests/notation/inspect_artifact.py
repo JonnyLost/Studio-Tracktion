@@ -31,6 +31,11 @@ with zipfile.ZipFile(io.BytesIO(contents)) as archive:
         for file in ("index.html", "style.css", "score.js", "editor.js", "publish.py"):
             original = "tools/notation/publish.py" if file=="publish.py" else "notation/"+file
             assert app.read(resources+file) == source.read(original), file
+        if b"BravuraText.otf" in source.read("notation/stage.py"):
+            font = app.read(resources+"BravuraText.otf")
+            assert sha(font) == "bd5b1d0a43853e32eaa0851afe9a37e5967f88153270225890c32ae73d2a4942"
+            assert app.read(resources+"Bravura-OFL.txt") == source.read("notation/Bravura-OFL.txt")
+            print("PASS pinned Bravura Text and matching OFL license")
         engine = app.read(resources+"engine.js")
         assert len(engine) > 0
         print("Offline engine SHA256", sha(engine))

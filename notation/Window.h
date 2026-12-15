@@ -78,6 +78,13 @@ private:
     bool ensemble = false, linked = false, changed = false;
     bool startedNavigation = false, pendingInitialScore = false, midiWasHidden = false;
     std::optional<size_t> tempoHash;
+    struct NativeDynamicsInfo
+    {
+        juce::ValueTree state;
+        unsigned revision = 0;
+        bool authored = false;
+    };
+    std::map<juce::String, NativeDynamicsInfo> nativeDynamics;
 
     void scoreSetup (const juce::var&);
     void sendScoreParts (const juce::String&);
@@ -95,7 +102,12 @@ private:
     bool current (const Source&, te::MidiClip&) const;
     void clipChanged (juce::ValueTree);
     void selectNote (te::MidiClip&, juce::ValueTree);
-    void valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier&) override { clipChanged (tree); }
+    void valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& property) override
+    {
+        if (tree.hasType ("PLUGIN") && property == juce::Identifier ("studioSamplerState"))
+            changed = true;
+        else clipChanged (tree);
+    }
     void valueTreeChildAdded (juce::ValueTree& tree, juce::ValueTree& child) override { clipChanged (tree); clipChanged (child); }
     void valueTreeChildRemoved (juce::ValueTree& tree, juce::ValueTree& child, int) override { clipChanged (tree); clipChanged (child); }
 };

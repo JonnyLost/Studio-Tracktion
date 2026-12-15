@@ -465,7 +465,7 @@ int Window::runTest()
     window.watch (expressionEdit->state);
     window.ensemble = true;
     window.snapshot();
-    auto issue = [&] (const char* op, const ValueTree& state, String value = {}, String kind = {}, String end = {}, double delta = 0.0, bool enabled = false)
+    auto issue = [&] (const char* op, const ValueTree& state, String value = {}, String kind = {}, String end = {}, double delta = 0.0, bool enabled = false, int controller = 11)
     {
         const auto row = std::find_if (window.rows.begin(), window.rows.end(),
             [&] (const auto& item) { return item.state == state; });
@@ -475,6 +475,7 @@ int Window::runTest()
         p->setProperty ("op", op); p->setProperty ("id", row->id); p->setProperty ("revision", window.revision);
         p->setProperty ("value", value); p->setProperty ("kind", kind); p->setProperty ("end", end);
         p->setProperty ("delta", delta); p->setProperty ("enabled", enabled);
+        p->setProperty ("controller", controller);
         window.receive (command);
         return true;
     };
@@ -642,6 +643,71 @@ int Window::runTest()
     std::puts ("PASS N4 persistent hairpin, protected manual expression, native CC11 contrast, verified pizzicato/arco switches and reopen");
     TemporaryFile presetFile (".studiosampler");
     if (native->savePreset (presetFile.getFile()).failed()) return fail ("save original native fixture preset");
+    if (! issue ("applyDynamics", musical[0], {}, {}, {}, 0.0, false, 1)
+        || performed.getControllerEvents().size() != ccCount
+        || std::any_of (performed.getControllerEvents().begin(), performed.getControllerEvents().end(),
+            [] (const auto* event) { return event->getType() == 1; }))
+        return fail ("unsupported CC1 request leaves the prior CC11 performance intact");
+    if (! issue ("clearDynamics", musical[0]) || ! performed.getControllerEvents().isEmpty())
+        return fail ("clear score-owned dynamics before choosing authored modulation");
+    auto responsive = native->instrument();
+    responsive.zones.push_back (responsive.zones.front());
+    for (size_t index : { 0u, 2u })
+    {
+        auto& layer = responsive.zones[index].mapping;
+        layer.gainDb = index == 0 ? -20.f : 0.f;
+        auto& shape = layer.sfz;
+        shape.enabled = shape.cc1GainEnabled = true;
+        shape.cc1Default = 86;
+        for (size_t v = 0; v < shape.cc1Gain.size(); ++v)
+        {
+            const auto fraction = (float) v / 127.f;
+            shape.cc1Gain[v] = index == 0 ? 1.f - fraction : fraction;
+        }
+    }
+    native->commitImport (std::move (responsive));
+    window.snapshot();
+    if (! authoredDynamicsDefault (*native).has_value()) return fail ("recognize verified gain crossfade tables");
+    auto* manualCC1 = performed.addControllerEvent (1_bp, 1, 50 << 7, nullptr);
+    if (! manualCC1) return fail ("prepare manual mod-wheel fixture");
+    window.snapshot();
+    if (! issue ("applyDynamics", musical[0], {}, {}, {}, 0.0, false, 1)
+        || performed.getControllerEvents().size() != 1 || manualCC1->getControllerValue() != (50 << 7))
+        return fail ("authored modulation protects recorded CC1");
+    performed.removeControllerEvent (*manualCC1, nullptr);
+    auto* manualGain = performed.addControllerEvent (0_bp, 11, 96 << 7, nullptr);
+    if (! manualGain) return fail ("prepare manual gain fixture");
+    window.snapshot();
+    if (! issue ("applyDynamics", musical[0], {}, {}, {}, 0.0, false, 1)
+        || performed.getControllerEvents().size() != ccCount + 1
+        || manualGain->getControllerValue() != (96 << 7))
+        return fail ("author CC1 while preserving independent manual CC11");
+    expressionEdit->dispatchPendingUpdatesSynchronously();
+    expressionTransport.ensureContextAllocated (true);
+    expressionTransport.setPosition (0_tp);
+    expressionTransport.play (false);
+    if (! wait ([&] { return expressionTransport.isPlaying(); }, 80))
+        return fail ("start authored native crossfade");
+    float quietLayer = 0.f, loudLayer = 0.f;
+    for (int i = 0; i < 270; ++i)
+    {
+        buffer.clear(); midi.clear();
+        audio.processBlock (buffer, midi);
+        const double at = expressionEdit->tempoSequence.toBeats (expressionTransport.getPosition()).inBeats();
+        const auto rms = buffer.getRMSLevel (0, 0, blockSize);
+        if (at > .15 && at < .35) quietLayer = jmax (quietLayer, rms);
+        if (at > 2.15 && at < 2.35) loudLayer = jmax (loudLayer, rms);
+        if (i % 12 == 0) MessageManager::getInstance()->runDispatchLoopUntil (2);
+    }
+    expressionTransport.stop (false, false);
+    std::printf ("N4 authored CC1 layer crossfade RMS pp %.6f ff %.6f\n", (double) quietLayer, (double) loudLayer);
+    if (! std::isfinite (quietLayer) || ! std::isfinite (loudLayer)
+        || quietLayer < .0001f || loudLayer < quietLayer * 1.6f)
+        return fail ("authored routing audibly crossfades native layers");
+    if (! issue ("clearDynamics", musical[0]) || performed.getControllerEvents().size() != 1
+        || performed.getControllerEvents().getFirst() != manualGain)
+        return fail ("clear CC1 generated data without touching manual CC11");
+    std::puts ("PASS N4 authored CC1 native layer crossfade and per-controller manual ownership");
     TemporaryFile arrangedFile (".tracktionedit");
     auto arranged = te::createEmptyEdit (engine, arrangedFile.getFile());
     const ScopeGuard restoreArrangement { [&] { roll.setClip (nullptr); shownEdit = expressionEdit.get(); window.watch (expressionEdit->state); } };
