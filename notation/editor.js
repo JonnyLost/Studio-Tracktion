@@ -498,6 +498,85 @@ for(const [id,fn] of Object.entries(actions)) $(id).onchange=()=>{
         await changed(await fn(value));
     });
 };
+// N4.2: direct-access musical controls. Keep the existing selectors as the
+// single command state and accessible fallback; palette buttons call the same
+// validated handlers used by the N3 editor.
+function installTraditionalPalette() {
+    const nav=document.querySelector('nav');
+    const duration=$('duration'), accidental=$('accidental');
+    const style=document.createElement('style');
+    style.textContent='.symbol-group{display:flex;gap:3px;align-items:center;flex-wrap:wrap}.symbol-group button{min-width:2rem;padding:.25rem .38rem;line-height:1.1}.symbol-group .music-glyph{font-size:1.35rem;font-family:"Apple Symbols","Noto Music","DejaVu Sans",serif}.symbol-group button[aria-pressed="true"]{background:var(--accent);color:#191919}.symbol-palettes{margin:.65rem 0}.symbol-palettes summary{color:var(--accent);padding:.35rem 0}.symbol-palettes .symbol-group{margin:.4rem 0}.symbol-palettes button{flex:0 0 auto}.symbol-palettes button:disabled{opacity:.45;cursor:default}';
+    document.head.append(style);
+    const group=(label,parent,before=null)=>{
+        const el=document.createElement('div');
+        el.className='symbol-group';el.setAttribute('role','group');el.setAttribute('aria-label',label);
+        parent.insertBefore(el,before);
+        return el;
+    };
+    const button=(parent,label,glyph,action,music=false)=>{
+        const b=document.createElement('button');
+        b.type='button';b.textContent=glyph;b.title=label;b.setAttribute('aria-label',label);
+        if(music) b.className='music-glyph';
+        b.onclick=()=>{if(!$('view').hasAttribute('aria-busy')) action();};
+        parent.append(b);return b;
+    };
+    const chooseOption=(el,value)=>{
+        el.value=value;
+        el.dispatchEvent(new Event('change',{bubbles:true}));
+    };
+    const durations=group('Note and rest duration',nav,duration);
+    const durationButtons=[];
+    const noteGlyphs=['𝅝','𝅗𝅥','♩','♪','𝅘𝅥𝅯','𝅘𝅥𝅰','𝅘𝅥𝅱','𝅘𝅥𝅲'];
+    const restGlyphs=['𝄻','𝄼','𝄽','𝄾','𝄿','𝅀','𝅁','𝅂'];
+    for(const [i,opt] of Array.from(duration.options).entries()){
+        const b=button(durations,opt.text+' duration',noteGlyphs[i],()=>{
+            chooseOption(duration,opt.value);syncDuration();
+            $('view').focus({preventScroll:true});
+        },true);
+        durationButtons.push([b,opt.value,i]);
+    }
+    function syncDuration(){
+        for(const [b,v,i] of durationButtons){
+            b.textContent=mode==='rest'?restGlyphs[i]:noteGlyphs[i];
+            b.setAttribute('aria-pressed',String(duration.value===v));
+            b.setAttribute('aria-label',duration.options[i].text+(mode==='rest'?' rest':' note'));
+        }
+    }
+    duration.addEventListener('change',syncDuration);
+    for(const id of ['note','rest','select']) $(id).addEventListener('click',syncDuration);
+    const accidentalGroup=group('Entry accidental',nav,accidental);
+    const accidentalButtons=[];
+    for(const [value,glyph,label] of [['key','Key','Follow key signature'],['-1','♭','Flat'],['0','♮','Natural'],['1','♯','Sharp']]){
+        const b=button(accidentalGroup,label,glyph,()=>{chooseOption(accidental,value);syncAccidental();$('view').focus({preventScroll:true});},true);
+        accidentalButtons.push([b,value]);
+    }
+    function syncAccidental(){for(const [b,v] of accidentalButtons)b.setAttribute('aria-pressed',String(accidental.value===v));}
+    accidental.addEventListener('change',syncAccidental);
+    // The legacy selectors remain in the DOM for existing keyboard paths,
+    // automated tests and command handlers. Direct buttons are keyboard accessible.
+    duration.hidden=true;accidental.hidden=true;
+    const palettes=document.createElement('details');palettes.className='symbol-palettes';palettes.open=true;
+    const heading=document.createElement('summary');heading.textContent='Musical symbols';palettes.append(heading);
+    const aside=document.querySelector('aside');
+    aside.insertBefore(palettes,aside.querySelector('h3'));
+    const dynamics=group('Dynamics',palettes);
+    for(const v of ['pp','p','mp','mf','f','ff']) button(dynamics,'Dynamic '+v,v,()=>chooseOption($('dynamic'),v));
+    const articulations=group('Articulations and techniques',palettes);
+    for(const [v,glyph] of [['staccato','•'],['tenuto','—'],['accent','>'],['pizzicato','pizz.'],['arco','arco'],['spiccato','spicc.'],['marcato','marc.'],['tremolo','trem.'],['clear','Clear']])
+        button(articulations,v,glyph,()=>chooseOption($('art'),v));
+    const phrasing=group('Independent score phrasing',palettes);
+    phrasing.classList.add('free');
+    for(const [id,label,glyph] of [['tie','Tie','Tie'],['slur','Slur','Slur'],['triplet','Triplet','3'],['crescendo','Crescendo','<'],['diminuendo','Diminuendo','>'],['pedal','Pedal','Ped.'],['grace','Grace note','Grace']])
+        button(phrasing,label,glyph,()=>$(id).click());
+    const hint=document.createElement('p');hint.className='linked';
+    hint.textContent='Linked score dynamics and techniques are written marks only. Spanners and expressive playback are not enabled in this checkpoint.';
+    palettes.append(hint);
+    // Keyboard entry can change tool mode without a button click.
+    new MutationObserver(syncDuration).observe($('rest'),{attributes:true,attributeFilter:['class']});
+    syncDuration();syncAccidental();
+}
+installTraditionalPalette();
+
 document.addEventListener('keydown',e=>{
     if(e.target.closest('input,select,button,summary,dialog,[contenteditable]') ||
         document.querySelector('dialog[open]')) return;
