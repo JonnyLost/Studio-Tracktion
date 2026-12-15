@@ -80,3 +80,9 @@ The nightly branch is ready for targeted Department 00 evaluation after Intel ac
 The first overnight app at `90af15adea959c564b3b10f7c54f3970f2d235ab` passed its direct four-staff Studio test and all 67 tests reported by the full CTest suite. This checkpoint predates successive regions, staff transposition, Film Scoring landmarks and the extended recording and dock tests. [Intel run](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49452288109) · [Verified checkpoint ZIP](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49452288109/artifacts/16840145693) · [Archive inspection](checkpoint-inspection.txt)
 
 ![The first overnight Intel Studio test editing a Tracktion-backed four-staff ensemble](checkpoint-studio.png)
+
+### Hosted audio and recording checkpoint
+
+The next binary at `51e339800cd7f4236f546c8cf24b29fea287e4ef` passed the dedicated hosted test. It edited an actual MIDI note, split and copied regions, produced a synth peak of 0.01657 in Tracktion's hosted audio buffer, and captured a hosted MIDI note that appeared in the ensemble. It wrote the project twice, reopened it from disk and checked the written document, persistent note ID and performed pitch. The separate dock assertion failed because it checked the Deep Black rail color for the canvas. The follow-up derives the expected canvas color from Studio's palette and defers WebKit navigation until the panel has visible bounds. [Hosted test log](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49453990742/job/152234245624)
+
+![Studio's actual Tracktion ensemble after the hosted recording test](recorded-ensemble.png)
