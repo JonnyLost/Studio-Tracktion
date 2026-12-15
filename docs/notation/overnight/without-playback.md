@@ -12,6 +12,17 @@ The raw WASM shrank by 10.1%. The resource pack had the same SHA-256. The scratc
 
 The app ZIP still carries the original pinned package. A separate Intel WebKit run and a dependency/link-map inventory are needed before changing the pinned package. Stripping the audio build targets does not resolve Studio's combined-work or font obligations.
 
+## Linux WebKit comparison
+
+Two alternating fresh-browser passes per engine used the same synthetic eight-bar continuous scores and the same local editor code. The worker was warm before the timed load. The measurements cover load, layout, SVG and image decode. These medians are descriptive. The small sample and the differences in observed memory and processing time do not support a general performance improvement. [Raw results](without-playback-scale.json)
+
+| Staves | Shipped pin wall / peak RSS | Playback-disabled wall / peak RSS |
+|---:|---:|---:|
+| 10 | 1.184 s / 892.0 MiB | 0.744 s / 863.0 MiB |
+| 30 | 1.323 s / 942.0 MiB | 1.250 s / 926.0 MiB |
+| 60 | 1.339 s / 1026.0 MiB | 1.107 s / 1023.0 MiB |
+| 100 | 1.939 s / 1084.5 MiB | 1.789 s / 1080.5 MiB |
+
 ## Reproduce
 
 Use a disposable checkout of each upstream revision and the published Emscripten version. The build needs CMake, Ninja, Python 3, Node/npm and `xxd`. Prepare the location variables before running these commands from the Studio root. [Upstream build script](https://github.com/OurTextScores/OTS_WebEditor/blob/1511e516a8b23d282118b9884092aaa3added6a5/tools/musescore/build.sh)
