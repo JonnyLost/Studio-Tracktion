@@ -651,9 +651,10 @@ int Window::runTest()
         window.snapshot();
         return true;
     };
-    if (! refreshAfterPlayback()) return fail ("settle the expression editor after playback and reopen");
     TemporaryFile presetFile (".studiosampler");
     if (native->savePreset (presetFile.getFile()).failed()) return fail ("save original native fixture preset");
+    // Saving the preset updates the sampler state watched by the notation editor.
+    if (! refreshAfterPlayback()) return fail ("refresh the expression editor after playback and preset save");
     if (! issue ("applyDynamics", musical[0], {}, {}, {}, 0.0, false, 1)
         || performed.getControllerEvents().size() != ccCount
         || std::any_of (performed.getControllerEvents().begin(), performed.getControllerEvents().end(),
