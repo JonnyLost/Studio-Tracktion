@@ -1,0 +1,11 @@
+Studio Notation Intel application source ec1e1cc30524c4975218d2bf6a34b4c46f443785
+Build run 49529532932. Packaged retest run 49534686858.
+Artifact Studio-Notation-Intel-experimental.zip successfully finalized. Artifact ID 16877016629
+Studio synth peak 0.01657 during score playback
+Hosted MIDI recording appeared in the linked ensemble.
+PASS Studio notation, audio, ensemble routing, region splitting/copy, Piano Roll, seek and project save/reopen
+New score native synth peak 0.06858 after direct notation entry.
+PASS New Score, native instruments, direct staff and keyboard entry, injected MIDI step chord, playback and reopen
+PASS Studio Navigate, Split and Expanded notation, Deep Black and Film Scoring landmarks
+##[error]Failed to CreateArtifact: Failed to make request after 5 attempts: Request timeout: /twirp/github.actions.results.api.v1.ArtifactService/CreateArtifact
+100% tests passed out of 68

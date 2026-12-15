@@ -4,6 +4,19 @@ Department 04 · Composition and Film Scoring
 
 The research branch started at `1a41f8d57c62dc18996a5c5b0dd719d78a25115a` on the Unified U2.6 baseline. This checkpoint focuses on direct composition and native instrument assignment.
 
+## Experimental Intel app
+
+The binary was built from `ec1e1cc30524c4975218d2bf6a34b4c46f443785`. It targets macOS 14.0 and later on x86_64 and uses a separate Studio notation experiment bundle ID. Expand the Actions artifact and then the nested application ZIP. Access requires GitHub sign-in. The artifact expires December 22, 2026 at 11:53 UTC. [Download the Intel app](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49529532932/artifacts/16877016629) · [Build and test run](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49529532932) · [Exact app source](https://github.com/JonnyLost/Studio-Tracktion/tree/ec1e1cc30524c4975218d2bf6a34b4c46f443785)
+
+- Actions artifact SHA-256 `0c80fad78929b61e301e26198b816c127caa6bffe9a89deb80379ff12528d02a`
+- Nested `Studio-Notation-Intel.zip` SHA-256 `28d00dc712827916eaf1174611f449e18ec1fde6fe60bd3deef515cccf18b207`
+
+The bundle passed its codesign check. The downloaded archive matched the source commit and bundled notation files. The separate retest verified the same nested ZIP hash and reran both Studio integration scenarios. New Score created four native instrument tracks. Staff and keyboard entry reached Tracktion. The injected MIDI chord retained each note's velocity and undid as one action. Hosted playback peaked at 0.06858, and the score reopened from disk. The existing scenario also passed hosted MIDI recording and the dock test passed Deep Black and Film Scoring landmarks. [Archive inspection](intel-app-inspection.txt) · [Packaged app retest](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49534686858)
+
+![New quartet with staff, keyboard and injected MIDI chord entry in the packaged Intel app](studio-notation-composition.png)
+
+[Deep Black Studio dock screenshot](studio-notation-dock.png) · [Complete Intel screenshot archive](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49534686858/artifacts/16877972645)
+
 ## What to test
 
 | Area | Implemented | Current limits |
@@ -12,12 +25,13 @@ The research branch started at `1a41f8d57c62dc18996a5c5b0dd719d78a25115a` on the
 | MIDI step entry | Enabled physical Tracktion MIDI inputs can enter notes and chords while the transport is stopped. An attack keeps its original velocity. Normal recording still uses Studio's transport | Physical keyboard compatibility and chord timing need MacBook acceptance. The automated MIDI step test injects note-on and note-off messages |
 | Score setup | New Score sets title, subtitle, composer, rights, key, meter, tempo and initial measure count. Templates create one MIDI region and one built-in Studio Synth instance per part | Solo flute, piano, string quartet, brass quintet, chamber orchestra and a 13-part orchestra. Universal Instrument catalog identities label parts. The built-in sounds are factory patches. Garritan assignment, arbitrary instrumentation, pickup measures and staff and measure structural edits remain open |
 | Written and sounding data | Written staff pitch, written/concert switch, durable IDs for new notes, attack velocity, and distinct written enharmonic spelling. Existing timing, controllers and keyswitches stay with Tracktion | Piano uses two braced MIDI staves. Independent grand-staff MusicXML import and export passed. The linked projector allows 16 staves and 64 eligible regions, with visible omission counts. Linked voices are inferred from overlap. Cross-staff editing, persistent voice identities and the full linked score model remain open |
-| Workspace | Split and Expanded, cream paper, Studio appearance, staff and family filters, notation zoom, and shared transport. An independent-score palette exposes the engraver's hairpin, pedal, grace-note and clipboard operations | No configurable shortcut editor. The independent-score engine owns its object and range selection |
+| Workspace | Split and Expanded, cream paper, Studio appearance, staff and family filters, notation zoom, and shared transport. An independent-score palette exposes the engraver's hairpin, pedal, grace-note and clipboard operations | Some toolbar music symbols use fallback glyphs on Intel. Shortcut configuration and score-canvas fit in short docks need more work. The independent-score engine owns its object and range selection |
 | Performance and publishing | The technique review prototype and local LilyPond workflow remain available. Publish the restored linked score as conductor and individual parts, PDF and SVG | The technique review has no automatic playback generation. Publishing requires local LilyPond and Python. Preview uses generated files |
 | Candidate engine | MuseScore/WebKit remains the interactive engine. The native Engrave helper has independent test and recovery paths | Full score reloads still occur on linked edits. Native Engrave remains outside the app. Use equivalent end-to-end results before selecting an engine |
 
 ## Test evidence
 
+- All 68 Intel CTest tests and both app integration tests passed. The build run's failure status came from an artifact-service timeout during the screenshot upload. The app download succeeded, and the separate packaged-app retest recovered the three screenshots. [Intel test log excerpt](intel-tests.txt) · [Original run](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49529532932) · [Successful retest](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49534686858)
 - All 64 Linux application regression tests passed at the first N3 checkpoint. [Linux Actions run](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49525102370)
 - Linux WPE WebKit exercised actual engraving, linked entry packets, standalone keyboard advancement, selection and MusicXML round trips. The tests used simulated Studio events at the browser boundary. Visible-page tests opened one of nine pages and released it after scrolling to the last page. [Results](linux-results.txt)
 - The transposing brass sample passed at 1280×720, 1366×768 and 1920×1080. LilyPond 2.24.4 produced six PDF and six SVG files for the conductor and five parts. [Setup screenshot](new-score-dialog.png) · [Brass score screenshot](brass-1366.png) · [MusicXML](brass.musicxml) · [Conductor PDF](brass-conductor.pdf)
@@ -34,6 +48,8 @@ These runs used macOS 15.8.3 and eight measures per fixture. First paint include
 | 100 | 1906 ms | 4649 ms | 3256.5 / 5373 ms | 701 / 425 ms | 947 / 934 MiB | 107% |
 
 The complete run peaked at **1,045 MiB** summed RSS and used 137.53 CPU seconds over 122.48 wall seconds. A prior runner measured 3.04 seconds to first paint and 2.33 seconds edit p95 at 100 staves, with 1,179 MiB peak summed RSS over its full run. These single runs characterize latency and variability. Both ran without Studio audio. The earliest harness hit its 90-second timeout before it could publish results. [Prior measurements](intel-scale.json) · [Initial scaling run](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49525050303)
+
+A separate Linux WPE lifecycle probe opened and closed a 30-staff score three times. Summed process RSS changed from 848 to 728 MiB, 850 to 698 MiB and 779 to 663 MiB. The empty host began at 609 MiB. Each close cleared the worker reference, pages and images. Browser process caches remain part of the measured RSS.
 
 ## Engrave and MuseScore comparison
 
