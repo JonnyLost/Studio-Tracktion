@@ -46,6 +46,8 @@ private:
         juce::ValueTree state;
         Note note;
         juce::String id, writtenId;
+        te::MidiNote* instance = nullptr;
+        int writtenAt = 0, writtenLength = 0, voice = -1;
     };
     struct PendingScore
     {
@@ -75,7 +77,7 @@ private:
     juce::ValueTree watched, selected;
     std::vector<Source> sources;
     std::vector<Row> rows;
-    juce::String revision;
+    juce::String revision, scoreScope;
     double origin = 0, length = 0;
     std::optional<double> lastBeat;
     int scale = -1, textScale = -1, theme = -1;
@@ -96,6 +98,8 @@ private:
     void startScore (const juce::var&);
     void finishScore (te::Edit&, const juce::var&, ScoreInstruments = {});
     void receive (const juce::var&);
+    void editSelection (te::Edit&, const juce::var&);
+    void pasteSelection (te::Edit&, const juce::var&);
     void send (const char*, const juce::var&);
     void snapshot();
     void timerCallback() override;

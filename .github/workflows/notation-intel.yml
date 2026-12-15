@@ -70,7 +70,7 @@ jobs:
         run: |
           app=build/Studio_artefacts/Release/Studio.app
           tools/verify-intel-studio.sh "$app"
-          for f in index.html engine.js editor.js style.css score.js publish.py BravuraText.otf Bravura-OFL.txt; do
+          for f in index.html engine.js editor.js interaction.js style.css score.js publish.py BravuraText.otf Bravura-OFL.txt; do
             test -s "$app/Contents/Resources/Notation/$f"
           done
           codesign --verify --deep --strict "$app"
@@ -91,11 +91,15 @@ jobs:
         env:
           STUDIO_NOTATION_SCREENSHOT: ${{ runner.temp }}/studio-notation.png
           STUDIO_NOTATION_COMPOSITION_SCREENSHOT: ${{ runner.temp }}/studio-notation-composition.png
+          STUDIO_NOTATION_LASSO_SCREENSHOT: ${{ runner.temp }}/studio-notation-lasso.png
+          STUDIO_NOTATION_HAIRPIN_SCREENSHOT: ${{ runner.temp }}/studio-notation-hairpin.png
         run: |
           set -o pipefail
           build/Studio_artefacts/Release/Studio.app/Contents/MacOS/Studio --studio-test-notation 2>&1 | tee "$RUNNER_TEMP/studio-notation-test.txt"
           test -s "$STUDIO_NOTATION_SCREENSHOT"
           test -s "$STUDIO_NOTATION_COMPOSITION_SCREENSHOT"
+          test -s "$STUDIO_NOTATION_LASSO_SCREENSHOT"
+          test -s "$STUDIO_NOTATION_HAIRPIN_SCREENSHOT"
       - name: Exercise the notation dock in Studio
         if: ${{ !cancelled() && steps.studio-build.outcome == 'success' }}
         timeout-minutes: 5
@@ -112,6 +116,8 @@ jobs:
             ${{ runner.temp }}/studio-notation.png
             ${{ runner.temp }}/studio-notation-dock.png
             ${{ runner.temp }}/studio-notation-composition.png
+            ${{ runner.temp }}/studio-notation-lasso.png
+            ${{ runner.temp }}/studio-notation-hairpin.png
             ${{ runner.temp }}/studio-notation-test.txt
           if-no-files-found: warn
       - name: Build and run the existing regression suite

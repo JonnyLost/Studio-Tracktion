@@ -225,9 +225,8 @@ with sync_playwright() as p:
     settle()
     print('Selected',t.evaluate('sent.at(-1)'))
     assert t.evaluate('sent.at(-1).op')=='select' and t.evaluate('sent.at(-1).id')=='0'
-    t.keyboard.down('Shift')
+    click('seek-score')
     t.mouse.click(*locate(4))
-    t.keyboard.up('Shift')
     settle()
     assert t.evaluate('sent.at(-1).op')=='seek' and t.evaluate('sent.at(-1).start')==4
     print('Mock host cursor, move, reload, two-way selection, seek passed')
@@ -277,7 +276,8 @@ with sync_playwright() as p:
     click('select')
     t.evaluate("window.ccPacket=JSON.parse(JSON.stringify(clip));ccPacket.parts=[{id:'P1',name:'First violins',authoredDynamics:true,notes:ccPacket.notes}];events.clip(ccPacket)")
     settle()
-    t.evaluate("selectStaff('P1','pitch')")
+    t.evaluate("ScoreInteraction.nativeSelection('pitch')")
+    t.get_by_text('Advanced playback',exact=True).click()
     assert t.locator('#native-dynamic-controller option[value="1"]').is_enabled()
     t.select_option('#native-dynamic-controller','1')
     t.get_by_role('button',name='Apply written dynamics to selected native sampler region').click()

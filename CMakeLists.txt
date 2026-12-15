@@ -834,7 +834,7 @@ if(APPLE)
         if(NOT EXISTS "${notation_staging}/BravuraText.otf")
             message(FATAL_ERROR "Restage the offline notation bundle with notation/stage.py")
         endif()
-        set(notation_assets notation/index.html notation/score.js notation/editor.js notation/style.css
+        set(notation_assets notation/index.html notation/score.js notation/editor.js notation/interaction.js notation/style.css
             notation/Bravura-OFL.txt tools/notation/publish.py "${STUDIO_NOTATION_ENGINE}"
             "${notation_staging}/BravuraText.otf")
         set_source_files_properties(${notation_assets} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/Notation)

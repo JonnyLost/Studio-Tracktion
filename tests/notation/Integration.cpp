@@ -94,7 +94,7 @@ int Window::runTest()
         }, 400);
     };
     auto fail = [] (const char* msg) { std::fprintf (stderr, "Notation test failed: %s\n", msg); return 1; };
-    if (! check ("document.querySelectorAll('#event option').length===17 && !!document.querySelector('#focus')"))
+    if (! check ("document.querySelectorAll('#event option').length===17 && !!document.querySelector('.score-note-selection')"))
         return fail ("Tracktion to WebKit or initial Piano Roll selection");
     window.browser.evaluateJavascript ("document.getElementById('up').click()");
     if (! wait ([&] { return seq.getNoteFor (target)->getNoteNumber() == 75; }, 120))
@@ -391,6 +391,139 @@ int Window::runTest()
         || scoreReopened->state.getChildWithName ("STUDIO_COMPOSED_SCORE")["name"].toString() != "Morning quartet")
         return fail ("reopen the composed score and its four notes");
     std::puts ("PASS New Score, native instruments, direct staff and keyboard entry, injected MIDI step chord, playback and reopen");
+
+    // Keep the application round trip on the same quartet and dispatch the
+    // public score gestures through its real WKWebView.
+    for (int beat = 3; beat < 8; ++beat)
+    {
+        auto* note = entered.addNote (beat == 3 || beat == 4 ? 67 : 71 + beat,
+            te::BeatPosition::fromBeats (beat), te::BeatDuration::fromBeats (1), 88 + beat, 0, nullptr);
+        note->state.setProperty ("studioScoreEntry", true, nullptr);
+        note->state.setProperty ("studioScoreId", Uuid().toString(), nullptr);
+    }
+    window.snapshot();
+    if (! check ("clip?.name==='Morning quartet' && written.events.length===9 && !document.getElementById('view').hasAttribute('aria-busy')"))
+        return fail ("direct editing quartet fixture refresh");
+    window.browser.evaluateJavascript (R"JS(
+        document.getElementById('select').click();
+        window.scoreTestId=beat=>written.events.find(n=>n.at===beat*Score.divisions)?.id;
+        window.scoreTestPoint=beat=>{
+            const n=ScoreInteraction.noteBox(scoreTestId(beat)), p=pages[n.page], r=p.el.getBoundingClientRect();
+            return [r.left+(n.x+n.width/2)*r.width/p.width, r.top+(n.y+n.height/2)*r.height/p.height];
+        };
+        window.scoreTestPointer=(type,point,options={})=>{
+            (document.elementFromPoint(...point)||$('view')).dispatchEvent(new PointerEvent(type,{
+                bubbles:true,button:0,pointerId:8,clientX:point[0],clientY:point[1],...options}));
+        };
+        window.scoreTestClick=(beat,options)=>{
+            const p=scoreTestPoint(beat);scoreTestPointer('pointerdown',p,options);scoreTestPointer('pointerup',p,options);
+        };
+        window.scoreTestTool=name=>[...document.querySelectorAll('.symbol-palettes button')]
+            .find(b=>b.getClientRects().length && b.getAttribute('aria-label')===name).click();
+        const n=ScoreInteraction.noteBox(scoreTestId(0));
+        const p=pages[n.page];
+        $('view').scrollTop=p.el.offsetTop+n.y*p.el.clientHeight/p.height-185;
+        const a=scoreTestPoint(0), b=scoreTestPoint(1);
+        window.scoreTestLasso=[b[0]+8,Math.max(a[1],b[1])+8];
+        window.scoreTestImage=pages[0].img;
+        scoreTestPointer('pointerdown',[a[0]-8,Math.min(a[1],b[1])-8]);
+        scoreTestPointer('pointermove',scoreTestLasso);
+    )JS");
+    if (! check ("ScoreInteraction.selection.ids.size===2 && pages[0].img===scoreTestImage"))
+        return fail ("lasso used cached note geometry with both quartet notes");
+    const auto lassoImage = SystemStats::getEnvironmentVariable ("STUDIO_NOTATION_LASSO_SCREENSHOT", {});
+    if (lassoImage.isNotEmpty() && (! studioCaptureScore (lassoImage.toRawUTF8()) ||
+        ! wait ([&] { return File (lassoImage).getSize() > 0; }, 100))) return fail ("lasso screenshot");
+    window.browser.evaluateJavascript ("scoreTestPointer('pointerup',scoreTestLasso);scoreTestClick(3,{shiftKey:true})");
+    if (! check ("ScoreInteraction.selection.range && ScoreInteraction.selection.ids.size===5"))
+        return fail ("shift extends a quartet range through its chord");
+    window.browser.evaluateJavascript ("scoreTestClick(1,{metaKey:true})");
+    if (! check ("!ScoreInteraction.selection.range && ScoreInteraction.selection.ids.size===4"))
+        return fail ("command-click toggles one note in a range");
+    window.browser.evaluateJavascript ("scoreTestTool('accent')");
+    if (! wait ([&] { return std::count_if (entered.getNotes().begin(), entered.getNotes().end(), [] (const auto* note)
+            { return note->state["studioWrittenArt"].toString() == "accent"; }) == 4; }, 80))
+        return fail ("apply accent to a quartet selection as one transaction");
+    if (! check ("written.xml.includes('<accent/>')&&ScoreInteraction.selection.ids.size===4"))
+        return fail ("bulk marking reprojects while selection keeps written IDs");
+    window.browser.evaluateJavascript ("scoreTestTool('Crescendo')");
+    auto firstMusical = entered.getNote (0)->state;
+    auto beforeBarline = entered.getNote (4)->state;
+    auto afterBarline = entered.getNote (5)->state;
+    if (! wait ([&] { return firstMusical["studioHairpinEnd"] == beforeBarline["studioScoreId"]; }, 80)
+        || ! check ("document.querySelector('.score-span-handle[data-handle=end]')!==null"))
+        return fail ("add and select a crescendo over the selected quartet passage");
+    const auto dynamicId = firstMusical["studioHairpinId"].toString();
+    window.browser.evaluateJavascript (R"JS(
+        const h=document.querySelector('.score-span-handle[data-handle=end]').getBoundingClientRect();
+        scoreTestPointer('pointerdown',[h.left+h.width/2,h.top+h.height/2]);
+        window.scoreTestHairpin=scoreTestPoint(4);
+        window.scoreTestImage=pages[0].img;
+        scoreTestPointer('pointermove',scoreTestHairpin);
+    )JS");
+    if (! check ("!!document.querySelector('.score-span-preview') && pages[0].img===scoreTestImage"))
+        return fail ("hairpin drag previews without engraving");
+    const auto hairpinImage = SystemStats::getEnvironmentVariable ("STUDIO_NOTATION_HAIRPIN_SCREENSHOT", {});
+    if (hairpinImage.isNotEmpty() && (! studioCaptureScore (hairpinImage.toRawUTF8()) ||
+        ! wait ([&] { return File (hairpinImage).getSize() > 0; }, 100))) return fail ("interactive hairpin screenshot");
+    window.browser.evaluateJavascript ("scoreTestPointer('pointerup',scoreTestHairpin)");
+    if (! wait ([&] { return firstMusical["studioHairpinEnd"] == afterBarline["studioScoreId"]; }, 80)
+        || firstMusical["studioHairpinId"].toString() != dynamicId)
+        return fail ("resize crescendo across the measure boundary with its stable marking identity");
+    if (! composed->getUndoManager().undo() || firstMusical["studioHairpinEnd"] != beforeBarline["studioScoreId"]
+        || ! composed->getUndoManager().redo() || firstMusical["studioHairpinEnd"] != afterBarline["studioScoreId"])
+        return fail ("hairpin resize is one undoable edit");
+    window.snapshot();
+    if (! check ("written.spans.some(s=>s.kind==='crescendo' && s.last===scoreTestId(4))"))
+        return fail ("edited hairpin survives the host redraw");
+    window.browser.evaluateJavascript (R"JS(
+        ScoreInteraction.clear();
+        scoreTestClick(3);
+        queue(()=>scoreTestTool('Tie'));
+    )JS");
+    if (! wait ([&] { return beforeBarline["studioTieEnd"] == afterBarline["studioScoreId"]; }, 80))
+        return fail ("single-click tie finds the contiguous note of the same pitch and voice");
+    if (! check ("written.xml.includes('<tied type=\"stop\"/>')"))
+        return fail ("direct quartet tie reaches MusicXML");
+    window.browser.evaluateJavascript (R"JS(
+        ScoreInteraction.clear();
+        scoreTestClick(4);
+        queue(()=>scoreTestTool('Slur'));
+    )JS");
+    if (! wait ([&] { return afterBarline["studioSlurEnd"].toString().isNotEmpty(); }, 80)
+        || ! te::EditFileOperations (*composed).writeToFile (composedFile.getFile(), false))
+        return fail ("slur applies to a new pitch and the edited quartet saves");
+    auto markedQuartet = te::loadEditFromFile (engine, composedFile.getFile());
+    auto* markedClip = markedQuartet ? dynamic_cast<te::MidiClip*> (te::findClipForID (*markedQuartet, first->itemID)) : nullptr;
+    if (! markedClip || markedClip->getSequence().getNote (0)->state["studioHairpinId"].toString() != dynamicId
+        || markedClip->getSequence().getNote (4)->state["studioTieEnd"] != afterBarline["studioScoreId"]
+        || markedClip->getSequence().getNote (5)->state["studioSlurEnd"] != afterBarline["studioSlurEnd"])
+        return fail ("reopen written hairpin, tie and slur identities from the quartet");
+    if (! check ("written.spans.some(s=>s.kind==='slur' && s.first===scoreTestId(4))"))
+        return fail ("quartet slur snapshot before copying");
+    window.browser.evaluateJavascript (R"JS(
+        ScoreInteraction.clear();
+        const notes=written.events.filter(n=>n.id===scoreTestId(3)||n.id===scoreTestId(4));
+        ScoreInteraction.selectNote(notes[0]);
+        ScoreInteraction.selectNote(notes[1],{shiftKey:true});
+        $('view').focus({preventScroll:true});
+        $('view').dispatchEvent(new KeyboardEvent('keydown',{key:'c',metaKey:true,bubbles:true}));
+        tool('note');entryBeat=9;
+        $('view').dispatchEvent(new KeyboardEvent('keydown',{key:'v',metaKey:true,bubbles:true}));
+    )JS");
+    if (! wait ([&] { return entered.getNumNotes() == 11; }, 80))
+        return fail ("score clipboard inserts a passage through the native bridge");
+    auto* pastedStart = entered.getNote (9);
+    auto* pastedEnd = entered.getNote (10);
+    if (pastedStart->getStartBeat() != 9_bp || pastedEnd->getStartBeat() != 10_bp || pastedStart->getVelocity() != 91
+        || pastedStart->state["studioScoreId"] == beforeBarline["studioScoreId"]
+        || pastedStart->state["studioTieEnd"] != pastedEnd->state["studioScoreId"]
+        || pastedEnd->state["studioSlurEnd"].toString().isNotEmpty())
+        return fail ("paste preserves performed offsets and internal tie while leaving outside slurs out");
+    if (! composed->getUndoManager().undo() || entered.getNumNotes() != 9
+        || ! composed->getUndoManager().redo() || entered.getNumNotes() != 11)
+        return fail ("pasting the quartet passage undoes and redoes as one transaction");
+    std::puts ("PASS N4.8 quartet lasso, range, command toggle, bulk accent, cached hairpin drag, tie, slur, clipboard, undo and reopen");
 
     // N4: synthetic original recording, no installed commercial library
     // required. Exercise the same native bridge commands the palette sends.
@@ -727,6 +860,70 @@ int Window::runTest()
         || performed.getControllerEvents().getFirst() != manualGain)
         return fail ("clear CC1 generated data without touching manual CC11");
     std::puts ("PASS N4 authored CC1 native layer crossfade and per-controller manual ownership");
+    auto* middle = performed.addNote (66, 1_bp, te::BeatDuration::fromBeats (.25), 86, 0, nullptr);
+    if (! middle) return fail ("create an earlier endpoint for automatic score dynamics");
+    middle->state.setProperty ("studioScoreId", Uuid().toString(), nullptr);
+    window.snapshot();
+    if (! issue ("followDynamics", musical[0], {}, {}, {}, 0.0, true)
+        || (int) voice->state["studioNotationFollowDynamics"] != 1
+        || performed.getControllerEvents().size() != ccCount + 1)
+        return fail ("Follow Score chooses compatible authored CC1 and retains manual CC11");
+    auto countOwned = [&]
+    {
+        return std::count_if (performed.getControllerEvents().begin(), performed.getControllerEvents().end(),
+            [] (const auto* point) { return (bool) point->state["studioNotationGeneratedDynamics"]; });
+    };
+    const auto priorAnchor = musical[0]["studioHairpinEnd"].toString();
+    const auto oldRow = voice->itemID.toString() + "/" + musical[0]["studioScoreId"].toString();
+    const auto newRow = voice->itemID.toString() + "/" + middle->state["studioScoreId"].toString();
+    auto request = JSON::parse (R"({"op":"span","kind":"crescendo"})");
+    request.getDynamicObject()->setProperty ("id", oldRow);
+    request.getDynamicObject()->setProperty ("previous", oldRow);
+    request.getDynamicObject()->setProperty ("end", newRow);
+    request.getDynamicObject()->setProperty ("revision", window.revision);
+    window.receive (request);
+    const auto resized = countOwned();
+    if (resized >= ccCount || resized < 8 || musical[0]["studioHairpinEnd"] != middle->state["studioScoreId"]
+        || manualGain->getControllerValue() != (96 << 7))
+        return fail ("editing the hairpin regenerates only score-owned CC1");
+    if (! expressionEdit->getUndoManager().undo() || countOwned() != ccCount
+        || musical[0]["studioHairpinEnd"].toString() != priorAnchor
+        || ! expressionEdit->getUndoManager().redo() || countOwned() != resized
+        || musical[0]["studioHairpinEnd"] != middle->state["studioScoreId"])
+        return fail ("undo and redo update written hairpin and generated expression together");
+    window.snapshot();
+    expressionEdit->dispatchPendingUpdatesSynchronously();
+    expressionTransport.ensureContextAllocated (true);
+    expressionTransport.setPosition (0_tp);
+    expressionTransport.play (false);
+    if (! wait ([&] { return expressionTransport.isPlaying(); }, 80))
+        return fail ("start automatic score dynamics playback");
+    expressionPlayback = expressionTransport.getCurrentPlaybackContext();
+    if (! expressionPlayback) return fail ("automatic score dynamics playback context");
+    float followedQuiet = 0.f, followedLoud = 0.f;
+    for (int i = 0; i < 270; ++i)
+    {
+        buffer.clear(); midi.clear();
+        audio.processBlock (buffer, midi);
+        const auto beat = expressionEdit->tempoSequence.toBeats (expressionPlayback->getPosition()).inBeats();
+        if (beat > .15 && beat < .35) followedQuiet = jmax (followedQuiet, buffer.getRMSLevel (0, 0, blockSize));
+        if (beat > 2.15 && beat < 2.35) followedLoud = jmax (followedLoud, buffer.getRMSLevel (0, 0, blockSize));
+        if (i % 12 == 0) MessageManager::getInstance()->runDispatchLoopUntil (2);
+    }
+    expressionTransport.stop (false, false);
+    std::printf ("N4.8 Follow Score RMS pp %.6f ff %.6f; resize %lld to %lld CC1 points\n",
+        (double) followedQuiet, (double) followedLoud, (long long) ccCount, (long long) resized);
+    if (! std::isfinite (followedQuiet) || ! std::isfinite (followedLoud)
+        || followedQuiet < .0001f || followedLoud < followedQuiet * 1.6f || ! refreshAfterPlayback())
+        return fail ("automatically regenerated score dynamics produce audible layer contrast");
+    auto* performedOverride = performed.addControllerEvent (7_bp, 1, 38 << 7, nullptr);
+    if (! performedOverride) return fail ("manual override fixture");
+    window.snapshot();
+    if (! issue ("clearSpan", musical[0], {}, "crescendo") || countOwned() != 0
+        || performedOverride->getControllerValue() != (38 << 7) || manualGain->getControllerValue() != (96 << 7)
+        || musical[0]["studioHairpinEnd"].toString().isNotEmpty())
+        return fail ("deleting a score marking respects a newly recorded expression override");
+    std::puts ("PASS N4.8 automatic expression regeneration, audible native routing and manual controller ownership");
     TemporaryFile arrangedFile (".tracktionedit");
     auto arranged = te::createEmptyEdit (engine, arrangedFile.getFile());
     const ScopeGuard restoreArrangement { [&] { roll.setClip (nullptr); shownEdit = expressionEdit.get(); window.watch (expressionEdit->state); } };

@@ -12,6 +12,7 @@
 <nav>
 <button id="undo" title="Undo">↶ Undo</button><button id="redo" title="Redo">↷ Redo</button>
 <i></i><button id="select" class="active">Select</button><button id="note">♪ Note</button>
+<button id="seek-score" class="linked" aria-pressed="false" title="Seek to a measure (Option-Shift-click)">Seek</button>
 <button id="rest" title="Rest entry (R)">𝄽 Rest</button>
 <select id="duration" aria-label="Note duration"><option value="2">Whole</option><option value="3">Half</option><option selected value="4">Quarter</option><option value="5">Eighth</option><option value="6">16th</option><option value="7">32nd</option><option value="8">64th</option><option value="9">128th</option></select>
 <button id="dot" title="Dotted duration" aria-pressed="false">𝅘𝅥·</button><button id="double-dot" class="linked" title="Double-dotted duration" aria-pressed="false">𝅘𝅥··</button>
@@ -72,7 +73,7 @@
 <label class="free">Voice <select id="voice"><option value="">Choose</option><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
 <h3>Expression</h3>
 <label>Dynamic <select id="dynamic"><option value="">Add</option><option>pp</option><option>p</option><option>mp</option><option>mf</option><option>f</option><option>ff</option></select></label>
-<label>Articulation <select id="art"><option value="">Add</option><option value="clear">Clear</option><option>accent</option><option>staccato</option><option>tenuto</option><option>pizzicato</option><option>arco</option><option>spiccato</option>
+<label>Articulation <select id="art"><option value="">Add</option><option value="clear">Clear</option><option>accent</option><option>staccato</option><option>tenuto</option><option>fermata</option><option>pizzicato</option><option>arco</option><option>spiccato</option>
 <option>marcato</option><option>tremolo</option><option>con sordino</option><option>senza sordino</option></select></label>
 <details class="free entry-controls" open><summary>Notation palette</summary>
 <div class="row"><button id="crescendo" title="Crescendo hairpin">𝆒 Cresc.</button><button id="diminuendo" title="Diminuendo hairpin">Dim.</button></div>
@@ -112,5 +113,5 @@
 <div class="row"><button type="button" id="close-publish">Close</button><button type="submit">Choose Output Folder…</button></div>
 </form></dialog>
 <footer><span id="status" role="status">Loading local engraving engine…</span><button class="host" id="cancel-publish" hidden>Cancel publishing</button><span id="where"></span></footer>
-<script src="score.js"></script><script src="engine.js"></script><script src="editor.js"></script>
+<script src="score.js"></script><script src="engine.js"></script><script src="interaction.js"></script><script src="editor.js"></script>
 </body></html>

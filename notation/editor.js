@@ -44,7 +44,7 @@ async function loadScore(xml,link=null) {
         clip=link;
         document.body.classList.toggle('bound',!!clip);
         $('mode').textContent=clip?(clip.ensemble?'Tracktion / Ensemble':'Tracktion / Selected region'):'MusicXML / Written score';
-        if (!clip) {tick=-1;send('detach');}
+        if (!clip) {tick=-1;ScoreInteraction.detach();send('detach');}
         dirty=false;
         if(!preserveEntry) {
             entryBeat=0;
@@ -66,11 +66,12 @@ function refreshLinkedControls() {
     $('part').replaceChildren(...written.parts.map(p=>new Option(p.name,p.id)));
     if(!written.parts.some(p=>p.id===entryPart)) entryPart=written.parts[0].id;
     selectStaff(written.events.find(e=>e.id===clip.selected)?.part||entryPart,clip.selected);
+    ScoreInteraction.refreshSelection(clip.selected);
     const notice=[];
     if(clip.omitted) notice.push(clip.omitted+' other regions omitted.');
     if(written.excluded) notice.push(written.excluded+' notes exceed four voices.');
     markEntry();
-    statusText(notice.join(' ')||(mode==='note'?'Click a staff or enter A–G.':'Shift-click a bar to seek. Space uses the Studio transport.'));
+    statusText(notice.join(' ')||(mode==='note'?'Click a staff or enter A–G.':'Drag to select notes. Shift-click extends a passage. Use Seek or Space for transport.'));
 }
 
 function selectStaff(part,id) {
@@ -95,6 +96,7 @@ function updateFilter() {
 }
 
 async function project(packet) {
+    ScoreInteraction.resetForPacket(packet);
     clip=packet;
     updateFilter();
     if(pendingStep && pendingStep.revision!==packet.revision) {
@@ -105,7 +107,7 @@ async function project(packet) {
     const next=Score.projection(packet,filter,concert);
     const keepEngraving=engine && document.body.classList.contains('bound') && written?.xml===next.xml;
     written=next;
-    if(keepEngraving) refreshLinkedControls();
+    if(keepEngraving) {ScoreInteraction.rebuildGeometry();refreshLinkedControls();}
     else await loadScore(written.xml,packet);
 }
 
@@ -146,6 +148,8 @@ function freePage(page) {
     page.url=null;
     page.img?.remove();
     page.img=null;
+    page.interaction?.remove();
+    page.interaction=null;
 }
 async function drawPage(page) {
     if(!viewportActive || page.img || !pages.includes(page)) return;
@@ -163,12 +167,15 @@ async function drawPage(page) {
     img.draggable=false;
     img.src=page.url;
     img.onclick=e=>{
+        if(clip && mode==='select') return;
         $('view').focus({preventScroll:true});
         const b=img.getBoundingClientRect();
         const x=(e.clientX-b.left)*width/b.width, y=(e.clientY-b.top)*height/b.height;
         queue(()=>pages.includes(page)&&point(page.index,x,y,e.shiftKey,e.altKey));
     };
     page.el.prepend(img);
+    ScoreInteraction.plottedSpans(svg,page);
+    ScoreInteraction.paintPage(page);
     resize();
 }
 function nearby(margin) {
@@ -215,6 +222,7 @@ async function render() {
         return {index,el,width:geometry.pageSize?.width||2977.2,height:geometry.pageSize?.height||4210};
     });
     $('paper').replaceChildren(...pages.map(p=>p.el));
+    ScoreInteraction.rebuildGeometry();
     resize();
     $('view').scrollTo(scroll.left,scroll.top);
     for(const p of nearby(0)) await drawPage(p);
@@ -249,6 +257,9 @@ function choose(id) {
         const follow=$('native-follow-techniques');
         follow.checked=!!n?.followTechniques;
         follow.disabled=!n || !staff?.nativeMappings?.length;
+        const followDynamics=$('native-follow-dynamics');
+        followDynamics.checked=!!n?.followDynamics;
+        followDynamics.disabled=!n || !staff?.nativeDynamics;
         $('technique-state').textContent=n?.performedArt?
             (n.generatedArt?'Score-generated: ':'Manual: ')+n.performedArt:'No assigned playback technique';
     }
@@ -374,11 +385,30 @@ async function enterWritten(operation,restart=false) {
     await engine.setInputAccidentalType(({key:0,'-1':1,'0':2,'1':3})[$('accidental').value]);
     await changed(await operation());
 }
+async function linkedNoteAt(page,x,y,m) {
+    const hit=await engine.hitTestScoreObject(page,x,y);
+    if(hit.kind!=='note') return null;
+    const s=segmentsFor(m).sort((a,b)=>Math.abs(a.x-x)-Math.abs(b.x-x))[0];
+    if(!s) return;
+    const location=hit.location||{};
+    const staff=written.parts[location.staffIndex]|| (written.parts.length===1?written.parts[0]:null);
+    let candidates=written.events.filter(n=>n.part===staff?.id &&
+        n.at<=s.writtenTick*Score.divisions/480+.5 && n.end>s.writtenTick*Score.divisions/480-.2 && n.voice===location.voiceIndex);
+    if(candidates.length>1 && hit.geometry) {
+        const g=hit.geometry;
+        await engine.selectElementAtPoint(page,g.x+g.width/2,g.y+g.height/2);
+        if((await engine.selectionMimeType()).includes('symbol')) {
+            const xml=new DOMParser().parseFromString(new TextDecoder().decode(await engine.selectionMimeData()),'application/xml');
+            const pitches=xml.querySelectorAll('Note > pitch');
+            if(pitches.length===1) candidates=candidates.filter(n=>n.displayedPitch===Number(pitches[0].textContent));
+        }
+    }
+    return candidates.length===1?candidates[0]:null;
+}
 async function point(page,x,y,shift,addChord=false) {
     if(clip) {
         const m=measures.find(m=>m.page===page && x>=m.x && x<=m.x+m.sx && y>=m.y-120 && y<=m.y+m.sy+120);
         if(!m) return statusText('Click within a measure.');
-        if(shift) return send('seek',{start:m.writtenTick/480});
         if(mode!=='select') {
             const band=bandFor(m,y);
             if(!band || y<band.y-band.height || y>band.y+band.height*2)
@@ -391,27 +421,9 @@ async function point(page,x,y,shift,addChord=false) {
             const note=Score.staffNote(band,y,Score.clefFor(part),$('accidental').value,Score.writtenKey(clip.key??0,offset));
             return writeStep(mode==='rest'?[]:[note],addChord);
         }
-        const hit=await engine.hitTestScoreObject(page,x,y);
-        if(hit.kind!=='note') return statusText('Choose a note head or use the performed-note selector.');
-        const s=segmentsFor(m).sort((a,b)=>Math.abs(a.x-x)-Math.abs(b.x-x))[0];
-        if(!s) return;
-        const location=hit.location||{};
-        const staff=written.parts[location.staffIndex]|| (written.parts.length===1?written.parts[0]:null);
-        let candidates=written.events.filter(n=>n.part===staff?.id &&
-            n.at<=s.writtenTick*Score.divisions/480+.2 && n.end>s.writtenTick*Score.divisions/480-.2 && n.voice===location.voiceIndex);
-        if(candidates.length>1 && hit.geometry) {
-            const g=hit.geometry;
-            await engine.selectElementAtPoint(page,g.x+g.width/2,g.y+g.height/2);
-            if((await engine.selectionMimeType()).includes('symbol')) {
-                const xml=new DOMParser().parseFromString(new TextDecoder().decode(await engine.selectionMimeData()),'application/xml');
-                const pitches=xml.querySelectorAll('Note > pitch');
-                if(pitches.length===1) candidates=candidates.filter(n=>n.pitch===Number(pitches[0].textContent));
-            }
-        }
-        if(candidates.length!==1) return statusText('Choose the exact performed note in the inspector.');
-        selectStaff(candidates[0].part,candidates[0].id);
-        if(hit.geometry) marker('focus',hit.geometry,5);
-        return send('select');
+        const hit=await linkedNoteAt(page,x,y,m);
+        if(hit) ScoreInteraction.selectNote(hit,{shiftKey:shift});
+        return;
     }
     if(mode==='select') {
         if(shift) await engine.selectMeasureAtPoint(page,x,y);
@@ -431,7 +443,12 @@ async function changed(ok) {
 function command(id,method,op=id,data={}) {
     $(id).onclick=()=>queue(async()=>{
         if(!engine) return;
-        if(clip) return send(op,data);
+        if(clip) {
+            if(op==='delete') return ScoreInteraction.remove();
+            if((op==='move'||op==='length') && ScoreInteraction.selected().length>1)
+                return statusText('Select one note to change pitch or duration.');
+            return send(op,data);
+        }
         if(id==='undo'||id==='redo') await endWrittenEntry();
         await changed(await engine[method]());
     });
@@ -463,11 +480,17 @@ $('spelling').onchange=()=>{if($('event').value) send('spelling',{value:$('spell
 $('written-duration').onchange=()=>{if($('event').value) send('writtenDuration',{value:$('written-duration').value});};
 $('part-view').onchange=()=>queue(async()=>{filter=$('part-view').value;await project(clip);});
 $('next').onclick=()=>queue(async()=>{await engine.selectNextChord();await highlight();});
-$('earlier').onclick=()=>send('move',{steps:0,delta:-.25});
-$('later').onclick=()=>send('move',{steps:0,delta:.25});
-$('event').onchange=()=>{choose($('event').value);if($('event').value)send('select');};
+$('earlier').onclick=()=>ScoreInteraction.move(-.25);
+$('later').onclick=()=>ScoreInteraction.move(.25);
+$('event').onchange=()=>{
+    const event=written.events.find(n=>n.id===$('event').value);
+    if(event) ScoreInteraction.selectNote(event);
+    else ScoreInteraction.clear();
+};
 for(const id of ['select','note','rest']) $(id).onclick=()=>{
     if($('view').hasAttribute('aria-busy')) return;
+    ScoreInteraction.cancelPlacement();
+    ScoreInteraction.setSeek(false);
     tool(id);
     $('view').focus({preventScroll:true});
 };
@@ -481,7 +504,7 @@ for(const [id,value] of [['line',2],['pages',0]]) $(id).onclick=()=>queue(async(
     $('line').classList.toggle('active',!!layout);
     $('pages').classList.toggle('active',!layout);
     await render();
-    if(clip) choose($('event').value);
+    if(clip) ScoreInteraction.refreshSelection();
 });
 'C♭ G♭ D♭ A♭ E♭ B♭ F C G D A E B F♯ C♯'.split(' ').forEach((k,i)=>{
     $('key').add(new Option(k,i-7));
@@ -563,8 +586,9 @@ for(const [id,fn] of Object.entries(actions)) $(id).onchange=()=>{
     const value=$(id).value;
     $(id).value='';
     if(value) queue(async()=>{
-        if(clip) return send(id,{value:value==='clear'?'':value});
+        if(clip) return ScoreInteraction.mark(id,value==='clear'?'':value);
         if(value==='clear') return statusText('Select the written mark and press Delete.');
+        if(id==='art' && value==='fermata') return changed(await engine.addFermata(0));
         if(id==='art' && !['accent','staccato','tenuto'].includes(value))
             return changed(await engine.addStaffText(value));
         await changed(await fn(value));
@@ -631,51 +655,53 @@ function installTraditionalPalette() {
     const heading=document.createElement('summary');heading.textContent='Musical symbols';palettes.append(heading);
     const compose=$('compose-panel');
     compose.insertBefore(palettes,compose.querySelector('h3'));
+    const markButton=(container,label,glyph,op,value,music=false)=>{
+        const element=button(container,label,glyph,()=>chooseOption($(op),value||'clear'),music);
+        const independent=element.onclick;
+        ScoreInteraction.palette(element,op,value);
+        const linked=element.onclick;
+        element.onclick=e=>clip?linked(e):independent(e);
+        return element;
+    };
     const dynamics=group('Dynamics',palettes);
-    for(const v of ['pp','p','mp','mf','f','ff']) button(dynamics,'Dynamic '+v,v,()=>chooseOption($('dynamic'),v));
+    for(const [v,glyph] of [['pp','\ue52b'],['p','\ue520'],['mp','\ue52c'],['mf','\ue52d'],['f','\ue522'],['ff','\ue52f']])
+        markButton(dynamics,'Dynamic '+v,glyph,'dynamic',v,true);
     const articulations=group('Articulations and techniques',palettes);
-    for(const [v,glyph] of [['staccato','•'],['tenuto','—'],['accent','>'],['pizzicato','pizz.'],['arco','arco'],['spiccato','spicc.'],['marcato','marc.'],['tremolo','trem.'],['clear','Clear']])
-        button(articulations,v,glyph,()=>chooseOption($('art'),v));
+    for(const [v,glyph,music] of [['staccato','\ue4a2',true],['tenuto','\ue4a4',true],['accent','\ue4a0',true],
+        ['fermata','\ue4c0',true],['pizzicato','pizz.'],['arco','arco'],['spiccato','spicc.'],['marcato','marc.'],['tremolo','trem.'],['','Clear']])
+        markButton(articulations,v||'Clear written articulation',glyph,'art',v,music);
     const phrasing=group('Independent score phrasing',palettes);
     phrasing.classList.add('free');
     for(const [id,label,glyph] of [['tie','Tie','Tie'],['slur','Slur','Slur'],['triplet','Triplet','3'],['crescendo','Crescendo','<'],['diminuendo','Diminuendo','>'],['pedal','Pedal','Ped.'],['grace','Grace note','Grace']])
         button(phrasing,label,glyph,()=>$(id).click());
-    const hint=document.createElement('p');hint.className='linked';
-    hint.textContent='Select two notes to add a hairpin, slur or written tie. Apply dynamics generates native sampler CC11 gain or a supported authored CC1 curve. Apply techniques uses verified authored groups for sustained markings. Manual expression is protected. Reapply after editing marks; slurs remain notation-only.';
     const spans=group('Linked score phrasing',palettes);
     spans.classList.add('linked');
-    let pendingSpan=null;
-    const spanButtons=[];
-    function markSpan(kind){
-        const id=$('event').value;
-        const note=written?.events.find(e=>e.id===id);
-        if(!clip || !note) return statusText('Select a performed note first.');
-        if(!pendingSpan || pendingSpan.kind!==kind || pendingSpan.revision!==clip.revision){
-            pendingSpan={id,kind,revision:clip.revision};
-            for(const [b,k] of spanButtons)b.setAttribute('aria-pressed',String(k===kind));
-            return statusText('Select the later endpoint, then press the same symbol again.');
-        }
-        const first=written.events.find(e=>e.id===pendingSpan.id);
-        if(!first || first.part!==note.part || note.at<=first.at ||
-            ((kind==='slur'||kind==='tie') && first.voice!==note.voice))
-            return statusText('Choose a later note on the same staff'+(kind==='slur'||kind==='tie'?' and voice.':'.'));
-        if(kind==='tie' && (first.pitch!==note.pitch || first.end!==note.at))
-            return statusText('Join consecutive notes at the same pitch. The tie changes the written score only.');
-        send('span',{id:first.id,end:id,kind});
-        pendingSpan=null;
-        for(const [b] of spanButtons)b.setAttribute('aria-pressed','false');
+    for(const [kind,path] of [['crescendo','M22 4L2 10L22 16'],['diminuendo','M2 4L22 10L2 16'],
+        ['slur','M1 14C5 2 19 2 23 14'],['tie','M2 8Q12 18 22 8']]) {
+        const element=button(spans,kind[0].toUpperCase()+kind.slice(1),'',()=>{});
+        const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+        svg.setAttribute('viewBox','0 0 24 20');svg.setAttribute('class','phrase-glyph');svg.setAttribute('aria-hidden','true');
+        const stroke=document.createElementNS(svg.namespaceURI,'path');
+        stroke.setAttribute('d',path);svg.append(stroke);element.append(svg);
+        ScoreInteraction.palette(element,'span',kind);
     }
-    for(const [kind,glyph] of [['crescendo','<'],['diminuendo','>'],['slur','Slur'],['tie','Tie']])
-        spanButtons.push([button(spans,'Linked '+kind,glyph,()=>markSpan(kind)),kind]);
-    button(spans,'Remove written spans starting at selected note','Clear span',()=>{
-        pendingSpan=null;
-        for(const [b] of spanButtons)b.setAttribute('aria-pressed','false');
-        if(!$('event').value) return statusText('Select the first note of the marking.');
-        send('clearSpan',{kind:'all'});
-    });
-    palettes.append(hint);
-    const interpretation=group('Score dynamics playback',palettes);
-    interpretation.classList.add('linked','notation-dynamics');
+    const followScore=document.createElement('label');
+    followScore.className='linked follow-score';
+    followScore.textContent='Follow score dynamics';
+    const followDynamics=document.createElement('input');
+    followDynamics.type='checkbox';followDynamics.id='native-follow-dynamics';followDynamics.disabled=true;
+    followDynamics.onchange=()=>{
+        const enabled=followDynamics.checked;
+        followDynamics.checked=!enabled;
+        send('followDynamics',{enabled});
+    };
+    followScore.append(followDynamics);palettes.after(followScore);
+    const inspector=document.createElement('details');
+    inspector.className='linked score-playback-settings';
+    const advanced=document.createElement('summary');
+    advanced.textContent='Advanced playback';inspector.append(advanced);followScore.after(inspector);
+    const interpretation=group('Score dynamics playback',inspector);
+    interpretation.classList.add('notation-dynamics');
     const dynamicLabel=document.createElement('label');
     dynamicLabel.textContent='Dynamics output';
     const dynamicController=document.createElement('select');dynamicController.id='native-dynamic-controller';
@@ -692,7 +718,7 @@ function installTraditionalPalette() {
         if(!$('event').value) return statusText('Select a note in the target region first.');
         send('clearDynamics');
     });
-    const techniqueTools=group('Native sampler technique playback',palettes);
+    const techniqueTools=group('Native sampler technique playback',inspector);
     techniqueTools.classList.add('linked');
     const bindingLabel=document.createElement('label');
     bindingLabel.textContent='Reviewed group';
@@ -724,6 +750,7 @@ function installTraditionalPalette() {
     new MutationObserver(syncDuration).observe($('rest'),{attributes:true,attributeFilter:['class']});
     syncDuration();syncAccidental();
 }
+ScoreInteraction.install();
 installTraditionalPalette();
 for(const tab of $('score-workflow').querySelectorAll('button')){
     tab.onclick=()=>{
@@ -777,6 +804,24 @@ $('publish-print').onclick=()=>$('publish').click();
 document.addEventListener('keydown',e=>{
     if(e.target.closest('input,select,button,summary,dialog,[contenteditable]') ||
         document.querySelector('dialog[open]')) return;
+    if(e.target.closest('#view') && engine && !$('view').hasAttribute('aria-busy')) {
+        const key=e.key.toLowerCase();
+        if(key==='escape') {
+            e.preventDefault();ScoreInteraction.cancelDrag();ScoreInteraction.cancelPlacement();ScoreInteraction.closeMenu();
+            ScoreInteraction.setSeek(false);ScoreInteraction.clear();tool('select');return;
+        }
+        if((e.metaKey||e.ctrlKey) && ['a','c','x','v'].includes(key)) {
+            if(clip) {
+                e.preventDefault();
+                if(key==='a') ScoreInteraction.selectAll();
+                if(key==='c'||key==='x') ScoreInteraction.copy(key==='x');
+                if(key==='v') ScoreInteraction.paste();
+            } else if(key==='c'||key==='v') {
+                e.preventDefault();$(key==='c'?'copy-score':'paste-score').click();
+            }
+            return;
+        }
+    }
     if(e.target.closest('#view') && !$('view').hasAttribute('aria-busy') && !e.altKey && !e.metaKey && !e.ctrlKey && engine) {
         const key=e.key.toLowerCase();
         if(key==='n'||key==='r') {
@@ -876,9 +921,7 @@ if(host){
     listen('beat',value=>{tick=value;if(clip) cursor(value);});
     listen('selection',id=>queue(()=>{
         if(!clip) return;
-        const event=written.events.find(n=>n.id===id);
-        if(event) selectStaff(event.part,id);
-        else choose('');
+        ScoreInteraction.nativeSelection(id);
     }));
     listen('midiState',enabled=>{$('midi-step').checked=enabled;});
     listen('midiChord',notes=>queue(()=>{if(clip && mode==='note' && $('midi-step').checked) writeStep(notes.map(n=>({...n,sounding:true})));}));

@@ -28,7 +28,8 @@ with zipfile.ZipFile(io.BytesIO(contents)) as archive:
         assert app.testzip() is None and source.testzip() is None
         print("Source revision", source.comment.decode("ascii"))
         resources = "Studio.app/Contents/Resources/Notation/"
-        for file in ("index.html", "style.css", "score.js", "editor.js", "publish.py"):
+        for file in (("index.html", "style.css", "score.js", "editor.js", "publish.py") +
+                (("interaction.js",) if "notation/interaction.js" in source.namelist() else ())):
             original = "tools/notation/publish.py" if file=="publish.py" else "notation/"+file
             assert app.read(resources+file) == source.read(original), file
         if b"BravuraText.otf" in source.read("notation/stage.py"):

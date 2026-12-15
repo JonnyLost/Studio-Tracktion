@@ -50,6 +50,10 @@ const Score = (() => {
         }
         return name(pitch,flat);
     }
+    function staffDegree(pitch,flat,written) {
+        const note=spelling(pitch,flat,written);
+        return Number(note.match(/-?\d+$/)[0])*7+letters.indexOf(note[0]);
+    }
     function pitchXML(pitch,flat=false,written='') {
         const [,step,accidental,octave]=/^([A-G])([#b]?)(-?\d+)$/.exec(spelling(pitch,flat,written));
         return '<pitch><step>'+step+'</step>'+
@@ -112,7 +116,9 @@ const Score = (() => {
             events.push({...n,voice,part:part.id});
         }
         const eventById=new Map(events.map(e=>[e.id,e]));
-        const wedges=[], slurs=new Map(), tieStarts=new Set(), tieStops=new Set();
+        const wedges=[], spans=[], slurs=new Map(), tieStarts=new Set(), tieStops=new Set();
+        const addSpan=(kind,first,last,id)=>spans.push({kind,first:first.id,last:last.id,
+            id:id||kind+':'+first.id,part:part.id});
         let hairpinUntil=-1, slurUntil=-1;
         const ordered=events.slice().sort((a,b)=>a.at-b.at);
         for(const event of ordered) {
@@ -120,17 +126,20 @@ const Score = (() => {
             if(['crescendo','diminuendo'].includes(event.hairpin) && hairpin &&
                 hairpin.at>event.at && event.at>=hairpinUntil) {
                 wedges.push({at:event.at,type:event.hairpin},{at:hairpin.at,type:'stop'});
+                addSpan(event.hairpin,event,hairpin,event.hairpinId);
                 hairpinUntil=hairpin.at;
             }
             const tie=eventById.get(event.tieEnd);
             if(tie && event.end===tie.at && tie.voice===event.voice && tie.pitch===event.pitch && !tieStops.has(tie.id)) {
                 tieStarts.add(event.id);
                 tieStops.add(tie.id);
+                addSpan('tie',event,tie,event.tieId);
             }
             const slur=eventById.get(event.slurEnd);
             if(slur && slur.at>event.at && slur.voice===event.voice && event.at>=slurUntil) {
                 const append=(id,type)=>slurs.set(id,(slurs.get(id)||'')+'<slur type="'+type+'" number="1"/>');
                 append(event.id,'start');append(slur.id,'stop');slurUntil=slur.at;
+                addSpan('slur',event,slur,event.slurId);
             }
         }
         wedges.sort((a,b)=>a.at-b.at||(a.type==='stop'?-1:1));
@@ -180,9 +189,10 @@ const Score = (() => {
                             const articulation=!from && /^(staccato|accent|tenuto|strong-accent)$/.test(event?.art)
                                 ? '<articulations><'+event.art+'/></articulations>':'';
                             const phrasing=!from && event ? (slurs.get(event.id)||'') : '';
+                            const fermata=!from && event?.art==='fermata'?'<fermata/>':'';
                             xml+='<note>'+(k?'<chord/>':'')+(event?pitchXML(event.displayedPitch,event.spelling==='flat'||(!event.spelling && writtenKey(fifths,offset)<0),event.written):'<rest/>')+
                                 '<duration>'+dur+'</duration>'+ties('tie')+'<voice>'+(voice+1)+'</voice><type>'+type+'</type>'+'<dot/>'.repeat(dots)+
-                                (articulation||phrasing||tieIn||tieOut?'<notations>'+ties('tied')+phrasing+articulation+'</notations>':'')+'</note>';
+                                (articulation||phrasing||fermata||tieIn||tieOut?'<notations>'+ties('tied')+phrasing+fermata+articulation+'</notations>':'')+'</note>';
                         }
                         t+=dur;
                     }
@@ -197,7 +207,7 @@ const Score = (() => {
             });
             xml+='</measure>';
         });
-        return {xml,events,excluded};
+        return {xml,events,spans,excluded};
     }
     function family(instrument) {
         return ({'bowed-strings':'Strings','plucked-strings':'Plucked strings',woodwinds:'Woodwinds',
@@ -209,7 +219,7 @@ const Score = (() => {
         const real=score.parts||[{id:'P1',name:score.name,notes:score.notes,techniques:score.techniques}];
         const visible=real.filter(p=>!filter||p.id===filter||family(p.instrument)===filter);
         if(!visible.length) throw Error('Choose a staff in the current score.');
-        const events=[];
+        const events=[],spans=[];
         let list='',body='',excluded=0;
         for(const [i,p] of visible.entries()) {
             const id='P'+(i+1), label=escape(p.name||'Instrument');
@@ -224,6 +234,7 @@ const Score = (() => {
             const part=projectPart(concert?{...p,transpose:0}:p,bars,i===0?score.tempi||[]:[],i===0?score.picture||[]:[],score.key??0);
             body+='<part id="'+id+'">'+part.xml+'</part>';
             for(const e of part.events) events.push(e);
+            for(const span of part.spans) spans.push(span);
             excluded+=part.excluded;
         }
         const title=escape(score.name||'Instrument');
@@ -232,7 +243,7 @@ const Score = (() => {
             (score.composer?'<creator type="composer">'+escape(score.composer)+'</creator>':'')+
             (score.copyright?'<rights>'+escape(score.copyright)+'</rights>':'')+'</identification>':'');
         return {xml:'<score-partwise version="4.0"><work><work-title>'+title+'</work-title></work>'+metadata+'<part-list>'+
-            list+'</part-list>'+body+'</score-partwise>',events,bars,parts:visible,excluded,
+            list+'</part-list>'+body+'</score-partwise>',events,spans,bars,parts:visible,excluded,
             bar:4*divisions*score.numerator/score.denominator};
     }
 
@@ -264,6 +275,6 @@ const Score = (() => {
         }
         return '<score-partwise version="4.0"><work><work-title>North Window</work-title></work><part-list>'+list+'</part-list>'+body+'</score-partwise>';
     }
-    return {projection,study,name,family,divisions,types,durationBeats,clefFor,staffNote,namedPitch,spelling,writtenKey};
+    return {projection,study,name,family,divisions,types,durationBeats,clefFor,staffNote,namedPitch,spelling,staffDegree,writtenKey};
 })();
 if(typeof module !== 'undefined') module.exports=Score;
