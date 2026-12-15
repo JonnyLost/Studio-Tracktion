@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "StudioSynth.h"
+#include "StudioInstrumentCatalogData.h"
+#include "UniversalInstrumentCatalog.h"
+
+namespace studio::notation
+{
+inline juce::Result createScore (tracktion::Edit& edit, const juce::var& request)
+{
+    namespace te = tracktion;
+    using namespace juce;
+    struct Part
+    {
+        const char* musicalId;
+        const char* preset;
+        const char* clef = "G";
+        int transpose = 0;
+        const char* label = "";
+    };
+    const Part flute {"flutes.concert-flute", "physical:underscore-hollow-reed-air"};
+    const Part violin {"bowed-strings.violin", "physical:strings-bow-resonance"};
+    const Part viola {"bowed-strings.viola", "physical:strings-rosin-edge", "C"};
+    const Part cello {"bowed-strings.cello", "physical:strings-soft-bow", "F"};
+    const Part trumpet {"brass.trumpet-in-b-flat", "physical:brass-bright-fanfare", "G", 2};
+    const Part horn {"brass.french-horn", "physical:brass-mellow-horn", "G", 7};
+    const Part trombone {"brass.tenor-trombone", "physical:brass-open-brass", "F"};
+    const Part tuba {"brass.bass-tuba", "physical:brass-open-brass", "F"};
+    const Part oboe {"double-reeds.oboe","physical:winds-bright-oboe"};
+    const Part clarinet {"single-reeds.clarinet-in-b-flat","physical:winds-dark-clarinet","G",2};
+    const Part bassoon {"double-reeds.bassoon","physical:winds-reed-chamber","F"};
+    const auto preset = request["template"].toString();
+    std::vector<Part> parts;
+    if (preset == "flute") parts = { flute };
+    if (preset == "piano")
+        parts = { {"keyboards.grand-piano", "physical:keys-felt-hammer", "G", 0, "Piano upper"},
+                  {"keyboards.grand-piano", "physical:keys-felt-hammer", "F", 0, "Piano lower"} };
+    if (preset == "quartet") parts = { violin, violin, viola, cello };
+    if (preset == "brass") parts = { trumpet, trumpet, horn, trombone, tuba };
+    if (preset == "chamber") parts = { flute, oboe, clarinet, horn, violin, violin, viola, cello };
+    if (preset == "orchestra") parts = { flute, oboe, clarinet, bassoon, horn, trumpet, trombone, tuba,
+                                       violin, violin, viola, cello,
+                                       {"bowed-strings.double-bass","physical:strings-soft-bow","F"} };
+    const auto name = request["name"].toString().trim().substring (0, 120);
+    const auto bars = (int) request["bars"];
+    const auto numerator = (int) request["numerator"], denominator = (int) request["denominator"];
+    const auto bpm = (double) request["bpm"];
+    const auto fifths = (int) request["key"];
+    if (parts.empty() || name.isEmpty() || bars < 1 || bars > 128 || ! std::isfinite (bpm) || bpm < 30 || bpm > 300
+        || fifths < -7 || fifths > 7 || ! ((denominator == 4 && numerator >= 2 && numerator <= 4)
+                                      || (denominator == 8 && numerator == 6)))
+        return Result::fail ("Enter a valid title, ensemble, meter, key, tempo and measure count.");
+
+    for (auto* track : te::getAudioTracks (edit))
+        if (! track->getClips().isEmpty())
+            return Result::fail ("Create an empty Studio project before starting a new score.");
+    if (edit.state.getChildWithName ("STUDIO_COMPOSED_SCORE").isValid()
+        || edit.tempoSequence.getTempos().size() != 1 || edit.tempoSequence.getTimeSigs().size() != 1)
+        return Result::fail ("An existing score or tempo map is already present.");
+
+    designer::Catalog instruments;
+    int bytes=0;
+    const auto* data=StudioInstrumentCatalogData::getNamedResource (StudioInstrumentCatalogData::namedResourceList[0], bytes);
+    if (data == nullptr || instruments.load (String::fromUTF8 (data, bytes)).failed())
+        return Result::fail ("The Universal Instrument catalog is unavailable.");
+    const auto& sounds = synth::catalog().sounds;
+    std::vector<const synth::FactorySound*> presets;
+    for (const auto& part : parts)
+    {
+        const auto sound = std::find_if (sounds.begin(), sounds.end(), [&] (const auto& entry) { return entry.id == part.preset; });
+        if (sound == sounds.end() || ! instruments.instrument (part.musicalId).isObject())
+            return Result::fail ("A catalog instrument or native synth sound is unavailable.");
+        presets.push_back (&*sound);
+    }
+
+    auto& undo = edit.getUndoManager();
+    undo.beginNewTransaction ("Create notation score");
+    const auto fail = [&]
+    {
+        undo.undoCurrentTransactionOnly();
+        edit.tempoSequence.updateTempoData();
+        undo.beginNewTransaction();
+        return Result::fail ("Studio could not create the score tracks. No score was added.");
+    };
+    const te::BeatPosition zero;
+    edit.tempoSequence.getTempoAt (zero).setBpm (bpm);
+    auto& signature = edit.tempoSequence.getTimeSigAt (zero);
+    signature.numerator = numerator;
+    signature.denominator = denominator;
+    edit.tempoSequence.updateTempoData();
+    const auto end = edit.tempoSequence.toTime (te::BeatPosition::fromBeats (bars * 4.0 * numerator / denominator));
+    ValueTree model ("STUDIO_COMPOSED_SCORE");
+    model.setProperty ("version", 1, nullptr);
+    model.setProperty ("id", Uuid().toString(), nullptr);
+    model.setProperty ("name", name, nullptr);
+    model.setProperty ("fifths", fifths, nullptr);
+    for (const auto* key : {"subtitle","composer","copyright"})
+        model.setProperty (key, request[key].toString().trim().substring (0, 160), nullptr);
+
+    std::map<String,int> repetitions;
+    for (size_t i = 0; i < parts.size(); ++i)
+    {
+        const auto& part = parts[i];
+        auto track = edit.insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (edit), nullptr);
+        if (! track) return fail();
+        String label = *part.label ? String (part.label) : instruments.instrument (part.musicalId)["name"].toString();
+        if (const int repeat = ++repetitions[label]; repeat > 1) label += " " + String (repeat);
+        track->setName (label);
+        track->state.setProperty ("studioNotationInstrument", part.musicalId, &undo);
+        track->state.setProperty ("studioNotationClef", part.clef, &undo);
+        track->state.setProperty ("studioNotationTranspose", part.transpose, &undo);
+        if (preset == "piano")
+            track->state.setProperty ("studioNotationBrace", "Piano", &undo);
+        auto plugin = edit.getPluginCache().createNewPlugin (synth::Plugin::xmlTypeName, {});
+        auto* instrument = dynamic_cast<synth::Plugin*> (plugin.get());
+        if (! instrument || instrument->selectFactory (*presets[i]).failed()) return fail();
+        track->pluginList.insertPlugin (plugin, 0, nullptr);
+        if (! track->insertMIDIClip (label, { {}, end }, nullptr)) return fail();
+    }
+    edit.state.addChild (model, -1, &undo);
+    undo.beginNewTransaction();
+    return Result::ok();
+}
+}

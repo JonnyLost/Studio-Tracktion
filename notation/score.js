@@ -5,23 +5,57 @@ const Score = (() => {
     const names = 'C C# D D# E F F# G G# A A# B'.split(' ');
     const flats = 'C Db D Eb E F Gb G Ab A Bb B'.split(' ');
     const name = (pitch,flat=false) => (flat?flats:names)[pitch % 12] + (Math.floor(pitch / 12) - 1);
-    const durations = [[16,'whole'],[8,'half'],[4,'quarter'],[2,'eighth'],[1,'16th']];
+    // A quarter note has 128 units. This represents double-dotted 128ths exactly.
+    const divisions=128;
+    const types=['whole','half','quarter','eighth','16th','32nd','64th','128th'];
+    const durationBeats=(type,dots=0)=>2**(4-type)*(dots===2?1.75:dots===1?1.5:1);
+    const durations=[...types,'256th','512th'].flatMap((type,i)=>[0,1,2].map(dots=>({
+        units:durationBeats(i+2,dots)*divisions,type,dots
+    }))).filter(d=>Number.isInteger(d.units)).sort((a,b)=>b.units-a.units);
+    const letters='CDEFGAB';
+    const natural=[0,2,4,5,7,9,11];
+    function writtenKey(fifths,transpose=0) {
+        let result=+fifths+({2:2,7:1,9:3}[transpose]||0);
+        if(result>7) result-=12;
+        if(result< -7) result+=12;
+        return result;
+    }
+    function naturalPitch(step,octave,accidental,fifths=0) {
+        if(accidental==='key') {
+            const letter=letters[step];
+            accidental=fifths>0 && 'FCGDAEB'.slice(0,fifths).includes(letter)?1:
+                fifths<0 && 'BEADGCF'.slice(0,-fifths).includes(letter)?-1:0;
+        }
+        return (octave+1)*12+natural[step]+Number(accidental);
+    }
+    function clefFor(part) {
+        if(['G','C','F'].includes(part.clef)) return part.clef;
+        return part.notes.length && part.notes.reduce((sum,n)=>sum+n.pitch,0)/part.notes.length<57?'F':'G';
+    }
+    function staffPitch(band,y,clef,accidental,fifths) {
+        if(!(band?.height>0)) return null;
+        // Top lines F5, G4 and A3 for treble, alto and bass.
+        const top={G:5*7+3,C:4*7+4,F:3*7+5}[clef];
+        const degree=top+Math.round((band.y-y)*8/band.height);
+        return naturalPitch((degree%7+7)%7,Math.floor(degree/7),accidental,fifths);
+    }
     function pitchXML(pitch, flat=false) {
         const key=(flat?flats:names)[pitch % 12];
         return '<pitch><step>'+key[0]+'</step>'+(key.length>1?(flat?'<alter>-1</alter>':'<alter>1</alter>'):'')+
             '<octave>'+(Math.floor(pitch/12)-1)+'</octave></pitch>';
     }
 
-    const grid = beat => Math.round(beat*4);
+    const grid = beat => Math.round(beat*divisions);
+    const displayGrid=beat=>Math.round(beat*4)*(divisions/4);
     function measures(score) {
-        const limit = Math.ceil(score.length*4);
+        const limit = Math.ceil(score.length*divisions-1e-8);
         const signatures = [[0,score.numerator,score.denominator],...(score.meters||[])
             .map(([at,n,d])=>[grid(at),n,d])];
         const bars=[];
         let first=0;
         for(let i=0;i<signatures.length;i++) {
-            const [at,n,d]=signatures[i], size=16*n/d;
-            if(!Number.isInteger(size)||size<1) throw Error('This meter cannot be shown on the sixteenth-note grid.');
+            const [at,n,d]=signatures[i], size=4*divisions*n/d;
+            if(!Number.isInteger(size)||size<1) throw Error('This meter cannot be shown on the score grid.');
             const next=signatures[i+1]?.[0] ?? Infinity;
             first=Math.max(first,at);
             while(first<limit && first<next) {
@@ -38,16 +72,18 @@ const Score = (() => {
         return '<direction><direction-type><'+kind+'>'+label+'</'+kind+'></direction-type>'+
             (offset?'<offset>'+offset+'</offset>':'')+sound+'</direction>';
     }
-    function projectPart(part, bars, tempo, picture) {
+    function projectPart(part, bars, tempo, picture, fifths) {
         const end=bars.at(-1).last;
         const lanes=[[]],events=[];
         const notes=part.notes.map(n=>{
             const duration=n.displayDuration??n.duration;
             const nearBeat=Math.round(duration);
-            const len=nearBeat>=1 && duration<nearBeat && nearBeat-duration<=.16?nearBeat*4:grid(duration);
-            const at=Math.max(0,Math.min(end-1,grid(n.start)));
+            const exact=n.entry || n.writtenDuration>0;
+            const len=exact?grid(duration):nearBeat>=1 && duration<nearBeat && nearBeat-duration<=.16?
+                grid(nearBeat):displayGrid(duration);
+            const at=Math.max(0,Math.min(end-1,(n.entry?grid:displayGrid)(n.start)));
             const displayedPitch=n.pitch+(part.transpose||0);
-            return {...n,displayedPitch,at,len:Math.max(1,len),end:Math.min(end,at+Math.max(1,len))};
+            return {...n,displayedPitch,at,len:Math.max(exact?1:divisions/4,len),end:Math.min(end,at+Math.max(exact?1:divisions/4,len))};
         }).sort((a,b)=>a.at-b.at||b.len-a.len);
         let excluded=0;
         for(const n of notes) {
@@ -63,7 +99,8 @@ const Score = (() => {
             lanes[voice].at(-1).notes.push(n);
             events.push({...n,voice,part:part.id});
         }
-        const bass=notes.length && notes.reduce((sum,n)=>sum+n.pitch,0)/notes.length<57;
+        const clef=clefFor(part);
+        const clefLine=({G:2,C:3,F:4})[clef];
         const offset=Number(part.transpose)||0;
         const diatonic=({2:-1,7:-4,9:-5})[offset];
         const transpose=diatonic?'<transpose><diatonic>'+diatonic+'</diatonic><chromatic>'+(-offset)+'</chromatic></transpose>':'';
@@ -71,9 +108,9 @@ const Score = (() => {
         bars.forEach(({first,last,n,d,partial},index)=>{
             const meter=!index || n!==bars[index-1].n || d!==bars[index-1].d;
             xml+='<measure number="'+(index+1)+'"'+(partial?' implicit="yes"':'')+'>';
-            if(!index || meter) xml+='<attributes>'+(!index?'<divisions>4</divisions>':'')+
+            if(!index || meter) xml+='<attributes>'+(!index?'<divisions>'+divisions+'</divisions><key><fifths>'+writtenKey(fifths,offset)+'</fifths></key>':'')+
                 (meter?'<time><beats>'+n+'</beats><beat-type>'+d+'</beat-type></time>':'')+
-                (!index?'<clef>'+(bass?'<sign>F</sign><line>4</line>':'<sign>G</sign><line>2</line>')+'</clef>'+transpose:'')+'</attributes>';
+                (!index?'<clef><sign>'+clef+'</sign><line>'+clefLine+'</line></clef>'+transpose:'')+'</attributes>';
             for(const [beat,bpm] of tempo) {
                 const tick=grid(beat);
                 if(tick>=first && tick<last) xml+=direction('<beat-unit>quarter</beat-unit><per-minute>'+
@@ -89,7 +126,11 @@ const Score = (() => {
                 let t=first;
                 function emit(until,group) {
                     while(t<until) {
-                        const [dur,type]=durations.find(([v])=>v<=until-t&&(t-first)%v===0);
+                        const remaining=until-t;
+                        const exact=group && group.at===t && group.end===until ?
+                            durations.find(d=>d.units===remaining) : null;
+                        const {units:dur,type,dots}=exact||durations.find(d=>
+                            d.units<=remaining && (t-first)%d.units===0);
                         const from=group && group.at<t, to=group && group.end>t+dur;
                         const ties=tag=>(from?'<'+tag+' type="stop"/>':'')+(to?'<'+tag+' type="start"/>':'');
                         for(const [k,event] of (group?.notes||[null]).entries()) {
@@ -99,7 +140,7 @@ const Score = (() => {
                             const articulation=!from && /^(staccato|accent|tenuto|strong-accent)$/.test(event?.art)
                                 ? '<articulations><'+event.art+'/></articulations>':'';
                             xml+='<note>'+(k?'<chord/>':'')+(event?pitchXML(event.displayedPitch,event.spelling==='flat'):'<rest/>')+
-                                '<duration>'+dur+'</duration>'+ties('tie')+'<voice>'+(voice+1)+'</voice><type>'+type+'</type>'+
+                                '<duration>'+dur+'</duration>'+ties('tie')+'<voice>'+(voice+1)+'</voice><type>'+type+'</type>'+'<dot/>'.repeat(dots)+
                                 (articulation||from||to?'<notations>'+ties('tied')+articulation+'</notations>':'')+'</note>';
                         }
                         t+=dur;
@@ -131,21 +172,27 @@ const Score = (() => {
         let list='',body='',excluded=0;
         for(const [i,p] of visible.entries()) {
             const id='P'+(i+1), label=escape(p.name||'Instrument');
-            const group=family(p.instrument);
-            const opens=group!=='Other' && family(visible[i-1]?.instrument)!==group && family(visible[i+1]?.instrument)===group;
-            const closes=group!=='Other' && family(visible[i-1]?.instrument)===group && family(visible[i+1]?.instrument)!==group;
-            if(opens) list+='<part-group type="start" number="1"><group-name>'+group+'</group-name><group-symbol>bracket</group-symbol></part-group>';
+            const groupLabel=p=>p?.brace||family(p?.instrument);
+            const group=groupLabel(p);
+            const opens=group!=='Other' && groupLabel(visible[i-1])!==group && groupLabel(visible[i+1])===group;
+            const closes=group!=='Other' && groupLabel(visible[i-1])===group && groupLabel(visible[i+1])!==group;
+            if(opens) list+='<part-group type="start" number="1"><group-name>'+escape(group)+'</group-name><group-symbol>'+
+                (p.brace?'brace':'bracket')+'</group-symbol></part-group>';
             list+='<score-part id="'+id+'"><part-name>'+label+'</part-name></score-part>';
             if(closes) list+='<part-group type="stop" number="1"/>';
-            const part=projectPart(concert?{...p,transpose:0}:p,bars,i===0?score.tempi||[]:[],i===0?score.picture||[]:[]);
+            const part=projectPart(concert?{...p,transpose:0}:p,bars,i===0?score.tempi||[]:[],i===0?score.picture||[]:[],score.key??0);
             body+='<part id="'+id+'">'+part.xml+'</part>';
             for(const e of part.events) events.push(e);
             excluded+=part.excluded;
         }
         const title=escape(score.name||'Instrument');
-        return {xml:'<score-partwise version="4.0"><work><work-title>'+title+'</work-title></work><part-list>'+
+        const metadata=(score.subtitle?'<movement-title>'+escape(score.subtitle)+'</movement-title>':'')+
+            (score.composer||score.copyright?'<identification>'+
+            (score.composer?'<creator type="composer">'+escape(score.composer)+'</creator>':'')+
+            (score.copyright?'<rights>'+escape(score.copyright)+'</rights>':'')+'</identification>':'');
+        return {xml:'<score-partwise version="4.0"><work><work-title>'+title+'</work-title></work>'+metadata+'<part-list>'+
             list+'</part-list>'+body+'</score-partwise>',events,bars,parts:visible,excluded,
-            bar:16*score.numerator/score.denominator};
+            bar:4*divisions*score.numerator/score.denominator};
     }
 
     // Original four-part study. The test harness can extend it for scaling tests.
@@ -176,6 +223,6 @@ const Score = (() => {
         }
         return '<score-partwise version="4.0"><work><work-title>North Window</work-title></work><part-list>'+list+'</part-list>'+body+'</score-partwise>';
     }
-    return {projection,study,name,family};
+    return {projection,study,name,family,divisions,types,durationBeats,clefFor,staffPitch,naturalPitch,writtenKey};
 })();
 if(typeof module !== 'undefined') module.exports=Score;

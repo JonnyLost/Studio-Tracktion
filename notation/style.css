@@ -50,3 +50,9 @@ dialog{color:var(--text);background:var(--panel);border:1px solid var(--edge);bo
 dialog::backdrop{background:#0008}
 
 #picture-row[hidden]{display:none}
+
+#entry-mark{position:absolute;width:3px;background:var(--focus);pointer-events:none;z-index:2;opacity:.85}
+.entry-controls{padding:.6rem 0;border-bottom:1px solid var(--edge)}
+.entry-controls output{display:block;min-height:1.5em;color:var(--muted)}
+#score-setup{max-height:min(90vh,700px);overflow:auto}
+nav button[aria-pressed="true"]{background:var(--accent);color:#191919}

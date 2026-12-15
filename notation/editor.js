@@ -5,6 +5,10 @@ const host = window.__JUCE__?.backend;
 const statusText = msg => $('status').textContent = msg;
 let engine, clip, written, mode='select', layout=0, zoom=1, pages=[], segments=[], measures=[];
 let serial=Promise.resolve(), dirty=false, tick=-1, filter="", entryPart="", concert=false, scrollScheduled=false;
+let staffBands=[], entryBeat=0, dots=0, pendingStep=null, lastStep=null, clipboard=null;
+const timeOf = units => units/Score.divisions;
+const engineTick = units => timeOf(units)*480;
+const selectedDuration = () => Score.durationBeats(Number($('duration').value),dots);
 function queue(fn) {
     serial = serial.then(fn).catch(e => { console.error(e); statusText(e.message || String(e)); });
     return serial;
@@ -19,6 +23,7 @@ function validate(xml) {
         throw Error('Choose uncompressed partwise MusicXML without external images.');
 }
 async function loadScore(xml,link=null) {
+    const preserveEntry=!!link && document.body.classList.contains('bound');
     validate(xml);
     statusText('Engraving…');
     const bytes=new TextEncoder().encode(xml);
@@ -37,7 +42,11 @@ async function loadScore(xml,link=null) {
     $('mode').textContent=clip?(clip.ensemble?'Tracktion / Ensemble':'Tracktion / Selected region'):'MusicXML / Written score';
     if (!clip) {tick=-1;send('detach');}
     dirty=false;
-    tool('select');
+    if(!preserveEntry) {
+        entryBeat=0;
+        lastStep=null;
+        tool('select');
+    }
     await render();
     if (clip) {
         $('picture-row').hidden=!(clip.picture?.length);
@@ -49,7 +58,8 @@ async function loadScore(xml,link=null) {
         const notice=[];
         if(clip.omitted) notice.push(clip.omitted+' other regions omitted.');
         if(written.excluded) notice.push(written.excluded+' notes exceed four voices.');
-        statusText(notice.join(' ')||'Shift-click a bar to seek. Space uses the Studio transport.');
+        markEntry();
+        statusText(notice.join(' ')||(mode==='note'?'Click a staff or enter A–G.':'Shift-click a bar to seek. Space uses the Studio transport.'));
     } else statusText('Select a note to edit. Option-click in Note mode to add a chord tone.');
 }
 
@@ -77,6 +87,11 @@ function updateFilter() {
 async function project(packet) {
     clip=packet;
     updateFilter();
+    if(pendingStep && pendingStep.revision!==packet.revision) {
+        entryBeat=pendingStep.next;
+        lastStep=pendingStep.last;
+        pendingStep=null;
+    }
     written=Score.projection(packet,filter,concert);
     await loadScore(written.xml,packet);
 }
@@ -162,6 +177,7 @@ async function render() {
     const geometry=await engine.measurePositions();
     measures=geometry.elements;
     segments=(await engine.segmentPositions()).elements.filter(s=>s.geometryAvailable);
+    staffBands=clip?await engine.staffSystemBands():[];
     $('title').textContent=clip?.name || meta.title || meta.parts[0]?.name || 'Untitled';
     $('summary').textContent=meta.parts.length+' '+(meta.parts.length===1?'part':'parts')+' · '+meta.measures+' bars';
     $('where').textContent=layout?'Continuous':meta.pages+' page'+(meta.pages===1?'':'s');
@@ -189,7 +205,7 @@ function choose(id) {
         'Select a performed note';
     $('spelling').value=n?.spelling||'';
     $('written-duration').value=String(n?.writtenDuration||0);
-    marker('focus',n && segments.find(s=>s.writtenTick===n.at*120));
+    marker('focus',n && segments.find(s=>Math.abs(s.writtenTick-engineTick(n.at))<.6));
 }
 function cursor(beat,follow=true) {
     tick=beat;
@@ -204,32 +220,145 @@ function cursor(beat,follow=true) {
     if(follow && a && (a.left<b.left || a.right>b.right || a.top<b.top || a.bottom>b.bottom))
         $('cursor').scrollIntoView({block:'nearest',inline:'center'});
 }
+function setDots(count) {
+    dots=count;
+    $('dot').setAttribute('aria-pressed',dots===1);
+    $('double-dot').setAttribute('aria-pressed',dots===2);
+}
+function bandFor(measure,y,part=-1) {
+    return staffBands.filter(b=>b.page===measure.page && (part<0||b.partIndex===part) &&
+        b.y+b.height>=measure.y-20 && b.y<=measure.y+measure.sy+20)
+        .sort((a,b)=>Math.abs(y-a.y-a.height/2)-Math.abs(y-b.y-b.height/2))[0];
+}
+function segmentsFor(measure) {
+    const bar=written.bars.find(b=>Math.abs(engineTick(b.first)-measure.writtenTick)<.6);
+    return segments.filter(s=>s.page===measure.page && s.writtenTick>=measure.writtenTick-.6 &&
+        (!bar||s.writtenTick<engineTick(bar.last)-.6) && s.x>=measure.x && s.x<=measure.x+measure.sx);
+}
+function beatAt(measure,x) {
+    const anchors=segmentsFor(measure);
+    const nearby=anchors.reduce((best,s)=>Math.abs(s.x-x)<Math.abs((best?.x??Infinity)-x)?s:best,null);
+    if(nearby && Math.abs(nearby.x-x)<30) return Math.round(nearby.writtenTick*Score.divisions/480)/Score.divisions;
+    const bar=written.bars.find(b=>Math.abs(engineTick(b.first)-measure.writtenTick)<.6);
+    if(!bar) return measure.writtenTick/480;
+    const first=anchors[0]?.x??measure.x, last=measure.x+measure.sx;
+    const left=anchors.findLast(a=>a.x<=x), right=anchors.find(a=>a.x>=x);
+    const a=left?.writtenTick/480 || timeOf(bar.first);
+    const b=right ? right.writtenTick/480 : timeOf(bar.last);
+    const fraction=Math.max(0,Math.min(1,(x-(left?.x??first))/Math.max(1,(right?.x??last)-(left?.x??first))));
+    const quantum=Math.min(.25,Score.durationBeats(Number($('duration').value)));
+    return Math.max(timeOf(bar.first),Math.min(timeOf(bar.last)-quantum,Math.round((a+(b-a)*fraction)/quantum)*quantum));
+}
+function markEntry() {
+    if(!clip || mode==='select') return marker('entry-mark');
+    const part=written.parts.findIndex(p=>p.id===entryPart);
+    const bar=written.bars.find(b=>entryBeat>=timeOf(b.first) && entryBeat<timeOf(b.last));
+    const measure=bar && measures.find(m=>Math.abs(m.writtenTick-engineTick(bar.first))<.6);
+    const band=measure && bandFor(measure,measure.y,part);
+    const track=written.parts[part];
+    $('entry-location').textContent=track?track.name+' · beat '+(entryBeat+1).toFixed(3):'';
+    if(!measure || !band) return marker('entry-mark');
+    const anchors=segmentsFor(measure), tick=entryBeat*480;
+    const s=anchors.findLast(seg=>seg.writtenTick<=tick+.6);
+    const next=anchors.find(seg=>seg.writtenTick>tick+.6);
+    const start=s?.x??measure.x;
+    const fraction=(tick-(s?.writtenTick??measure.writtenTick))/
+        Math.max(1,(next?.writtenTick??engineTick(bar.last))-(s?.writtenTick??measure.writtenTick));
+    marker('entry-mark',{page:measure.page,x:start+
+        ((next?.x??(measure.x+measure.sx))-start)*Math.max(0,Math.min(1,fraction)),y:band.y,height:band.height});
+}
 function tool(id) {
     mode=id;
     for(const k of ['select','note','rest']) $(k).classList.toggle('active',k===mode);
-    statusText(mode==='note' && clip?'Click a segment to insert the entry pitch.':'Click the score with the selected tool.');
+    if(id==='select' && $('midi-step').checked) {
+        $('midi-step').checked=false;
+        send('midiStep',{enabled:false});
+    }
+    markEntry();
+    statusText(id==='note'?'Click a staff or use A–G. R selects rests.':id==='rest'?
+        'Use Enter to advance or click a staff. Linked rests leave existing notes intact.':'Click a note to select it.');
+}
+function writeStep(notes,addChord=false,fromPrevious=false) {
+    if(!clip || !entryPart) return;
+    if(pendingStep) return statusText('Wait for the score to refresh.');
+    const duration=selectedDuration();
+    const start=fromPrevious && lastStep?.part===entryPart ? lastStep.start : entryBeat;
+    if(start<0 || start+duration>clip.length+1e-8)
+        return statusText('The selected duration extends past the score.');
+    if(!notes.length) {
+        entryBeat+=duration;
+        lastStep=null;
+        return markEntry();
+    }
+    const staff=written.parts.find(p=>p.id===entryPart);
+    const transposition=concert?0:staff?.transpose||0;
+    const sounding=notes.map(n=>({pitch:n.pitch-(n.sounding?0:transposition),velocity:n.velocity??100}));
+    if(sounding.some(n=>!Number.isInteger(n.pitch)||n.pitch<0||n.pitch>127))
+        return statusText('Pitch is outside the MIDI range.');
+    pendingStep={revision:clip.revision,next:addChord?entryBeat:start+duration,last:{part:entryPart,start}};
+    send('add',{part:entryPart,start,notes:sounding,duration,
+        audition:$('entry-audition').checked && !notes[0].sounding,
+        spelling:$('accidental').value==='-1'?'flat':''});
+}
+function stepByLetter(letter,chord) {
+    const step='CDEFGAB'.indexOf(letter.toUpperCase());
+    if(clip) {
+        const staff=written.parts.find(p=>p.id===entryPart);
+        const key=Score.writtenKey(clip.key??0,concert?0:staff?.transpose??0);
+        return writeStep([{pitch:Score.naturalPitch(step,Number($('entry-octave').value),$('accidental').value,key)}],chord,chord);
+    }
+    return enterWritten(()=>engine.addPitchByStep(step,chord));
+}
+async function enterWritten(operation) {
+    await engine.setNoteEntryMode(true);
+    let ok;
+    try {
+        await engine.setInputDurationType(Number($('duration').value));
+        if(dots===1) await engine.toggleInputDot();
+        await engine.setInputAccidentalType(({key:0,'-1':1,'0':2,'1':3})[$('accidental').value]);
+        ok=await operation();
+    } finally {
+        await engine.setNoteEntryMode(false);
+    }
+    await changed(ok);
 }
 async function point(page,x,y,shift,addChord=false) {
     if(clip) {
-        const dist=s=>Math.abs(x-s.x)+Math.max(0,s.y-y,y-s.y-s.sy)*3;
         const m=measures.find(m=>m.page===page && x>=m.x && x<=m.x+m.sx && y>=m.y-120 && y<=m.y+m.sy+120);
         if(!m) return statusText('Click within a measure.');
         if(shift) return send('seek',{start:m.writtenTick/480});
-        const bar=written.bars.find(b=>b.first*120===m.writtenTick);
-        const s=segments.filter(s=>s.page===page && s.writtenTick>=m.writtenTick &&
-            (!bar||s.writtenTick<bar.last*120)).sort((a,b)=>dist(a)-dist(b))[0];
-        if(!s) return;
-        if(mode==='note') return send('add',{part:entryPart,start:s.writtenTick/480,pitch:+$('pitch').value,duration:2**(4-Number($('duration').value))});
+        if(mode!=='select') {
+            const band=bandFor(m,y);
+            if(!band || y<band.y-band.height || y>band.y+band.height*2)
+                return statusText('Click a staff or one of its nearby ledger lines.');
+            const part=written.parts[band.partIndex];
+            if(!part) return;
+            selectStaff(part.id,'');
+            entryBeat=beatAt(m,x);
+            const offset=concert?0:part.transpose||0;
+            const pitch=Score.staffPitch(band,y,Score.clefFor(part),$('accidental').value,Score.writtenKey(clip.key??0,offset));
+            return writeStep(mode==='rest'?[]:[{pitch}],addChord);
+        }
         const hit=await engine.hitTestScoreObject(page,x,y);
+        if(hit.kind!=='note') return statusText('Choose a note head or use the performed-note selector.');
+        const s=segmentsFor(m).sort((a,b)=>Math.abs(a.x-x)-Math.abs(b.x-x))[0];
+        if(!s) return;
         const location=hit.location||{};
         const staff=written.parts[location.staffIndex]|| (written.parts.length===1?written.parts[0]:null);
-        let candidates=written.events.filter(n=>n.part===staff?.id && n.at*120===s.writtenTick && n.voice===location.voiceIndex);
-        if(candidates.length>1) {
-            const pitch=hit.pitch ?? hit.note?.pitch ?? hit.details?.pitch;
-            if(Number.isInteger(pitch)) candidates=candidates.filter(n=>n.pitch===pitch||n.displayedPitch===pitch);
+        let candidates=written.events.filter(n=>n.part===staff?.id &&
+            n.at<=s.writtenTick*Score.divisions/480+.2 && n.end>s.writtenTick*Score.divisions/480-.2 && n.voice===location.voiceIndex);
+        if(candidates.length>1 && hit.geometry) {
+            const g=hit.geometry;
+            await engine.selectElementAtPoint(page,g.x+g.width/2,g.y+g.height/2);
+            if((await engine.selectionMimeType()).includes('symbol')) {
+                const xml=new DOMParser().parseFromString(new TextDecoder().decode(await engine.selectionMimeData()),'application/xml');
+                const pitches=xml.querySelectorAll('Note > pitch');
+                if(pitches.length===1) candidates=candidates.filter(n=>n.pitch===Number(pitches[0].textContent));
+            }
         }
-        if(hit.kind!=='note'||candidates.length!==1) return statusText('Choose the staff and exact performed note in the inspector.');
+        if(candidates.length!==1) return statusText('Choose the exact performed note in the inspector.');
         selectStaff(candidates[0].part,candidates[0].id);
+        if(hit.geometry) marker('focus',hit.geometry,5);
         return send('select');
     }
     if(mode==='select') {
@@ -239,13 +368,7 @@ async function point(page,x,y,shift,addChord=false) {
         return statusText('Use ↑ or ↓ to change pitch, or Delete to remove the selection.');
     }
     await engine.selectElementAtPoint(page,x,y);
-    await engine.setNoteEntryMode(true);
-    let ok;
-    try {
-        await engine.setInputDurationType(+$('duration').value);
-        ok=mode==='rest'?await engine.enterRest():await engine.putNote(page,x,y,!addChord);
-    } finally { await engine.setNoteEntryMode(false); }
-    await changed(ok);
+    await enterWritten(()=>mode==='rest'?engine.enterRest():engine.putNote(page,x,y,!addChord));
 }
 async function changed(ok) {
     if(ok===false) return statusText('Select a compatible note, rest or measure first.');
@@ -280,7 +403,7 @@ $('picture').onchange=()=>{
     if(at!=='') send('seek',{start:Number(at)});
     $('picture').value='';
 };
-$('part').onchange=()=>selectStaff($('part').value);
+$('part').onchange=()=>{selectStaff($('part').value);markEntry();};
 $('pitch-view').onchange=()=>queue(async()=>{concert=$('pitch-view').value==='concert';await project(clip);});
 $('transpose').onchange=()=>send('transpose',{part:entryPart,value:Number($('transpose').value)});
 $('spelling').onchange=()=>{if($('event').value) send('spelling',{value:$('spelling').value});};
@@ -303,7 +426,41 @@ for(const [id,value] of [['line',2],['pages',0]]) $(id).onclick=()=>queue(async(
     await render();
     if(clip) choose($('event').value);
 });
-'C♭ G♭ D♭ A♭ E♭ B♭ F C G D A E B F♯ C♯'.split(' ').forEach((k,i)=>$('key').add(new Option(k,i-7)));
+'C♭ G♭ D♭ A♭ E♭ B♭ F C G D A E B F♯ C♯'.split(' ').forEach((k,i)=>{
+    $('key').add(new Option(k,i-7));
+    $('score-key').add(new Option(k,i-7,i===7,i===7));
+});
+$('dot').onclick=()=>setDots(dots===1?0:1);
+$('double-dot').onclick=()=>setDots(dots===2?0:2);
+$('midi-step').onchange=()=>{
+    if($('midi-step').checked) tool('note');
+    send('midiStep',{enabled:$('midi-step').checked});
+    $('view').focus();
+};
+$('new-score').onclick=()=>{if(canReplace()) $('score-setup').showModal();};
+$('close-setup').onclick=()=>$('score-setup').close();
+$('score-setup-form').onsubmit=e=>{
+    e.preventDefault();
+    const [numerator,denominator]=$('score-meter').value.split('/').map(Number);
+    send('newScore',{name:$('score-title').value,subtitle:$('score-subtitle').value,
+        composer:$('score-composer').value,copyright:$('score-rights').value,
+        template:$('score-template').value,key:Number($('score-key').value),
+        bpm:Number($('score-bpm').value),bars:Number($('score-bars').value),numerator,denominator});
+    $('score-setup').close();
+};
+for(const [button,method,argument] of [['crescendo','addHairpin',0],['diminuendo','addHairpin',1],['pedal','addPedal',0],['grace','addGraceNote',1]])
+    $(button).onclick=()=>queue(async()=>{if(engine && !clip) await changed(await engine[method](argument));});
+$('copy-score').onclick=()=>queue(async()=>{
+    if(!engine || clip) return;
+    const type=await engine.selectionMimeType(), data=await engine.selectionMimeData();
+    if(!type||!data.length) return statusText('Select a note or range to copy.');
+    clipboard={type,data};
+    $('paste-score').disabled=false;
+    statusText('Copied to the notation clipboard.');
+});
+$('paste-score').onclick=()=>queue(async()=>{
+    if(engine && !clip && clipboard) await changed(await engine.pasteSelection(clipboard.type,clipboard.data));
+});
 const actions={
     dynamic:v=>engine.addDynamic(5+['pp','p','mp','mf','f','ff'].indexOf(v)),
     art:v=>engine.addArticulation('artic'+v[0].toUpperCase()+v.slice(1)+'Above'),
@@ -323,7 +480,26 @@ for(const [id,fn] of Object.entries(actions)) $(id).onchange=()=>{
     });
 };
 document.addEventListener('keydown',e=>{
-    if(e.target.closest('input,select,button,summary')) return;
+    if(e.target.closest('input,select,button,summary,dialog,[contenteditable]') ||
+        document.querySelector('dialog[open]')) return;
+    if(e.target.closest('#view') && !e.altKey && !e.metaKey && !e.ctrlKey && engine) {
+        const key=e.key.toLowerCase();
+        if(key==='n'||key==='r') {
+            e.preventDefault();
+            tool(key==='n'?'note':'rest');
+            return;
+        }
+        if(mode==='note' && /^[a-g]$/.test(key)) {
+            e.preventDefault();
+            if(!e.repeat) queue(()=>stepByLetter(key,e.shiftKey));
+            return;
+        }
+        if(mode==='rest' && e.key==='Enter') {
+            e.preventDefault();
+            if(!e.repeat) queue(()=>clip?writeStep([]):enterWritten(()=>engine.enterRest()));
+            return;
+        }
+    }
     if(e.code==='Space' && host) {e.preventDefault();send('transport');return;}
     if(clip && e.shiftKey && ['ArrowLeft','ArrowRight'].includes(e.key)) {
         e.preventDefault();$(e.key==='ArrowLeft'?'earlier':'later').click();return;
@@ -406,7 +582,9 @@ if(host){
         if(event) selectStaff(event.part,id);
         else choose('');
     }));
-    listen('notice',msg=>{if(msg==='MusicXML saved.'||msg.startsWith('Written score stored.')) dirty=false;statusText(msg);});
+    listen('midiState',enabled=>{$('midi-step').checked=enabled;});
+    listen('midiChord',notes=>queue(()=>{if(clip && mode==='note' && $('midi-step').checked) writeStep(notes.map(n=>({...n,sounding:true})));}));
+    listen('notice',msg=>{pendingStep=null;if(msg==='MusicXML saved.'||msg.startsWith('Written score stored.')) dirty=false;statusText(msg);});
     listen('appearance',config=>{
         const css=document.documentElement.style;
         css.fontSize=config.size+'px';
@@ -423,7 +601,7 @@ if(host){
         $('pages').classList.toggle('active',!layout);
         await loadScore(data.musicxml);
     }));
-    listen('stale',msg=>{marker('cursor');statusText(msg);});
+    listen('stale',msg=>{pendingStep=null;marker('cursor');statusText(msg);});
     listen('openXml',xml=>queue(()=>loadScore(xml)));
     listen('unavailable',msg=>queue(async()=>{if(!engine || clip) await loadScore(Score.study());statusText(msg);}));
     send('ready');

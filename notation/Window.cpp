@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "Window.h"
+#include "Composition.h"
 #include "NoteArticulations.h"
 #include "StudioUI.h"
 #include "FilmScoringState.h"
@@ -132,7 +133,11 @@ void Window::timerCallback()
             send ("notice", progress);
         }
     }
-    if (! isShowing() || browser.getLocalBounds().isEmpty()) return;
+    if (! isShowing() || browser.getLocalBounds().isEmpty())
+    {
+        if (stepInput.active()) { stepInput.stop(); midiWasHidden = true; }
+        return;
+    }
     if (! startedNavigation)
     {
         // A JUCE dock can be constructed before the native child has a peer
@@ -158,13 +163,29 @@ void Window::timerCallback()
             data->setProperty (key, "#" + Colour (palette.argb[role]).toDisplayString (false));
         send ("appearance", var (data.get()));
     }
+    if (midiWasHidden)
+    {
+        midiWasHidden = false;
+        send ("midiState", false);
+    }
     if (pendingInitialScore)
     {
         pendingInitialScore = false;
-        if (edit->state.getChildWithName ("STUDIO_NOTATION_SCORE").isValid()) return projectScore (false, {});
+        if (edit->state.getChildWithName ("STUDIO_COMPOSED_SCORE").isValid()) ensemble = true;
+        else if (edit->state.getChildWithName ("STUDIO_NOTATION_SCORE").isValid()) return projectScore (false, {});
         return snapshot();
     }
     if (! linked) return;
+    if (stepInput.active())
+    {
+        if (edit->getTransport().isPlaying() || edit->getTransport().isRecording())
+        {
+            stepInput.stop();
+            send ("midiState", false);
+        }
+        else if (auto chord = stepInput.take (Time::getMillisecondCounterHiRes()); ! chord.isEmpty())
+            send ("midiChord", chord);
+    }
     const auto hash = edit->tempoSequence.getInternalSequence().hash();
     const auto* active = piano.getClip();
     if (! ensemble && (sources.size() != 1 || ! active || active->itemID != sources.front().id))
@@ -277,7 +298,15 @@ void Window::snapshot()
     var packet (new DynamicObject());
     auto* o = packet.getDynamicObject();
     o->setProperty ("revision", revision);
-    o->setProperty ("name", ensemble ? String ("Ensemble") : staves.front().clips.front()->getName());
+    const auto score = edit->state.getChildWithName ("STUDIO_COMPOSED_SCORE");
+    const bool composed = score.isValid() && (int) score["version"] == 1;
+    o->setProperty ("name", ensemble ? (composed ? score["name"].toString() : String ("Ensemble"))
+                                      : staves.front().clips.front()->getName());
+    if (composed)
+    {
+        for (const auto* key : {"subtitle", "composer", "copyright"}) o->setProperty (key, score[key]);
+        o->setProperty ("key", (int) score["fifths"]);
+    }
     o->setProperty ("length", length);
     o->setProperty ("ensemble", ensemble);
     o->setProperty ("omitted", omitted);
@@ -326,7 +355,9 @@ void Window::snapshot()
         p->setProperty ("id", staff.id);
         p->setProperty ("track", track ? track->itemID.toString() : String());
         p->setProperty ("name", profile ? profile->name : (ensemble && track ? track->getName() : staff.clips.front()->getName()));
-        p->setProperty ("instrument", profile ? profile->instrument : String());
+        p->setProperty ("instrument", profile ? profile->instrument : (track ? track->state["studioNotationInstrument"].toString() : String()));
+        p->setProperty ("clef", track ? track->state["studioNotationClef"].toString() : String());
+        p->setProperty ("brace", track ? track->state["studioNotationBrace"].toString() : String());
         p->setProperty ("transpose", track ? (int) track->state["studioNotationTranspose"] : 0);
         Array<var> techniques, notes, regions;
         if (profile)
@@ -368,6 +399,7 @@ void Window::snapshot()
                 data->setProperty ("writtenDuration", nominal);
                 data->setProperty ("spelling", n->state["studioWrittenSpelling"].toString());
                 data->setProperty ("pitch", note.pitch);
+                data->setProperty ("entry", (bool) n->state["studioScoreEntry"]);
                 data->setProperty ("art", n->state["studioWrittenArt"].toString());
                 data->setProperty ("dynamic", n->state["studioWrittenDynamic"].toString());
                 notes.add (item);
@@ -403,6 +435,25 @@ void Window::receive (const var& v)
     }
     if (edit->state != watched) return;
     auto& timeline = edit->getTransport();
+    if (op == "newScore")
+    {
+        if (! piano.canWritePerformance() || timeline.isPlaying() || timeline.isRecording())
+            return send ("notice", "Stop playback before starting a new score.");
+        if (const auto result = createScore (*edit, v); result.failed())
+            return send ("notice", result.getErrorMessage());
+        ensemble = true;
+        return snapshot();
+    }
+    if (op == "midiStep")
+    {
+        const bool armed = (bool) v["enabled"] && linked && isShowing()
+            && ! timeline.isPlaying() && ! timeline.isRecording()
+            && stepInput.start (edit->engine.getDeviceManager());
+        if (! armed) stepInput.stop();
+        send ("midiState", armed);
+        if ((bool) v["enabled"] && ! armed) send ("notice", "Enable a physical MIDI input and stop the transport to use step entry.");
+        return;
+    }
     if (op == "publish") return publishScore (v);
     if (op == "cancelPublish")
     {
@@ -412,7 +463,7 @@ void Window::receive (const var& v)
     if (op == "transport") return transport (! timeline.isPlaying() && ! timeline.isRecording());
     if (op == "save" || op == "open") return xmlFile (op == "save", v["xml"].toString());
     if (op == "storeScore" || op == "reopenScore") return projectScore (op == "storeScore", v);
-    if (op == "detach") { linked = false; sources.clear(); rows.clear(); return; }
+    if (op == "detach") { stepInput.stop(); send ("midiState", false); linked = false; sources.clear(); rows.clear(); return; }
     if (op == "reload" || op == "ensemble")
     {
         if (timeline.isRecording()) return send ("notice", "Finish recording before refreshing the score.");
@@ -504,10 +555,41 @@ void Window::receive (const var& v)
             if (noteart::assigned (event->state))
                 return send ("notice", "Use Piano Roll to edit clips with generated switches.");
     }
-    Note target {};
-    if (op == "move" || op == "add" || op == "length")
+    struct Entry { Note note; int velocity; };
+    std::vector<Entry> entries;
+    if (op == "add")
     {
-        target = row ? row->note : Note { (double) v["start"] - source->offset, (double) v["duration"], (int) v["pitch"] };
+        const auto chord = v["notes"];
+        const auto* notes = chord.getArray();
+        if (notes && (notes->isEmpty() || notes->size() > 12))
+            return send ("notice", "Enter a chord of one to twelve notes.");
+        const auto collect = [&] (const var& item)
+        {
+            const double suppliedPitch = item["pitch"];
+            if (! std::isfinite (suppliedPitch) || suppliedPitch < 0 || suppliedPitch > 127
+                || suppliedPitch != std::floor (suppliedPitch)) return false;
+            const int pitch = (int) suppliedPitch;
+            if (std::any_of (entries.begin(), entries.end(), [pitch] (const auto& e) { return e.note.pitch == pitch; }))
+                return false;
+            entries.push_back ({ { (double) v["start"] - source->offset, (double) v["duration"], pitch },
+                                ! item["velocity"].isVoid() ? jlimit (1,127,(int) item["velocity"]) : 100 });
+            return true;
+        };
+        if (notes)
+        {
+            for (const auto& item : *notes)
+                if (! item.isObject() || item["pitch"].isVoid() || ! collect (item))
+                    return send ("notice", "Choose different valid pitches for the chord.");
+        }
+        else if (v["pitch"].isVoid() || ! collect (v))
+            return send ("notice", "Choose a valid pitch.");
+        if (seq.getNumNotes() + (int) entries.size() > 8192)
+            return send ("notice", "Split this region before adding more notes.");
+    }
+    Note target {};
+    if (op == "move" || op == "length")
+    {
+        target = row->note;
         if (op == "move") { target.start += (double) v["delta"]; target.pitch += jlimit (-127, 127, (int) v["steps"]); }
         if (op == "length") target.length += jlimit (-4., 4., (double) v["delta"]);
         if (! valid (target, source->begin, source->end) || reservedPitch (*c, target.pitch, profile))
@@ -517,11 +599,28 @@ void Window::receive (const var& v)
                 || (designer::isNamedEvent (other->state) && other->getNoteNumber() == target.pitch)))
                 return send ("notice", "That pitch overlaps another event.");
     }
+    for (const auto& entry : entries)
+    {
+        if (! valid (entry.note, source->begin, source->end) || reservedPitch (*c, entry.note.pitch, profile))
+            return send ("notice", "Outside region bounds, invalid duration or reserved instrument pitch.");
+        for (auto* other : seq.getNotes())
+            if (overlaps (entry.note, performed (*other))
+                || (designer::isNamedEvent (other->state) && other->getNoteNumber() == entry.note.pitch))
+                return send ("notice", "That pitch overlaps another event. The chord was not entered.");
+    }
     um->beginNewTransaction ("Studio Notation");
     if (op == "delete") { seq.removeNote (*n, um); n = nullptr; }
     else if (op == "add")
-        n = seq.addNote (target.pitch, te::BeatPosition::fromBeats (target.start),
-                         te::BeatDuration::fromBeats (target.length), 100, 0, um);
+    {
+        for (const auto& entry : entries)
+        {
+            n = seq.addNote (entry.note.pitch, te::BeatPosition::fromBeats (entry.note.start),
+                             te::BeatDuration::fromBeats (entry.note.length), entry.velocity, 0, um);
+            n->state.setProperty ("studioScoreEntry", true, um);
+            n->state.setProperty ("studioScoreId", Uuid().toString(), um);
+            if (v["spelling"].toString() == "flat") n->state.setProperty ("studioWrittenSpelling", "flat", um);
+        }
+    }
     else if (op == "move" || op == "length")
     {
         if (target.start != row->note.start || target.length != row->note.length)
@@ -531,9 +630,11 @@ void Window::receive (const var& v)
     else if (op == "spelling") n->state.setProperty ("studioWrittenSpelling", value, um);
     else if (op == "writtenDuration") n->state.setProperty ("studioWrittenDuration", value.getDoubleValue(), um);
     else n->state.setProperty (op == "art" ? "studioWrittenArt" : "studioWrittenDynamic", value, um);
-    if (n) n->state.setProperty ("studioScoreId", row ? row->writtenId : Uuid().toString(), um);
+    if (n && row) n->state.setProperty ("studioScoreId", row->writtenId, um);
     um->beginNewTransaction();
     selectNote (*c, n ? n->state : ValueTree());
+    if (n && entries.size() == 1 && (bool) v["audition"])
+        piano.previewScoreNote (n->getNoteNumber(), n->getVelocity());
     piano.refresh();
     if (piano.onMidiChanged) piano.onMidiChanged();
     snapshot();

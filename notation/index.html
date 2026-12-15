@@ -4,7 +4,7 @@
 <title>Studio Notation</title><link rel="stylesheet" href="style.css"></head>
 <body>
 <header><strong><span>𝄞</span> Studio Notation</strong><div id="mode">Opening score…</div>
-<button id="reload" class="host">Selected Region</button><button id="ensemble" class="host">Ensemble</button><button id="open">Open MusicXML</button><button id="save">Export MusicXML</button>
+<button id="new-score" class="host">New Score…</button><button id="reload" class="host">Selected Region</button><button id="ensemble" class="host">Ensemble</button><button id="open">Open MusicXML</button><button id="save">Export MusicXML</button>
 <details id="projectTools" class="host"><summary>Score file</summary><div class="file-menu">
 <button id="publish">Publish Score…</button><button id="store" class="free">Store in Project</button><button id="reopen">Open Project Score</button><button id="release">Close Score</button>
 </div></details>
@@ -12,8 +12,10 @@
 <nav>
 <button id="undo" title="Undo">↶ Undo</button><button id="redo" title="Redo">↷ Redo</button>
 <i></i><button id="select" class="active">Select</button><button id="note">♪ Note</button>
-<button id="rest" class="free">Rest</button>
-<select id="duration" aria-label="Note duration"><option value="2">Whole</option><option value="3">Half</option><option selected value="4">Quarter</option><option value="5">Eighth</option><option value="6">16th</option></select>
+<button id="rest" title="Rest entry (R)">𝄽 Rest</button>
+<select id="duration" aria-label="Note duration"><option value="2">Whole</option><option value="3">Half</option><option selected value="4">Quarter</option><option value="5">Eighth</option><option value="6">16th</option><option value="7">32nd</option><option value="8">64th</option><option value="9">128th</option></select>
+<button id="dot" title="Dotted duration" aria-pressed="false">𝅘𝅥·</button><button id="double-dot" class="linked" title="Double-dotted duration" aria-pressed="false">𝅘𝅥··</button>
+<select id="accidental" aria-label="Entry accidental"><option value="key">Key</option><option value="-1">♭</option><option value="0">♮</option><option value="1">♯</option></select>
 <i></i><button id="pages" class="active">Pages</button><button id="line">Continuous</button>
 <div class="space"></div><button id="less" aria-label="Zoom out">−</button><output id="zoom">100%</output><button id="more" aria-label="Zoom in">+</button>
 </nav>
@@ -29,7 +31,12 @@
 <label>Staff in <select id="transpose"><option value="0">C</option><option value="2">B♭</option><option value="7">F</option><option value="9">E♭</option></select></label>
 <label id="picture-row" hidden>Picture <select id="picture"></select></label>
 <h3>Performed note</h3><select id="event" aria-label="Performed note"></select>
-<label>Entry pitch <input type="number" min="0" max="127" id="pitch" value="60"></label>
+<details class="entry-controls" open><summary>Step entry</summary>
+<label>Keyboard octave <select id="entry-octave"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option></select></label>
+<label>Audition <input type="checkbox" id="entry-audition" checked></label>
+<label class="host">MIDI step <input type="checkbox" id="midi-step"></label>
+<output id="entry-location" aria-live="polite"></output>
+</details>
 <p id="profile"></p>
 </div>
 <h3>Selection</h3><p id="object">Select a note or rest</p>
@@ -47,13 +54,30 @@
 <label>Dynamic <select id="dynamic"><option value="">Add</option><option>pp</option><option>p</option><option>mp</option><option>mf</option><option>f</option><option>ff</option></select></label>
 <label>Articulation <select id="art"><option value="">Add</option><option value="clear">Clear</option><option>accent</option><option>staccato</option><option>tenuto</option><option>pizzicato</option><option>arco</option><option>spiccato</option>
 <option>marcato</option><option>tremolo</option><option>con sordino</option><option>senza sordino</option></select></label>
-<div class="free">
+<details class="free entry-controls" open><summary>Notation palette</summary>
+<div class="row"><button id="crescendo" title="Crescendo hairpin">𝆒 Cresc.</button><button id="diminuendo" title="Diminuendo hairpin">Dim.</button></div>
+<div class="row"><button id="pedal">Pedal</button><button id="grace">Grace note</button></div>
+<div class="row"><button id="copy-score">Copy</button><button id="paste-score" disabled>Paste</button></div>
 <h3>Staff</h3><label>Tempo <input id="tempo" aria-label="Tempo in beats per minute" type="number" min="20" max="400" placeholder="BPM"></label>
 <label>Clef <select id="clef"><option value="">Choose</option><option value="0">Treble</option><option value="10">Alto</option><option value="11">Tenor</option><option value="20">Bass</option></select></label>
 <label>Key <select id="key"><option value="">Choose</option></select></label>
 <label>Meter <select id="meter"><option value="">Choose</option><option>2/4</option><option>3/4</option><option>4/4</option><option>5/4</option><option>6/8</option><option>9/8</option></select></label>
-</div>
+</details>
 </aside></main>
+<dialog id="score-setup"><form id="score-setup-form">
+<h2>New Score</h2>
+<label>Title <input id="score-title" maxlength="120" required value="Untitled Score"></label>
+<label>Subtitle <input id="score-subtitle" maxlength="120"></label>
+<label>Composer <input id="score-composer" maxlength="120"></label>
+<label>Copyright <input id="score-rights" maxlength="160"></label>
+<label>Ensemble <select id="score-template"><option value="flute">Solo flute</option><option value="piano">Solo piano</option><option value="quartet">String quartet</option><option value="brass">Brass quintet</option><option value="chamber">Chamber orchestra</option><option value="orchestra">Orchestra</option></select></label>
+<label>Meter <select id="score-meter"><option>4/4</option><option>3/4</option><option>2/4</option><option>6/8</option></select></label>
+<label>Key <select id="score-key"></select></label>
+<label>BPM <input id="score-bpm" type="number" min="30" max="300" value="120" required></label>
+<label>Measures <input id="score-bars" type="number" min="1" max="128" value="16" required></label>
+<p>Starts in an empty Studio project with built-in Studio Synth sounds. Tracks and notation remain editable in Studio.</p>
+<div class="row"><button type="button" id="close-setup">Cancel</button><button type="submit">Create Score</button></div>
+</form></dialog>
 <dialog id="publication">
 <form id="publication-form">
 <h2>Publish Score</h2>

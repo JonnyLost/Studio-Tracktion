@@ -30,6 +30,9 @@ public:
     void setEditingEnabled (bool);
     void setTransportPosition (tracktion::TimePosition);
     void silencePreview();
+   #if STUDIO_NOTATION
+    void previewScoreNote (int pitch, int velocity) { audition (pitch, velocity); }
+   #endif
     std::function<void()> onMidiChanged, onControllerLayout;
     std::function<void(const juce::String&)> onArticulationStatus;
     std::function<std::optional<studio::designer::Profile>(te::MidiClip&)> performanceProfile;

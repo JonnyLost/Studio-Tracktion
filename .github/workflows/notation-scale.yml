@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [research/studio-notation-engine-n0]
-    paths: ['.github/workflows/notation-scale.yml', 'tests/notation/IntelScale.js', 'tests/notation/intel.py']
+    paths: ['notation/editor.js', 'notation/score.js', '.github/workflows/notation-scale.yml', 'tests/notation/IntelScale.js', 'tests/notation/intel.py']
 permissions:
   contents: read
 jobs:

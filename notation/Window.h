@@ -3,6 +3,7 @@
 #include "PianoRoll.h"
 #include "Bridge.h"
 #include "Publication.h"
+#include "StepInput.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 
 namespace studio::notation
@@ -48,6 +49,7 @@ private:
     CurrentEdit currentEdit;
     std::function<void(bool)> transport;
     Browser browser;
+    StepInput stepInput;
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<Publication> publication;
     juce::File publisherTools;
@@ -60,7 +62,7 @@ private:
     std::optional<double> lastBeat;
     int scale = -1, textScale = -1, theme = -1;
     bool ensemble = false, linked = false, changed = false;
-    bool startedNavigation = false, pendingInitialScore = false;
+    bool startedNavigation = false, pendingInitialScore = false, midiWasHidden = false;
     std::optional<size_t> tempoHash;
 
     void receive (const juce::var&);

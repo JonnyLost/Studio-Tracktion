@@ -172,11 +172,40 @@ with sync_playwright() as p:
     click('delete')
     assert t.evaluate('sent.at(-1)')==dict(op='delete',id='0',revision='b')
     click('note')
-    t.fill('#pitch','61')
     t.select_option('#duration','5')
-    t.mouse.click(*locate(4))
+    t.mouse.click(*t.evaluate("""()=>{
+        const s=segments.find(s=>s.writtenTick===1920), m=measures.find(m=>m.writtenTick===1920);
+        const band=bandFor(m,m.y+m.sy/2),p=pages[s.page],r=p.el.getBoundingClientRect();
+        return [r.left+s.x*r.width/p.width,r.top+band.y*r.height/p.height];
+    }"""))
     settle()
-    assert t.evaluate('sent.at(-1)')==dict(op='add',id='0',part='P1',start=4,pitch=61,duration=.5,revision='b')
+    entry=t.evaluate('sent.at(-1)')
+    assert entry==dict(op='add',id='',part='P1',start=4,notes=[dict(pitch=77,velocity=100)],
+                      duration=.5,revision='b',audition=True,spelling=''),entry
+    packet['notes'].append(dict(id='pitch',pitch=77,start=4,duration=.5,entry=True))
+    packet['selected']='pitch'
+    packet['revision']='c'
+    t.evaluate('c=>events.clip(c)',packet)
+    settle()
+    assert t.evaluate('entryBeat')==4.5
+    t.focus('#view')
+    t.keyboard.press('G')
+    settle()
+    key_entry=t.evaluate('sent.at(-1)')
+    assert key_entry['op']=='add' and key_entry['start']==4.5 and key_entry['notes']==[dict(pitch=67,velocity=100)],key_entry
+    t.evaluate('events.notice("Entry cancelled.")')
+    t.evaluate('events.midiState(true)')
+    t.evaluate('events.midiChord([{pitch:60,velocity:82},{pitch:64,velocity:91}])')
+    settle()
+    midi_entry=t.evaluate('sent.at(-1)')
+    assert midi_entry['notes']==[dict(pitch=60,velocity=82),dict(pitch=64,velocity=91)] and not midi_entry['audition'],midi_entry
+    t.evaluate('events.notice("Entry cancelled.")')
+    t.focus('#view')
+    t.keyboard.press('R')
+    t.keyboard.press('Enter')
+    settle()
+    assert t.evaluate('entryBeat')==5 and t.evaluate('sent.at(-1)')==midi_entry
+    click('select')
     for action in ('undo','redo'):
         click(action)
         assert t.evaluate('sent.at(-1).op')==action

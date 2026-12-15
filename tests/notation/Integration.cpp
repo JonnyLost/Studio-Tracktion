@@ -57,10 +57,11 @@ int Window::runTest()
     roll.canWritePerformance = [] { return true; };
     roll.setClip (clip);
     roll.selectFromScore (target);
-    Window window (roll, [&] { return edit.get(); }, [&] (bool play)
+    auto* shownEdit = edit.get();
+    Window window (roll, [&] { return shownEdit; }, [&] (bool play)
     {
-        if (play) edit->getTransport().play (false);
-        else edit->getTransport().stop (false, false);
+        if (play) shownEdit->getTransport().play (false);
+        else shownEdit->getTransport().stop (false, false);
     });
     DocumentWindow host ("Studio Notation integration test", Colours::black, 0);
     host.setUsingNativeTitleBar (true);
@@ -269,6 +270,104 @@ int Window::runTest()
         if (note->state["studioScoreId"] == target["studioScoreId"]) retained = note->getNoteNumber() == 75;
     if (! retained) return fail ("linked identity and performed MIDI reopened");
     std::puts ("PASS Studio notation, audio, ensemble routing, region splitting/copy, Piano Roll, seek and project save/reopen");
+    TemporaryFile composedFile (".tracktionedit");
+    auto composed = te::createEmptyEdit (engine, composedFile.getFile());
+    composed->clickTrackEnabled = false;
+    roll.setClip (nullptr);
+    shownEdit = composed.get();
+    const ScopeGuard restoreEdit { [&] { roll.setClip (nullptr); shownEdit = edit.get(); } };
+    window.receive (JSON::parse (R"({"op":"ready"})"));
+    if (! check ("!!engine && !clip && document.getElementById('status').textContent.includes('Select an eligible')"))
+        return fail ("open the composition workspace on an empty Studio project");
+    window.browser.evaluateJavascript (R"JS(
+        document.getElementById('new-score').click();
+        document.getElementById('score-title').value='Morning quartet';
+        document.getElementById('score-template').value='quartet';
+        document.getElementById('score-composer').value='Studio acceptance';
+        document.getElementById('score-bars').value='4';
+        document.getElementById('score-bpm').value='108';
+        document.getElementById('score-setup-form').requestSubmit();
+    )JS");
+    if (! check ("!!(clip?.name==='Morning quartet' && written?.parts.length===4 && pages[0]?.img)"))
+        return fail ("New Score form created a linked quartet");
+    te::MidiClip* first = nullptr;
+    int instrumentTracks = 0;
+    for (auto* t : te::getAudioTracks (*composed))
+        if (t->state.hasProperty ("studioNotationInstrument"))
+        {
+            ++instrumentTracks;
+            if (! dynamic_cast<studio::synth::Plugin*> (t->pluginList[0]) || t->getClips().size() != 1)
+                return fail ("New Score native instrument assignment");
+            if (! first) first = dynamic_cast<te::MidiClip*> (t->getClips()[0]);
+        }
+    if (instrumentTracks != 4 || ! first || first->getSequence().getNumNotes() != 0)
+        return fail ("New Score created four empty MIDI staves");
+    auto& entered = first->getSequence();
+    window.browser.evaluateJavascript (R"JS(
+        document.getElementById('note').click();
+        const firstSegment=segments[0], firstMeasure=measures[0];
+        const firstBand=bandFor(firstMeasure,firstMeasure.y,0);
+        queue(()=>point(firstSegment.page,firstSegment.x,firstBand.y,false));
+    )JS");
+    if (! wait ([&] { return entered.getNumNotes() == 1; }, 100) || entered.getNote (0)->getNoteNumber() != 77)
+        return fail ("staff-based pitch entry created a real Tracktion note");
+    if (! check ("entryBeat===1 && !!document.getElementById('entry-mark')"))
+        return fail ("staff-entry cursor advanced after the edit was acknowledged");
+    window.browser.evaluateJavascript (R"JS(queue(()=>stepByLetter('c',false)))JS");
+    if (! wait ([&] { return entered.getNumNotes() == 2; }, 100) || entered.getNote (1)->getNoteNumber() != 60)
+        return fail ("letter entry created a real Tracktion note");
+    if (! check ("entryBeat===2")) return fail ("keyboard step cursor");
+
+    window.stepInput.injectTestNote (MidiMessage::noteOn (1, 65, (uint8) 79));
+    window.stepInput.injectTestNote (MidiMessage::noteOn (1, 69, (uint8) 102));
+    window.stepInput.injectTestNote (MidiMessage::noteOff (1, 69));
+    window.stepInput.injectTestNote (MidiMessage::noteOff (1, 65));
+    auto chord = window.stepInput.take (Time::getMillisecondCounterHiRes() + 40.0);
+    if (chord.size() != 2) return fail ("MIDI note messages grouped as one step chord");
+    window.send ("midiState", true);
+    window.send ("midiChord", chord);
+    if (! wait ([&] { return entered.getNumNotes() == 4; }, 100))
+        return fail ("MIDI step chord reached Tracktion");
+    if (entered.getNote (2)->getVelocity() != 79 || entered.getNote (3)->getVelocity() != 102
+        || entered.getNote (2)->getStartBeat() != entered.getNote (3)->getStartBeat())
+        return fail ("MIDI step entry preserved velocity and chord onset");
+    if (! check ("entryBeat===3")) return fail ("MIDI step cursor");
+    window.browser.evaluateJavascript ("document.getElementById('undo').click()");
+    if (! wait ([&] { return entered.getNumNotes() == 2; }, 100))
+        return fail ("MIDI chord undid as one transaction");
+    if (! check ("written.events.length===2")) return fail ("MIDI undo refresh");
+    window.browser.evaluateJavascript ("document.getElementById('redo').click()");
+    if (! wait ([&] { return entered.getNumNotes() == 4; }, 100))
+        return fail ("MIDI chord redo");
+    if (! check ("written.events.length===4")) return fail ("MIDI redo refresh");
+    const auto scoreImage = SystemStats::getEnvironmentVariable ("STUDIO_NOTATION_COMPOSITION_SCREENSHOT", {});
+    if (scoreImage.isNotEmpty() && (! studioCaptureScore (scoreImage.toRawUTF8()) ||
+        ! wait ([&] { return File (scoreImage).getSize() > 0; }, 100))) return fail ("composition screenshot");
+    composed->dispatchPendingUpdatesSynchronously();
+    auto& scoreTransport = composed->getTransport();
+    scoreTransport.ensureContextAllocated (true);
+    window.browser.evaluateJavascript ("send('transport')");
+    if (! wait ([&] { return scoreTransport.isPlaying(); }, 80)) return fail ("created score transport start");
+    peak = 0.f;
+    for (int i = 0; i < 100; ++i)
+    {
+        buffer.clear();
+        midi.clear();
+        audio.processBlock (buffer, midi);
+        peak = jmax (peak, buffer.getMagnitude (0, blockSize));
+        if ((i % 12) == 0) MessageManager::getInstance()->runDispatchLoopUntil (2);
+    }
+    scoreTransport.stop (false, false);
+    if (! std::isfinite (peak) || peak < .0005f) return fail ("new score staves are silent");
+    std::printf ("New score native synth peak %.5f after direct notation entry.\n", (double) peak);
+    if (! te::EditFileOperations (*composed).writeToFile (composedFile.getFile(), false))
+        return fail ("save the new score project");
+    auto scoreReopened = te::loadEditFromFile (engine, composedFile.getFile());
+    auto* firstReopened = scoreReopened ? dynamic_cast<te::MidiClip*> (te::findClipForID (*scoreReopened, first->itemID)) : nullptr;
+    if (! firstReopened || firstReopened->getSequence().getNumNotes() != 4
+        || scoreReopened->state.getChildWithName ("STUDIO_COMPOSED_SCORE")["name"].toString() != "Morning quartet")
+        return fail ("reopen the composed score and its four notes");
+    std::puts ("PASS New Score, native instruments, direct staff and keyboard entry, injected MIDI step chord, playback and reopen");
     return 0;
 }
 }
