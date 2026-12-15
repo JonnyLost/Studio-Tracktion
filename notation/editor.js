@@ -569,7 +569,36 @@ function installTraditionalPalette() {
     for(const [id,label,glyph] of [['tie','Tie','Tie'],['slur','Slur','Slur'],['triplet','Triplet','3'],['crescendo','Crescendo','<'],['diminuendo','Diminuendo','>'],['pedal','Pedal','Ped.'],['grace','Grace note','Grace']])
         button(phrasing,label,glyph,()=>$(id).click());
     const hint=document.createElement('p');hint.className='linked';
-    hint.textContent='Select a note in a native sampler region. Apply dynamics generates CC11 gain from the written marks. Existing manual expression is protected. Reapply after editing marks; other techniques and linked spanners remain notation-only or unavailable.';
+    hint.textContent='Select two notes to add a hairpin or slur. Apply dynamics generates native sampler CC11 gain from dynamics and hairpins. Manual expression is protected. Reapply after editing marks. Slurs and techniques are notation-only.';
+    const spans=group('Linked score phrasing',palettes);
+    spans.classList.add('linked');
+    let pendingSpan=null;
+    const spanButtons=[];
+    function markSpan(kind){
+        const id=$('event').value;
+        const note=written?.events.find(e=>e.id===id);
+        if(!clip || !note) return statusText('Select a performed note first.');
+        if(!pendingSpan || pendingSpan.kind!==kind || pendingSpan.revision!==clip.revision){
+            pendingSpan={id,kind,revision:clip.revision};
+            for(const [b,k] of spanButtons)b.setAttribute('aria-pressed',String(k===kind));
+            return statusText('Select the later endpoint, then press the same symbol again.');
+        }
+        const first=written.events.find(e=>e.id===pendingSpan.id);
+        if(!first || first.part!==note.part || note.at<=first.at ||
+            (kind==='slur' && first.voice!==note.voice))
+            return statusText('Choose a later note on the same staff'+(kind==='slur'?' and voice.':'.'));
+        send('span',{id:first.id,end:id,kind});
+        pendingSpan=null;
+        for(const [b] of spanButtons)b.setAttribute('aria-pressed','false');
+    }
+    for(const [kind,glyph] of [['crescendo','<'],['diminuendo','>'],['slur','Slur']])
+        spanButtons.push([button(spans,'Linked '+kind,glyph,()=>markSpan(kind)),kind]);
+    button(spans,'Remove hairpin and slur starting at selected note','Clear span',()=>{
+        pendingSpan=null;
+        for(const [b] of spanButtons)b.setAttribute('aria-pressed','false');
+        if(!$('event').value) return statusText('Select the first note of the marking.');
+        send('clearSpan',{kind:'all'});
+    });
     palettes.append(hint);
     const interpretation=group('Score dynamics playback',palettes);
     interpretation.classList.add('linked','notation-dynamics');

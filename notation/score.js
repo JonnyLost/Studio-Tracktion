@@ -111,6 +111,24 @@ const Score = (() => {
             lanes[voice].at(-1).notes.push(n);
             events.push({...n,voice,part:part.id});
         }
+        const eventById=new Map(events.map(e=>[e.id,e]));
+        const wedges=[], slurs=new Map();
+        let hairpinUntil=-1, slurUntil=-1;
+        const ordered=events.slice().sort((a,b)=>a.at-b.at);
+        for(const event of ordered) {
+            const hairpin=eventById.get(event.hairpinEnd);
+            if(['crescendo','diminuendo'].includes(event.hairpin) && hairpin &&
+                hairpin.at>event.at && event.at>=hairpinUntil) {
+                wedges.push({at:event.at,type:event.hairpin},{at:hairpin.at,type:'stop'});
+                hairpinUntil=hairpin.at;
+            }
+            const slur=eventById.get(event.slurEnd);
+            if(slur && slur.at>event.at && slur.voice===event.voice && event.at>=slurUntil) {
+                const append=(id,type)=>slurs.set(id,(slurs.get(id)||'')+'<slur type="'+type+'" number="1"/>');
+                append(event.id,'start');append(slur.id,'stop');slurUntil=slur.at;
+            }
+        }
+        wedges.sort((a,b)=>a.at-b.at||(a.type==='stop'?-1:1));
         const clef=clefFor(part);
         const clefLine=({G:2,C:3,F:4})[clef];
         const offset=Number(part.transpose)||0;
@@ -133,6 +151,9 @@ const Score = (() => {
                 if(tick>=first && tick<last)
                     xml+=direction(escape(label+' '+timecode),cue?'rehearsal':'words',tick-first);
             }
+            for(const w of wedges) if(w.at>=first && w.at<last)
+                xml+='<direction placement="below"><direction-type><wedge type="'+w.type+'" number="1"/></direction-type>'+
+                    (w.at>first?'<offset>'+(w.at-first)+'</offset>':'')+'</direction>';
             lanes.forEach((lane,voice)=>{
                 if(voice) xml+='<backup><duration>'+(last-first)+'</duration></backup>';
                 let t=first;
@@ -151,9 +172,10 @@ const Score = (() => {
                             if(!from && techniques.has(event?.art)) xml+=direction(escape(event.art));
                             const articulation=!from && /^(staccato|accent|tenuto|strong-accent)$/.test(event?.art)
                                 ? '<articulations><'+event.art+'/></articulations>':'';
+                            const phrasing=!from && event ? (slurs.get(event.id)||'') : '';
                             xml+='<note>'+(k?'<chord/>':'')+(event?pitchXML(event.displayedPitch,event.spelling==='flat'||(!event.spelling && writtenKey(fifths,offset)<0),event.written):'<rest/>')+
                                 '<duration>'+dur+'</duration>'+ties('tie')+'<voice>'+(voice+1)+'</voice><type>'+type+'</type>'+'<dot/>'.repeat(dots)+
-                                (articulation||from||to?'<notations>'+ties('tied')+articulation+'</notations>':'')+'</note>';
+                                (articulation||phrasing||from||to?'<notations>'+ties('tied')+phrasing+articulation+'</notations>':'')+'</note>';
                         }
                         t+=dur;
                     }

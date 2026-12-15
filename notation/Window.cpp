@@ -403,6 +403,11 @@ void Window::snapshot()
                 data->setProperty ("entry", (bool) n->state["studioScoreEntry"]);
                 data->setProperty ("art", n->state["studioWrittenArt"].toString());
                 data->setProperty ("dynamic", n->state["studioWrittenDynamic"].toString());
+                const auto hairpinEnd = n->state["studioHairpinEnd"].toString();
+                const auto slurEnd = n->state["studioSlurEnd"].toString();
+                data->setProperty ("hairpin", n->state["studioHairpinKind"].toString());
+                data->setProperty ("hairpinEnd", hairpinEnd.isNotEmpty() ? label + "/" + hairpinEnd : String());
+                data->setProperty ("slurEnd", slurEnd.isNotEmpty() ? label + "/" + slurEnd : String());
                 notes.add (item);
                 if (selected == n->state) o->setProperty ("selected", id);
             }
@@ -533,6 +538,54 @@ void Window::receive (const var& v)
     if (n && reservedPitch (*c, n->getNoteNumber(), profile)) return send ("notice", "Reserved instrument pitch.");
     auto* um = c->getUndoManager();
     if (! um) return;
+    // N4.3: linked written spans use note IDs scoped to the region.
+    // No musical MIDI events are merged or altered by a written slur.
+    if (op == "span" || op == "clearSpan")
+    {
+        const auto kind = v["kind"].toString();
+        const bool slur = kind == "slur";
+        if (! slur && kind != "crescendo" && kind != "diminuendo" && kind != "all") return;
+        if (! n || ! row) return;
+        if (op == "clearSpan")
+        {
+            um->beginNewTransaction ("Remove written spanners");
+            if (slur || kind == "all") n->state.removeProperty ("studioSlurEnd", um);
+            if (! slur)
+            {
+                n->state.removeProperty ("studioHairpinKind", um);
+                n->state.removeProperty ("studioHairpinEnd", um);
+            }
+            um->beginNewTransaction();
+            return snapshot();
+        }
+        if (kind == "all") return;
+        const auto endpoint = std::find_if (rows.begin(), rows.end(), [&] (const auto& r)
+            { return r.id == v["end"].toString(); });
+        if (endpoint == rows.end() || endpoint->clip != row->clip || endpoint->note.start <= row->note.start)
+            return send ("notice", "Choose a later note in the same region for the end of the marking.");
+        auto* endNote = seq.getNoteFor (endpoint->state);
+        if (! endNote || performed (*endNote) != endpoint->note || designer::isNamedEvent (endNote->state))
+            return send ("notice", "The endpoint changed. Choose the notes again.");
+        const auto endKey = slur ? "studioSlurEnd" : "studioHairpinEnd";
+        for (const auto& other : rows)
+        {
+            if (other.clip != row->clip || other.state == row->state) continue;
+            const auto previousEnd = other.state[endKey].toString();
+            if (previousEnd.isEmpty()) continue;
+            const auto previous = std::find_if (rows.begin(), rows.end(), [&] (const auto& candidate)
+                { return candidate.clip == row->clip && candidate.writtenId == previousEnd; });
+            if (previous != rows.end() && previous->note.start > other.note.start
+                && other.note.start < endpoint->note.start && previous->note.start > row->note.start)
+                return send ("notice", "Overlapping markings of this type are not supported yet.");
+        }
+        um->beginNewTransaction ("Add written spanner");
+        n->state.setProperty ("studioScoreId", row->writtenId, um);
+        endNote->state.setProperty ("studioScoreId", endpoint->writtenId, um);
+        n->state.setProperty (endKey, endpoint->writtenId, um);
+        if (! slur) n->state.setProperty ("studioHairpinKind", kind, um);
+        um->beginNewTransaction();
+        return snapshot();
+    }
     // N4.4 first explicit interpretation path: native sampler CC11 controls
     // amplitude in SamplerEngine. Do not infer CC1, keyswitches or external
     // instrument bindings. Only an explicitly applied, unambiguous single
@@ -541,12 +594,12 @@ void Window::receive (const var& v)
     {
         constexpr auto generated = "studioNotationGeneratedDynamics";
         const bool apply = op == "applyDynamics";
-        Array<te::MidiControllerEvent*> owned;
+        Array<ValueTree> owned;
         bool manualExpression = false;
         for (auto* event : seq.getControllerEvents())
         {
             if (event->getType() != 11) continue;
-            if ((bool) event->state[generated]) owned.add (event);
+            if ((bool) event->state[generated]) owned.add (event->state);
             else manualExpression = true;
         }
         std::map<double, int> plan;
@@ -571,18 +624,69 @@ void Window::receive (const var& v)
                 if (! inserted && item->second != found->second)
                     return send ("notice", "Different written dynamics at one onset need separate tracks.");
             }
+            struct Ramp { double begin, end; bool up; };
+            std::vector<Ramp> ramps;
+            std::map<String, te::MidiNote*> anchors;
+            std::set<String> ambiguous;
+            for (auto* note : seq.getNotes())
+            {
+                if (designer::isNamedEvent (note->state)) continue;
+                const auto id = note->state["studioScoreId"].toString();
+                if (id.isNotEmpty() && ! anchors.emplace (id, note).second) ambiguous.insert (id);
+            }
+            for (auto* note : seq.getNotes())
+            {
+                if (designer::isNamedEvent (note->state)) continue;
+                const auto kind = note->state["studioHairpinKind"].toString();
+                if (kind != "crescendo" && kind != "diminuendo") continue;
+                const auto id = note->state["studioHairpinEnd"].toString();
+                const auto target = anchors.find (id);
+                const double begin = note->getStartBeat().inBeats();
+                if (id.isEmpty() || ambiguous.count (id) || target == anchors.end())
+                    return send ("notice", "A hairpin endpoint is missing or ambiguous. Repair the marking before applying dynamics.");
+                const double end = target->second->getStartBeat().inBeats();
+                if (end <= begin || ! designer::fits (*c, begin) || ! designer::fits (*c, end))
+                    return send ("notice", "A hairpin must end at a later note inside the region.");
+                ramps.push_back ({ begin, end, kind == "crescendo" });
+            }
+            std::sort (ramps.begin(), ramps.end(), [] (const auto& a, const auto& b) { return a.begin < b.begin; });
+            double previousEnd = -1;
+            for (const auto& ramp : ramps)
+            {
+                if (ramp.begin < previousEnd)
+                    return send ("notice", "Overlapping hairpins require separate tracks.");
+                previousEnd = ramp.end;
+                const auto next = plan.upper_bound (ramp.begin);
+                if (next != plan.end() && next->first < ramp.end)
+                    return send ("notice", "A written dynamic lies inside a hairpin. Split the marking at that note.");
+                const int from = next == plan.begin() ? 86 : std::prev (next)->second;
+                const auto explicitEnd = plan.find (ramp.end);
+                const int to = explicitEnd == plan.end() ? jlimit (1, 127, from + (ramp.up ? 24 : -24)) : explicitEnd->second;
+                if ((ramp.up && to <= from) || (! ramp.up && to >= from))
+                    return send ("notice", "The hairpin direction conflicts with its ending dynamic or has no remaining range.");
+                const int steps = jlimit (1, 512, (int) std::ceil ((ramp.end - ramp.begin) * 8.0));
+                for (int i = 0; i <= steps; ++i)
+                {
+                    const double fraction = (double) i / steps;
+                    const double beat = i == steps ? ramp.end : ramp.begin + fraction * (ramp.end - ramp.begin);
+                    plan[beat] = (int) std::round (from + fraction * (to - from));
+                }
+                if (plan.size() > 8192) return send ("notice", "Too many generated expression points in this region.");
+            }
             if (plan.empty())
-                return send ("notice", "Add a written dynamic first. Use Clear generated dynamics to remove earlier output.");
+                return send ("notice", "Add a written dynamic or hairpin first. Use Clear generated dynamics to remove earlier output.");
             // A bounded initial value makes a preceding unmarked passage
             // independent of the previous transport run. Explicit marks at
             // the clip start take precedence.
             if (! designer::fits (*c, source->begin))
                 return send ("notice", "This region's initial expression position is unsupported.");
-            plan.try_emplace (source->begin, 127);
+            plan.try_emplace (source->begin, 86);
         }
         if (owned.isEmpty() && plan.empty()) return send ("notice", "No score-generated dynamics to clear.");
         um->beginNewTransaction (apply ? "Apply written dynamics" : "Clear score-generated dynamics");
-        for (auto* event : owned) seq.removeControllerEvent (*event, um);
+        for (const auto& state : owned)
+            for (auto* event : seq.getControllerEvents())
+                if (event->state == state) { seq.removeControllerEvent (*event, um); break; }
         for (const auto& [beat, level] : plan)
         {
             auto* event = seq.addControllerEvent (te::BeatPosition::fromBeats (beat), 11, level << 7, um);
@@ -679,7 +783,22 @@ void Window::receive (const var& v)
                 return send ("notice", "That pitch overlaps another event. The chord was not entered.");
     }
     um->beginNewTransaction ("Studio Notation");
-    if (op == "delete") { seq.removeNote (*n, um); n = nullptr; }
+    if (op == "delete")
+    {
+        for (auto* other : seq.getNotes())
+        {
+            if (other == n) continue;
+            if (other->state["studioSlurEnd"].toString() == row->writtenId)
+                other->state.removeProperty ("studioSlurEnd", um);
+            if (other->state["studioHairpinEnd"].toString() == row->writtenId)
+            {
+                other->state.removeProperty ("studioHairpinEnd", um);
+                other->state.removeProperty ("studioHairpinKind", um);
+            }
+        }
+        seq.removeNote (*n, um);
+        n = nullptr;
+    }
     else if (op == "add")
     {
         for (const auto& entry : entries)

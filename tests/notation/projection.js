@@ -58,4 +58,19 @@ const enharmonic=Score.projection({...clip,notes:[{id:'f',start:0,duration:1,pit
 assert.ok(enharmonic.xml.includes('<step>E</step><alter>1</alter><octave>4</octave>'));
 assert.equal(Score.writtenKey(0,2),2);
 console.log('PASS staff pitch, written key, score metadata and double-dotted 128th duration');
+const spanFixture={...clip,notes:[
+    {id:'start',start:0,duration:1,pitch:60,hairpin:'crescendo',hairpinEnd:'end',slurEnd:'end'},
+    {id:'middle',start:1,duration:1,pitch:62},
+    {id:'end',start:4,duration:1,pitch:64}
+]};
+const untouched=JSON.stringify(spanFixture);
+const spanXml=Score.projection(spanFixture).xml;
+assert.ok(spanXml.includes('<wedge type="crescendo" number="1"/>'));
+assert.ok(spanXml.includes('<wedge type="stop" number="1"/>'));
+assert.ok(spanXml.includes('<slur type="start" number="1"/>'));
+assert.ok(spanXml.includes('<slur type="stop" number="1"/>'));
+assert.equal(JSON.stringify(spanFixture),untouched);
+const missing=Score.projection({...spanFixture,notes:spanFixture.notes.slice(0,2)}).xml;
+assert.ok(!missing.includes('<wedge') && !missing.includes('<slur'));
+console.log('PASS persistent endpoint projection and missing-anchor protection');
 console.log('PASS projection, display quantisation, escaping, chords, voices, rests, ties and meter');
