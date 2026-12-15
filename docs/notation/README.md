@@ -1,6 +1,6 @@
 # Studio Notation · N0B–N2 research
 
-[N4 expressive playback, New Score instruments and December 16 acceptance](n4/README.md) · [N3 score-first composition and acceptance](n3/README.md)
+[N4.8 direct score manipulation and acceptance](n4.8/README.md) · [N4 expressive playback, New Score instruments and December 16 acceptance](n4/README.md) · [N3 score-first composition and acceptance](n3/README.md)
 
 Department 04 · Composition & Film Scoring · December 15, 2026
 

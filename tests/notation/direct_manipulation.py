@@ -139,5 +139,83 @@ with sync_playwright() as playwright:
     assert command()["op"] == "clearSpan" and command()["kind"] == "crescendo"
     page.keyboard.press("Escape")
     assert not selected() and page.locator(".score-span-handle").count() == 0
+    violin[0]["hairpinEnd"]="region0/24"
+    packet["revision"]="across-systems"
+    deliver()
+    page.get_by_role("button", name="Pages", exact=True).click()
+    settle()
+    location("region0/0", True)
+    assert page.locator('.score-span-target[data-span="region0/pin"]').count() >= 2
+    span_start = page.locator('.score-span-target[data-span="region0/pin"]').first
+    bounds = span_start.bounding_box()
+    assert bounds
+    page.evaluate("document.querySelector('.score-span-target').dispatchEvent(new PointerEvent('pointerdown',{button:0,bubbles:true,pointerId:31,clientX:document.querySelector('.score-span-target').getBoundingClientRect().left+25,clientY:document.querySelector('.score-span-target').getBoundingClientRect().top+5}))")
+    assert page.evaluate("ScoreInteraction.selection.span") == "region0/pin"
+    page.evaluate("ScoreInteraction.cancelDrag()")
+
+    # A whole marking may move to a pair of onsets that preserves its duration.
+    violin[0]["hairpinEnd"]="region0/3"
+    packet["revision"]="move-whole"
+    deliver()
+    location("region0/0", True)
+    bounds = page.locator('.score-span-target[data-span="region0/pin"]').first.bounding_box()
+    start = (bounds["x"]+bounds["width"]*.5, bounds["y"]+bounds["height"]*.5)
+    target = location("region0/4")
+    drag(start,(target[0],start[1]))
+    assert command()["op"] == "span" and command()["previous"] == "region0/0", command()
+    assert command()["id"] != "region0/0" and command()["end"] != "region0/3", command()
+
+    violin[0].pop("hairpin")
+    violin[0].pop("hairpinEnd")
+    packet["revision"]="placement"
+    deliver()
+    page.focus("#view")
+    page.keyboard.press("Escape")
+    page.get_by_role("button", name="Diminuendo", exact=True).click()
+    click_note("region0/2")
+    assert command()["op"] == "span" and command()["kind"] == "diminuendo" and command()["id"] == "region0/2"
+    page.focus("#view")
+    page.keyboard.press("Escape")
+    page.get_by_role("button", name="fermata", exact=True).click()
+    click_note("region0/1")
+    assert command()["op"] == "art" and command()["id"] == "region0/1" and command()["value"] == "fermata"
+
+    # Objects on several staves remain independent of the time-range overlay.
+    page.focus("#view")
+    page.keyboard.press("Escape")
+    a, b = location("region0/0",True), location("region1/1")
+    drag((min(a[0],b[0])-6,a[1]-7),(max(a[0],b[0])+6,b[1]+7))
+    assert {"region0/0","region0/1","region1/0","region1/1"}.issubset(selected()), selected()
+    assert page.evaluate("!ScoreInteraction.selection.range")
+    page.focus("#view")
+    page.keyboard.press("Meta+a")
+    assert len(selected()) == 192
+    page.keyboard.press("Escape")
+
+    violin.append(dict(id="region0/chord",pitch=81,start=0,duration=1,entry=True,velocity=92))
+    packet["revision"]="chord"
+    deliver()
+    location("region0/0",True)
+    click_note("region0/0","Alt")
+    assert set(selected()) == {"region0/0","region0/chord"}, selected()
+    page.focus("#view")
+    page.keyboard.press("Meta+c")
+    page.evaluate("tool('note');entryBeat=8")
+    page.keyboard.press("Meta+v")
+    pasted = command()
+    assert pasted["op"] == "pasteNotes" and pasted["part"] == "staff0" and pasted["start"] == 8
+    assert {(n["pitch"],n["velocity"],n["start"]) for n in pasted["notes"]} == {(74,91,0),(81,92,0)}
+    page.get_by_role("button", name="Select", exact=True).click()
+    page.focus("#view")
+    page.keyboard.press("Escape")
+    target = location("region0/6",True)
+    glyph = page.get_by_role("button", name="pizzicato", exact=True).bounding_box()
+    page.mouse.move(glyph["x"]+glyph["width"]/2,glyph["y"]+glyph["height"]/2)
+    page.mouse.down()
+    page.mouse.move(*target,steps=12)
+    page.mouse.move(*target)
+    page.mouse.up()
+    settle()
+    assert command()["op"] == "art" and command()["id"] == "region0/6" and command()["value"] == "pizzicato", command()
     assert not errors, errors
-    print("PASS quartet rectangular selection, range, additive toggle, bulk accent, graphical hairpin resize across bars and layout/zoom persistence")
+    print("PASS quartet rectangular selection, range, additive toggle, bulk accent, graphical hairpin resize, cross-system hit targets, whole marking movement, placement and layout/zoom persistence")
