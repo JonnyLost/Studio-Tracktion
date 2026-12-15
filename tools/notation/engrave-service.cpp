@@ -2,9 +2,11 @@
 // Standalone helper for trusted test documents in a private working directory.
 // The client owns the directory and submits one request at a time.
 #include <cerrno>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <sys/stat.h>
 
 import loia.core;
@@ -35,6 +37,23 @@ bool number (const char* text, loia::u64& out)
     return errno == 0 && *end == 0;
 }
 
+bool coordinate (const char* text, double& out)
+{
+    if (! text || ! *text) return false;
+    char* end = nullptr;
+    errno = 0;
+    out = strtod (text, &end);
+    return errno == 0 && *end == 0 && std::isfinite (out);
+}
+
+void printNote (const engrave::ElementInfo& note)
+{
+    const auto id = engrave::to_string (note.id);
+    const auto& box = *note.box;
+    printf ("1 OK %.*s %d %d %d %.6f %.6f %.6f %.6f\n", static_cast<int> (id.size()), id.data(),
+            note.staff, note.voice, box.page, box.x, box.y, box.width, box.height);
+}
+
 bool write (const char* temp, const char* name, loia::Span<const loia::u8> bytes)
 {
     return engrave::fs::write_file_bytes (temp, bytes) && rename (temp, name) == 0;
@@ -45,6 +64,8 @@ struct Service
     engrave::Engine& engine;
     loia::Optional<loia::Box<engrave::Document>> document;
     loia::u64 generation = 0;
+    loia::Optional<engrave::QueryResult> hitGeometry;
+    loia::u64 hitRevision = 0, hitStart = 0, hitCount = 0;
 
     const char* open (const char* path)
     {
@@ -54,6 +75,7 @@ struct Service
         auto outline = (*opened)->outline();
         if (! outline) return "outline";
         document = loia::move (*opened);
+        hitGeometry = loia::nullopt;
         ++generation;
         printf ("1 OK %llu %llu %zu %d\n", static_cast<unsigned long long> (generation),
                 static_cast<unsigned long long> ((*document)->revision()),
@@ -81,11 +103,46 @@ struct Service
             auto notes = doc.query ({ .types = loia::Vec<loia::String>::of ("Note"),
                                       .first_measure = 0, .measure_count = 1, .layout_boxes = true, .limit = 1 });
             if (! notes || notes->elements.empty() || ! notes->elements.front().box) return "query";
-            const auto& note = notes->elements.front();
-            const auto id = engrave::to_string (note.id);
-            const auto& box = *note.box;
-            printf ("1 OK %.*s %d %d %d %.6f %.6f %.6f %.6f\n", static_cast<int> (id.size()), id.data(),
-                    note.staff, note.voice, box.page, box.x, box.y, box.width, box.height);
+            printNote (notes->elements.front());
+            return nullptr;
+        }
+        if (strcmp (verb, "HIT") == 0)
+        {
+            loia::u64 page = 0, start = 0, count = 0;
+            double x = 0, y = 0;
+            if (! number (token, page) || page > 1024
+                || ! number (strtok_r (nullptr, " ", &rest), start) || start > static_cast<loia::u64> (std::numeric_limits<int>::max() - 8)
+                || ! number (strtok_r (nullptr, " ", &rest), count) || count == 0 || count > 8
+                || ! coordinate (strtok_r (nullptr, " ", &rest), x)
+                || ! coordinate (strtok_r (nullptr, " ", &rest), y) || strtok_r (nullptr, " ", &rest))
+                return "hit-arguments";
+            if (! hitGeometry || hitRevision != revision || hitStart != start || hitCount != count)
+            {
+                auto notes = doc.query ({ .types = loia::Vec<loia::String>::of ("Note"),
+                    .first_measure = static_cast<int> (start), .measure_count = static_cast<int> (count),
+                    .layout_boxes = true });
+                if (! notes) return "query";
+                // Retain just one measure window and invalidate it on the next edit.
+                hitGeometry = loia::move (*notes);
+                hitRevision = revision;
+                hitStart = start;
+                hitCount = count;
+            }
+            const engrave::ElementInfo* hit = nullptr;
+            double distance = 0;
+            for (const auto& note : hitGeometry->elements)
+            {
+                if (! note.box) continue;
+                const auto& box = *note.box;
+                if (box.page != static_cast<int> (page) || x < box.x || x > box.x + box.width
+                    || y < box.y || y > box.y + box.height || box.width <= 0 || box.height <= 0) continue;
+                const double dx = (x - box.x) / box.width - 0.5;
+                const double dy = (y - box.y) / box.height - 0.5;
+                const double next = dx * dx + dy * dy;
+                if (! hit || next < distance) { hit = &note; distance = next; }
+            }
+            if (hit) printNote (*hit);
+            else puts ("1 OK NONE");
             return nullptr;
         }
         if (strcmp (verb, "PITCH") == 0)
@@ -102,6 +159,7 @@ struct Service
             if (batch.ops.empty()) return "empty-batch";
             auto edited = doc.edit (batch, engrave::EditOptions { .expected_revision = revision });
             if (! edited || edited->rejection || edited->applied != batch.ops.size()) return "atomic-edit";
+            hitGeometry = loia::nullopt;
             printf ("1 OK %llu\n", static_cast<unsigned long long> (edited->revision));
             return nullptr;
         }

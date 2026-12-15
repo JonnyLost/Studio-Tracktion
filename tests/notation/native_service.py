@@ -57,6 +57,10 @@ def timed(request, command):
     return result, (perf_counter() - start)*1000
 
 
+def center(start, size):
+    return float(start) + float(size)/2
+
+
 def export_pitch(request, generation, revision, folder):
     request(f"XML {generation} {revision}")
     root = ET.parse(folder/"score.musicxml")
@@ -76,7 +80,11 @@ with tempfile.TemporaryDirectory() as directory:
             _, first = timed(call, f"PAGE {generation} {revision} 0")
             svg = ET.parse(work/"page.svg").getroot()
             assert svg.tag.endswith("svg")
-            first_note, *_ = call(f"FIRST {generation} {revision}")
+            first_note, staff, voice, page, x, y, width, height = call(f"FIRST {generation} {revision}")
+            point = f"{page} 0 1 {center(x,width):.6f} {center(y,height):.6f}"
+            assert call(f"HIT {generation} {revision} {point}")[:4] == [first_note, staff, voice, page]
+            assert call(f"HIT {generation} {revision} {page} 0 1 0 0") == ["NONE"]
+            call(f"HIT {generation} {revision} {page} 0 1 nan 0", error="hit-arguments")
             assert int(call(f"BARS {generation} {revision}")[0]) == 8
             original = export_pitch(call, generation, revision, work)
             assert original == 74, original
@@ -85,6 +93,12 @@ with tempfile.TemporaryDirectory() as directory:
             for i in range(8):
                 (updated,), command = timed(call, f"PITCH {generation} {revision} {first_note} 75")
                 assert int(updated) > int(revision)
+                if i == 0:
+                    call(f"HIT {generation} {revision} {point}", error="stale")
+                    _, _, _, page, x, y, width, height = call(f"FIRST {generation} {updated}")
+                    moved = f"{page} 0 1 {center(x,width):.6f} {center(y,height):.6f}"
+                    assert moved != point
+                    assert call(f"HIT {generation} {updated} {moved}")[0] == first_note
                 _, redraw = timed(call, f"PAGE {generation} {updated} 0")
                 edits.append(command + redraw)
                 commands.append(command)
@@ -111,6 +125,31 @@ with tempfile.TemporaryDirectory() as directory:
         assert (parts, measures) == ("100", "8")
         assert call(f"FIRST {generation} {revision}")[0] == first_note
         assert export_pitch(call, generation, revision, work) == 75
+        # Different notes on the same chord share an onset and horizontal
+        # position. Locate each note by vertical geometry and edit only one.
+        (work/"input.musicxml").write_text("""<score-partwise version="4.0">
+          <part-list><score-part id="P1"><part-name>Flute</part-name></score-part></part-list>
+          <part id="P1"><measure number="1"><attributes><divisions>1</divisions>
+          <time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef>
+          </attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>
+          <type>whole</type></note><note><chord/><pitch><step>C</step><octave>5</octave></pitch>
+          <duration>4</duration><type>whole</type></note></measure></part></score-partwise>""")
+        new_generation, revision, _, _ = call("LOAD")
+        note, _, _, page, x, y, w, h = call(f"FIRST {new_generation} {revision}")
+        call(f"HIT {generation} {revision} {page} 0 1 0 0", error="stale")
+        call(f"HIT {new_generation} {revision} {page} 0 9 0 0", error="hit-arguments")
+        found = set()
+        for offset in range(-8, 9):
+            point = f"{page} 0 1 {center(x,w):.6f} {center(y,h)+offset*float(h)/2:.6f}"
+            reply = call(f"HIT {new_generation} {revision} {point}")
+            if reply != ["NONE"]:
+                found.add(reply[0])
+        assert len(found) == 2 and note in found, found
+        selected, = found - {note}
+        edited, = call(f"PITCH {new_generation} {revision} {selected} 67")
+        call(f"XML {new_generation} {edited}")
+        pitches = ET.parse(work/"score.musicxml").findall(".//pitch")
+        assert sorted(pitch.findtext("step") for pitch in pitches) == ["C", "G"]
         call("QUIT")
         assert child.wait(timeout=5) == 0
 usage = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -119,4 +158,4 @@ usage = resource.getrusage(resource.RUSAGE_CHILDREN)
 divisor = 1024*1024 if sys.platform == "darwin" else 1024
 print("NATIVE_TOTAL", json.dumps(dict(peakChildMiB=round(usage.ru_maxrss/divisor,1),
       childCPUSeconds=round(usage.ru_utime+usage.ru_stime,2))))
-print("PASS native protocol, measure and note geometry, atomic edits, stale rejection, SVG, MusicXML and crash recovery")
+print("PASS native protocol, measure geometry, note hit-testing, atomic edits, stale rejection, SVG, MusicXML and crash recovery")

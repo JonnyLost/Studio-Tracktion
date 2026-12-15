@@ -8,12 +8,15 @@ A pinned Engrave executable owns one score at a time and reads sequential newlin
 | `1 LOAD` | Open `input.musicxml`, return generation, revision, part count and measure count |
 | `1 RESUME` | Open `checkpoint.mscz` after process replacement |
 | `1 FIRST generation revision` | Return first note ID, staff, voice, page and layout box at 1200 DPI |
+| `1 HIT generation revision page startMeasure measureCount x y` | Resolve a note by its page-local box within a window of up to eight measures. Returns the same geometry as FIRST or NONE |
 | `1 BARS generation revision` | Return measure count and first measure geometry |
 | `1 PITCH generation revision id MIDI [id MIDI ...]` | Apply one atomic batch of up to 16 pitch changes and return the new revision |
 | `1 PAGE generation revision page` | Write one bounded `page.svg` and report byte count |
 | `1 XML generation revision` | Write bounded interchange MusicXML |
 | `1 SAVE generation revision` | Write and rename a bounded native checkpoint |
 | `1 QUIT` | End the session |
+
+HIT uses the same 1200-DPI layout units as FIRST. It caches one bounded measure window for the current revision and discards the cache after a successful edit or load. When note boxes overlap, the nearest normalized box center takes precedence. The query operates on note bounds. An SVG client still needs to map its view coordinates to the layout units.
 
 The caller supplies the pinned font/resource directory as the executable's only command-line argument. Documents and output are size-bounded. Protocol validation rejects stale generations and revisions. Reopening a checkpoint preserves native note handles but starts a fresh session and revision sequence. The caller must discard replies and handles owned by the dead process and bind against the new session. A checkpoint acknowledgement protects against helper termination after the rename. Filesystem power-loss durability, process sandboxing, asynchronous cancellation and multiple simultaneous document ownership remain open.
 

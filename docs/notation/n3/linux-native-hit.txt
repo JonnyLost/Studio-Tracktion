@@ -1,0 +1,6 @@
+NATIVE_PHASE {"staves": 10, "loadMs": 8.7, "firstSvgMs": 46.8, "editMedianMs": 34.2, "editP95Ms": 38.4, "commandMedianMs": 0.6}
+NATIVE_PHASE {"staves": 30, "loadMs": 22.1, "firstSvgMs": 144.4, "editMedianMs": 129.3, "editP95Ms": 177.5, "commandMedianMs": 1.2}
+NATIVE_PHASE {"staves": 60, "loadMs": 33.3, "firstSvgMs": 388.3, "editMedianMs": 378.1, "editP95Ms": 447.0, "commandMedianMs": 2.8}
+NATIVE_PHASE {"staves": 100, "loadMs": 54.6, "firstSvgMs": 987.2, "editMedianMs": 788.3, "editP95Ms": 896.8, "commandMedianMs": 4.5}
+NATIVE_TOTAL {"peakChildMiB": 71.0, "childCPUSeconds": 15.47}
+PASS native protocol, measure geometry, note hit-testing, atomic edits, stale rejection, SVG, MusicXML and crash recovery
