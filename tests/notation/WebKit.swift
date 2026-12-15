@@ -21,6 +21,10 @@ final class TestHost: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
         task.didFinish()
     }
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        print("WebKit content process terminated")
+        exit(5)
+    }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         webView.callAsyncJavaScript("""
             if (typeof serial==='undefined') throw Error(document.body.innerText);
@@ -60,5 +64,12 @@ view.navigationDelegate = host
 window.contentView = view
 window.orderFrontRegardless()
 view.load(URLRequest(url: URL(string: "juce://juce.backend/")!))
-DispatchQueue.main.asyncAfter(deadline: .now()+90) { print("WebKit timeout"); exit(4) }
+DispatchQueue.main.asyncAfter(deadline: .now()+210) {
+    print("WebKit timeout")
+    view.evaluateJavaScript("document.getElementById('status').textContent") { status, _ in
+        print(status ?? "Score status unavailable")
+        exit(4)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now()+2) { exit(4) }
+}
 application.run()

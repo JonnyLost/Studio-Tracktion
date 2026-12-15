@@ -4,6 +4,7 @@
 #include "StudioSynth.h"
 #include "StudioInstrumentCatalogData.h"
 #include "UniversalInstrumentCatalog.h"
+#include <map>
 
 namespace studio::notation
 {
@@ -52,10 +53,24 @@ inline juce::Result createScore (tracktion::Edit& edit, const juce::var& request
                                       || (denominator == 8 && numerator == 6)))
         return Result::fail ("Enter a valid title, ensemble, meter, key, tempo and measure count.");
 
-    for (auto* track : te::getAudioTracks (edit))
+    for (auto* track : te::getClipTracks (edit))
         if (! track->getClips().isEmpty())
             return Result::fail ("Create an empty Studio project before starting a new score.");
+    for (auto* track : te::getAudioTracks (edit))
+        for (auto* slot : track->getClipSlotList().getClipSlots())
+            if (slot->getClip() != nullptr)
+                return Result::fail ("Create an empty Studio project before starting a new score.");
+    const auto hasAutomation = [] (const auto& self, const ValueTree& node) -> bool
+    {
+        if (node.hasType ("AUTOMATIONCURVE") && node.getChildWithName ("POINT").isValid()) return true;
+        for (const auto& child : node)
+            if (self (self, child)) return true;
+        return false;
+    };
+    if (hasAutomation (hasAutomation, edit.state))
+        return Result::fail ("Create an empty Studio project before starting a new score.");
     if (edit.state.getChildWithName ("STUDIO_COMPOSED_SCORE").isValid()
+        || edit.state.getChildWithName ("STUDIO_NOTATION_SCORE").isValid()
         || edit.tempoSequence.getTempos().size() != 1 || edit.tempoSequence.getTimeSigs().size() != 1)
         return Result::fail ("An existing score or tempo map is already present.");
 
@@ -84,7 +99,8 @@ inline juce::Result createScore (tracktion::Edit& edit, const juce::var& request
         return Result::fail ("Studio could not create the score tracks. No score was added.");
     };
     const te::BeatPosition zero;
-    edit.tempoSequence.getTempoAt (zero).setBpm (bpm);
+    auto& tempo = edit.tempoSequence.getTempoAt (zero);
+    tempo.set (zero, bpm, tempo.getCurve(), false);
     auto& signature = edit.tempoSequence.getTimeSigAt (zero);
     signature.numerator = numerator;
     signature.denominator = denominator;

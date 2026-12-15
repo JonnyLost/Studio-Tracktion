@@ -399,6 +399,7 @@ void Window::snapshot()
                 data->setProperty ("writtenDuration", nominal);
                 data->setProperty ("spelling", n->state["studioWrittenSpelling"].toString());
                 data->setProperty ("pitch", note.pitch);
+                data->setProperty ("written", n->state["studioWrittenPitch"].toString());
                 data->setProperty ("entry", (bool) n->state["studioScoreEntry"]);
                 data->setProperty ("art", n->state["studioWrittenArt"].toString());
                 data->setProperty ("dynamic", n->state["studioWrittenDynamic"].toString());
@@ -555,7 +556,7 @@ void Window::receive (const var& v)
             if (noteart::assigned (event->state))
                 return send ("notice", "Use Piano Roll to edit clips with generated switches.");
     }
-    struct Entry { Note note; int velocity; };
+    struct Entry { Note note; int velocity; String written; };
     std::vector<Entry> entries;
     if (op == "add")
     {
@@ -572,7 +573,8 @@ void Window::receive (const var& v)
             if (std::any_of (entries.begin(), entries.end(), [pitch] (const auto& e) { return e.note.pitch == pitch; }))
                 return false;
             entries.push_back ({ { (double) v["start"] - source->offset, (double) v["duration"], pitch },
-                                ! item["velocity"].isVoid() ? jlimit (1,127,(int) item["velocity"]) : 100 });
+                                ! item["velocity"].isVoid() ? jlimit (1,127,(int) item["velocity"]) : 100,
+                                item["written"].toString().substring (0, 5) });
             return true;
         };
         if (notes)
@@ -618,6 +620,7 @@ void Window::receive (const var& v)
                              te::BeatDuration::fromBeats (entry.note.length), entry.velocity, 0, um);
             n->state.setProperty ("studioScoreEntry", true, um);
             n->state.setProperty ("studioScoreId", Uuid().toString(), um);
+            if (entry.written.isNotEmpty()) n->state.setProperty ("studioWrittenPitch", entry.written, um);
             if (v["spelling"].toString() == "flat") n->state.setProperty ("studioWrittenSpelling", "flat", um);
         }
     }
@@ -627,7 +630,11 @@ void Window::receive (const var& v)
             n->setStartAndLength (te::BeatPosition::fromBeats (target.start), te::BeatDuration::fromBeats (target.length), um);
         if (target.pitch != row->note.pitch) n->setNoteNumber (target.pitch, um);
     }
-    else if (op == "spelling") n->state.setProperty ("studioWrittenSpelling", value, um);
+    else if (op == "spelling")
+    {
+        n->state.removeProperty ("studioWrittenPitch", um);
+        n->state.setProperty ("studioWrittenSpelling", value, um);
+    }
     else if (op == "writtenDuration") n->state.setProperty ("studioWrittenDuration", value.getDoubleValue(), um);
     else n->state.setProperty (op == "art" ? "studioWrittenArt" : "studioWrittenDynamic", value, um);
     if (n && row) n->state.setProperty ("studioScoreId", row->writtenId, um);

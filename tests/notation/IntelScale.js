@@ -21,6 +21,7 @@ queue(async()=>{
     };
     try {
         for (const n of [10,30,60,100]) {
+            statusText('Benchmark · '+n+' staves');
             const bytes=new TextEncoder().encode(tall(n));
             const startEpochMs=Date.now();
             await engine.rpc('destroy',[]);

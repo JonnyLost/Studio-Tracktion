@@ -38,18 +38,22 @@ public:
 
     juce::Array<juce::var> take (double now)
     {
-        const juce::SpinLock::ScopedLockType lock (mutex);
+        std::array<int,128> chord;
+        {
+            const juce::SpinLock::ScopedLockType lock (mutex);
+            if (count == 0 || now - lastEvent < (held == 0 ? 35.0 : 180.0)) return {};
+            chord = velocity;
+            reset();
+        }
         juce::Array<juce::var> result;
-        if (count == 0 || now - lastEvent < (held == 0 ? 35.0 : 180.0)) return result;
         for (int pitch = 0; pitch < 128; ++pitch)
-            if (const int value = velocity[(size_t) pitch]; value != 0)
+            if (const int value = chord[(size_t) pitch]; value != 0)
             {
                 juce::var note (new juce::DynamicObject());
                 note.getDynamicObject()->setProperty ("pitch", pitch);
                 note.getDynamicObject()->setProperty ("velocity", value);
                 result.add (std::move (note));
             }
-        reset();
         return result;
     }
 

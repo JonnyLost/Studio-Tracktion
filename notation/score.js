@@ -20,29 +20,41 @@ const Score = (() => {
         if(result< -7) result+=12;
         return result;
     }
-    function naturalPitch(step,octave,accidental,fifths=0) {
+    function namedPitch(step,octave,accidental,fifths=0) {
         if(accidental==='key') {
             const letter=letters[step];
             accidental=fifths>0 && 'FCGDAEB'.slice(0,fifths).includes(letter)?1:
                 fifths<0 && 'BEADGCF'.slice(0,-fifths).includes(letter)?-1:0;
         }
-        return (octave+1)*12+natural[step]+Number(accidental);
+        const alter=Number(accidental);
+        return {pitch:(octave+1)*12+natural[step]+alter,
+            written:letters[step]+({[-1]:'b',0:'',1:'#'})[alter]+octave};
     }
     function clefFor(part) {
         if(['G','C','F'].includes(part.clef)) return part.clef;
         return part.notes.length && part.notes.reduce((sum,n)=>sum+n.pitch,0)/part.notes.length<57?'F':'G';
     }
-    function staffPitch(band,y,clef,accidental,fifths) {
+    function staffNote(band,y,clef,accidental,fifths) {
         if(!(band?.height>0)) return null;
         // Top lines F5, G4 and A3 for treble, alto and bass.
         const top={G:5*7+3,C:4*7+4,F:3*7+5}[clef];
         const degree=top+Math.round((band.y-y)*8/band.height);
-        return naturalPitch((degree%7+7)%7,Math.floor(degree/7),accidental,fifths);
+        return namedPitch((degree%7+7)%7,Math.floor(degree/7),accidental,fifths);
     }
-    function pitchXML(pitch, flat=false) {
-        const key=(flat?flats:names)[pitch % 12];
-        return '<pitch><step>'+key[0]+'</step>'+(key.length>1?(flat?'<alter>-1</alter>':'<alter>1</alter>'):'')+
-            '<octave>'+(Math.floor(pitch/12)-1)+'</octave></pitch>';
+    function spelling(pitch,flat,written='') {
+        const match=/^([A-G])([#b]?)(-?\d)$/.exec(written);
+        if(match) {
+            const [,step,accidental,octave]=match;
+            const alter=accidental==='#'?1:accidental==='b'?-1:0;
+            if(namedPitch(letters.indexOf(step),Number(octave),alter).pitch===pitch) return written;
+        }
+        return name(pitch,flat);
+    }
+    function pitchXML(pitch,flat=false,written='') {
+        const [,step,accidental,octave]=/^([A-G])([#b]?)(-?\d+)$/.exec(spelling(pitch,flat,written));
+        return '<pitch><step>'+step+'</step>'+
+            (accidental?(accidental==='b'?'<alter>-1</alter>':'<alter>1</alter>'):'')+
+            '<octave>'+octave+'</octave></pitch>';
     }
 
     const grid = beat => Math.round(beat*divisions);
@@ -139,7 +151,7 @@ const Score = (() => {
                             if(!from && techniques.has(event?.art)) xml+=direction(escape(event.art));
                             const articulation=!from && /^(staccato|accent|tenuto|strong-accent)$/.test(event?.art)
                                 ? '<articulations><'+event.art+'/></articulations>':'';
-                            xml+='<note>'+(k?'<chord/>':'')+(event?pitchXML(event.displayedPitch,event.spelling==='flat'):'<rest/>')+
+                            xml+='<note>'+(k?'<chord/>':'')+(event?pitchXML(event.displayedPitch,event.spelling==='flat'||(!event.spelling && writtenKey(fifths,offset)<0),event.written):'<rest/>')+
                                 '<duration>'+dur+'</duration>'+ties('tie')+'<voice>'+(voice+1)+'</voice><type>'+type+'</type>'+'<dot/>'.repeat(dots)+
                                 (articulation||from||to?'<notations>'+ties('tied')+articulation+'</notations>':'')+'</note>';
                         }
@@ -223,6 +235,6 @@ const Score = (() => {
         }
         return '<score-partwise version="4.0"><work><work-title>North Window</work-title></work><part-list>'+list+'</part-list>'+body+'</score-partwise>';
     }
-    return {projection,study,name,family,divisions,types,durationBeats,clefFor,staffPitch,naturalPitch,writtenKey};
+    return {projection,study,name,family,divisions,types,durationBeats,clefFor,staffNote,namedPitch,spelling,writtenKey};
 })();
 if(typeof module !== 'undefined') module.exports=Score;

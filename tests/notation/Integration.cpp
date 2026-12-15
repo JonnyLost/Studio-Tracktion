@@ -309,7 +309,8 @@ int Window::runTest()
         const firstBand=bandFor(firstMeasure,firstMeasure.y,0);
         queue(()=>point(firstSegment.page,firstSegment.x,firstBand.y,false));
     )JS");
-    if (! wait ([&] { return entered.getNumNotes() == 1; }, 100) || entered.getNote (0)->getNoteNumber() != 77)
+    if (! wait ([&] { return entered.getNumNotes() == 1; }, 100) || entered.getNote (0)->getNoteNumber() != 77
+        || entered.getNote (0)->state["studioWrittenPitch"].toString() != "F5")
         return fail ("staff-based pitch entry created a real Tracktion note");
     if (! check ("entryBeat===1 && !!document.getElementById('entry-mark')"))
         return fail ("staff-entry cursor advanced after the edit was acknowledged");
@@ -365,6 +366,7 @@ int Window::runTest()
     auto scoreReopened = te::loadEditFromFile (engine, composedFile.getFile());
     auto* firstReopened = scoreReopened ? dynamic_cast<te::MidiClip*> (te::findClipForID (*scoreReopened, first->itemID)) : nullptr;
     if (! firstReopened || firstReopened->getSequence().getNumNotes() != 4
+        || firstReopened->getSequence().getNote (0)->state["studioWrittenPitch"].toString() != "F5"
         || scoreReopened->state.getChildWithName ("STUDIO_COMPOSED_SCORE")["name"].toString() != "Morning quartet")
         return fail ("reopen the composed score and its four notes");
     std::puts ("PASS New Score, native instruments, direct staff and keyboard entry, injected MIDI step chord, playback and reopen");

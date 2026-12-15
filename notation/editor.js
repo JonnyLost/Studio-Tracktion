@@ -5,7 +5,7 @@ const host = window.__JUCE__?.backend;
 const statusText = msg => $('status').textContent = msg;
 let engine, clip, written, mode='select', layout=0, zoom=1, pages=[], segments=[], measures=[];
 let serial=Promise.resolve(), dirty=false, tick=-1, filter="", entryPart="", concert=false, scrollScheduled=false;
-let staffBands=[], entryBeat=0, dots=0, pendingStep=null, lastStep=null, clipboard=null;
+let staffBands=[], entryBeat=0, dots=0, pendingStep=null, lastStep=null, clipboard=null, writing=false;
 const timeOf = units => units/Score.divisions;
 const engineTick = units => timeOf(units)*480;
 const selectedDuration = () => Score.durationBeats(Number($('duration').value),dots);
@@ -37,6 +37,7 @@ async function loadScore(xml,link=null) {
         previous?.destroy(false);
     }
     await engine.setLayoutMode(layout);
+    writing=false;
     clip=link;
     document.body.classList.toggle('bound',!!clip);
     $('mode').textContent=clip?(clip.ensemble?'Tracktion / Ensemble':'Tracktion / Selected region'):'MusicXML / Written score';
@@ -192,14 +193,16 @@ async function render() {
     resize();
     $('view').scrollTo(scroll.left,scroll.top);
     for(const p of nearby(0)) await drawPage(p);
-    if(!clip) await highlight();
-    else cursor(tick,false);
+    if(!clip) {
+        await highlight();
+        if(writing && mode!=='select') marker('entry-mark',await engine.getNoteInputCursorRect());
+    } else cursor(tick,false);
 }
 $('view').addEventListener('scroll',scheduleVisible,{passive:true});
 function choose(id) {
     const n=written?.events.find(e=>e.id===id);
     $('event').value=n?.id||'';
-    const shown=n ? Score.name(n.displayedPitch,n.spelling==='flat') : '';
+    const shown=n ? Score.spelling(n.displayedPitch,n.spelling==='flat',n.written) : '';
     $('object').textContent=n?
         shown+(n.pitch!==n.displayedPitch?' / MIDI '+Score.name(n.pitch):'')+' · '+n.duration.toFixed(3)+' beats':
         'Select a performed note';
@@ -270,6 +273,7 @@ function markEntry() {
 function tool(id) {
     mode=id;
     for(const k of ['select','note','rest']) $(k).classList.toggle('active',k===mode);
+    if(id==='select' && writing) queue(endWrittenEntry);
     if(id==='select' && $('midi-step').checked) {
         $('midi-step').checked=false;
         send('midiStep',{enabled:false});
@@ -292,7 +296,7 @@ function writeStep(notes,addChord=false,fromPrevious=false) {
     }
     const staff=written.parts.find(p=>p.id===entryPart);
     const transposition=concert?0:staff?.transpose||0;
-    const sounding=notes.map(n=>({pitch:n.pitch-(n.sounding?0:transposition),velocity:n.velocity??100}));
+    const sounding=notes.map(n=>({pitch:n.pitch-(n.sounding?0:transposition),velocity:n.velocity??100,...(n.written?{written:n.written}:{})}));
     if(sounding.some(n=>!Number.isInteger(n.pitch)||n.pitch<0||n.pitch>127))
         return statusText('Pitch is outside the MIDI range.');
     pendingStep={revision:clip.revision,next:addChord?entryBeat:start+duration,last:{part:entryPart,start}};
@@ -305,22 +309,23 @@ function stepByLetter(letter,chord) {
     if(clip) {
         const staff=written.parts.find(p=>p.id===entryPart);
         const key=Score.writtenKey(clip.key??0,concert?0:staff?.transpose??0);
-        return writeStep([{pitch:Score.naturalPitch(step,Number($('entry-octave').value),$('accidental').value,key)}],chord,chord);
+        return writeStep([Score.namedPitch(step,Number($('entry-octave').value),$('accidental').value,key)],chord,chord);
     }
     return enterWritten(()=>engine.addPitchByStep(step,chord));
 }
-async function enterWritten(operation) {
-    await engine.setNoteEntryMode(true);
-    let ok;
-    try {
-        await engine.setInputDurationType(Number($('duration').value));
-        if(dots===1) await engine.toggleInputDot();
-        await engine.setInputAccidentalType(({key:0,'-1':1,'0':2,'1':3})[$('accidental').value]);
-        ok=await operation();
-    } finally {
-        await engine.setNoteEntryMode(false);
-    }
-    await changed(ok);
+async function endWrittenEntry() {
+    if(writing) await engine.setNoteEntryMode(false);
+    writing=false;
+    marker('entry-mark');
+}
+async function enterWritten(operation,restart=false) {
+    if(restart) await endWrittenEntry();
+    if(!writing) writing=await engine.setNoteEntryMode(true);
+    if(!writing) return statusText('Select a note or rest to start entry.');
+    await engine.setInputDurationType(Number($('duration').value));
+    if(dots===1) await engine.toggleInputDot();
+    await engine.setInputAccidentalType(({key:0,'-1':1,'0':2,'1':3})[$('accidental').value]);
+    await changed(await operation());
 }
 async function point(page,x,y,shift,addChord=false) {
     if(clip) {
@@ -336,8 +341,8 @@ async function point(page,x,y,shift,addChord=false) {
             selectStaff(part.id,'');
             entryBeat=beatAt(m,x);
             const offset=concert?0:part.transpose||0;
-            const pitch=Score.staffPitch(band,y,Score.clefFor(part),$('accidental').value,Score.writtenKey(clip.key??0,offset));
-            return writeStep(mode==='rest'?[]:[{pitch}],addChord);
+            const note=Score.staffNote(band,y,Score.clefFor(part),$('accidental').value,Score.writtenKey(clip.key??0,offset));
+            return writeStep(mode==='rest'?[]:[note],addChord);
         }
         const hit=await engine.hitTestScoreObject(page,x,y);
         if(hit.kind!=='note') return statusText('Choose a note head or use the performed-note selector.');
@@ -368,7 +373,7 @@ async function point(page,x,y,shift,addChord=false) {
         return statusText('Use ↑ or ↓ to change pitch, or Delete to remove the selection.');
     }
     await engine.selectElementAtPoint(page,x,y);
-    await enterWritten(()=>mode==='rest'?engine.enterRest():engine.putNote(page,x,y,!addChord));
+    await enterWritten(()=>mode==='rest'?engine.enterRest():engine.putNote(page,x,y,!addChord),true);
 }
 async function changed(ok) {
     if(ok===false) return statusText('Select a compatible note, rest or measure first.');
@@ -380,6 +385,7 @@ function command(id,method,op=id,data={}) {
     $(id).onclick=()=>queue(async()=>{
         if(!engine) return;
         if(clip) return send(op,data);
+        if(id==='undo'||id==='redo') await endWrittenEntry();
         await changed(await engine[method]());
     });
 }
@@ -413,7 +419,10 @@ $('next').onclick=()=>queue(async()=>{await engine.selectNextChord();await highl
 $('earlier').onclick=()=>send('move',{steps:0,delta:-.25});
 $('later').onclick=()=>send('move',{steps:0,delta:.25});
 $('event').onchange=()=>{choose($('event').value);if($('event').value)send('select');};
-for(const id of ['select','note','rest']) $(id).onclick=()=>tool(id);
+for(const id of ['select','note','rest']) $(id).onclick=()=>{
+    tool(id);
+    $('view').focus({preventScroll:true});
+};
 for(const [id,sign] of [['more',1],['less',-1]]) $(id).onclick=()=>{
     zoom=Math.min(3,Math.max(.4,zoom+sign*.1));resize();
 };
@@ -556,6 +565,8 @@ $('release').onclick=()=>{
     queue(async()=>{
         if(engine) await engine.destroy(false);
         engine=clip=written=null;
+        writing=false;
+        lastStep=pendingStep=null;
         pages.forEach(freePage);
         pages=[]; segments=[]; measures=[];
         $('paper').replaceChildren();

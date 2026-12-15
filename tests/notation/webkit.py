@@ -130,6 +130,32 @@ with sync_playwright() as p:
     click('pages')
     assert notes()==expected
     print('MusicXML export/reopen, layout independence and zoom passed')
+    empty='<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Flute</part-name></score-part>' \
+        '</part-list><part id="P1"><measure number="1"><attributes><divisions>4</divisions><time><beats>4</beats>' \
+        '<beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes><note><rest measure="yes"/><duration>16</duration></note>' \
+        '</measure><measure number="2"><note><rest measure="yes"/><duration>16</duration></note></measure></part></score-partwise>'
+    t.evaluate('document=>loadScore(document)',empty)
+    t.evaluate('async()=>{const s=segments[0];await point(s.page,s.x+12,s.y+20,false)}')
+    click('note')
+    assert t.evaluate("document.activeElement.id")=='view'
+    t.select_option('#duration','4')
+    t.focus('#view')
+    for key in ('c','Shift+e','d','g','a','b'):
+        t.keyboard.press(key)
+        settle()
+    parsed=xml()
+    assert list(map(len,[parsed.findall('./part/measure[1]/note/pitch'),
+                        parsed.findall('./part/measure[2]/note/pitch')]))==[5,1],ET.tostring(parsed)
+    assert parsed.findtext('./part/measure[1]/note[2]/pitch/step')=='E'
+    assert parsed.find('./part/measure[1]/note[2]/chord') is not None
+    assert parsed.findtext('./part/measure[2]/note[1]/pitch/step')=='B'
+    assert t.query_selector('#entry-mark')
+    t.keyboard.press('r')
+    t.keyboard.press('Enter')
+    settle()
+    assert xml().findtext('./part/measure[2]/note[1]/pitch/step')=='B'
+    assert xml().find('./part/measure[2]/note[2]/rest') is not None
+    print('Independent A–G, Shift chord tone, entry cursor and measure advancement passed')
     t.close()
     t=open_page(True)
     assert t.evaluate('sent[0].op')=='ready'
@@ -180,7 +206,7 @@ with sync_playwright() as p:
     }"""))
     settle()
     entry=t.evaluate('sent.at(-1)')
-    assert entry==dict(op='add',id='',part='P1',start=4,notes=[dict(pitch=77,velocity=100)],
+    assert entry==dict(op='add',id='',part='P1',start=4,notes=[dict(pitch=77,velocity=100,written='F5')],
                       duration=.5,revision='b',audition=True,spelling=''),entry
     packet['notes'].append(dict(id='pitch',pitch=77,start=4,duration=.5,entry=True))
     packet['selected']='pitch'
@@ -192,7 +218,7 @@ with sync_playwright() as p:
     t.keyboard.press('G')
     settle()
     key_entry=t.evaluate('sent.at(-1)')
-    assert key_entry['op']=='add' and key_entry['start']==4.5 and key_entry['notes']==[dict(pitch=67,velocity=100)],key_entry
+    assert key_entry['op']=='add' and key_entry['start']==4.5 and key_entry['notes']==[dict(pitch=67,velocity=100,written='G4')],key_entry
     t.evaluate('events.notice("Entry cancelled.")')
     t.evaluate('events.midiState(true)')
     t.evaluate('events.midiChord([{pitch:60,velocity:82},{pitch:64,velocity:91}])')
@@ -229,6 +255,38 @@ with sync_playwright() as p:
     assert len(parsed.findall('.//tie[@type="stop"]'))==len(parsed.findall('.//tie[@type="start"]'))
     assert t.evaluate('clip.notes')==compound['notes']
     print('Four voices, chord, ties, marks, profile, rests and 6/8 survived engraving and XML export')
+    click('new-score')
+    t.fill('#score-title','Brass sketch')
+    t.fill('#score-composer','Studio')
+    t.select_option('#score-template','brass')
+    t.select_option('#score-meter','6/8')
+    t.fill('#score-bpm','108')
+    shot('new-score-dialog')
+    t.click('#score-setup button[type=submit]')
+    settle()
+    assert t.evaluate('sent.at(-1)')==dict(op='newScore',id='b',revision='c',name='Brass sketch',
+        subtitle='',composer='Studio',copyright='',template='brass',bpm=108,key=0,bars=16,
+        numerator=6,denominator=8)
+
+    brass=dict(name='Brass sketch',composer='Studio',copyright='2026',revision='d',
+               ensemble=True,length=6,numerator=6,denominator=8,tempi=[[0,108]],key=-2,parts=[
+        dict(id=f'brass-{i}',name=name,instrument='brass.'+name.lower(),transpose=transpose,clef=clef,notes=[
+             dict(id=f'tone-{i}',pitch=pitch,start=0,duration=1.5,entry=True),
+             dict(id=f'phrase-{i}',pitch=pitch+2,start=1.5,duration=1.5,entry=True)])
+        for i,(name,pitch,transpose,clef) in enumerate([
+             ('Trumpet I',70,2,'G'),('Trumpet II',65,2,'G'),('Horn',58,7,'G'),
+             ('Trombone',53,0,'F'),('Tuba',41,0,'F')])])
+    t.evaluate('c=>events.clip(c)',brass)
+    settle()
+    projection=t.evaluate('written.xml')
+    (args.artifacts/'brass.musicxml').write_text(projection)
+    assert xml().findtext('./part[3]/measure/attributes/transpose/chromatic')=='-7'
+    for width,height in [(1280,720),(1366,768),(1920,1080)]:
+        t.set_viewport_size({'width':width,'height':height})
+        settle()
+        assert t.evaluate("document.documentElement.scrollWidth===innerWidth && $('view').clientHeight>innerHeight*.55")
+        t.screenshot(path=args.artifacts/f'brass-{width}.png')
+    print('New Score form, transposing brass projection and three viewport sizes passed')
     assert not network,network
     assert not errors,errors
     print('PASS. No network requests or page errors.')

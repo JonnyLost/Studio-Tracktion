@@ -49,9 +49,13 @@ const entered=Score.projection({...clip,name:'Little score',subtitle:'First move
 assert.ok(entered.xml.includes('<type>128th</type><dot/><dot/>'));
 assert.ok(entered.xml.includes('<movement-title>First movement</movement-title>'));
 assert.ok(entered.xml.includes('<creator type="composer">Composer</creator>'));
-assert.equal(Score.staffPitch({y:100,height:80},100,'G','key',0),77);
-assert.equal(Score.staffPitch({y:100,height:80},100,'F','key',0),57);
-assert.equal(Score.naturalPitch(3,4,'key',1),66);
+assert.deepEqual(Score.staffNote({y:100,height:80},100,'G','key',0),{pitch:77,written:'F5'});
+assert.deepEqual(Score.staffNote({y:100,height:80},100,'F','key',0),{pitch:57,written:'A3'});
+assert.deepEqual(Score.namedPitch(3,4,'key',1),{pitch:66,written:'F#4'});
+assert.equal(Score.spelling(65,false,'E#4'),'E#4');
+assert.equal(Score.spelling(63,false,'E#4'),'D#4');
+const enharmonic=Score.projection({...clip,notes:[{id:'f',start:0,duration:1,pitch:65,entry:true,written:'E#4'}]});
+assert.ok(enharmonic.xml.includes('<step>E</step><alter>1</alter><octave>4</octave>'));
 assert.equal(Score.writtenKey(0,2),2);
 console.log('PASS staff pitch, written key, score metadata and double-dotted 128th duration');
 console.log('PASS projection, display quantisation, escaping, chords, voices, rests, ties and meter');
