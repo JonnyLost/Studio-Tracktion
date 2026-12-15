@@ -10334,11 +10334,14 @@ int StudioView::runNotationDockReview()
         return fail ("expanded dock has insufficient bounds");
     auto state = std::make_shared<String>();
     StringArray observed;
+    const auto canvas = Colour (studio::themes::palettes[(size_t) studio::themes::deepBlackIndex].argb[studio::themes::canvas]);
+    const auto expectedCanvas = "rgb(" + String ((int) canvas.getRed()) + ", " + String ((int) canvas.getGreen())
+                              + ", " + String ((int) canvas.getBlue()) + ")";
     const auto ready = [&]
     {
         observed = StringArray::fromTokens (*state, "|", "");
         return observed.size() >= 5 && observed[0] == "true" && observed[1] == "4"
-            && observed[2] == "true" && observed[3].getIntValue() > 1 && observed[4] == "rgb(8, 8, 8)";
+            && observed[2] == "true" && observed[3].getIntValue() > 1 && observed[4] == expectedCanvas;
     };
     for (int i = 0; i < 200 && ! ready(); ++i)
     {

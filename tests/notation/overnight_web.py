@@ -115,11 +115,11 @@ with sync_playwright() as p:
     assert t.query_selector("#cursor")
     assert t.evaluate("window.beforeCursor===pages[0].img")
 
-    t.evaluate("""events.appearance({size:15,light:false,canvas:'#080808',rail:'#050505',
+    t.evaluate("""events.appearance({size:15,light:false,canvas:'#050505',rail:'#080808',
       panel:'#0c0c0c',control:'#1b1b1b',raised:'#292929',edge:'#525252',
       well:'#101010',text:'#f7f6f2',muted:'#bdbdbd',accent:'#e8e6df',focus:'#deded9'})""")
     settle()
-    assert t.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(8, 8, 8)"
+    assert t.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(5, 5, 5)"
     assert t.evaluate("getComputedStyle(document.querySelector('.sheet')).backgroundColor")=="rgb(255, 253, 247)"
     t.screenshot(path=args.screens/"ensemble-webkit.png")
     print("PASS four rendered staves, group and part views, linked commands, meter, tempo, frame landmarks and theme event")
