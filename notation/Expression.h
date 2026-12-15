@@ -8,7 +8,14 @@ namespace studio::notation
 {
 using namespace juce;
 namespace te = tracktion;
-inline constexpr auto techniqueOwned = "studioNotationGeneratedTechnique";
+inline constexpr auto techniqueOwned = noteart::notationOwned;
+inline constexpr auto followTechniques = "studioNotationFollowTechniques";
+inline bool hasWrittenTechniques (te::MidiClip& clip)
+{
+    for (auto* note : clip.getSequence().getNotes())
+        if (! noteart::generated (note->state) && (bool) note->state[techniqueOwned]) return true;
+    return false;
+}
 inline constexpr auto techniqueBinding = "studioNotationTechniqueBinding";
 
 // These marks have a sustained technique meaning. One-note accents and
@@ -42,7 +49,7 @@ inline const ArticulationMapping* resolveWrittenTechnique (const designer::Catal
     }
     return match;
 }
-inline Result applyWrittenTechniques (te::MidiClip& clip, UndoManager& undo, bool apply)
+inline Result reconcileWrittenTechniques (te::MidiClip& clip, UndoManager& undo, bool apply)
 {
     if (! designer::supportedPerformanceClip (clip))
         return Result::fail ("Use a linear, unmuted MIDI region.");
@@ -102,7 +109,6 @@ inline Result applyWrittenTechniques (te::MidiClip& clip, UndoManager& undo, boo
         if (plan.empty()) return Result::fail ("Enter music and a written technique first.");
     }
     if (owned.empty() && plan.empty()) return Result::fail ("No notation-generated techniques to clear.");
-    undo.beginNewTransaction (apply ? "Apply written techniques" : "Clear written techniques");
     for (auto state : owned) noteart::assign (state, nullptr, &undo);
     for (const auto& [state, mapping] : plan)
     {
@@ -110,13 +116,6 @@ inline Result applyWrittenTechniques (te::MidiClip& clip, UndoManager& undo, boo
         noteart::assign (mutableState, &mapping, &undo);
         mutableState.setProperty (techniqueOwned, true, &undo);
     }
-    if (const auto result = noteart::rebuild (clip, &undo); result.failed())
-    {
-        undo.undoCurrentTransactionOnly();
-        undo.beginNewTransaction();
-        return result;
-    }
-    undo.beginNewTransaction();
-    return Result::ok();
+    return noteart::rebuild (clip, &undo);
 }
 }

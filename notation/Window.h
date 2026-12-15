@@ -4,6 +4,8 @@
 #include "Bridge.h"
 #include "Publication.h"
 #include "StepInput.h"
+#include "Composition.h"
+#include <thread>
 #include <juce_gui_extra/juce_gui_extra.h>
 
 namespace studio::notation
@@ -45,6 +47,18 @@ private:
         Note note;
         juce::String id, writtenId;
     };
+    struct PendingScore
+    {
+        juce::var request;
+        juce::ValueTree project;
+        ScoreInstruments instruments;
+        juce::String error;
+        std::atomic<bool> ready { false }, cancelled { false };
+        std::jthread worker;
+        ~PendingScore() { cancelled.store (true); }
+    };
+    std::map<juce::String, std::map<int, juce::File>> scorePresets;
+    std::unique_ptr<PendingScore> pendingScore;
     StudioPianoRoll& piano;
     CurrentEdit currentEdit;
     std::function<void(bool)> transport;
@@ -65,6 +79,10 @@ private:
     bool startedNavigation = false, pendingInitialScore = false, midiWasHidden = false;
     std::optional<size_t> tempoHash;
 
+    void scoreSetup (const juce::var&);
+    void sendScoreParts (const juce::String&);
+    void startScore (const juce::var&);
+    void finishScore (te::Edit&, const juce::var&, ScoreInstruments = {});
     void receive (const juce::var&);
     void send (const char*, const juce::var&);
     void snapshot();

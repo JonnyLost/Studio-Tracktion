@@ -436,6 +436,7 @@ int Window::runTest()
         zone.folder = i;
         zone.mapping.root = 60; zone.mapping.low = 48; zone.mapping.high = 84;
         zone.mapping.oneShot = false; zone.mapping.loop = false;
+        zone.mapping.gainDb = i == 0 ? 0.f : -12.f;
     }
     native->commitImport (std::move (model));
     auto voice = voiceTrack->insertMIDIClip ("Written expression", { 0_tp, 4_tp }, nullptr);
@@ -450,7 +451,7 @@ int Window::runTest()
         if (! note) return fail ("create expressive note");
         musical[(size_t) i] = note->state;
         note->state.setProperty ("studioScoreId", Uuid().toString(), nullptr);
-        note->state.setProperty ("studioWrittenDynamic", StringArray { "p", "ff", "p", "f" }[i], nullptr);
+        note->state.setProperty ("studioWrittenDynamic", StringArray { "pp", "ff", "p", "f" }[i], nullptr);
     }
     musical[0].setProperty ("studioWrittenArt", "arco", nullptr);
     musical[2].setProperty ("studioWrittenArt", "pizzicato", nullptr);
@@ -464,7 +465,7 @@ int Window::runTest()
     window.watch (expressionEdit->state);
     window.ensemble = true;
     window.snapshot();
-    auto issue = [&] (const char* op, const ValueTree& state, String value = {}, String kind = {}, String end = {})
+    auto issue = [&] (const char* op, const ValueTree& state, String value = {}, String kind = {}, String end = {}, double delta = 0.0, bool enabled = false)
     {
         const auto row = std::find_if (window.rows.begin(), window.rows.end(),
             [&] (const auto& item) { return item.state == state; });
@@ -473,6 +474,7 @@ int Window::runTest()
         auto* p = command.getDynamicObject();
         p->setProperty ("op", op); p->setProperty ("id", row->id); p->setProperty ("revision", window.revision);
         p->setProperty ("value", value); p->setProperty ("kind", kind); p->setProperty ("end", end);
+        p->setProperty ("delta", delta); p->setProperty ("enabled", enabled);
         window.receive (command);
         return true;
     };
@@ -480,6 +482,10 @@ int Window::runTest()
     if (! issue ("span", musical[0], {}, "crescendo", targetId)
         || musical[0]["studioHairpinEnd"] != musical[1]["studioScoreId"])
         return fail ("persistent linked hairpin anchor");
+    const auto dimEnd = voice->itemID.toString() + "/" + musical[2]["studioScoreId"].toString();
+    if (! issue ("span", musical[1], {}, "diminuendo", dimEnd)
+        || musical[1]["studioHairpinEnd"] != musical[2]["studioScoreId"])
+        return fail ("persistent diminuendo anchor");
     const auto token = techniqueToken (*native, *sustain);
     if (! issue ("bindTechnique", musical[0], token) || ! issue ("bindTechnique", musical[3], token)
         || musical[0][techniqueBinding].toString() != token || musical[3][techniqueBinding].toString() != token)
@@ -496,10 +502,40 @@ int Window::runTest()
         return fail ("verified sustained technique inheritance and arco return");
     if (! issue ("applyTechniques", musical[0]) || switchCount() != 4)
         return fail ("technique generation must be idempotent");
+    auto* conflictingNote = performed.addNote (64, 4_bp, te::BeatDuration::fromBeats (1), 87, 0, nullptr);
+    if (! conflictingNote) return fail ("prepare conflicting written technique");
+    conflictingNote->state.setProperty ("studioWrittenArt", "arco", nullptr);
+    conflictingNote->state.setProperty (techniqueBinding, token, nullptr);
+    window.snapshot();
+    if (! issue ("applyTechniques", musical[2]) || switchCount() != 4
+        || noteart::assigned (conflictingNote->state) || noteart::label (musical[2]) != "Pizzicato")
+        return fail ("conflicting techniques cannot damage prior performance");
+    performed.removeNote (*conflictingNote, nullptr);
+    window.snapshot();
+
     if (! issue ("clearTechniques", musical[0]) || switchCount() != 0 || noteart::assigned (musical[0]))
         return fail ("clear only generated techniques");
     if (! issue ("applyTechniques", musical[0]) || switchCount() != 4)
         return fail ("reapply cleared techniques");
+    if (! issue ("followTechniques", musical[0], {}, {}, {}, 0.0, true) || ! (bool) voice->state[followTechniques])
+        return fail ("opt in to following written techniques");
+    if (! issue ("move", musical[2], {}, {}, {}, .25) || switchCount() != 4
+        || performed.getNoteFor (musical[2])->getStartBeat().inBeats() != 4.25)
+        return fail ("edit a note with a generated technique");
+    if (! expressionEdit->getUndoManager().undo()
+        || performed.getNoteFor (musical[2])->getStartBeat().inBeats() != 4.0 || switchCount() != 4
+        || ! expressionEdit->getUndoManager().redo()
+        || performed.getNoteFor (musical[2])->getStartBeat().inBeats() != 4.25 || switchCount() != 4
+        || ! expressionEdit->getUndoManager().undo())
+        return fail ("edit and regenerate a technique in the same undo and redo transaction");
+    window.snapshot();
+    noteart::assign (musical[1], &*sustain, nullptr);
+    window.snapshot();
+    if (! issue ("applyTechniques", musical[0]) || (bool) musical[1][techniqueOwned]
+        || noteart::label (musical[1]) != "Sustain" || switchCount() != 4)
+        return fail ("manual Piano Roll technique remains protected");
+    musical[1].setProperty (techniqueOwned, true, nullptr);
+    window.snapshot();
     auto* manual = performed.addControllerEvent (1_bp, 11, 72 << 7, nullptr);
     if (! manual) return fail ("create manual expression");
     const auto manualState = manual->state;
@@ -548,8 +584,51 @@ int Window::runTest()
         (int) keys[0], (int) keys[1], (int) keys[2], (int) keys[3]);
     if (! std::all_of (keys.begin(), keys.end(), [] (bool b) { return b; })
         || ! std::all_of (peaks.begin(), peaks.end(), [] (float p) { return std::isfinite (p) && p > .0001f; })
-        || peaks[1] < peaks[0] * 1.35f)
+        || peaks[1] < peaks[0] * 1.35f || peaks[2] >= peaks[0] * .8f)
         return fail ("audible native CC11 contrast and authored keyswitch playback");
+    // Start within the sounding pizzicato note after the prior transport
+    // run finished on arco. Tracktion should chase both CC11 and the switch.
+    expressionTransport.setPosition (2.125_tp);
+    expressionTransport.play (false);
+    if (! wait ([&] { return expressionTransport.isPlaying(); }, 80)) return fail ("start inside a technique note");
+    float seekRms = 0.f;
+    bool soughtPizzicato = false;
+    for (int i = 0; i < 30; ++i)
+    {
+        buffer.clear(); midi.clear();
+        audio.processBlock (buffer, midi);
+        seekRms = jmax (seekRms, buffer.getRMSLevel (0, 0, blockSize));
+        soughtPizzicato |= native->activeKeyswitch (1) == 25;
+    }
+    expressionTransport.stop (false, false);
+    std::printf ("N4 seek inside pizzicato RMS %.6f; keyswitch %d\n", (double) seekRms, (int) soughtPizzicato);
+    if (! soughtPizzicato || ! std::isfinite (seekRms) || seekRms < .0001f)
+        return fail ("seek restores audible native pizzicato playback");
+    expressionTransport.setLoopRange ({ 2.125_tp, 2.375_tp });
+    expressionTransport.looping = true;
+    expressionTransport.setPosition (2.125_tp);
+    expressionTransport.play (false);
+    if (! wait ([&] { return expressionTransport.isPlaying(); }, 80)) return fail ("start native sampler loop");
+    auto* playback = expressionTransport.getCurrentPlaybackContext();
+    if (! playback) return fail ("native sampler loop context");
+    auto previous = playback->getPosition();
+    bool wrapped = false;
+    float loopRms = 0.f;
+    for (int i = 0; i < 124; ++i)
+    {
+        buffer.clear(); midi.clear();
+        audio.processBlock (buffer, midi);
+        const auto at = playback->getPosition();
+        wrapped |= at + te::TimeDuration::fromSeconds (.01) < previous;
+        previous = at;
+        if (wrapped && native->activeKeyswitch (1) == 25)
+            loopRms = jmax (loopRms, buffer.getRMSLevel (0, 0, blockSize));
+    }
+    expressionTransport.stop (false, false);
+    expressionTransport.looping = false;
+    std::printf ("N4 loop inside pizzicato RMS %.6f; wrapped %d\n", (double) loopRms, (int) wrapped);
+    if (! wrapped || ! std::isfinite (loopRms) || loopRms < .0001f)
+        return fail ("loop restores audible native pizzicato playback");
     if (! te::EditFileOperations (*expressionEdit).writeToFile (expressionFile.getFile(), false))
         return fail ("save written native expression");
     auto expressionReopened = te::loadEditFromFile (engine, expressionFile.getFile());
@@ -561,6 +640,40 @@ int Window::runTest()
         if ((bool) note->state[techniqueOwned]) ++retainedMarks;
     if (retainedMarks != 4) return fail ("reopen notation-generated technique ownership");
     std::puts ("PASS N4 persistent hairpin, protected manual expression, native CC11 contrast, verified pizzicato/arco switches and reopen");
+    TemporaryFile presetFile (".studiosampler");
+    if (native->savePreset (presetFile.getFile()).failed()) return fail ("save original native fixture preset");
+    TemporaryFile arrangedFile (".tracktionedit");
+    auto arranged = te::createEmptyEdit (engine, arrangedFile.getFile());
+    const ScopeGuard restoreArrangement { [&] { roll.setClip (nullptr); shownEdit = expressionEdit.get(); window.watch (expressionEdit->state); } };
+    roll.setClip (nullptr);
+    shownEdit = arranged.get();
+    window.watch (arranged->state);
+    const auto setup = JSON::parse (R"({"op":"newScore","template":"winds","name":"Wind study","bars":4,
+        "bpm":108,"numerator":4,"denominator":4,"key":0})");
+    window.scorePresets["winds"][0] = presetFile.getFile().getNonexistentSibling (false);
+    window.receive (setup);
+    if (! wait ([&] { return ! window.pendingScore; }, 100)
+        || arranged->state.getChildWithName ("STUDIO_COMPOSED_SCORE").isValid())
+        return fail ("missing native preset leaves the project empty");
+    window.scorePresets["winds"][0] = presetFile.getFile();
+    window.receive (setup);
+    if (! wait ([&] { return ! window.pendingScore; }, 100)
+        || ! arranged->state.getChildWithName ("STUDIO_COMPOSED_SCORE").isValid())
+        return fail ("New Score installs a local preset prepared in the background");
+    int nativeTracks = 0, fallbackTracks = 0;
+    for (auto* track : te::getAudioTracks (*arranged))
+    {
+        if (! track->state.hasProperty ("studioNotationInstrument")) continue;
+        if (auto* installed = dynamic_cast<studio::sampler::Plugin*> (track->pluginList[0]))
+        {
+            if (installed->instrument().zones.size() != 2 || installed->noteArticulations (1).size() != 2)
+                return fail ("New Score preserves the local preset's native zones and authored techniques");
+            ++nativeTracks;
+        }
+        else if (dynamic_cast<studio::synth::Plugin*> (track->pluginList[0])) ++fallbackTracks;
+    }
+    if (nativeTracks != 1 || fallbackTracks != 4) return fail ("preset targets only its selected score part");
+    std::puts ("PASS N4 native preset selection, missing-source rollback, woodwind template and explicit Studio Synth fallbacks");
     return 0;
 }
 }

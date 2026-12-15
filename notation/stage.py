@@ -3,6 +3,7 @@
 import base64
 import hashlib
 from pathlib import Path
+import re
 import sys
 import urllib.request
 
@@ -33,7 +34,17 @@ for ext, digest in [
     ('data', 'ee4213e9bc985f0dce6d43b418c66cd6a717a416899872c1a8dda40f5722a206')
 ]:
     filename = 'webmscore.lib.' + ext
-    assets[ext] = base64.b64encode(get(filename, digest)).decode()
+    data = get(filename, digest)
+    assets[ext] = base64.b64encode(data).decode()
+    if ext == 'data':
+        match = re.search(r'filename:\s*"/res/fonts/bravura/BravuraText\.otf",\s*start:\s*(\d+),\s*end:\s*(\d+)', source)
+        if not match:
+            raise ValueError('The pinned OTS data does not contain the notation UI font')
+        start, end = map(int, match.groups())
+        font = data[start:end]
+        if hashlib.sha256(font).hexdigest() != 'bd5b1d0a43853e32eaa0851afe9a37e5967f88153270225890c32ae73d2a4942':
+            raise ValueError('Unexpected Bravura Text font digest')
+        (out / 'BravuraText.otf').write_bytes(font)
 
 
 def adapt(pattern, replacement):

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval' 'unsafe-eval'; worker-src blob:; img-src blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval' 'unsafe-eval'; worker-src blob:; img-src blob: data:; font-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'">
 <title>Studio Notation</title><link rel="stylesheet" href="style.css"></head>
 <body>
 <header><strong><span>𝄞</span> Studio Notation</strong><div id="mode">Opening score…</div>
@@ -22,6 +22,26 @@
 <main>
 <section id="view" tabindex="0" aria-label="Score canvas"><div id="paper"></div></section>
 <aside>
+<div id="score-workflow" role="group" aria-label="Score work mode">
+<button type="button" data-panel="compose" aria-pressed="true">Compose</button>
+<button type="button" data-panel="engrave" aria-pressed="false">Engrave</button>
+<button type="button" data-panel="publish" aria-pressed="false">Publish</button>
+</div>
+<section id="engrave-panel" hidden>
+<h3>Score view</h3>
+<div class="row"><button id="engrave-pages">Pages</button><button id="engrave-line">Continuous</button></div>
+<button id="engrave-fit">Fit page</button>
+<div class="free">
+<label>Staff spacing <input id="engrave-staff-space" type="number" min="3" max="20" step=".5" aria-label="Staff spacing in staff spaces"></label>
+<label>Minimum system spacing <input id="engrave-system-space" type="number" min="3" max="30" step=".5" aria-label="System spacing in staff spaces"></label>
+<button id="engrave-spacing">Apply spacing</button>
+</div>
+</section>
+<section id="publish-panel" hidden>
+<h3>Publication</h3>
+<div class="row"><button id="publish-xml">MusicXML</button><button id="publish-print" class="host">PDF and SVG…</button></div>
+</section>
+<div id="compose-panel">
 <h3>Score</h3><h2 id="title">Loading…</h2><p id="summary"></p>
 <div class="linked">
 
@@ -63,19 +83,20 @@
 <label>Key <select id="key"><option value="">Choose</option></select></label>
 <label>Meter <select id="meter"><option value="">Choose</option><option>2/4</option><option>3/4</option><option>4/4</option><option>5/4</option><option>6/8</option><option>9/8</option></select></label>
 </details>
-</aside></main>
+</div></aside></main>
 <dialog id="score-setup"><form id="score-setup-form">
 <h2>New Score</h2>
 <label>Title <input id="score-title" maxlength="120" required value="Untitled Score"></label>
 <label>Subtitle <input id="score-subtitle" maxlength="120"></label>
 <label>Composer <input id="score-composer" maxlength="120"></label>
 <label>Copyright <input id="score-rights" maxlength="160"></label>
-<label>Ensemble <select id="score-template"><option value="flute">Solo flute</option><option value="piano">Solo piano</option><option value="quartet">String quartet</option><option value="brass">Brass quintet</option><option value="chamber">Chamber orchestra</option><option value="orchestra">Orchestra</option></select></label>
+<label>Ensemble <select id="score-template"><option value="flute">Solo flute</option><option value="piano">Solo piano</option><option value="quartet">String quartet</option><option value="brass">Brass quintet</option><option value="winds">Woodwind quintet</option><option value="film">Film scoring ensemble</option><option value="chamber">Chamber orchestra</option><option value="orchestra">Orchestra</option></select></label>
 <label>Meter <select id="score-meter"><option>4/4</option><option>3/4</option><option>2/4</option><option>6/8</option></select></label>
 <label>Key <select id="score-key"></select></label>
 <label>BPM <input id="score-bpm" type="number" min="30" max="300" value="120" required></label>
 <label>Measures <input id="score-bars" type="number" min="1" max="128" value="16" required></label>
-<p>Starts in an empty Studio project with built-in Studio Synth sounds. Tracks and notation remain editable in Studio.</p>
+<details id="score-sounds"><summary>Instrument sounds</summary><div id="score-part-sounds"></div></details>
+<p>Start in an empty Studio project. Choose converted .studiosampler presets for individual parts or use the listed Studio Synth sound.</p>
 <div class="row"><button type="button" id="close-setup">Cancel</button><button type="submit">Create Score</button></div>
 </form></dialog>
 <dialog id="publication">

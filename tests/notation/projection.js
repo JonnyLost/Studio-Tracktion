@@ -74,3 +74,14 @@ const missing=Score.projection({...spanFixture,notes:spanFixture.notes.slice(0,2
 assert.ok(!missing.includes('<wedge') && !missing.includes('<slur'));
 console.log('PASS persistent endpoint projection and missing-anchor protection');
 console.log('PASS projection, display quantisation, escaping, chords, voices, rests, ties and meter');
+
+const tiedNotes=[
+    {id:'open-tie',start:3,duration:1,entry:true,pitch:64,tieEnd:'close-tie'},
+    {id:'close-tie',start:4,duration:1,entry:true,pitch:64}
+];
+const linkedTie=Score.projection({...clip,notes:tiedNotes});
+assert.equal((linkedTie.xml.match(/<tied type="start"\/>/g)||[]).length,1);
+assert.equal((linkedTie.xml.match(/<tied type="stop"\/>/g)||[]).length,1);
+const invalidTie=Score.projection({...clip,notes:[tiedNotes[0],{...tiedNotes[1],pitch:65}]});
+assert.ok(!invalidTie.xml.includes('<tied'));
+console.log('PASS linked written ties and same-pitch validation');

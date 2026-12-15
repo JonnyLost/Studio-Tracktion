@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "Window.h"
-#include "Composition.h"
 #include "NoteArticulations.h"
 #include "Expression.h"
 #include "StudioUI.h"
@@ -22,12 +21,13 @@ std::optional<WebBrowserComponent::Resource> resource (const String& path)
 {
     const auto name = path == "/" ? String ("index.html") : path.substring (1);
     if (name != "index.html" && name != "engine.js" && name != "score.js"
-        && name != "editor.js" && name != "style.css") return {};
+        && name != "editor.js" && name != "style.css" && name != "BravuraText.otf") return {};
     auto file = notationResources().getChildFile (name);
     FileInputStream stream (file);
     if (! stream.openedOk()) return {};
     WebBrowserComponent::Resource r;
-    r.mimeType = name.endsWith (".js") ? "text/javascript" : name.endsWith (".css") ? "text/css" : "text/html";
+    r.mimeType = name.endsWith (".js") ? "text/javascript" : name.endsWith (".css") ? "text/css"
+               : name.endsWith (".otf") ? "font/otf" : "text/html";
     r.data.resize (static_cast<size_t> (stream.getTotalLength()));
     if (stream.read (r.data.data(), (int) r.data.size()) != (int) r.data.size()) return {};
     return r;
@@ -149,6 +149,15 @@ void Window::timerCallback()
     }
     auto* edit = currentEdit();
     if (! edit || edit->state != watched) return;
+    if (pendingScore && pendingScore->ready.load (std::memory_order_acquire))
+    {
+        auto prepared = std::move (pendingScore);
+        if (prepared->project == edit->state)
+        {
+            if (prepared->error.isNotEmpty()) send ("notice", prepared->error);
+            else finishScore (*edit, prepared->request, std::move (prepared->instruments));
+        }
+    }
     if (scale != appearance.interfacePercent() || textScale != appearance.textPercent() || theme != activeTheme)
     {
         scale = appearance.interfacePercent(); textScale = appearance.textPercent(); theme = activeTheme;
@@ -415,12 +424,15 @@ void Window::snapshot()
                 data->setProperty ("techniqueBinding", n->state[techniqueBinding].toString());
                 data->setProperty ("performedArt", noteart::label (n->state));
                 data->setProperty ("generatedArt", (bool) n->state[techniqueOwned]);
+                data->setProperty ("followTechniques", (bool) c->state[followTechniques]);
                 data->setProperty ("dynamic", n->state["studioWrittenDynamic"].toString());
                 const auto hairpinEnd = n->state["studioHairpinEnd"].toString();
                 const auto slurEnd = n->state["studioSlurEnd"].toString();
+                const auto tieEnd = n->state["studioTieEnd"].toString();
                 data->setProperty ("hairpin", n->state["studioHairpinKind"].toString());
                 data->setProperty ("hairpinEnd", hairpinEnd.isNotEmpty() ? label + "/" + hairpinEnd : String());
                 data->setProperty ("slurEnd", slurEnd.isNotEmpty() ? label + "/" + slurEnd : String());
+                data->setProperty ("tieEnd", tieEnd.isNotEmpty() ? label + "/" + tieEnd : String());
                 notes.add (item);
                 if (selected == n->state) o->setProperty ("selected", id);
             }
@@ -440,6 +452,108 @@ void Window::selectNote (te::MidiClip& clip, ValueTree note)
     piano.selectFromScore (std::move (note));
 }
 
+void Window::sendScoreParts (const String& name)
+{
+    designer::Catalog catalog;
+    if (loadScoreCatalog (catalog).failed())
+        return send ("notice", "The Universal Instrument catalog is unavailable.");
+    const auto parts = scoreParts (name);
+    const auto choices = scorePresets.find (name);
+    std::map<String,int> repetitions;
+    Array<var> rows;
+    for (size_t i = 0; i < parts.size(); ++i)
+    {
+        auto label = scorePartLabel (catalog, parts[i]);
+        if (const auto repeat = ++repetitions[label]; repeat > 1) label += " " + String (repeat);
+        String sound;
+        if (choices != scorePresets.end())
+            if (const auto choice = choices->second.find ((int) i); choice != choices->second.end())
+                sound = choice->second.getFileNameWithoutExtension();
+        rows.add (Array<var> { label, sound });
+    }
+    send ("scoreParts", var (Array<var> { name, rows }));
+}
+
+void Window::scoreSetup (const var& request)
+{
+    const auto name = request["template"].toString();
+    const auto op = request["op"].toString();
+    const int index = (int) request["partIndex"];
+    const auto count = scoreParts (name).size();
+    if (count == 0 || pendingScore) return;
+    if (op == "scoreParts") return sendScoreParts (name);
+    if (index < 0 || (size_t) index >= count) return;
+    if (op == "clearScorePreset")
+    {
+        scorePresets[name].erase (index);
+        return sendScoreParts (name);
+    }
+    if (chooser) return;
+    chooser = std::make_unique<FileChooser> ("Choose a converted Studio Sampler instrument", File(), "*.studiosampler", true);
+    const Component::SafePointer<Window> safe (this);
+    chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
+        [safe, name, index] (const FileChooser& completed)
+        {
+            if (! safe) return;
+            const auto file = completed.getResult();
+            safe->chooser.reset();
+            if (! file.existsAsFile() || ! file.hasFileExtension ("studiosampler")) return;
+            safe->scorePresets[name][index] = file;
+            safe->sendScoreParts (name);
+        });
+}
+
+void Window::startScore (const var& request)
+{
+    auto* edit = currentEdit();
+    if (! edit || pendingScore || chooser) return;
+    if (! piano.canWritePerformance() || edit->getTransport().isPlaying() || edit->getTransport().isRecording())
+        return send ("notice", "Stop playback before starting a new score.");
+    const auto choices = scorePresets.find (request["template"].toString());
+    if (choices == scorePresets.end() || choices->second.empty())
+        return finishScore (*edit, request);
+
+    pendingScore = std::make_unique<PendingScore>();
+    auto* pending = pendingScore.get();
+    pending->project = edit->state;
+    pending->request = request;
+    pending->worker = std::jthread ([pending, files = choices->second]
+    {
+        try
+        {
+            for (const auto& [index, file] : files)
+            {
+                if (pending->cancelled.load()) break;
+                sampler::Instrument instrument;
+                const auto result = sampler::Plugin::preparePreset (file, {}, instrument, &pending->cancelled);
+                if (result.failed() || instrument.zones.empty()
+                    || std::any_of (instrument.zones.begin(), instrument.zones.end(), [] (const auto& zone)
+                        { return ! zone.mapping.sample || zone.problem.isNotEmpty(); }))
+                {
+                    pending->error = "Could not load " + file.getFileName() +
+                        ". Reconnect its recordings or choose Studio Synth for this part.";
+                    break;
+                }
+                pending->instruments.emplace (index, std::move (instrument));
+            }
+        }
+        catch (const std::exception& e) { pending->error = String::fromUTF8 (e.what()); }
+        pending->ready.store (true, std::memory_order_release);
+    });
+    send ("notice", "Preparing selected native instruments…");
+}
+
+void Window::finishScore (te::Edit& edit, const var& request, ScoreInstruments instruments)
+{
+    if (! piano.canWritePerformance() || edit.getTransport().isPlaying() || edit.getTransport().isRecording())
+        return send ("notice", "Stop playback before creating the prepared score.");
+    if (const auto result = createScore (edit, request, std::move (instruments)); result.failed())
+        return send ("notice", result.getErrorMessage());
+    scorePresets.clear();
+    ensemble = true;
+    snapshot();
+}
+
 void Window::receive (const var& v)
 {
     const auto op = v["op"].toString();
@@ -454,15 +568,8 @@ void Window::receive (const var& v)
     }
     if (edit->state != watched) return;
     auto& timeline = edit->getTransport();
-    if (op == "newScore")
-    {
-        if (! piano.canWritePerformance() || timeline.isPlaying() || timeline.isRecording())
-            return send ("notice", "Stop playback before starting a new score.");
-        if (const auto result = createScore (*edit, v); result.failed())
-            return send ("notice", result.getErrorMessage());
-        ensemble = true;
-        return snapshot();
-    }
+    if (op == "newScore") return startScore (v);
+    if (op == "scoreParts" || op == "chooseScorePreset" || op == "clearScorePreset") return scoreSetup (v);
     if (op == "midiStep")
     {
         const bool armed = (bool) v["enabled"] && linked && isShowing()
@@ -551,7 +658,7 @@ void Window::receive (const var& v)
     if (n && reservedPitch (*c, n->getNoteNumber(), profile)) return send ("notice", "Reserved instrument pitch.");
     auto* um = c->getUndoManager();
     if (! um) return;
-    if (op == "bindTechnique" || op == "applyTechniques" || op == "clearTechniques")
+    if (op == "bindTechnique" || op == "applyTechniques" || op == "clearTechniques" || op == "followTechniques")
     {
         if (! n || ! row) return;
         if (op == "bindTechnique")
@@ -569,13 +676,41 @@ void Window::receive (const var& v)
             if (token.isEmpty()) n->state.removeProperty (techniqueBinding, um);
             else n->state.setProperty (techniqueBinding, token, um);
             n->state.setProperty ("studioScoreId", row->writtenId, um);
+            const bool follow = (bool) c->state[followTechniques];
+            if (follow)
+                if (const auto result = reconcileWrittenTechniques (*c, *um, true); result.failed())
+                {
+                    um->undoCurrentTransactionOnly();
+                    um->beginNewTransaction();
+                    return send ("notice", result.getErrorMessage());
+                }
+            um->beginNewTransaction();
+            if (follow) piano.refresh();
+            if (follow && piano.onMidiChanged) piano.onMidiChanged();
+            snapshot();
+            return send ("notice", follow ? "Updated score-generated techniques." : "Written binding saved.");
+        }
+        const bool following = op == "followTechniques";
+        const bool enable = (bool) v["enabled"];
+        if (following && ! enable)
+        {
+            um->beginNewTransaction ("Stop following score techniques");
+            c->state.removeProperty (followTechniques, um);
             um->beginNewTransaction();
             snapshot();
-            return send ("notice", "Written binding saved. Apply techniques to generate playback.");
+            return send ("notice", "Live technique updates are off. Existing generated playback remains.");
         }
-        const bool apply = op == "applyTechniques";
-        if (const auto result = applyWrittenTechniques (*c, *um, apply); result.failed())
+        const bool apply = following || op == "applyTechniques";
+        um->beginNewTransaction (apply ? "Apply written techniques" : "Clear written techniques");
+        if (const auto result = reconcileWrittenTechniques (*c, *um, apply); result.failed())
+        {
+            um->undoCurrentTransactionOnly();
+            um->beginNewTransaction();
             return send ("notice", result.getErrorMessage());
+        }
+        if (following) c->state.setProperty (followTechniques, true, um);
+        if (! apply) c->state.removeProperty (followTechniques, um);
+        um->beginNewTransaction();
         piano.refresh();
         if (piano.onMidiChanged) piano.onMidiChanged();
         snapshot();
@@ -587,14 +722,16 @@ void Window::receive (const var& v)
     if (op == "span" || op == "clearSpan")
     {
         const auto kind = v["kind"].toString();
-        const bool slur = kind == "slur";
-        if (! slur && kind != "crescendo" && kind != "diminuendo" && kind != "all") return;
+        const bool slur = kind == "slur", tie = kind == "tie";
+        const bool hairpin = kind == "crescendo" || kind == "diminuendo";
+        if (! slur && ! tie && ! hairpin && kind != "all") return;
         if (! n || ! row) return;
         if (op == "clearSpan")
         {
             um->beginNewTransaction ("Remove written spanners");
             if (slur || kind == "all") n->state.removeProperty ("studioSlurEnd", um);
-            if (! slur)
+            if (tie || kind == "all") n->state.removeProperty ("studioTieEnd", um);
+            if (hairpin || kind == "all")
             {
                 n->state.removeProperty ("studioHairpinKind", um);
                 n->state.removeProperty ("studioHairpinEnd", um);
@@ -610,12 +747,20 @@ void Window::receive (const var& v)
         auto* endNote = seq.getNoteFor (endpoint->state);
         if (! endNote || performed (*endNote) != endpoint->note || designer::isNamedEvent (endNote->state))
             return send ("notice", "The endpoint changed. Choose the notes again.");
-        const auto endKey = slur ? "studioSlurEnd" : "studioHairpinEnd";
+        if (tie && endpoint->note.pitch != row->note.pitch)
+            return send ("notice", "A written tie connects consecutive notes at the same pitch.");
+        const auto endKey = slur ? "studioSlurEnd" : tie ? "studioTieEnd" : "studioHairpinEnd";
         for (const auto& other : rows)
         {
             if (other.clip != row->clip || other.state == row->state) continue;
             const auto previousEnd = other.state[endKey].toString();
             if (previousEnd.isEmpty()) continue;
+            if (tie)
+            {
+                if (previousEnd == endpoint->writtenId)
+                    return send ("notice", "The destination note already has an incoming tie.");
+                continue;
+            }
             const auto previous = std::find_if (rows.begin(), rows.end(), [&] (const auto& candidate)
                 { return candidate.clip == row->clip && candidate.writtenId == previousEnd; });
             if (previous != rows.end() && previous->note.start > other.note.start
@@ -626,7 +771,7 @@ void Window::receive (const var& v)
         n->state.setProperty ("studioScoreId", row->writtenId, um);
         endNote->state.setProperty ("studioScoreId", endpoint->writtenId, um);
         n->state.setProperty (endKey, endpoint->writtenId, um);
-        if (! slur) n->state.setProperty ("studioHairpinKind", kind, um);
+        if (hairpin) n->state.setProperty ("studioHairpinKind", kind, um);
         um->beginNewTransaction();
         return snapshot();
     }
@@ -769,8 +914,9 @@ void Window::receive (const var& v)
     {
         if (op != "add" && op != "move" && op != "delete" && op != "length") return;
         for (auto* event : seq.getNotes())
-            if (noteart::assigned (event->state))
-                return send ("notice", "Clear notation-generated techniques before editing notes, or use Piano Roll for manual assignments.");
+            if (noteart::assigned (event->state) && ! noteart::generated (event->state)
+                && ! (bool) event->state[techniqueOwned])
+                return send ("notice", "This region contains manual Piano Roll assignments. Edit its performance in Piano Roll.");
     }
     struct Entry { Note note; int velocity; String written; };
     std::vector<Entry> entries;
@@ -826,6 +972,9 @@ void Window::receive (const var& v)
                 || (designer::isNamedEvent (other->state) && other->getNoteNumber() == entry.note.pitch))
                 return send ("notice", "That pitch overlaps another event. The chord was not entered.");
     }
+    const bool follow = (bool) c->state[followTechniques];
+    const bool rebuildTechnique = ((! written && ! mark) && (follow || hasWrittenTechniques (*c)))
+        || (op == "art" && follow);
     um->beginNewTransaction ("Studio Notation");
     if (op == "delete")
     {
@@ -834,6 +983,8 @@ void Window::receive (const var& v)
             if (other == n) continue;
             if (other->state["studioSlurEnd"].toString() == row->writtenId)
                 other->state.removeProperty ("studioSlurEnd", um);
+            if (other->state["studioTieEnd"].toString() == row->writtenId)
+                other->state.removeProperty ("studioTieEnd", um);
             if (other->state["studioHairpinEnd"].toString() == row->writtenId)
             {
                 other->state.removeProperty ("studioHairpinEnd", um);
@@ -874,6 +1025,14 @@ void Window::receive (const var& v)
         n->state.setProperty (op == "art" ? "studioWrittenArt" : "studioWrittenDynamic", value, um);
     }
     if (n && row) n->state.setProperty ("studioScoreId", row->writtenId, um);
+    if (rebuildTechnique)
+        if (const auto result = reconcileWrittenTechniques (*c, *um, true); result.failed())
+        {
+            um->undoCurrentTransactionOnly();
+            um->beginNewTransaction();
+            snapshot();
+            return send ("notice", result.getErrorMessage());
+        }
     um->beginNewTransaction();
     selectNote (*c, n ? n->state : ValueTree());
     if (n && entries.size() == 1 && (bool) v["audition"])

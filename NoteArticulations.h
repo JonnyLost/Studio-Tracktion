@@ -9,6 +9,7 @@ namespace studio::noteart
 {
 using namespace juce;
 namespace te=tracktion;
+inline constexpr auto notationOwned = "studioNotationGeneratedTechnique";
 inline bool generated(const ValueTree& s){return s.hasProperty("studioNoteSwitch");}
 inline String label(const ValueTree& s){return s["studioNoteArticulationName"].toString();}
 inline bool assigned(const ValueTree& s){return s.hasProperty("studioNoteArticulationId");}
@@ -33,7 +34,7 @@ inline void assign(ValueTree state,const ArticulationMapping* a,UndoManager* und
 {
     // A subsequent explicit Piano Roll assignment becomes manual ownership.
     // Notation generation sets this flag only after the common assign call.
-    state.removeProperty("studioNotationGeneratedTechnique",undo);
+    state.removeProperty(notationOwned,undo);
     if(!a){
         for(const auto* key:{"studioNoteArticulationId","studioNoteArticulationName","studioNoteArticulationPitch","studioNoteArticulationValue","studioNoteArticulationChannel"})
             state.removeProperty(key,undo);
@@ -72,7 +73,8 @@ inline Result rebuild(te::MidiClip& clip,UndoManager* undo)
             if(native->authoredSwitchForInput(clip.getMidiChannel().getChannelNumber(),pitch)>=0)
                 switchPitches.insert(pitch);
     for(const auto& a:available)switchPitches.insert(a.number);
-    std::map<double,std::optional<ArticulationMapping>> onsets;
+    struct Onset { std::optional<ArticulationMapping> mapping; bool notationOwned = false; };
+    std::map<double,Onset> onsets;
     std::vector<te::MidiNote*> manualSwitches;
     Array<ValueTree> old;
     for(auto* n:seq.getNotes()){
@@ -85,20 +87,26 @@ inline Result rebuild(te::MidiClip& clip,UndoManager* undo)
                 return Result::fail("A note articulation no longer matches the loaded instrument or is on a keyswitch pitch.");
             if(beat<begin||beat>=end)return Result::fail("An assigned note is outside this clip.");
             auto& item=onsets[beat];
-            if(item&&item->number!=a->number)return Result::fail("Different articulations at the same onset need separate MIDI channels or tracks.");
-            item=*a;
+            if(item.mapping&&item.mapping->number!=a->number)return Result::fail("Different articulations at the same onset need separate MIDI channels or tracks.");
+            const bool scoreAssignment = (bool) n->state[notationOwned];
+            item.notationOwned = scoreAssignment && (! item.mapping || item.notationOwned);
+            item.mapping=*a;
         }else if(switchPitches.count(n->getNoteNumber()))manualSwitches.push_back(n);
-        else if(!designer::isNamedEvent(n->state)&&beat>=begin&&beat<end)onsets.try_emplace(beat,std::nullopt);
+        else if(!designer::isNamedEvent(n->state)&&beat>=begin&&beat<end)onsets.try_emplace(beat);
     }
     std::vector<Pulse> plan;
     for(auto it=onsets.begin();it!=onsets.end();++it){
-        const auto& [beat,a]=*it;
+        const auto& [beat,onset]=*it;
+        const auto& a=onset.mapping;
         if(!a)continue;
         // A native sampler executes a switch before musical note-ons
         // at the same audio frame. No pre-roll or moved musical note.
         const auto next=std::next(it);
         const double boundary=next==onsets.end()?end:next->first;
-        const double length=std::min(1.0/64.0,boundary-beat);
+        // Tracktion chases held notes on a seek. Hold only score-owned,
+        // latching switches until the next onset so a seek into a sounding
+        // note reconstructs the same technique before its musical note-on.
+        const double length=onset.notationOwned ? boundary-beat : std::min(1.0/64.0,boundary-beat);
         if(length<=0)return Result::fail("Assigned note is outside this clip.");
         for(auto* n:manualSwitches){
             const auto t=n->getStartBeat().inBeats(),stop=n->getEndBeat().inBeats();

@@ -9,12 +9,12 @@ final class TestHost: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         let url = task.request.url!
         let file = url.path == "/" ? "index.html" : url.lastPathComponent
-        guard ["index.html","engine.js","editor.js","score.js","style.css"].contains(file),
+        guard ["index.html","engine.js","editor.js","score.js","style.css","BravuraText.otf"].contains(file),
               let data = try? Data(contentsOf: directory.appendingPathComponent(file)) else {
             task.didFailWithError(URLError(.fileDoesNotExist))
             return
         }
-        let type = file.hasSuffix(".js") ? "text/javascript" : file.hasSuffix(".css") ? "text/css" : "text/html"
+        let type = file.hasSuffix(".js") ? "text/javascript" : file.hasSuffix(".css") ? "text/css" : file.hasSuffix(".otf") ? "font/otf" : "text/html"
         task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
             headerFields: ["Content-Type":type,"Content-Length":String(data.count)])!)
         task.didReceive(data)

@@ -52,22 +52,25 @@ async function loadScore(xml,link=null) {
             tool('select');
         }
         await render();
-        if (clip) {
-            $('picture-row').hidden=!(clip.picture?.length);
-            $('picture').replaceChildren(new Option('Go to cue or hit',''),
-                ...(clip.picture||[]).map(([at,label,tc])=>new Option(label+' · '+tc,at)));
-            $('part').replaceChildren(...written.parts.map(p=>new Option(p.name,p.id)));
-            if(!written.parts.some(p=>p.id===entryPart)) entryPart=written.parts[0].id;
-            selectStaff(written.events.find(e=>e.id===clip.selected)?.part||entryPart,clip.selected);
-            const notice=[];
-            if(clip.omitted) notice.push(clip.omitted+' other regions omitted.');
-            if(written.excluded) notice.push(written.excluded+' notes exceed four voices.');
-            markEntry();
-            statusText(notice.join(' ')||(mode==='note'?'Click a staff or enter A–G.':'Shift-click a bar to seek. Space uses the Studio transport.'));
-        } else statusText('Select a note to edit. Option-click in Note mode to add a chord tone.');
+        if (clip) refreshLinkedControls();
+        else statusText('Select a note to edit. Option-click in Note mode to add a chord tone.');
     } finally {
         canvas.removeAttribute('aria-busy');
     }
+}
+
+function refreshLinkedControls() {
+    $('picture-row').hidden=!(clip.picture?.length);
+    $('picture').replaceChildren(new Option('Go to cue or hit',''),
+        ...(clip.picture||[]).map(([at,label,tc])=>new Option(label+' · '+tc,at)));
+    $('part').replaceChildren(...written.parts.map(p=>new Option(p.name,p.id)));
+    if(!written.parts.some(p=>p.id===entryPart)) entryPart=written.parts[0].id;
+    selectStaff(written.events.find(e=>e.id===clip.selected)?.part||entryPart,clip.selected);
+    const notice=[];
+    if(clip.omitted) notice.push(clip.omitted+' other regions omitted.');
+    if(written.excluded) notice.push(written.excluded+' notes exceed four voices.');
+    markEntry();
+    statusText(notice.join(' ')||(mode==='note'?'Click a staff or enter A–G.':'Shift-click a bar to seek. Space uses the Studio transport.'));
 }
 
 function selectStaff(part,id) {
@@ -99,8 +102,11 @@ async function project(packet) {
         lastStep=pendingStep.last;
         pendingStep=null;
     }
-    written=Score.projection(packet,filter,concert);
-    await loadScore(written.xml,packet);
+    const next=Score.projection(packet,filter,concert);
+    const keepEngraving=engine && document.body.classList.contains('bound') && written?.xml===next.xml;
+    written=next;
+    if(keepEngraving) refreshLinkedControls();
+    else await loadScore(written.xml,packet);
 }
 
 function resize() {
@@ -113,15 +119,21 @@ function resize() {
     scheduleVisible();
 }
 function marker(id,box,pad=0) {
-    $(id)?.remove();
-    if (!box || !pages[box.page]) return;
-    const p=pages[box.page],el=document.createElement('div');
-    el.id=id;
+    let el=$(id);
+    if (!box || !pages[box.page]) {
+        el?.remove();
+        return;
+    }
+    const p=pages[box.page];
+    if(!el){
+        el=document.createElement('div');
+        el.id=id;
+    }
     el.style.left=(box.x-pad)*100/p.width+'%';
     el.style.top=(box.y-pad)*100/p.height+'%';
     el.style.height=((box.height||box.sy)+2*pad)*100/p.height+'%';
     if(id==='focus') el.style.width=((box.width||box.sx)+2*pad)*100/p.width+'%';
-    p.el.append(el);
+    if(el.parentElement!==p.el) p.el.append(el);
 }
 async function highlight() {
     const box=await engine.getSelectionBoundingBox();
@@ -224,6 +236,9 @@ function choose(id) {
         binding.value=n?.techniqueBinding||'';
         binding.disabled=!n || !staff?.nativeMappings?.length ||
             !['pizzicato','arco','con sordino','senza sordino','tremolo'].includes(n.art);
+        const follow=$('native-follow-techniques');
+        follow.checked=!!n?.followTechniques;
+        follow.disabled=!n || !staff?.nativeMappings?.length;
         $('technique-state').textContent=n?.performedArt?
             (n.generatedArt?'Score-generated: ':'Manual: ')+n.performedArt:'No assigned playback technique';
     }
@@ -469,7 +484,41 @@ $('midi-step').onchange=()=>{
     send('midiStep',{enabled:$('midi-step').checked});
     $('view').focus();
 };
-$('new-score').onclick=()=>{if(canReplace()) $('score-setup').showModal();};
+function scorePartSounds([name,parts]) {
+    if(name!==$('score-template').value) return;
+    const list=$('score-part-sounds');
+    list.replaceChildren();
+    parts.forEach(([label, sound],partIndex)=>{
+        const row=document.createElement('div');
+        row.className='score-sound';
+        const details=document.createElement('p');
+        const part=document.createElement('strong');
+        part.textContent=label;
+        details.append(part,document.createTextNode(sound ? ' · '+sound : ' · Studio Synth'));
+        const choose=document.createElement('button');
+        choose.type='button';choose.textContent='Choose native preset…';
+        choose.setAttribute('aria-label','Choose a native preset for '+label);
+        choose.onclick=()=>send('chooseScorePreset',{template:name,partIndex});
+        row.append(details,choose);
+        if(sound){
+            const reset=document.createElement('button');
+            reset.type='button';reset.textContent='Use Studio Synth';
+            reset.onclick=()=>send('clearScorePreset',{template:name,partIndex});
+            row.append(reset);
+        }
+        list.append(row);
+    });
+}
+function requestScoreParts() {
+    $('score-part-sounds').replaceChildren();
+    send('scoreParts',{template:$('score-template').value});
+}
+$('score-template').onchange=requestScoreParts;
+$('new-score').onclick=()=>{
+    if(!canReplace()) return;
+    requestScoreParts();
+    $('score-setup').showModal();
+};
 $('close-setup').onclick=()=>$('score-setup').close();
 $('score-setup-form').onsubmit=e=>{
     e.preventDefault();
@@ -518,7 +567,7 @@ function installTraditionalPalette() {
     const nav=document.querySelector('nav');
     const duration=$('duration'), accidental=$('accidental');
     const style=document.createElement('style');
-    style.textContent='.symbol-group{display:flex;gap:3px;align-items:center;flex-wrap:wrap}.symbol-group button{min-width:2rem;padding:.25rem .38rem;line-height:1.1}.symbol-group .music-glyph{font-size:1.35rem;font-family:"Apple Symbols","Noto Music","DejaVu Sans",serif}.symbol-group button[aria-pressed="true"]{background:var(--accent);color:#191919}.symbol-palettes{margin:.65rem 0}.symbol-palettes summary{color:var(--accent);padding:.35rem 0}.symbol-palettes .symbol-group{margin:.4rem 0}.symbol-palettes button{flex:0 0 auto}.symbol-palettes button:disabled{opacity:.45;cursor:default}';
+    style.textContent='.symbol-group{display:flex;gap:3px;align-items:center;flex-wrap:wrap}.symbol-group button{min-width:2rem;padding:.25rem .38rem;line-height:1.1}.symbol-group .music-glyph{font-size:1.35rem;font-family:StudioScoreSymbols,"Apple Symbols",sans-serif}.symbol-group button[aria-pressed="true"]{background:var(--accent);color:#191919}.symbol-palettes{margin:.65rem 0}.symbol-palettes summary{color:var(--accent);padding:.35rem 0}.symbol-palettes .symbol-group{margin:.4rem 0}.symbol-palettes button{flex:0 0 auto}.symbol-palettes button:disabled{opacity:.45;cursor:default}';
     document.head.append(style);
     const group=(label,parent,before=null)=>{
         const el=document.createElement('div');
@@ -539,8 +588,8 @@ function installTraditionalPalette() {
     };
     const durations=group('Note and rest duration',nav,duration);
     const durationButtons=[];
-    const noteGlyphs=['𝅝','𝅗𝅥','♩','♪','𝅘𝅥𝅯','𝅘𝅥𝅰','𝅘𝅥𝅱','𝅘𝅥𝅲'];
-    const restGlyphs=['𝄻','𝄼','𝄽','𝄾','𝄿','𝅀','𝅁','𝅂'];
+    const noteGlyphs=[0xe1d2,0xe1d3,0xe1d5,0xe1d7,0xe1d9,0xe1db,0xe1dd,0xe1df].map(n=>String.fromCodePoint(n));
+    const restGlyphs=Array.from({length:8},(_,i)=>String.fromCodePoint(0xe4e3+i));
     for(const [i,opt] of Array.from(duration.options).entries()){
         const b=button(durations,opt.text+' duration',noteGlyphs[i],()=>{
             chooseOption(duration,opt.value);syncDuration();
@@ -559,7 +608,7 @@ function installTraditionalPalette() {
     for(const id of ['note','rest','select']) $(id).addEventListener('click',syncDuration);
     const accidentalGroup=group('Entry accidental',nav,accidental);
     const accidentalButtons=[];
-    for(const [value,glyph,label] of [['key','Key','Follow key signature'],['-1','♭','Flat'],['0','♮','Natural'],['1','♯','Sharp']]){
+    for(const [value,glyph,label] of [['key','Key','Follow key signature'],['-1','\ue260','Flat'],['0','\ue261','Natural'],['1','\ue262','Sharp']]){
         const b=button(accidentalGroup,label,glyph,()=>{chooseOption(accidental,value);syncAccidental();$('view').focus({preventScroll:true});},true);
         accidentalButtons.push([b,value]);
     }
@@ -570,8 +619,8 @@ function installTraditionalPalette() {
     duration.hidden=true;accidental.hidden=true;
     const palettes=document.createElement('details');palettes.className='symbol-palettes';palettes.open=true;
     const heading=document.createElement('summary');heading.textContent='Musical symbols';palettes.append(heading);
-    const aside=document.querySelector('aside');
-    aside.insertBefore(palettes,aside.querySelector('h3'));
+    const compose=$('compose-panel');
+    compose.insertBefore(palettes,compose.querySelector('h3'));
     const dynamics=group('Dynamics',palettes);
     for(const v of ['pp','p','mp','mf','f','ff']) button(dynamics,'Dynamic '+v,v,()=>chooseOption($('dynamic'),v));
     const articulations=group('Articulations and techniques',palettes);
@@ -582,7 +631,7 @@ function installTraditionalPalette() {
     for(const [id,label,glyph] of [['tie','Tie','Tie'],['slur','Slur','Slur'],['triplet','Triplet','3'],['crescendo','Crescendo','<'],['diminuendo','Diminuendo','>'],['pedal','Pedal','Ped.'],['grace','Grace note','Grace']])
         button(phrasing,label,glyph,()=>$(id).click());
     const hint=document.createElement('p');hint.className='linked';
-    hint.textContent='Select two notes to add a hairpin or slur. Apply dynamics generates native sampler CC11 gain. Apply techniques uses verified authored groups for sustained markings. Manual expression is protected. Reapply after editing marks; slurs remain notation-only.';
+    hint.textContent='Select two notes to add a hairpin, slur or written tie. Apply dynamics generates native sampler CC11 gain. Apply techniques uses verified authored groups for sustained markings. Manual expression is protected. Reapply after editing marks; slurs remain notation-only.';
     const spans=group('Linked score phrasing',palettes);
     spans.classList.add('linked');
     let pendingSpan=null;
@@ -598,15 +647,17 @@ function installTraditionalPalette() {
         }
         const first=written.events.find(e=>e.id===pendingSpan.id);
         if(!first || first.part!==note.part || note.at<=first.at ||
-            (kind==='slur' && first.voice!==note.voice))
-            return statusText('Choose a later note on the same staff'+(kind==='slur'?' and voice.':'.'));
+            ((kind==='slur'||kind==='tie') && first.voice!==note.voice))
+            return statusText('Choose a later note on the same staff'+(kind==='slur'||kind==='tie'?' and voice.':'.'));
+        if(kind==='tie' && (first.pitch!==note.pitch || first.end!==note.at))
+            return statusText('Join consecutive notes at the same pitch. The tie changes the written score only.');
         send('span',{id:first.id,end:id,kind});
         pendingSpan=null;
         for(const [b] of spanButtons)b.setAttribute('aria-pressed','false');
     }
-    for(const [kind,glyph] of [['crescendo','<'],['diminuendo','>'],['slur','Slur']])
+    for(const [kind,glyph] of [['crescendo','<'],['diminuendo','>'],['slur','Slur'],['tie','Tie']])
         spanButtons.push([button(spans,'Linked '+kind,glyph,()=>markSpan(kind)),kind]);
-    button(spans,'Remove hairpin and slur starting at selected note','Clear span',()=>{
+    button(spans,'Remove written spans starting at selected note','Clear span',()=>{
         pendingSpan=null;
         for(const [b] of spanButtons)b.setAttribute('aria-pressed','false');
         if(!$('event').value) return statusText('Select the first note of the marking.');
@@ -632,6 +683,16 @@ function installTraditionalPalette() {
     binding.disabled=true;
     binding.onchange=()=>send('bindTechnique',{value:binding.value});
     bindingLabel.append(binding);techniqueTools.append(bindingLabel);
+    const followLabel=document.createElement('label');
+    followLabel.textContent='Follow score technique edits';
+    const follow=document.createElement('input');follow.type='checkbox';follow.id='native-follow-techniques';
+    follow.disabled=true;
+    follow.onchange=()=>{
+        const enabled=follow.checked;
+        follow.checked=!enabled;
+        send('followTechniques',{enabled});
+    };
+    followLabel.append(follow);techniqueTools.append(followLabel);
     const state=document.createElement('p');state.id='technique-state';techniqueTools.append(state);
     button(techniqueTools,'Apply written sustained techniques in selected native sampler region','Apply techniques',()=>{
         if(!$('event').value) return statusText('Select a note in the target region first.');
@@ -646,6 +707,54 @@ function installTraditionalPalette() {
     syncDuration();syncAccidental();
 }
 installTraditionalPalette();
+for(const tab of $('score-workflow').querySelectorAll('button')){
+    tab.onclick=()=>{
+        for(const button of $('score-workflow').querySelectorAll('button')){
+            const active=button===tab;
+            button.setAttribute('aria-pressed',String(active));
+            $(button.dataset.panel+'-panel').hidden=!active;
+        }
+        if(tab.dataset.panel==='engrave') queue(refreshSpacing);
+    };
+}
+const spacingFields={'engrave-staff-space':'staffDistance','engrave-system-space':'minSystemDistance'};
+async function refreshSpacing() {
+    if(!engine || clip || !$('engrave-spacing').offsetWidth) return;
+    const settings=await engine.getStyleValues(Object.values(spacingFields));
+    for(const [id,key] of Object.entries(spacingFields)) $(id).value=settings[key];
+}
+$('engrave-spacing').onclick=()=>queue(async()=>{
+    if(!engine || clip) return;
+    const values={};
+    for(const [id,key] of Object.entries(spacingFields)) {
+        if(!$(id).reportValidity() || !$(id).value) return;
+        values[key]=Number($(id).value);
+    }
+    await changed(await engine.setStyleValues(values));
+    await refreshSpacing();
+});
+$('engrave-pages').onclick=()=>$('pages').click();
+$('engrave-line').onclick=()=>$('line').click();
+$('engrave-fit').onclick=()=>queue(async()=>{
+    if(!engine) return;
+    if(layout!==0) {
+        await engine.setLayoutMode(0);
+        layout=0;
+        $('line').classList.remove('active');
+        $('pages').classList.add('active');
+        await render();
+    }
+    const first=nearby(0)[0]||pages[0];
+    if(!first) return;
+    const unit=Math.max(285,Math.min(1060,$('view').clientWidth-44))/2977.2;
+    const padding=2*parseFloat(getComputedStyle($('paper')).paddingTop);
+    zoom=Math.min(3,Math.max(.15,($('view').clientHeight-padding)/(first.height*unit)));
+    resize();
+    $('view').scrollTo(0,first.el.offsetTop-pages[0].el.offsetTop);
+});
+$('publish-xml').onclick=()=>$('save').click();
+$('publish-print').onclick=()=>$('publish').click();
+
 
 document.addEventListener('keydown',e=>{
     if(e.target.closest('input,select,button,summary,dialog,[contenteditable]') ||
@@ -745,6 +854,7 @@ if(host){
     document.body.classList.add('native');
     const listen=(name,fn)=>host.addEventListener(name,fn);
     listen('clip',packet=>queue(()=>project(packet)));
+    listen('scoreParts',scorePartSounds);
     listen('beat',value=>{tick=value;if(clip) cursor(value);});
     listen('selection',id=>queue(()=>{
         if(!clip) return;

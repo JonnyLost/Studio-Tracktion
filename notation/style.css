@@ -58,3 +58,14 @@ dialog::backdrop{background:#0008}
 .entry-controls output{display:block;width:auto;min-height:1.5em;text-align:left;color:var(--muted)}
 #score-setup{max-height:min(90vh,700px);overflow:auto}
 nav button[aria-pressed="true"]{background:var(--accent);color:#191919}
+
+#score-sounds{margin:.8rem 0}
+.score-sound{margin:.5rem 0;padding:.4rem 0;border-bottom:1px solid var(--edge)}
+.score-sound strong{margin:0;font:inherit;font-weight:600;color:var(--text)}
+.score-sound button{margin:0 .25rem .25rem 0}
+
+#score-workflow{display:flex;flex-wrap:wrap;gap:.3rem;padding:.55rem 0;border-bottom:1px solid var(--edge)}
+#score-workflow button{flex:1;padding:.3rem}
+#score-workflow button[aria-pressed="true"]{background:var(--accent);color:#191919}
+
+@font-face{font-family:StudioScoreSymbols;src:url("BravuraText.otf") format("opentype");font-display:swap}

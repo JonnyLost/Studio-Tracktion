@@ -70,7 +70,7 @@ jobs:
         run: |
           app=build/Studio_artefacts/Release/Studio.app
           tools/verify-intel-studio.sh "$app"
-          for f in index.html engine.js editor.js style.css score.js publish.py; do
+          for f in index.html engine.js editor.js style.css score.js publish.py BravuraText.otf Bravura-OFL.txt; do
             test -s "$app/Contents/Resources/Notation/$f"
           done
           codesign --verify --deep --strict "$app"

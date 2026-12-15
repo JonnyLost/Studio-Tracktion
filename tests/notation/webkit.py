@@ -61,6 +61,22 @@ with sync_playwright() as p:
     t=open_page(False)
     settle()
     assert len(xml().findall('part'))==4
+    assert t.evaluate('document.fonts.load("16px StudioScoreSymbols", "\uE1D5").then(fonts=>fonts.length===1)')
+    t.get_by_role('button',name='Engrave',exact=True).click()
+    assert t.locator('#engrave-panel').is_visible()
+    settle()
+    prior=t.evaluate('engine.getStyleValues(["staffDistance","minSystemDistance"])')
+    t.fill('#engrave-staff-space','10')
+    t.fill('#engrave-system-space','16')
+    click('engrave-spacing')
+    assert t.evaluate('engine.getStyleValues(["staffDistance","minSystemDistance"])')=={
+       'staffDistance':10,'minSystemDistance':16}
+    click('undo')
+    assert t.evaluate('engine.getStyleValues(["staffDistance","minSystemDistance"])')==prior
+    click('engrave-fit')
+    assert t.evaluate('layout===0 && zoom>0')
+    t.get_by_role('button',name='Compose',exact=True).click()
+    print('Offline SMuFL font, Compose and Engrave modes, fit page and undoable staff spacing passed')
     for field,value,path,expected_value in [
         ('clef','20','.//clef/sign','F'), ('key','2','.//key/fifths','2'),
         ('meter','3/4','.//time/beats','3'), ('voice','2',".//note[voice='2']/voice",'2')
@@ -103,7 +119,7 @@ with sync_playwright() as p:
     click('delete')
     assert len(notes())==len(before)-1
     click('note')
-    t.select_option('#duration','5')
+    t.get_by_role('button',name='Eighth note',exact=True).click()
     t.mouse.click(*locate())
     settle()
     assert len(notes())==len(before)
@@ -123,9 +139,10 @@ with sync_playwright() as p:
     settle()
     assert notes()==expected
     click('line')
+    before_zoom=t.evaluate('zoom')
     click('more')
     assert t.evaluate('engine.getLayoutMode()')==2
-    assert t.evaluate('zoom')>1
+    assert t.evaluate('zoom')>before_zoom
     shot('continuous')
     click('pages')
     assert notes()==expected
@@ -138,7 +155,7 @@ with sync_playwright() as p:
     t.evaluate('async()=>{const s=segments[0];await point(s.page,s.x+12,s.y+20,false)}')
     click('note')
     assert t.evaluate("document.activeElement.id")=='view'
-    t.select_option('#duration','4')
+    t.get_by_role('button',name='Quarter note',exact=True).click()
     t.focus('#view')
     for key in ('c','Shift+e','d','g','a','b'):
         t.keyboard.press(key)
@@ -179,7 +196,19 @@ with sync_playwright() as p:
     assert t.evaluate("!$('view').hasAttribute('aria-busy') && pages[0].img!==staleImage && staffBands.length>0")
     print('Score entry waits for new staff geometry when the previous page is still visible')
     assert t.input_value('#event')=='2'
+    t.evaluate('window.firstImage=pages[0].img')
+    packet['revision']='performance-only'
+    packet['notes'][2]['performedArt']='Manual fixture'
+    t.evaluate('c=>events.clip(c)',packet)
+    settle()
+    assert t.evaluate("pages[0].img===firstImage && clip.revision==='performance-only'")
+    packet['revision']='a'
+    t.evaluate('c=>events.clip(c)',packet)
+    settle()
     t.evaluate('events.beat(5.5)')
+    t.evaluate('window.playhead=$("cursor");events.beat(5.6)')
+    assert t.evaluate('$("cursor")===playhead')
+    print('Performance-only edit reused engraving and transport reused its cursor node')
     assert t.query_selector('#cursor')
     shot('clip-projection')
     click('up')
@@ -212,7 +241,7 @@ with sync_playwright() as p:
     click('delete')
     assert t.evaluate('sent.at(-1)')==dict(op='delete',id='0',revision='b')
     click('note')
-    t.select_option('#duration','5')
+    t.get_by_role('button',name='Eighth note',exact=True).click()
     t.mouse.click(*t.evaluate("""()=>{
         const s=segments.find(s=>s.writtenTick===1920), m=measures.find(m=>m.writtenTick===1920);
         const band=bandFor(m,m.y+m.sy/2),p=pages[s.page],r=p.el.getBoundingClientRect();
@@ -275,6 +304,14 @@ with sync_playwright() as p:
     t.select_option('#score-template','brass')
     t.select_option('#score-meter','6/8')
     t.fill('#score-bpm','108')
+    t.evaluate("events.scoreParts(['brass', [['Trumpet I',''],['Trumpet II','Existing local patch']]])")
+    t.locator('#score-sounds summary').click()
+    t.get_by_role('button',name='Choose a native preset for Trumpet I',exact=True).click()
+    assert t.evaluate('sent.at(-1).op')=='chooseScorePreset'
+    assert t.evaluate('sent.at(-1).partIndex')==0
+    t.get_by_role('button',name='Use Studio Synth').click()
+    assert t.evaluate('sent.at(-1).op')=='clearScorePreset'
+    t.locator('#score-sounds summary').click()
     shot('new-score-dialog')
     t.click('#score-setup button[type=submit]')
     settle()
@@ -317,6 +354,12 @@ with sync_playwright() as p:
     assert result.find('.//tie[@type="start"]') is not None
     assert result.find('.//tie[@type="stop"]') is not None
     print('Linked engraving retained consecutive double-dotted 128ths, E-sharp, A-flat and barline ties')
+    t.get_by_role('button',name='Publish',exact=True).click()
+    assert t.locator('#publish-panel').is_visible() and not t.locator('#compose-panel').is_visible()
+    click('publish-print')
+    assert t.locator('#publication').is_visible()
+    click('close-publish')
+    print('Publish mode opened the existing offline publishing dialog')
     assert not network,network
     assert not errors,errors
     print('PASS. No network requests or page errors.')

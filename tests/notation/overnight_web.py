@@ -58,7 +58,7 @@ with sync_playwright() as p:
     settle()
     assert xml().find(".//sound[@tempo='108']") is not None
     click("note")
-    t.select_option("#duration","5")
+    t.get_by_role("button",name="Eighth note",exact=True).click()
     t.evaluate("async()=>{const s=segments[0];await point(0,s.x+13,s.y+60,false,true)}")
     assert xml().find(".//chord") is not None
     click("undo")
