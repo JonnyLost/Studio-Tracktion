@@ -162,6 +162,44 @@ with sync_playwright() as p:
     settle()
     assert t.evaluate('sent.at(-1).op')=='seek' and t.evaluate('sent.at(-1).start')==4
     print('Mock host cursor, move, reload, two-way selection, seek passed')
+    for button,delta in [('earlier',-.25),('later',.25)]:
+        click(button)
+        assert t.evaluate('sent.at(-1)')==dict(op='move',id='0',steps=0,delta=delta,revision='b')
+    for field,value in [('art','tenuto'),('dynamic','pp')]:
+        t.select_option('#'+field,value)
+        settle()
+        assert t.evaluate('sent.at(-1)')==dict(op=field,id='0',value=value,revision='b')
+    click('delete')
+    assert t.evaluate('sent.at(-1)')==dict(op='delete',id='0',revision='b')
+    click('note')
+    t.fill('#pitch','61')
+    t.select_option('#duration','5')
+    t.mouse.click(*locate(4))
+    settle()
+    assert t.evaluate('sent.at(-1)')==dict(op='add',id='0',start=4,pitch=61,duration=.5,revision='b')
+    for action in ('play','stop','undo','redo'):
+        click(action)
+        assert t.evaluate('sent.at(-1).op')==action
+    print('Mock host horizontal moves, marks, deletion, entry and transport requests passed')
+    compound=dict(name='Horns & strings',length=9,revision='c',numerator=6,denominator=8,
+        notes=[dict(id='a',pitch=60,start=.03,duration=4.9,art='accent',dynamic='pp'),
+               dict(id='b',pitch=64,start=.02,duration=4.9),
+               dict(id='c',pitch=67,start=.52,duration=.96),
+               dict(id='d',pitch=69,start=1.01,duration=1.98),
+               dict(id='e',pitch=74,start=1.25,duration=1.02)],techniques=['Short / staccato'],selected='b')
+    t.evaluate('c=>events.clip(c)',compound)
+    settle()
+    assert t.input_value('#event')=='b'
+    assert t.inner_text('#profile').endswith('Short / staccato')
+    parsed=xml()
+    assert len(parsed.findall('part/measure'))==3
+    assert parsed.findtext('.//time/beats')=='6' and parsed.findtext('.//time/beat-type')=='8'
+    assert {n.text for n in parsed.findall('.//voice')}==set('1234')
+    for tag in ('accent','pp','chord','backup','rest','tie','tied'):
+        assert parsed.find('.//'+tag) is not None,tag
+    assert len(parsed.findall('.//tie[@type="stop"]'))==len(parsed.findall('.//tie[@type="start"]'))
+    assert t.evaluate('clip.notes')==compound['notes']
+    print('Four voices, chord, ties, marks, profile, rests and 6/8 survived engraving and XML export')
     assert not network,network
     assert not errors,errors
     print('PASS. No network requests or page errors.')

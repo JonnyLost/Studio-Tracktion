@@ -6,4 +6,6 @@ Rest entry passed
 MusicXML export/reopen, layout independence and zoom passed
 Selected {'op': 'select', 'revision': 'b', 'id': '0'}
 Mock host cursor, move, reload, two-way selection, seek passed
+Mock host horizontal moves, marks, deletion, entry and transport requests passed
+Four voices, chord, ties, marks, profile, rests and 6/8 survived engraving and XML export
 PASS. No network requests or page errors.

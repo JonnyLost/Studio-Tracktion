@@ -1,0 +1,4 @@
+{"staves": 10, "wallMs": 288, "cpuMs": 258, "cpuPercent": 90, "peakMiB": 40.0, "firstPage": "0 0 892.913386 902.834646", "result": "PASS revision 2, 8 measures, 335747 SVG bytes, 143438 XML bytes"}
+{"staves": 30, "wallMs": 266, "cpuMs": 266, "cpuPercent": 100, "peakMiB": 46.6, "firstPage": "0 0 892.913386 2192.598425", "result": "PASS revision 2, 8 measures, 911205 SVG bytes, 405736 XML bytes"}
+{"staves": 60, "wallMs": 467, "cpuMs": 466, "cpuPercent": 100, "peakMiB": 56.1, "firstPage": "0 0 892.913386 4127.244094", "result": "PASS revision 2, 8 measures, 1757331 SVG bytes, 789263 XML bytes"}
+{"staves": 100, "wallMs": 1112, "cpuMs": 1109, "cpuPercent": 100, "peakMiB": 69.0, "firstPage": "0 0 892.913386 6706.771654", "result": "PASS revision 2, 8 measures, 2900618 SVG bytes, 1314521 XML bytes"}

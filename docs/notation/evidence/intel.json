@@ -1,0 +1,44 @@
+{
+  "run": "https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49438813150",
+  "metrics": [
+    {
+      "staves": 10,
+      "loadAndLayoutMs": 464,
+      "renderDecodeMs": 1035,
+      "pitchMs": 12,
+      "refreshDecodeMs": 1111,
+      "heapMiB": 64
+    },
+    {
+      "staves": 30,
+      "loadAndLayoutMs": 1503,
+      "renderDecodeMs": 1945,
+      "pitchMs": 44,
+      "refreshDecodeMs": 691,
+      "heapMiB": 64
+    },
+    {
+      "staves": 60,
+      "loadAndLayoutMs": 1927,
+      "renderDecodeMs": 2771,
+      "pitchMs": 91,
+      "refreshDecodeMs": 2314,
+      "heapMiB": 64
+    },
+    {
+      "staves": 100,
+      "loadAndLayoutMs": 1925,
+      "renderDecodeMs": 2255,
+      "pitchMs": 63,
+      "refreshDecodeMs": 2633,
+      "heapMiB": 64
+    }
+  ],
+  "total": {
+    "processes": 4,
+    "peakMiB": 1154,
+    "cpuSeconds": 50.59,
+    "wallSeconds": 35.96,
+    "cpuPercent": 141
+  }
+}
