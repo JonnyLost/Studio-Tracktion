@@ -75,8 +75,9 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
     libraryView.addItem ("GPO4 Standard", 6);
     libraryView.addItem ("GPO5 Standard", 7);
     libraryView.addItem ("Other Native Libraries", 8);
+    libraryView.addItem ("All Native Versions", 9);
     libraryView.setSelectedId (1, dontSendNotification);
-    libraryView.setTooltip ("Native Studio is the clean rebuild workspace. All Sources (Legacy) restores existing instruments; no files are removed.");
+    libraryView.setTooltip ("Native Studio consolidates locally verified identical GPO4/GPO5 versions. All Native Versions and individual library filters reveal every original; no files are removed.");
     libraryView.onChange = [this]
     {
         if (libraryView.getSelectedId() == 4)
@@ -98,7 +99,7 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
         }
         const int id=libraryView.getSelectedId();
         nativeOnly=id==1||id>=6;
-        packageFilter=id==6?String(nativeLibrary::gpo4.id):id==7?String(nativeLibrary::gpo5.id):id==8?String("other"):String();
+        packageFilter=id==6?String(nativeLibrary::gpo4.id):id==7?String(nativeLibrary::gpo5.id):id==8?String("other"):id==9?String("allVersions"):String();
         collection=id==2?Collection::appleSounds:id==3?Collection::appleEffects:Collection::instruments;
         // Preserve family/type filters inside each collection where possible.
         family = "All Instruments";
@@ -236,11 +237,12 @@ int InstrumentBrowser::librarySelectionId() const
     if(packageFilter==nativeLibrary::gpo4.id)return 6;
     if(packageFilter==nativeLibrary::gpo5.id)return 7;
     if(packageFilter=="other")return 8;
+    if(packageFilter=="allVersions")return 9;
     return nativeOnly?1:5;
 }
 bool InstrumentBrowser::matchesPackage(const Entry& e) const
 {
-    if(packageFilter.isEmpty())return true;
+    if(packageFilter.isEmpty()||packageFilter=="allVersions")return true;
     if(packageFilter=="other")return e.packageId.isNotEmpty()&&e.packageId!=nativeLibrary::gpo4.id&&e.packageId!=nativeLibrary::gpo5.id;
     return e.packageId==packageFilter;
 }
@@ -425,6 +427,8 @@ void InstrumentBrowser::rebuildCatalog()
                 auto& added=entries.back();
                 added.packageId=instrument.packageId;added.libraryLabel=library::packageLabel(instrument.packageId);
                 added.vendor=added.libraryLabel+" | "+instrument.hierarchy;
+                if(instrument.available)
+                    added.comparisonKey=library::nativeDuplicateKey(instrument.comparisonSignature,instrument.name,instrument.family);
             }
     std::stable_sort (entries.begin(), entries.end(), [] (const Entry& a, const Entry& b)
     {
@@ -494,9 +498,28 @@ void InstrumentBrowser::rebuildResults()
             continue;
         if (query.isNotEmpty() && ! (e.name + " " + e.family + " " + e.type + " " + e.vendor).containsIgnoreCase (query))
             continue;
-        if (e.key == selectedKey) row = (int) filtered.size();
         filtered.push_back (i);
     }
+    // Collapse only in the default native view, only among currently
+    // visible/available verified counterparts. Never lose a favorite or
+    // the currently selected (potentially loaded) older version.
+    int consolidated=0;
+    if(collection==Collection::instruments&&nativeOnly&&packageFilter.isEmpty()){
+        std::set<String> preferred;
+        for(auto i:filtered){
+            const auto& e=entries[i];
+            if(e.available&&e.packageId==nativeLibrary::gpo5.id&&e.comparisonKey.isNotEmpty())
+                preferred.insert(e.comparisonKey);
+        }
+        const auto before=filtered.size();
+        std::erase_if(filtered,[&](size_t i){
+            const auto& e=entries[i];
+            return e.available&&e.packageId==nativeLibrary::gpo4.id&&e.comparisonKey.isNotEmpty()
+                &&preferred.count(e.comparisonKey)&&e.key!=selectedKey&&!favouriteKeys.contains(e.key);
+        });
+        consolidated=int(before-filtered.size());
+    }
+    for(size_t i=0;i<filtered.size();++i)if(entries[filtered[i]].key==selectedKey){row=int(i);break;}
     if (row < 0 && ! filtered.empty()) row = 0;
     selectedKey = row >= 0 ? entries[filtered[(size_t) row]].key : String();
     resultList.updateContent();
@@ -505,7 +528,8 @@ void InstrumentBrowser::rebuildResults()
     familyList.repaint();
     typeList.repaint();
     resultList.repaint();
-    count.setText (filtered.empty() ? "No matching instruments" : String (filtered.size()) + " results", dontSendNotification);
+    count.setText (filtered.empty() ? "No matching instruments" : String (filtered.size()) + " results"
+        +(consolidated>0?" ("+String(consolidated)+" identical versions hidden)":String()), dontSendNotification);
     updateDetails();
 }
 

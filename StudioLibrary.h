@@ -16,6 +16,7 @@ struct Entry
     File source, converted, artwork;
     String name, format, report, family {"Unclassified"}, portrait;
     String packageId, instrumentId, hierarchy;
+    String comparisonSignature, comparisonPresetHash; // last verified immutable native package
     bool favorite=false;
     int program=-1;
     int64 size=0,time=0;
@@ -27,6 +28,12 @@ inline String packageLabel(const String& id)
     if(id==nativeLibrary::gpo4.id)return "GPO4";
     if(id==nativeLibrary::gpo5.id)return "GPO5";
     return id;
+}
+// Equality key is deliberately scoped to the same name and family.
+inline String nativeDuplicateKey(const String& signature,const String& name,const String& family)
+{
+    if(!nativeLibrary::sha(signature)||name.isEmpty()||family.isEmpty())return {};
+    return signature+"\n"+family+"\n"+name.toLowerCase();
 }
 inline StringArray families()
 {
@@ -87,6 +94,10 @@ inline Result save(const Catalog& catalog,const File& target)
             x->setAttribute("packageId",e.packageId);
             x->setAttribute("instrumentId",e.instrumentId);
             x->setAttribute("hierarchy",e.hierarchy);
+            if(nativeLibrary::sha(e.comparisonSignature)&&nativeLibrary::sha(e.comparisonPresetHash)){
+                x->setAttribute("comparisonSignature",e.comparisonSignature);
+                x->setAttribute("comparisonPresetHash",e.comparisonPresetHash);
+            }
         }
         x->setAttribute("source",e.source.getFullPathName());x->setAttribute("name",e.name);
         x->setAttribute("format",e.format);x->setAttribute("program",e.program);
@@ -126,6 +137,10 @@ inline Result read(const File& file,Catalog& result)
             e.packageId=x->getStringAttribute("packageId");
             e.instrumentId=x->getStringAttribute("instrumentId");
             e.hierarchy=x->getStringAttribute("hierarchy");
+            if(nativeLibrary::sha(x->getStringAttribute("comparisonSignature"))&&nativeLibrary::sha(x->getStringAttribute("comparisonPresetHash"))){
+                e.comparisonSignature=x->getStringAttribute("comparisonSignature");
+                e.comparisonPresetHash=x->getStringAttribute("comparisonPresetHash");
+            }
             if(e.packageId.isNotEmpty())
                 e.available=e.available && next.roots.contains(e.source.getParentDirectory().getFullPathName())
                     && e.source.getSiblingFile("Library.xml").existsAsFile() && e.source.existsAsFile()
@@ -181,6 +196,14 @@ inline Result scan(Catalog& catalog,std::atomic<bool>& cancelled,std::atomic<int
                     if(auto old=found.find(entry.key());old!=found.end())
                     {
                         entry.favorite=old->second.favorite;
+                        // verify() has checked the whole package again. Carry
+                        // the comparison proof only for unchanged preset bytes.
+                        if(nativeLibrary::sha(old->second.comparisonSignature)
+                            &&nativeLibrary::sha(old->second.comparisonPresetHash)
+                            &&old->second.comparisonPresetHash==program->getStringAttribute("sha256")){
+                            entry.comparisonSignature=old->second.comparisonSignature;
+                            entry.comparisonPresetHash=old->second.comparisonPresetHash;
+                        }
                         entry.artwork=old->second.artwork;
                         entry.portrait=old->second.portrait;
                         const auto prior=old->second.source.getParentDirectory();

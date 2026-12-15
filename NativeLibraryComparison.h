@@ -7,14 +7,19 @@ namespace studio::library
 // recordings identify exact WAV bytes, not necessarily all equivalent PCM.
 // Preserve zone order, schema, group names, settings and all mapping fields.
 struct NativeComparison {
-    String name,family,id,signature;
+    String name,family,id,signature,presetHash;
+    File source;
+    int64 size=0,time=0;
     std::set<String> recordings;
 };
 inline NativeComparison comparisonEntry(const File& root,const XmlElement& row)
 {
     NativeComparison e;
     e.name=row.getStringAttribute("name");e.family=row.getStringAttribute("family");e.id=row.getStringAttribute("id");
-    auto preset=nativeLibrary::readPresetXml(root.getChildFile(row.getStringAttribute("path")));
+    e.source=root.getChildFile(row.getStringAttribute("path"));
+    e.presetHash=row.getStringAttribute("sha256");
+    e.size=e.source.getSize();e.time=e.source.getLastModificationTime().toMilliseconds();
+    auto preset=nativeLibrary::readPresetXml(e.source);
     for(const auto* field:{"name","preset","dirty","sourceLibrary","sourceInstrument"})preset->removeAttribute(field);
     for(auto* zone:preset->getChildIterator())if(zone->hasTagName("ZONE"))e.recordings.insert(zone->getStringAttribute("relative"));
     // Equal serialized documents are a sufficient, not necessary, criterion.
@@ -28,7 +33,7 @@ inline String comparisonStatus(const NativeComparison& a,const NativeComparison&
     if(a.recordings==b.recordings)return "same_wav_set_definition_differs";
     return "wav_dependencies_differ";
 }
-inline Result compareNativePackages(const Catalog& catalog,std::atomic<bool>& cancel,std::atomic<int>& progress,String& message)
+inline Result compareNativePackages(Catalog& catalog,std::atomic<bool>& cancel,std::atomic<int>& progress,String& message)
 {
     try{
         File left,right;
@@ -81,10 +86,27 @@ inline Result compareNativePackages(const Catalog& catalog,std::atomic<bool>& ca
         const auto target=desktop.getChildFile("Studio GPO4-GPO5 Comparison "+Uuid().toString()+".xml");
         nativegpo::require(!cancel.load()&&!target.exists()&&!target.isSymbolicLink()&&!target.isAChildOf(left)&&!target.isAChildOf(right),"Cannot publish comparison report safely.");
         nativegpo::require(report.writeTo(target),"Could not save comparison report.");
+        // Persist evidence only from this locally verified run; never import
+        // an unverified list of names or a report from another installation.
+        std::map<String,const NativeComparison*> verified;
+        for(const auto& item:a)verified.emplace(item.id,&item);
+        for(const auto& item:b)verified.emplace(item.id,&item);
+        for(auto& entry:catalog.entries){
+            if(entry.packageId!=nativeLibrary::gpo4.id&&entry.packageId!=nativeLibrary::gpo5.id)continue;
+            entry.comparisonSignature.clear();entry.comparisonPresetHash.clear();
+            if(const auto it=verified.find(entry.instrumentId);it!=verified.end()){
+                const auto& item=*it->second;
+                if(entry.available&&entry.source==item.source&&entry.size==item.size&&entry.time==item.time
+                    &&entry.source.getSize()==item.size&&entry.source.getLastModificationTime().toMilliseconds()==item.time
+                    &&!item.recordings.empty()&&nativeLibrary::sha(item.presetHash)){
+                    entry.comparisonSignature=item.signature;entry.comparisonPresetHash=item.presetHash;
+                }
+            }
+        }
         message=String("Comparison complete (candidate pairs, not unique instruments). Identical: ")+String(identical)
             +" | Same WAV set, definition differs: "+String(sameWav)+" | Different WAV dependencies: "+String(different)
             +" | No same-name candidate GPO4/GPO5: "+String(only4)+"/"+String(only5)
-            +"\nReport: "+target.getFullPathName()+"\nBoth libraries preserved.";
+            +"\nReport: "+target.getFullPathName()+"\nDefault Native Studio view can consolidate verified equivalent versions. Both libraries preserved.";
         return Result::ok();
     }catch(const std::exception& ex){return Result::fail(String::fromUTF8(ex.what()));}
 }

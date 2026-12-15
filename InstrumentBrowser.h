@@ -69,7 +69,7 @@ private:
         juce::String patchStatus {};
         int sfBank=-1,sfProgram=-1;
         juce::String sfFingerprint;
-        juce::String packageId, libraryLabel;
+        juce::String packageId, libraryLabel, comparisonKey;
     };
 
     struct Rows final : juce::ListBoxModel

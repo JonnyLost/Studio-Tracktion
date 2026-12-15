@@ -466,8 +466,15 @@ private:
         if(t->error.isNotEmpty()){status.setText(t->error,dontSendNotification);status.setTooltip(t->error);}
         else if(t->kind==Task::comparisonTask)
         {
+            if(t->cancel.load()){status.setText("Comparison cancelled; catalog unchanged.",dontSendNotification);refreshSelection();return;}
+            if(auto result=save(t->proposal,index());result.failed()){
+                status.setText(result.getErrorMessage(),dontSendNotification);refreshSelection();return;
+            }
+            catalog=std::move(t->proposal);filter();refreshSelection();
             status.setText(t->message,dontSendNotification);status.setTooltip(t->message);
             details.setText(t->message,false);
+            if(onCatalogChanged)onCatalogChanged();
+            return;
         }
         else if(t->kind==Task::loadTask)
         {

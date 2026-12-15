@@ -239,6 +239,14 @@ int runLibraryTest()
             b.recordings={"Samples/b.wav"};
             if(library::comparisonStatus(a,b)!="wav_dependencies_differ")return fail("Native comparison WAV sets");
             if(library::packageLabel(nativeLibrary::gpo4.id)!="GPO4"||library::packageLabel(nativeLibrary::gpo5.id)!="GPO5")return fail("Native comparison labels");
+            const auto sig=recovery::digest("verified definition");
+            const auto key=library::nativeDuplicateKey(sig,"Violin","Solo Strings");
+            if(key.isEmpty()||key!=library::nativeDuplicateKey(sig,"violin","Solo Strings")
+                ||key==library::nativeDuplicateKey(sig,"Viola","Solo Strings")
+                ||key==library::nativeDuplicateKey(sig,"Violin","Section Strings")
+                ||key==library::nativeDuplicateKey(recovery::digest("changed definition"),"Violin","Solo Strings")
+                ||library::nativeDuplicateKey("","Violin","Solo Strings").isNotEmpty())
+                return fail("Native comparison exact same-name/family proof key");
         }
         // Two independently named source paths with identical recovered bytes.
         const auto alias = wavs.getChildFile("Alias.wav");
@@ -448,11 +456,15 @@ int runLibraryTest()
             ||registrations.entries.size()!=1||registrations.entries[0].key()!=stableId||!registrations.entries[0].favorite)
             return fail("NL5 relink stable identity and favorites");
         const auto registrationFile=sandbox.getChildFile("NL5 Catalog.xml");
+        registrations.entries[0].comparisonSignature=recovery::digest("test verified definition");
+        registrations.entries[0].comparisonPresetHash=recovery::checksum(registrations.entries[0].source,cancelled);
         library::Catalog persisted;
         if(library::save(registrations,registrationFile).failed()
             ||library::read(registrationFile,persisted).failed()||persisted.entries.size()!=1
-            ||persisted.entries[0].key()!=stableId)
-            return fail("NL5 registration persistence");
+            ||persisted.entries[0].key()!=stableId
+            ||persisted.entries[0].comparisonSignature!=registrations.entries[0].comparisonSignature
+            ||persisted.entries[0].comparisonPresetHash!=registrations.entries[0].comparisonPresetHash)
+            return fail("NL5 registration persistence including comparison evidence");
         sampler::Instrument reopenedPortable;
         if(sampler::Plugin::preparePreset(persisted.entries[0].source,{},reopenedPortable).failed()
             ||reopenedPortable.zones.size()!=2 || reopenedPortable.zones[0].file!=reopenedPortable.zones[1].file
@@ -1016,7 +1028,7 @@ int runLibraryTest()
         };
         if(!hasSource(1,"Native Studio")||!hasSource(5,"All Sources (Legacy)")
             ||!hasSource(6,"GPO4 Standard")||!hasSource(7,"GPO5 Standard")
-            ||!hasSource(8,"Other Native Libraries"))
+            ||!hasSource(8,"Other Native Libraries")||!hasSource(9,"All Native Versions"))
             return fail("Native library source IDs and labels");
         const auto contains = [&] (const String& name)
         {
@@ -1045,6 +1057,9 @@ int runLibraryTest()
             if(contains("Studio Sampler")||contains("Synthetic Violin"))
                 return fail("Package-specific filter excludes unrelated native and legacy entries");
         }
+        sourceView->setSelectedId(9,sendNotificationSync);
+        if(!contains("Studio Sampler")||contains("Synthetic Violin"))
+            return fail("All Native Versions retains native sources without legacy imports");
         browser.browseAllSounds();
         if(sourceView->getSelectedId()!=1||!contains("Studio Sampler")||contains("Synthetic Violin"))
             return fail("Browse all restores default after package filter");

@@ -21,3 +21,20 @@ Further decoded PCM comparison and curated view pending actual audit.
 Current verified NL7.5.4 baseline 852e6c5. Unified independently diverged;
 reconcile via separately tested integration after acceptance. Do not merge
 until tested. Actual local packages unavailable in CI.
+
+NL7.6.1: owner full native audit produced 283 one-to-one candidate pairs:
+156 strict identical (all same family), 117 same WAV set but different
+native definitions, 10 differing WAV dependencies; 12 GPO4 and 224 GPO5
+without same-name match. Curated combined catalog target 646 of 802.
+Do not hardcode owner's report or delete any source. Rerun comparison in
+this build to persist locally verified signature and preset hash in the
+existing catalog. Keep proof through successful verified rescan only if
+preset hash unchanged. Default Native Studio hides an available GPO4
+version only if an available GPO5 counterpart has the same verified
+signature, name and family and passes current filters. Favorite and
+current selection exceptions preserve access. Individual package filters,
+All Native Versions, legacy view and library manager retain full catalog.
+No change to project IDs, preset files, audio pool, or playback engine.
+Proof reflects last successful package verification; rescan if files change.
+Actual 646 count and browser workflow pending owner testing. Unified not
+merged; independent branch reconciliation required.
