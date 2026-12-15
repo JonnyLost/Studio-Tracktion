@@ -705,14 +705,14 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                                 item->setAttribute("source",k);item->setAttribute("output",file.getRelativePathFrom(in.wavs));
                                 item->setAttribute("sha256",hash);item->setAttribute("sourceSha256",hash);
                                 item->setAttribute("bits",int(evidence.pcm.bits));item->setAttribute("channels",int(evidence.pcm.channels));
-                                item->setAttribute("rate",int(evidence.pcm.rate));item->setAttribute("frames",int64(evidence.pcm.frames));
+                                item->setAttribute("rate",int(evidence.pcm.rate));item->setAttribute("frames",String(static_cast<juce::int64>(evidence.pcm.frames)));
                                 item->setAttribute("floatingPoint",evidence.pcm.floatingPoint);item->setAttribute("peak",evidence.peak);
-                                if(evidence.unityNote)item->setAttribute("unityNote",int64(*evidence.unityNote));
-                                if(evidence.pitchFraction)item->setAttribute("pitchFraction",int64(*evidence.pitchFraction));
+                                if(evidence.unityNote)item->setAttribute("unityNote",String(static_cast<juce::int64>(*evidence.unityNote)));
+                                if(evidence.pitchFraction)item->setAttribute("pitchFraction",String(static_cast<juce::int64>(*evidence.pitchFraction)));
                                 for(const auto& loop:evidence.loops){
-                                    auto* l=item->createNewChildElement("LOOP");l->setAttribute("cueId",int64(loop.cueId));
-                                    l->setAttribute("type",int64(loop.type));l->setAttribute("start",int64(loop.start));l->setAttribute("endInclusive",int64(loop.end));
-                                    l->setAttribute("fraction",int64(loop.fraction));l->setAttribute("playCount",int64(loop.playCount));
+                                    auto* l=item->createNewChildElement("LOOP");l->setAttribute("cueId",String(static_cast<juce::int64>(loop.cueId)));
+                                    l->setAttribute("type",String(static_cast<juce::int64>(loop.type)));l->setAttribute("start",String(static_cast<juce::int64>(loop.start)));l->setAttribute("endInclusive",String(static_cast<juce::int64>(loop.end)));
+                                    l->setAttribute("fraction",String(static_cast<juce::int64>(loop.fraction)));l->setAttribute("playCount",String(static_cast<juce::int64>(loop.playCount)));
                                 }
                                 ++summary.verified;
                             }
