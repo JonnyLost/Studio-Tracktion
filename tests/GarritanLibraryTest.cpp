@@ -1002,13 +1002,22 @@ int runLibraryTest()
         for (auto* component : browser.getChildren())
         {
             if (auto* box = dynamic_cast<ComboBox*> (component); box != nullptr
-                && box->getNumItems() == 5 && box->getItemText(0) == "Native Studio"
-                && box->getItemText(4) == "All Sources (Legacy)") sourceView = box;
+                && box->getTitle() == "Instrument library source") sourceView = box;
             if (auto* list = dynamic_cast<ListBox*> (component); list != nullptr
                 && list->getName() == "Instrument results") resultList = list;
         }
         if (sourceView == nullptr || resultList == nullptr || sourceView->getSelectedId() != 1)
             return fail ("Native Studio is the default browser source");
+        // Validate stable IDs and labels, not the old hard-coded menu length.
+        const auto hasSource=[&](int id,const String& label){
+            for(int i=0;i<sourceView->getNumItems();++i)
+                if(sourceView->getItemId(i)==id&&sourceView->getItemText(i)==label)return true;
+            return false;
+        };
+        if(!hasSource(1,"Native Studio")||!hasSource(5,"All Sources (Legacy)")
+            ||!hasSource(6,"GPO4 Standard")||!hasSource(7,"GPO5 Standard")
+            ||!hasSource(8,"Other Native Libraries"))
+            return fail("Native library source IDs and labels");
         const auto contains = [&] (const String& name)
         {
             for (int row = 0; row < resultList->getModel()->getNumRows(); ++row)
@@ -1031,6 +1040,14 @@ int runLibraryTest()
         sourceView->setSelectedId(1, sendNotificationSync);
         if (contains("Synthetic Violin") || !contains("Studio Sampler"))
             return fail ("switching back restores clean native browser");
+        for(int id:{6,7,8}){
+            sourceView->setSelectedId(id,sendNotificationSync);
+            if(contains("Studio Sampler")||contains("Synthetic Violin"))
+                return fail("Package-specific filter excludes unrelated native and legacy entries");
+        }
+        browser.browseAllSounds();
+        if(sourceView->getSelectedId()!=1||!contains("Studio Sampler")||contains("Synthetic Violin"))
+            return fail("Browse all restores default after package filter");
 
     }
 
