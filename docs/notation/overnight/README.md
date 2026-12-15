@@ -6,7 +6,9 @@ The work started at `e9776d554b4a42077cdf8b91ffff6a2107d10a02` on `research/stud
 
 ## Build and scope
 
-The application source is `51e339800cd7f4236f546c8cf24b29fea287e4ef`. The Intel x86_64 build uses the existing macOS 14.0 deployment target. The experiment uses a separate app identifier and Studio preferences directory. Expand the nested app ZIP and run it from a separate folder with a copy of a project. [Build and test run](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49453990742)
+The application source is `51e339800cd7f4236f546c8cf24b29fea287e4ef`. The Intel x86_64 build uses the existing macOS 14.0 deployment target. The experiment uses a separate app identifier and Studio preferences directory. Expand the nested app ZIP and run it from a separate folder with a copy of a project. [Download the Intel app](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49453990742/artifacts/16840384215) · [Build and test run](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49453990742) · [Archive inspection](final-inspection.txt)
+
+The outer Actions ZIP SHA-256 is `a5161077d242f0dcfc42ff7fdb308d28d5e3c906cb687b6d4295af9653458165`. The inner app ZIP SHA-256 is `da415e4c402b65b280f79e18fa15fb2901195c11c49798bf09495127f4bdd27a`. The artifact requires GitHub sign-in and expires December 22, 2026 at 03:40 UTC.
 
 | Area | Implementation | Boundaries |
 |---|---|---|
@@ -63,7 +65,7 @@ The native service passed the same atomic-edit and recovery test on Intel macOS.
 
 ## Candidate engines and handoff
 
-The application continues to use pinned OurTextScores and its Qt-free MuseScore 4.7.4 engine. The standalone Engrave service runs persistently, with a versioned request stream, typed note geometry, bounded rendering, atomic pitch batches, stale-revision rejection and a native checkpoint. Linux verified recovery after killing the old process. Both benchmark drivers used identical eight-bar tall score fixtures and eight pitch edits. The native timing ends when an SVG reaches disk. WebKit includes image decode and two frame callbacks, so the timings do not establish a direct speedup. [Native Linux results](native-linux.txt) · [Service protocol and recovery](native-service.md)
+The application continues to use pinned OurTextScores and its Qt-free MuseScore 4.7.4 engine. A separate playback-disabled rebuild passed offline WebKit editing and reduced raw WASM by 10.1%. [Build and licensing follow-up](without-playback.md) The standalone Engrave service runs persistently, with a versioned request stream, typed note geometry, bounded rendering, atomic pitch batches, stale-revision rejection and a native checkpoint. Linux verified recovery after killing the old process. Both benchmark drivers used identical eight-bar tall score fixtures and eight pitch edits. The native timing ends when an SVG reaches disk. WebKit includes image decode and two frame callbacks, so the timings do not establish a direct speedup. [Native Linux results](native-linux.txt) · [Service protocol and recovery](native-service.md)
 
 The nightly branch is ready for targeted Department 00 evaluation after Intel acceptance. Keep the existing integration base intact. Review the app flag, project schema and test log together. Production priorities are stable written identities and conflict resolution across arbitrary region operations, grand staves, measured incremental system rendering, a verified profile-to-performance approval flow and a release-grade source/notice bundle. [Historical baseline](../README.md) · [Licensing record](../licenses.md)
 

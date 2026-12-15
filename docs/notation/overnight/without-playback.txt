@@ -1,0 +1,18 @@
+Limited capabilities: {'followMapSchemaVersion': 1, 'partialLayoutSafe': True, 'playbackOptions': {'maxTempoMultiplier': 2, 'minTempoMultiplier': 0.25, 'playRepeats': True, 'positionConversion': True, 'schemaVersion': 1}, 'positionsSchemaVersion': 1, 'schemaVersion': 1, 'soundFontGeneration': False, 'streamHandlesVersion': 0}
+PASS browser reports no PCM stream handles and no SoundFont generation
+Clef, key, meter and second voice passed
+Pitch edit b'<pitch>\n          <step>D</step>\n          <octave>5</octave>\n          </pitch>\n        ' b'<pitch>\n          <step>D</step>\n          <alter>1</alter>\n          <octave>5</octave>\n          </pitch>\n        '
+Selection, undo, redo, articulation, dynamic passed
+Delete and note entry passed
+Rest entry passed
+MusicXML export/reopen, layout independence and zoom passed
+Selected {'op': 'select', 'revision': 'b', 'id': '0'}
+Mock host cursor, move, reload, two-way selection, seek passed
+Mock host horizontal moves, marks, deletion, entry and transport requests passed
+Four voices, chord, ties, marks, profile, rests and 6/8 survived engraving and XML export
+PASS. No network requests or page errors.
+PASS score ties, slurs, triplets, duration, tempo, chord entry and history
+PASS four rendered staves, group and part views, linked commands, meter, tempo, frame landmarks and theme event
+PASS stored score restore, project save request and publishing form/cancellation
+PASS visible-page fetching and off-screen eviction (1 of 9 at open)
+PASS Close Score clears the engraving resources and allows a new worker
