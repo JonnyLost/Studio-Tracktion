@@ -1,0 +1,36 @@
+name: Notation engine probes on Intel
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/studio-notation-engine-n0]
+    paths: ['.github/workflows/notation-probes.yml', 'tools/notation/engrave-probe.*', 'tests/notation/WebKit.swift']
+permissions:
+  contents: read
+jobs:
+  probes:
+    runs-on: macos-15-intel
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Load, edit and capture the Studio UI in system WebKit
+        run: |
+          python3 notation/stage.py "$RUNNER_TEMP/ui"
+          cp notation/{editor.js,score.js,index.html,style.css} "$RUNNER_TEMP/ui/"
+          swiftc tests/notation/WebKit.swift -o "$RUNNER_TEMP/probe"
+          "$RUNNER_TEMP/probe" "$RUNNER_TEMP/ui"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: Notation-WebKit-Intel
+          path: webkit.png
+      - name: Compile native Engrave and exercise typed score edits
+        if: always()
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '14.0'
+        run: |
+          curl -fsSL https://releases.bazel.build/9.3.2/release/bazel-9.3.2-darwin-x86_64 -o "$RUNNER_TEMP/bazel"
+          echo "b6560debbfff9dfb6a52b7aea6fce1465f737790fe4b99c0bb2c6059390c0dbb  $RUNNER_TEMP/bazel" | shasum -a 256 -c -
+          chmod +x "$RUNNER_TEMP/bazel"
+          PATH="$RUNNER_TEMP:$PATH" bash tools/notation/engrave-probe.sh "$RUNNER_TEMP/native"
