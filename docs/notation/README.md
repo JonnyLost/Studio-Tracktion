@@ -1,10 +1,10 @@
 # Studio Notation · N0B–N2 research
 
-[N3 score-first composition, test results and MacBook acceptance](n3/README.md)
+[N4 expressive playback, New Score instruments and December 16 acceptance](n4/README.md) · [N3 score-first composition and acceptance](n3/README.md)
 
 Department 04 · Composition & Film Scoring · December 15, 2026
 
-**Current development** — See the [overnight acceptance package](overnight/README.md) for the docked ensemble build. This page preserves the N0B–N2 baseline.
+This page preserves the N0B–N2 baseline. The [overnight acceptance package](overnight/README.md) records the earlier docked ensemble build.
 
 **Decision** — Keep the integration experimental. The offline MuseScore 4.7.4 editor can edit multi-part MusicXML and work with one active Tracktion MIDI clip. The two editing paths have different ownership. An imported orchestral score does not create a set of playable Studio tracks.
 

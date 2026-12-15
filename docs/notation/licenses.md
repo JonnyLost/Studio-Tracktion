@@ -18,6 +18,8 @@ Evaluation only. No production distribution, license election on the owner's beh
 
 [The extracted metadata](evidence/font-metadata.txt) lists 12 font files with hashes and their own notices. Eleven identify SIL Open Font License 1.1. These are Bravura and BravuraText, four Edwin faces, Leland and LelandText, mscore-BC, mscoreTab and PetalumaScript. Retain copyright and OFL text, respect reserved names on derivatives, license derived font software appropriately and do not sell the fonts alone. FreeSerif identifies GPLv3 or later with the GNU FreeFont embedding exception. Preserve its corresponding font source and notices when conveying the font. The engine reported a FreeSans fallback to FreeSerif during Linux tests.
 
+The N4 toolbar uses the unmodified BravuraText font extracted from the pinned OTS archive. Staging checks both the archive and the extracted font against their recorded digests. The toolbar font ships with its [SIL OFL 1.1 notice](../../notation/Bravura-OFL.txt).
+
 The document exception concerns embedding in output. It does not remove obligations on the program, font distribution, modifications, music copyright or other embedded assets. Verify font sources and downstream publisher terms independently. MusicXML, SVG and PDF examples use original synthetic music.
 
 ## Other candidates and publishing
