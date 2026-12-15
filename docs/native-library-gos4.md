@@ -21,3 +21,22 @@ sample path resolver, validate existing local WAVs (including float PCM)
 and loop metadata, review unresolved includes and sampleless regions,
 then translate and audition a small representative set before assembly.
 No commercial source content is included in this commit.
+
+## GOS4.2 — read-only WAV verification
+
+The existing Garritan recovery decoder defaults to integer PCM and remains
+unchanged in policy. GOS verification explicitly opts into RIFF format tag 3
+with 32-bit IEEE floats, or the existing 16/24-bit integer mono/stereo formats.
+Raw float inference, extensible/unknown formats and unsupported containers
+remain rejected. All sample values are read in bounded buffers; NaN/Inf and
+invalid RIFF layouts fail. Sample rate, channels, bit depth, frame count,
+peak, and over-unity sample count are preserved/reported. Embedded smpl
+metadata includes unity note, pitch fraction, loop type, inclusive frame
+bounds, fraction and play count; malformed and out-of-range loops fail.
+No audio is changed. The sampler currently clamps decoded values to +/-1,
+so over-unity files must be reviewed before equivalence can be accepted.
+Synthetic tests exercise integer and IEEE float inputs, non-44.1 kHz rates,
+legacy isolation, loop metadata, malformed loops, truncation, nonfinite data,
+and cancellation. Actual local GOS WAVs are not available to CI; the eight
+trills remain pending local verification. The production GOS receipt,
+file SHA-256 validation and translator hookup remain GOS4.3 work.
