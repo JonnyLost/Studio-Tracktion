@@ -1,0 +1,10 @@
+https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49453383741/job/152232188417
+Engrave 0ed07c30c3cc1014f3d7f76a3f04b9d005b7aaa4 with the disposable Darwin port
+Research commit ef3266514b5be4ec763e4e5c1a3c108a9b44b677
+2026-12-15T03:23:55.1596740Z INFO: Build completed successfully, 1388 total actions
+2026-12-15T03:23:56.2198610Z NATIVE_PHASE {"staves": 10, "loadMs": 8.1, "firstSvgMs": 50.7, "editMedianMs": 46.7, "editP95Ms": 51.1, "commandMedianMs": 0.6}
+2026-12-15T03:23:58.2698060Z NATIVE_PHASE {"staves": 30, "loadMs": 17.7, "firstSvgMs": 182.3, "editMedianMs": 182.2, "editP95Ms": 199.2, "commandMedianMs": 1.7}
+2026-12-15T03:24:03.6729980Z NATIVE_PHASE {"staves": 60, "loadMs": 46.7, "firstSvgMs": 514.0, "editMedianMs": 522.3, "editP95Ms": 547.5, "commandMedianMs": 3.0}
+2026-12-15T03:24:17.3328330Z NATIVE_PHASE {"staves": 100, "loadMs": 66.3, "firstSvgMs": 1194.6, "editMedianMs": 1281.8, "editP95Ms": 1912.1, "commandMedianMs": 5.2}
+2026-12-15T03:24:18.6646630Z NATIVE_TOTAL {"peakChildMiB": 115.2, "childCPUSeconds": 21.68}
+2026-12-15T03:24:18.6648600Z PASS native protocol, measure and note geometry, atomic edits, stale rejection, SVG, MusicXML and crash recovery

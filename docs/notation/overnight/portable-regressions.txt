@@ -1,0 +1,7 @@
+Appearance metrics and adaptive allocation matrix passed (21 scale/text combinations).
+Film scoring timing, spotting, and persistence passed
+Frame-anchored film cue sheet checks passed
+Picture sync state, loop, drift, stop and seek checks passed
+Film cue delivery ranges and safe filenames passed
+Explicit family stems, stable track IDs, omissions and overlap checks passed
+O1–O10 ostinato core: 68526 checks passed

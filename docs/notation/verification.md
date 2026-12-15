@@ -1,4 +1,6 @@
-# Verification record
+# N0B–N2 verification record
+
+See the [overnight acceptance package](overnight/README.md) for subsequent builds and benchmarks.
 
 ## Intel macOS
 

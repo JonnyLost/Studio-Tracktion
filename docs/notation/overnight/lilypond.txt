@@ -1,0 +1,2 @@
+Published to a new output folder
+PASS native process launcher, actual PDF/SVG and cancellation cleanup

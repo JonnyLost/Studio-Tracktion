@@ -1,0 +1,5 @@
+Artifact SHA256 5ecbf7e2c823eb79f2b830ff28b13f18c0ce82697b6955f03f56a17eb000294f
+Application ZIP SHA256 55138a437ec38007c57c8c7daf52e2990dffa850926815764267a81990d456af
+Source revision 90af15adea959c564b3b10f7c54f3970f2d235ab
+Offline engine SHA256 8adbaff0442010b71dd32017982cb812ef65f9f65e72ac3e5c1e20d5815f85be
+PASS x86_64, macOS 14.0, archive CRCs, bundle identifier and archived resources

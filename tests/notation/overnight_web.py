@@ -66,7 +66,8 @@ with sync_playwright() as p:
     print("PASS score ties, slurs, triplets, duration, tempo, chord entry and history")
 
     packet=dict(name="Ensemble",revision="a",ensemble=True,length=8,numerator=4,denominator=4,
-                meters=[[4,6,8]],tempi=[[0,112],[4,98]],selected="note-2",parts=[
+                meters=[[4,6,8]],tempi=[[0,112],[4,98]],selected="note-2",
+                picture=[[0,"1M1 Arrival","00:00:00:00",True],[4.125,"Door closes","00:00:02:16",False]],parts=[
                   dict(id=f"region-{i}",name=name,instrument=f"{family}.{name.lower()}",techniques=[],
                        notes=[dict(id=f"note-{i}",start=i+.03,duration=.92,pitch=72-5*i,art="pizzicato")])
                   for i,(name,family) in enumerate([("Flute","woodwinds"),("Clarinet","woodwinds"),
@@ -79,6 +80,12 @@ with sync_playwright() as p:
     assert [bar.findtext("attributes/time/beats") for bar in xml().findall("./part[1]/measure")][:2]==["4","6"]
     assert xml().find(".//sound[@tempo='98']") is not None
     assert xml().findtext(".//words[.='pizzicato']")=="pizzicato"
+    assert xml().findtext(".//rehearsal")=="1M1 Arrival 00:00:00:00"
+    assert xml().findtext(".//words[.='Door closes 00:00:02:16']")=="Door closes 00:00:02:16"
+    t.select_option("#picture","4.125")
+    settle()
+    assert t.evaluate("sent.at(-1).op==='seek' && sent.at(-1).start===4.125")
+
     assert t.input_value("#event")=="note-2", t.input_value("#event")
     t.click("#up")
     settle()
@@ -104,8 +111,10 @@ with sync_playwright() as p:
     t.focus("#view")
     t.keyboard.press("Space")
     assert t.evaluate("sent.at(-1).op")=="transport"
-    t.evaluate("events.beat(4.1)")
+    t.evaluate("window.beforeCursor=pages[0].img;events.beat(4.1)")
     assert t.query_selector("#cursor")
+    assert t.evaluate("window.beforeCursor===pages[0].img")
+
     t.evaluate("""events.appearance({size:15,light:false,canvas:'#080808',rail:'#050505',
       panel:'#0c0c0c',control:'#1b1b1b',raised:'#292929',edge:'#525252',
       well:'#101010',text:'#f7f6f2',muted:'#bdbdbd',accent:'#e8e6df',focus:'#deded9'})""")
@@ -113,7 +122,7 @@ with sync_playwright() as p:
     assert t.evaluate("getComputedStyle(document.body).backgroundColor")=="rgb(8, 8, 8)"
     assert t.evaluate("getComputedStyle(document.querySelector('.sheet')).backgroundColor")=="rgb(255, 253, 247)"
     t.screenshot(path=args.screens/"ensemble-webkit.png")
-    print("PASS four rendered staves, group and part views, linked commands, meter, tempo and theme event")
+    print("PASS four rendered staves, group and part views, linked commands, meter, tempo, frame landmarks and theme event")
 
     t.evaluate("s=>events.projectScore({musicxml:s,layout:0,zoom:.9})",score)
     settle()
@@ -143,4 +152,12 @@ with sync_playwright() as p:
     t.wait_for_function("pages.at(-1).img?.complete && !initialPage.img")
     assert t.evaluate("pages.at(-1).img.naturalWidth")>0
     print(f"PASS visible-page fetching and off-screen eviction ({drawn} of {total} at open)")
+    t.locator("#projectTools summary").click()
+    click("release")
+    assert t.evaluate("!engine && pages.length===0 && document.images.length===0")
+    t.evaluate("s=>events.openXml(s)",score)
+    settle()
+    assert xml().findtext(".//note/pitch/step")=="D"
+    print("PASS Close Score clears the engraving resources and allows a new worker")
+
     browser.close()

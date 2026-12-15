@@ -2,6 +2,8 @@
 
 Department 04 · Composition & Film Scoring · December 15, 2026
 
+**Current development** — See the [overnight acceptance package](overnight/README.md) for the docked ensemble build. This page preserves the N0B–N2 baseline.
+
 **Decision** — Keep the integration experimental. The offline MuseScore 4.7.4 editor can edit multi-part MusicXML and work with one active Tracktion MIDI clip. The two editing paths have different ownership. An imported orchestral score does not create a set of playable Studio tracks.
 
 The branch is `research/studio-notation-engine-n0`. Its sole base is [Unified U2.6](https://github.com/JonnyLost/Studio-Tracktion/commit/9e503092dd45b4e6c42c4a14b8cf2dd81a0f9060), the December 14 Audio Editor and Live Environments candidate. The older unnumbered Unified branch was at `eb584de02bade4cbdc84ef85d2330f5b00a30780`. Neither ref was updated. Notation is off by default. The existing macOS 14.0 minimum is unchanged.
