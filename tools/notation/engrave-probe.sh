@@ -12,7 +12,10 @@ node -e 'process.stdout.write(require(process.argv[1]).study())' "$root/notation
 cd engine
 python3 tools/install_assets.py ../assets
 cp "$root/tools/notation/engrave-probe.cpp" engrave/tests/example_embedder.cpp
+opts=(--config=release --jobs=3 --keep_going)
 if [[ "$(uname)" == Darwin ]]; then
+    # The Darwin SDK declares strtod_l in xlocale.h. Enable Cairo's existing guard.
+    opts+=('--per_file_copt=cairo-misc[.]c$@-DHAVE_XLOCALE_H=1')
     # Do not inject Linux __cxa_* symbols into a Mac application. Try the
     # matching platform C++ ABI and avoid ELF-specific identical-code folding.
     python3 - <<'PY'
@@ -25,7 +28,7 @@ p.write_text(p.read_text().replace('srcs = ["engrave/src/runtime/cxxabi_shim.cpp
 PY
 fi
 python3 tools/gen_module_deps.py --bazel "$(command -v bazel)"
-bazel build --config=release --jobs=3 //:example_embedder
+bazel build "${opts[@]}" //:example_embedder
 bazel-bin/example_embedder "$PWD/../assets" "$PWD/../study.musicxml"
 python3 - <<'PY'
 from xml.etree import ElementTree as ET
