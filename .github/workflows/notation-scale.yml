@@ -1,0 +1,23 @@
+name: Intel score scaling
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/studio-notation-engine-n0]
+    paths: ['.github/workflows/notation-scale.yml', 'tests/notation/IntelScale.js', 'tests/notation/intel.py']
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: macos-15-intel
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Measure local WebKit and worker
+        run: |
+          python3 notation/stage.py "$RUNNER_TEMP/ui"
+          cp notation/{editor.js,score.js,index.html,style.css} "$RUNNER_TEMP/ui/"
+          cat tests/notation/IntelScale.js >> "$RUNNER_TEMP/ui/editor.js"
+          swiftc tests/notation/WebKit.swift -o "$RUNNER_TEMP/probe"
+          python3 tests/notation/intel.py "$RUNNER_TEMP/probe" "$RUNNER_TEMP/ui"
