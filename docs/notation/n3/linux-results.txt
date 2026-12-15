@@ -13,6 +13,7 @@ Mock host cursor, move, reload, two-way selection, seek passed
 Mock host horizontal moves, marks, deletion, entry and transport requests passed
 Four voices, chord, ties, marks, profile, rests and 6/8 survived engraving and XML export
 New Score form, transposing brass projection and three viewport sizes passed
+Linked engraving retained consecutive double-dotted 128ths, E-sharp, A-flat and barline ties
 PASS. No network requests or page errors.
 PASS score ties, slurs, triplets, duration, tempo, chord entry and history
 PASS four rendered staves, group and part views, linked commands, loop cursor, meter, tempo, frame landmarks and theme event

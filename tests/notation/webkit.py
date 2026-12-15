@@ -287,6 +287,22 @@ with sync_playwright() as p:
         assert t.evaluate("document.documentElement.scrollWidth===innerWidth && $('view').clientHeight>innerHeight*.55")
         t.screenshot(path=args.artifacts/f'brass-{width}.png')
     print('New Score form, transposing brass projection and three viewport sizes passed')
+    precise=dict(name='Precision score',revision='e',key=1,length=8,numerator=4,denominator=4,notes=[
+        dict(id='short-1',pitch=65,written='E#4',start=0,duration=7/128,entry=True),
+        dict(id='short-2',pitch=68,written='Ab4',start=7/128,duration=7/128,entry=True),
+        dict(id='fast-3',pitch=69,written='A4',start=14/128,duration=4/128,entry=True),
+        dict(id='late',pitch=72,start=3.5,duration=1,entry=True)])
+    t.evaluate('c=>events.clip(c)',precise)
+    settle()
+    result=xml()
+    grid=int(result.findtext('.//divisions'))
+    first=result.findall('./part/measure[1]/note[pitch]')[:3]
+    assert [(n.findtext('pitch/step'),n.findtext('pitch/alter'),n.findtext('type'),len(n.findall('dot')),
+             int(n.findtext('duration'))/grid) for n in first]==[
+        ('E','1','128th',2,7/128),('A','-1','128th',2,7/128),('A',None,'128th',0,4/128)]
+    assert result.find('.//tie[@type="start"]') is not None
+    assert result.find('.//tie[@type="stop"]') is not None
+    print('Linked engraving retained consecutive double-dotted 128ths, E-sharp, A-flat and barline ties')
     assert not network,network
     assert not errors,errors
     print('PASS. No network requests or page errors.')
