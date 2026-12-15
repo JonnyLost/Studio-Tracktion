@@ -31,6 +31,9 @@ inline std::vector<ArticulationMapping> mappings(te::MidiClip& clip)
 }
 inline void assign(ValueTree state,const ArticulationMapping* a,UndoManager* undo)
 {
+    // A subsequent explicit Piano Roll assignment becomes manual ownership.
+    // Notation generation sets this flag only after the common assign call.
+    state.removeProperty("studioNotationGeneratedTechnique",undo);
     if(!a){
         for(const auto* key:{"studioNoteArticulationId","studioNoteArticulationName","studioNoteArticulationPitch","studioNoteArticulationValue","studioNoteArticulationChannel"})
             state.removeProperty(key,undo);

@@ -2,6 +2,7 @@
 #include "Window.h"
 #include "Composition.h"
 #include "NoteArticulations.h"
+#include "Expression.h"
 #include "StudioUI.h"
 #include "FilmScoringState.h"
 #include "FilmScoringCueSheet.h"
@@ -359,7 +360,16 @@ void Window::snapshot()
         p->setProperty ("clef", track ? track->state["studioNotationClef"].toString() : String());
         p->setProperty ("brace", track ? track->state["studioNotationBrace"].toString() : String());
         p->setProperty ("transpose", track ? (int) track->state["studioNotationTranspose"] : 0);
-        Array<var> techniques, notes, regions;
+        Array<var> techniques, notes, regions, nativeMappings;
+        if (auto* native = noteart::nativeSampler (*staff.clips.front()))
+            for (const auto& mapping : noteart::mappings (*staff.clips.front()))
+            {
+                var item (new DynamicObject());
+                item.getDynamicObject()->setProperty ("label", mapping.name);
+                item.getDynamicObject()->setProperty ("token", techniqueToken (*native, mapping));
+                nativeMappings.add (item);
+            }
+        p->setProperty ("nativeMappings", nativeMappings);
         if (profile)
             for (const auto& e : profile->elements) techniques.add (e.label + " / " + e.semantic);
         p->setProperty ("techniques", techniques);
@@ -402,6 +412,9 @@ void Window::snapshot()
                 data->setProperty ("written", n->state["studioWrittenPitch"].toString());
                 data->setProperty ("entry", (bool) n->state["studioScoreEntry"]);
                 data->setProperty ("art", n->state["studioWrittenArt"].toString());
+                data->setProperty ("techniqueBinding", n->state[techniqueBinding].toString());
+                data->setProperty ("performedArt", noteart::label (n->state));
+                data->setProperty ("generatedArt", (bool) n->state[techniqueOwned]);
                 data->setProperty ("dynamic", n->state["studioWrittenDynamic"].toString());
                 const auto hairpinEnd = n->state["studioHairpinEnd"].toString();
                 const auto slurEnd = n->state["studioSlurEnd"].toString();
@@ -538,6 +551,37 @@ void Window::receive (const var& v)
     if (n && reservedPitch (*c, n->getNoteNumber(), profile)) return send ("notice", "Reserved instrument pitch.");
     auto* um = c->getUndoManager();
     if (! um) return;
+    if (op == "bindTechnique" || op == "applyTechniques" || op == "clearTechniques")
+    {
+        if (! n || ! row) return;
+        if (op == "bindTechnique")
+        {
+            const auto mark = n->state["studioWrittenArt"].toString();
+            if (! sustainedTechnique (mark))
+                return send ("notice", "Select a written pizzicato, arco, mute or tremolo marking first.");
+            const auto token = v["value"].toString();
+            auto* native = noteart::nativeSampler (*c);
+            const auto mappings = noteart::mappings (*c);
+            if (token.isNotEmpty() && (! native || std::none_of (mappings.begin(), mappings.end(),
+                [&] (const auto& a) { return techniqueToken (*native, a) == token; })))
+                return send ("notice", "The sampler mapping has changed. Choose a current authored group.");
+            um->beginNewTransaction ("Review written technique binding");
+            if (token.isEmpty()) n->state.removeProperty (techniqueBinding, um);
+            else n->state.setProperty (techniqueBinding, token, um);
+            n->state.setProperty ("studioScoreId", row->writtenId, um);
+            um->beginNewTransaction();
+            snapshot();
+            return send ("notice", "Written binding saved. Apply techniques to generate playback.");
+        }
+        const bool apply = op == "applyTechniques";
+        if (const auto result = applyWrittenTechniques (*c, *um, apply); result.failed())
+            return send ("notice", result.getErrorMessage());
+        piano.refresh();
+        if (piano.onMidiChanged) piano.onMidiChanged();
+        snapshot();
+        return send ("notice", apply ? "Applied verified written techniques to native sampler notes."
+                                     : "Removed notation-generated articulation assignments.");
+    }
     // N4.3: linked written spans use note IDs scoped to the region.
     // No musical MIDI events are merged or altered by a written slur.
     if (op == "span" || op == "clearSpan")
@@ -726,7 +770,7 @@ void Window::receive (const var& v)
         if (op != "add" && op != "move" && op != "delete" && op != "length") return;
         for (auto* event : seq.getNotes())
             if (noteart::assigned (event->state))
-                return send ("notice", "Use Piano Roll to edit clips with generated switches.");
+                return send ("notice", "Clear notation-generated techniques before editing notes, or use Piano Roll for manual assignments.");
     }
     struct Entry { Note note; int velocity; String written; };
     std::vector<Entry> entries;
@@ -823,7 +867,12 @@ void Window::receive (const var& v)
         n->state.setProperty ("studioWrittenSpelling", value, um);
     }
     else if (op == "writtenDuration") n->state.setProperty ("studioWrittenDuration", value.getDoubleValue(), um);
-    else n->state.setProperty (op == "art" ? "studioWrittenArt" : "studioWrittenDynamic", value, um);
+    else
+    {
+        if (op == "art" && n->state["studioWrittenArt"].toString() != value)
+            n->state.removeProperty (techniqueBinding, um);
+        n->state.setProperty (op == "art" ? "studioWrittenArt" : "studioWrittenDynamic", value, um);
+    }
     if (n && row) n->state.setProperty ("studioScoreId", row->writtenId, um);
     um->beginNewTransaction();
     selectNote (*c, n ? n->state : ValueTree());

@@ -214,6 +214,19 @@ function choose(id) {
         'Select a performed note';
     $('spelling').value=n?.spelling||'';
     $('written-duration').value=String(n?.writtenDuration||0);
+    const binding=$('native-technique-binding');
+    if(binding){
+        const staff=written?.parts.find(p=>p.id===n?.part);
+        binding.replaceChildren(new Option('Exact catalog match',''),...(staff?.nativeMappings||[])
+            .map(m=>new Option(m.label,m.token)));
+        if(n?.techniqueBinding && !Array.from(binding.options).some(o=>o.value===n.techniqueBinding))
+            binding.add(new Option('Previous binding — review required',n.techniqueBinding));
+        binding.value=n?.techniqueBinding||'';
+        binding.disabled=!n || !staff?.nativeMappings?.length ||
+            !['pizzicato','arco','con sordino','senza sordino','tremolo'].includes(n.art);
+        $('technique-state').textContent=n?.performedArt?
+            (n.generatedArt?'Score-generated: ':'Manual: ')+n.performedArt:'No assigned playback technique';
+    }
     marker('focus',n && segments.find(s=>Math.abs(s.writtenTick-engineTick(n.at))<.6));
 }
 function cursor(beat,follow=true) {
@@ -569,7 +582,7 @@ function installTraditionalPalette() {
     for(const [id,label,glyph] of [['tie','Tie','Tie'],['slur','Slur','Slur'],['triplet','Triplet','3'],['crescendo','Crescendo','<'],['diminuendo','Diminuendo','>'],['pedal','Pedal','Ped.'],['grace','Grace note','Grace']])
         button(phrasing,label,glyph,()=>$(id).click());
     const hint=document.createElement('p');hint.className='linked';
-    hint.textContent='Select two notes to add a hairpin or slur. Apply dynamics generates native sampler CC11 gain from dynamics and hairpins. Manual expression is protected. Reapply after editing marks. Slurs and techniques are notation-only.';
+    hint.textContent='Select two notes to add a hairpin or slur. Apply dynamics generates native sampler CC11 gain. Apply techniques uses verified authored groups for sustained markings. Manual expression is protected. Reapply after editing marks; slurs remain notation-only.';
     const spans=group('Linked score phrasing',palettes);
     spans.classList.add('linked');
     let pendingSpan=null;
@@ -609,6 +622,24 @@ function installTraditionalPalette() {
     button(interpretation,'Remove only score-generated dynamics','Clear generated',()=>{
         if(!$('event').value) return statusText('Select a note in the target region first.');
         send('clearDynamics');
+    });
+    const techniqueTools=group('Native sampler technique playback',palettes);
+    techniqueTools.classList.add('linked');
+    const bindingLabel=document.createElement('label');
+    bindingLabel.textContent='Reviewed group';
+    const binding=document.createElement('select');binding.id='native-technique-binding';
+    binding.setAttribute('aria-label','Authored sampler group for selected written technique');
+    binding.disabled=true;
+    binding.onchange=()=>send('bindTechnique',{value:binding.value});
+    bindingLabel.append(binding);techniqueTools.append(bindingLabel);
+    const state=document.createElement('p');state.id='technique-state';techniqueTools.append(state);
+    button(techniqueTools,'Apply written sustained techniques in selected native sampler region','Apply techniques',()=>{
+        if(!$('event').value) return statusText('Select a note in the target region first.');
+        send('applyTechniques');
+    });
+    button(techniqueTools,'Clear only notation-generated articulation assignments','Clear techniques',()=>{
+        if(!$('event').value) return statusText('Select a note in the target region first.');
+        send('clearTechniques');
     });
     // Keyboard entry can change tool mode without a button click.
     new MutationObserver(syncDuration).observe($('rest'),{attributes:true,attributeFilter:['class']});
