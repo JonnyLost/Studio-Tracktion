@@ -3,6 +3,12 @@
 set -eu
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 work="${1:?New directory required}"
+mode="${2:-probe}"
+case "$mode" in
+    probe) client=engrave-probe.cpp ;;
+    service) client=engrave-service.cpp ;;
+    *) echo "Use probe or service" >&2; exit 2 ;;
+esac
 mkdir "$work"
 cd "$work"
 git init -q engine
@@ -11,7 +17,7 @@ git -C engine checkout -q --detach FETCH_HEAD
 node -e 'process.stdout.write(require(process.argv[1]).study())' "$root/notation/score.js" > study.musicxml
 cd engine
 python3 tools/install_assets.py ../assets
-cp "$root/tools/notation/engrave-probe.cpp" engrave/tests/example_embedder.cpp
+cp "$root/tools/notation/$client" engrave/tests/example_embedder.cpp
 opts=(--config=release --jobs=3 --keep_going)
 if [[ "$(uname)" == Darwin ]]; then
     # The Darwin SDK declares strtod_l in xlocale.h. Enable Cairo's existing guard.
@@ -56,6 +62,10 @@ PY
 fi
 python3 tools/gen_module_deps.py --bazel "$(command -v bazel)"
 bazel build "${opts[@]}" //:example_embedder
+if [[ "$mode" == service ]]; then
+    python3 "$root/tests/notation/native_service.py" bazel-bin/example_embedder "$PWD/../assets"
+    exit
+fi
 bazel-bin/example_embedder "$PWD/../assets" "$PWD/../study.musicxml"
 python3 - <<'PY'
 from xml.etree import ElementTree as ET

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [research/studio-notation-engine-n0]
-    paths: ['.github/workflows/notation-probes.yml', 'tools/notation/engrave-probe.*', 'tests/notation/WebKit.swift']
+    paths: ['.github/workflows/notation-probes.yml', 'tools/notation/engrave-probe.*', 'tools/notation/engrave-service.cpp', 'tests/notation/native_service.py', 'tests/notation/WebKit.swift']
 permissions:
   contents: read
 jobs:
@@ -25,7 +25,7 @@ jobs:
         with:
           name: Notation-WebKit-Intel
           path: webkit.png
-      - name: Compile native Engrave and exercise typed score edits
+      - name: Compile the native helper and verify transactions and recovery
         if: always()
         env:
           MACOSX_DEPLOYMENT_TARGET: '14.0'
@@ -33,4 +33,4 @@ jobs:
           curl -fsSL https://releases.bazel.build/9.3.2/release/bazel-9.3.2-darwin-x86_64 -o "$RUNNER_TEMP/bazel"
           echo "b6560debbfff9dfb6a52b7aea6fce1465f737790fe4b99c0bb2c6059390c0dbb  $RUNNER_TEMP/bazel" | shasum -a 256 -c -
           chmod +x "$RUNNER_TEMP/bazel"
-          PATH="$RUNNER_TEMP:$PATH" bash tools/notation/engrave-probe.sh "$RUNNER_TEMP/native"
+          PATH="$RUNNER_TEMP:$PATH" bash tools/notation/engrave-probe.sh "$RUNNER_TEMP/native" service
