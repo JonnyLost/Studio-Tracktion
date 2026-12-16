@@ -66,6 +66,18 @@ jobs:
           test -s "$STUDIO_NOTATION_SCREENSHOT"
           test -s "$STUDIO_NOTATION_COMPOSITION_SCREENSHOT"
           test -s "$STUDIO_NOTATION_DOCK_SCREENSHOT"
+      - name: Retest hosted Composer MIDI recording
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          cd "$RUNNER_TEMP/notation-app"
+          result=0
+          for attempt in 1 2 3; do
+            printf 'Composer transport attempt %s\n' "$attempt"
+            if ! Studio.app/Contents/MacOS/Studio --studio-test-composer-transport; then
+              result=1
+            fi
+          done
+          exit "$result"
       - uses: actions/upload-artifact@v4
         id: screenshots
         continue-on-error: true
