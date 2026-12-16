@@ -4,6 +4,15 @@ Department 04 · Composition and Film Scoring
 
 Development started at `adf6eaf83e911ac9e6465b6052fa962e901ff36c` on `research/studio-notation-engine-n0`. The verified N4.8 application was built from `ee8d8eba9660d054a0f4aeff36fcd5b233868b68`. [N4.8 recovery and checksum](../n4.8/README.md) · [N4.8 download](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49653288634/artifacts/16935287028)
 
+## Experimental Intel build
+
+The app was compiled from `42497c2cc3745ed1ac2e1f3799f254893fa1ff42` for x86_64 with a macOS 14.0 deployment target. Its bundle ID is `org.studioproject.tracktion.notation-experiment`. Inspection of the downloaded archive verified the exact archived source, resources, pinned engraving engine and Bravura Text notice. GitHub retains the application artifact through December 23, 2026, at 01:11 UTC. [Direct application download](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49687128622/artifacts/16951175845) · [In-app screenshots and test output](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49687128622/artifacts/16950675719)
+
+| File | SHA-256 |
+|---|---|
+| `Studio-Notation-Intel.zip` (inner application) | `02345fab51d7d5f81d90ce52a4324426e4129d84847415ef6dc4aa2583eafc95` |
+| GitHub Actions download (outer archive) | `3efc723c73ce11f21c4a04e6a37bd19fcfe8cb8d8a46f0b9687d9e4773361723` |
+
 ## What changed
 
 | Area | Behavior |
@@ -25,6 +34,12 @@ Written ties and slurs leave the performed releases and onsets intact. Follow Sc
 - The portable build still uses the pinned offline WebKit renderer. The regular Intel scaling suite measures independent scores. Concurrent editing and playback on the physical MacBook remain a separate acceptance check.
 
 ## Automated verification
+
+All 64 Linux regression tests passed. The Intel application build, in-app notation round trip and Score workspace tests passed. A second Intel runner extracted the downloadable ZIP, confirmed its signature and SHA-256, then repeated both application tests. In Studio's actual Tracktion session, the quartet retained its cross-region hairpin and tie after splitting, saved and reopened a newly written cross-region slur, and pasted a two-staff passage into three destination regions. A double-dotted written change left the performed lengths intact. [Linux workflow](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49687126737) · [Intel workflow](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49687128622) · [Packaged retest](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49690699071)
+
+The initial full Intel run passed 67 of 68 tests. `StudioComposerTransport` reported that Stop did not retain the hosted MIDI take. The same test then passed three times from the exact N4.9 ZIP and three times from the N4.8 recovery ZIP. Both retest jobs also verified the package signature and repeated the in-app notation and workspace tests. [Initial run](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49687128622) · [N4.9 transport retest](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49786181820) · [N4.8 transport retest](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49786178060)
+
+The native sampler test split a crescendo at the region seam and found a score-owned boundary value of CC1 81. It preserved manual CC11. The hosted PCM measured RMS of 0.007922 at pp and 0.017912 at ff using an original synthetic recording. The earlier controller-ownership, native technique, undo, seek, loop and preset-fallback tests ran in the same app. [Native test output](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49687128622/artifacts/16950675719)
 
 Browser tests exercised region-split selection identity, hairpin resizing across a clip boundary, multi-staff clipboard routing, double-dotted written rhythm, and the Library Manager request. They used the pinned real WebKit engraving worker with a simulated Studio message boundary. The projection test covered qualified hairpin, slur and tie endpoints and piccolo octave transposition. The real Studio test fixture covers written relationships across Tracktion splits and sampler audio using synthetic original recordings. [Browser tests](../../../tests/notation/direct_manipulation.py) · [MusicXML projection tests](../../../tests/notation/projection.js) · [Studio workflow](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49687128622)
 
