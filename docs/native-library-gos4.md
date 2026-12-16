@@ -112,3 +112,13 @@ Return Translation Report.xml even if programs are blocked. Open successful
 against original GOS where available: pitch, key/velocity range, note-on/off,
 CC1 sweep, pressure vibrato where supported, sustain/legato, stereo, loops and
 repeat notes; test project save/reopen. No full-library approval yet.
+
+### GOS4.5.1 — explicit library selection
+
+Owner screenshot showed the GPO receipt chooser after GOS folder selection.
+Replace automatic silent fallback with an explicit GOS pilot / GPO4-GPO5
+choice before source selection. GOS checks the expected bank and Instruments
+folder and reports the selected and expected paths if missing; it never asks
+for a GPO receipt. GPO mode rejects an identified GOS bank. The existing
+translation, sample verification, and pilot scope are unchanged. Exact cause
+of the owner's missing detection is not yet confirmed on their Mac.

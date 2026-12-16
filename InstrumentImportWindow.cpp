@@ -356,8 +356,33 @@ void ImportWindow::startVerification(const File& raw,const File& wav,String suff
 void ImportWindow::chooseNativeGpo()
 {
     if(task||chooser)return;
-    choosePath("Choose GPO4, GPO5 or standalone GOS folder containing Banks and Instruments",true,[this](File installation){
-        if(installation.getChildFile("Banks/Standard/GOS.bank.xml").existsAsFile()){
+    const auto safe=Component::SafePointer<ImportWindow>(this);
+    auto* dialog=new AlertWindow("Choose native Garritan library",
+        "Standalone GOS reads original WAVs directly and does not need a conversion JSON. GPO4 and GPO5 use the existing verified conversion receipt workflow.",
+        MessageBoxIconType::NoIcon,this);
+    dialog->addButton("GOS — seven-program pilot",1);
+    dialog->addButton("GPO4 / GPO5",2);
+    dialog->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));
+    dialog->enterModalState(true,ModalCallbackFunction::create([safe](int answer){
+        if(safe!=nullptr&&answer>0)safe->chooseNativeGpoSource(answer==1);
+    }),true);
+    dialog->setVisible(true);
+}
+
+void ImportWindow::chooseNativeGpoSource(bool gos)
+{
+    if(task||chooser)return;
+    choosePath(gos?"Choose GOS installation root containing Banks and Instruments":"Choose GPO4 or GPO5 installation root containing Banks and Instruments",true,[this,gos](File installation){
+        const auto gosBank=installation.getChildFile("Banks/Standard/GOS.bank.xml");
+        if(gos){
+            if(!gosBank.existsAsFile()||!installation.getChildFile("Instruments").isDirectory()){
+                status.setText("GOS source folder not recognized — no conversion started.",dontSendNotification);
+                results.setText("Selected: "+installation.getFullPathName()
+                    +"\nExpected bank: "+gosBank.getFullPathName()
+                    +"\nBanks/Standard/GOS.bank.xml and Instruments must be present under the selected folder."
+                    +"\nChoose the parent installation folder, not GOS_Samples, Banks, or Instruments. GOS does not need a JSON receipt.",false);
+                return;
+            }
             choosePath("Choose original GOS_Samples folder (WAV hierarchy)",true,[this,installation](File wavs){
                 choosePath("Choose separate GOS native review output parent",true,[this,installation,wavs](File output){
                     const auto safe=Component::SafePointer<ImportWindow>(this);
@@ -374,6 +399,11 @@ void ImportWindow::chooseNativeGpo()
                     dialog->setVisible(true);
                 });
             });
+            return;
+        }
+        if(gosBank.existsAsFile()){
+            status.setText("Standalone GOS detected — select the GOS pilot instead.",dontSendNotification);
+            results.setText("This installation contains GOS.bank.xml. Use the GOS pilot choice; no GPO conversion JSON is required.",false);
             return;
         }
         choosePath("Choose converted WAV folder (full original hierarchy)",true,[this,installation](File wavs){
