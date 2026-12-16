@@ -16,6 +16,9 @@ struct InstrumentDiagnosticSnapshot
     std::optional<std::uint64_t> memoryBytes, sampleBytes, cacheBytes, streamingBytes;
     std::optional<unsigned> activeVoices, peakVoices;
     juce::String detail;
+    std::optional<std::uint64_t> underruns, readErrors, requestDrops, voiceSteals, evictions, pinDeferrals;
+    std::optional<unsigned> queueMs, readyMs;
+    std::optional<std::uint64_t> readerOpens, readerHits, readerEvictions;
 };
 
 // Native instruments can expose an already-published snapshot. Called on the
@@ -24,6 +27,7 @@ struct InstrumentDiagnostics
 {
     virtual ~InstrumentDiagnostics() = default;
     virtual InstrumentDiagnosticSnapshot resourceSnapshot() const = 0;
+    virtual void resetResourceDiagnostics() {}
 };
 
 class StudioResources final : public juce::Component,
@@ -48,15 +52,17 @@ private:
         std::optional<std::uint64_t> bytes;
         ResourceAttribution status = ResourceAttribution::unavailable;
         std::optional<std::uint64_t> sampleBytes, cacheBytes, streamingBytes;
-        bool operator== (const Row&) const = default;
+        const tracktion::Plugin* plugin = nullptr;
+        InstrumentDiagnosticSnapshot diagnostics;
     };
 
     tracktion::DeviceManager& devices;
     tracktion::Edit* edit = nullptr;
     struct ProcessStats;
     std::unique_ptr<ProcessStats> process;
-    juce::Label current, peaks, system;
-    juce::TextButton reset { "Reset peaks" };
+    juce::Label current, peaks, system, streaming, voices, advancedStreaming, readers;
+    juce::TextButton reset { "Start measurement" };
+    juce::ToggleButton details { "Streaming details" };
     juce::TableListBox table { "Instrument resources", this };
     std::vector<Row> rows;
     std::optional<std::uint64_t> peakMemory;
@@ -65,6 +71,8 @@ private:
 
     void timerCallback() override;
     void updateRows();
+    void updateSelected();
+    void selectedRowsChanged (int) override;
     int getNumRows() override;
     void paintRowBackground (juce::Graphics&, int, int, int, bool) override;
     void paintCell (juce::Graphics&, int, int, int, int, bool) override;

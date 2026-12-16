@@ -465,6 +465,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
             voice = &candidate;
     }
 
+    if (voice->sample != nullptr) stolenVoices.fetch_add (1, std::memory_order_relaxed);
     *voice = {};
     voice->sample = zone.sample.get();
     const int frames = zone.sample->frameCount();
@@ -934,20 +935,34 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
         auto* stream = v.sample->stream.get();
         StreamCache::Cursor mainCursor, nextCursor, loopCursor, loopNextCursor;
         bool missed = false;
-        if (stream && ! offline)
+        if (stream && ! offline && v.position < length)
         {
             const auto position = static_cast<int> (v.position);
-            stream->requestFrame (position);
-            const auto pageFrames=stream->framesPerPage();
-            if (position <= v.sample->frameCount() - pageFrames - 1)
-                stream->requestFrame (position + pageFrames);
-            if (position <= v.sample->frameCount() - 2 * pageFrames - 1)
-                stream->requestFrame (position + 2 * pageFrames);
-            if (v.loop && v.loopEnd - position <= 2 * pageFrames)
+            const int pageFrames = stream->framesPerPage();
+            const double estimatedStep = step * (modulated ? pitchRatio (std::clamp (v.modValues[modPitch], -9600.f, 9600.f) * .01) : 1.0);
+            const double leadFrames = std::max (2.0 * frames, .045 * outputRate) * estimatedStep;
+            const auto requestAhead = [&] (int frame, std::int64_t distance)
             {
-                stream->requestFrame (v.loopStart);
-                if (v.loopStart <= v.sample->frameCount() - pageFrames - 1)
-                    stream->requestFrame (v.loopStart + pageFrames);
+                if (distance <= leadFrames)
+                    stream->requestFrame (frame, static_cast<unsigned> (
+                        std::clamp (1000.0 * distance / (estimatedStep * outputRate), 1.0, 4095.0)));
+            };
+            stream->requestFrame (position);
+            // Request only pages this voice can reach within the read
+            // horizon. Eagerly fetching two pages for every distinct
+            // cursor can evict pages still needed by overlapping notes.
+            const auto nextPage = (std::int64_t (position) / pageFrames + 1) * pageFrames;
+            const int sequentialEnd = v.loop ? v.loopEnd : v.end;
+            for (auto page = nextPage; page < sequentialEnd && page < nextPage + 2 * pageFrames; page += pageFrames)
+                requestAhead (static_cast<int> (page), static_cast<int> (page - position));
+            if (v.loop)
+            {
+                const int distance = std::max (0, v.loopEnd - blend - position);
+                const int head = v.loopStart + std::max (0, position - (v.loopEnd - blend));
+                requestAhead (head, distance);
+                const auto headPage = (std::int64_t (head) / pageFrames + 1) * pageFrames;
+                if (headPage < v.loopEnd)
+                    requestAhead (static_cast<int> (headPage), distance + headPage - head);
             }
         }
 
@@ -1087,7 +1102,11 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
                 v.position = firstFrame + std::fmod (v.position - v.loopEnd, v.loopEnd - firstFrame);
             }
         }
-        if (stream && missed) stream->recordMiss (offline);
+        if (stream && missed)
+        {
+            stream->recordMiss (offline);
+            if (! offline) liveMisses.fetch_add (1, std::memory_order_relaxed);
+        }
     }
     if(frames>0)for(std::size_t ch=0;ch<channels.size();++ch)
         channels[ch].overlapGain=overlapAt(ch,frames-1);
@@ -1109,6 +1128,8 @@ void Engine::publishMeters() noexcept
     for (std::size_t i = 0; i < notes.size(); ++i) notes[i].store (keys[i], std::memory_order_relaxed);
     for (std::size_t i = 0; i < channels.size(); ++i) keyMeters[i].store (channels[i].selectedKey, std::memory_order_relaxed);
     active.store (count, std::memory_order_relaxed);
+    if (resetPeak.exchange (false, std::memory_order_relaxed) || count > peak.load (std::memory_order_relaxed))
+        peak.store (count, std::memory_order_relaxed);
     bank = nullptr;
 }
 

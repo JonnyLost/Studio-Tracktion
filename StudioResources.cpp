@@ -2,6 +2,7 @@
 #include "StudioResources.h"
 #include "StudioMixing.h"
 #include "ResourceSample.h"
+#include "SamplerStream.h"
 #include "SpatialRouting.h"
 #include "StudioUI.h"
 
@@ -63,6 +64,8 @@ struct StudioResources::ProcessStats
                 if (auto* stats = static_cast<ProcessStats*> (context))
                 {
                     const auto state = dispatch_source_get_data (stats->source);
+                    sampler::StreamCache::setMemoryPressure ((state & (DISPATCH_MEMORYPRESSURE_WARN
+                        | DISPATCH_MEMORYPRESSURE_CRITICAL)) != 0);
                     stats->pressure = (state & DISPATCH_MEMORYPRESSURE_CRITICAL) != 0 ? "Critical"
                         : (state & DISPATCH_MEMORYPRESSURE_WARN) != 0 ? "Warning" : "Normal";
                 }
@@ -119,9 +122,29 @@ StudioResources::StudioResources (tracktion::DeviceManager& manager)
     audio.setTooltip ("Audio callback utilization. Open Resource Inspector.");
     ram.setTooltip ("Studio process physical footprint. Open Resource Inspector.");
     dropouts.setTooltip ("Native audio device overloads. Open Resource Inspector.");
-    for (Component* item : std::initializer_list<Component*> { &current, &peaks, &system, &reset, &table })
+    for (Component* item : std::initializer_list<Component*> {
+             &current, &peaks, &system, &reset, &streaming, &voices, &details, &table })
         addAndMakeVisible (*item);
-    reset.onClick = [this] { peakMemory.reset(); peakLoad.reset(); };
+    addChildComponent (advancedStreaming);
+    addChildComponent (readers);
+    reset.setTooltip ("Start a measurement for the current project without interrupting playback.");
+    reset.onClick = [this]
+    {
+        peakMemory.reset();
+        peakLoad.reset();
+        if (edit != nullptr)
+            for (auto* track : tracktion::getAudioTracks (*edit))
+                for (auto* instrument : track->pluginList)
+                    if (auto* provider = dynamic_cast<InstrumentDiagnostics*> (instrument))
+                        provider->resetResourceDiagnostics();
+        updateRows();
+    };
+    details.onClick = [this]
+    {
+        advancedStreaming.setVisible (details.getToggleState());
+        readers.setVisible (details.getToggleState());
+        resized();
+    };
 
     auto& header = table.getHeader();
     header.addColumn ("Track", 1, 128);
@@ -169,17 +192,24 @@ void StudioResources::appearanceChanged()
 int StudioResources::minimumContentHeight (int width)
 {
     const auto& m = appearance;
-    return 2 * m.px (6) + studio::toolbarHeight (width - m.px (12), { { &reset, 116 } })
-        + 6 * m.line (13, 2) + table.getHeaderHeight() + 3 * table.getRowHeight() + m.scrollbar();
+    return 2 * m.px (6) + studio::toolbarHeight (width - m.px (12), { { &reset, 148 }, { &details, 148 } })
+        + 10 * m.line (13, 2) + table.getHeaderHeight() + 3 * table.getRowHeight() + m.scrollbar();
 }
 
 void StudioResources::resized()
 {
     const auto& m = appearance;
     auto area = getLocalBounds().reduced (m.px (6));
-    studio::layoutToolbar (area, { { &reset, 116 } });
+    studio::layoutToolbar (area, { { &reset, 148 }, { &details, 148 } });
     for (auto* label : { &current, &peaks, &system })
         label->setBounds (area.removeFromTop (2 * m.line (13, 2)));
+    if (advancedStreaming.isVisible())
+    {
+        readers.setBounds (area.removeFromBottom (m.line (13, 2)));
+        advancedStreaming.setBounds (area.removeFromBottom (m.line (13, 2)));
+    }
+    for (auto* label : { &voices, &streaming })
+        label->setBounds (area.removeFromBottom (m.line (13, 2)));
     table.setBounds (area);
 }
 
@@ -230,9 +260,11 @@ void StudioResources::updateRows()
                 Row row { track->getName(), instrument->getName(),
                           dynamic_cast<tracktion::ExternalPlugin*> (instrument) != nullptr ? "Hosted Audio Unit" : "Studio",
                           "The instrument does not report per-instance memory.", {}, ResourceAttribution::unavailable };
+                row.plugin = instrument;
                 if (auto* provider = dynamic_cast<InstrumentDiagnostics*> (instrument))
                 {
                     const auto report = provider->resourceSnapshot();
+                    row.diagnostics = report;
                     row.bytes = report.attribution == ResourceAttribution::unavailable ? std::nullopt : report.memoryBytes;
                     row.status = row.bytes ? report.attribution : ResourceAttribution::unavailable;
                     row.detail = report.detail;
@@ -259,9 +291,42 @@ void StudioResources::updateRows()
                 report->allocatedBytes > 0 ? std::optional<std::uint64_t> (report->allocatedBytes) : std::nullopt,
                 report->allocatedBytes > 0 ? ResourceAttribution::measured : ResourceAttribution::unavailable });
         }
+    const auto selected = table.getSelectedRow();
+    const auto* plugin = isPositiveAndBelow (selected, static_cast<int> (rows.size()))
+        ? rows[static_cast<std::size_t> (selected)].plugin : nullptr;
     rows = std::move (next);
     sortOrderChanged (table.getHeader().getSortColumnId(), table.getHeader().isSortedForwards());
     table.updateContent();
+    const auto match = plugin == nullptr ? rows.end() : std::find_if (rows.begin(), rows.end(),
+        [plugin] (const Row& row) { return row.plugin == plugin; });
+    if (! rows.empty()) table.selectRow (match == rows.end() ? 0 : static_cast<int> (match - rows.begin()));
+    updateSelected();
+}
+
+void StudioResources::selectedRowsChanged (int) { updateSelected(); }
+
+void StudioResources::updateSelected()
+{
+    const auto selected = table.getSelectedRow();
+    const bool valid = isPositiveAndBelow (selected, static_cast<int> (rows.size()));
+    const auto stats = valid ? rows[static_cast<std::size_t> (selected)].diagnostics : InstrumentDiagnosticSnapshot {};
+    const auto count = [] (auto value)
+    {
+        return value ? String (static_cast<juce::int64> (*value)) : String ("Unavailable");
+    };
+    const auto time = [&] (auto value) { return value ? count (value) + " ms" : count (value); };
+    streaming.setText (valid ? "Stream underruns " + count (stats.underruns)
+        + "  |  Read errors " + count (stats.readErrors) + "  |  Dropped requests " + count (stats.requestDrops) : "", dontSendNotification);
+    voices.setText (valid ? "Active voices " + count (stats.activeVoices) + "  |  Sampled peak " + count (stats.peakVoices)
+        + "  |  Voice steals " + count (stats.voiceSteals) : "", dontSendNotification);
+    advancedStreaming.setText (valid ? "Lifetime queue / ready peaks " + time (stats.queueMs) + " / " + time (stats.readyMs)
+        + "  |  Cache evictions " + count (stats.evictions) + "  |  Pin deferrals " + count (stats.pinDeferrals) : "", dontSendNotification);
+    readers.setText (valid ? "Shared reader pool opens " + count (stats.readerOpens)
+        + "  |  Reuses " + count (stats.readerHits) + "  |  Evictions " + count (stats.readerEvictions) : "", dontSendNotification);
+    readers.setTooltip ("Process-wide reader activity since measurement start, shared across native sampler instruments.");
+    streaming.setTooltip ("Cumulative since measurement start. Underruns count voice render segments with a missing page. Read errors and drops include work on shared recordings.");
+    voices.setTooltip ("Current voices, peak sampled at callback end, and cumulative forced replacements when the voice pool fills.");
+    advancedStreaming.setTooltip ("Queue and ready peaks are worker measurements since the cache was created. Cache evictions and pin deferrals are cumulative since measurement start.");
 }
 
 int StudioResources::getNumRows() { return (int) rows.size(); }
@@ -310,6 +375,9 @@ String StudioResources::getCellTooltip (int row, int column)
 
 void StudioResources::sortOrderChanged (int column, bool forwards)
 {
+    const auto selected = table.getSelectedRow();
+    const auto* plugin = isPositiveAndBelow (selected, static_cast<int> (rows.size()))
+        ? rows[static_cast<std::size_t> (selected)].plugin : nullptr;
     std::stable_sort (rows.begin(), rows.end(), [&] (const Row& a, const Row& b)
     {
         const auto numeric=[column](const Row& r){
@@ -323,6 +391,11 @@ void StudioResources::sortOrderChanged (int column, bool forwards)
         }else comparison=cellText(a,column).compareNatural(cellText(b,column));
         return forwards ? comparison < 0 : comparison > 0;
     });
+    if (plugin != nullptr)
+    {
+        const auto match = std::find_if (rows.begin(), rows.end(), [plugin] (const Row& row) { return row.plugin == plugin; });
+        table.selectRow (static_cast<int> (match - rows.begin()));
+    }
     table.repaint();
 }
 }

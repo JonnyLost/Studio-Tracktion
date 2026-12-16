@@ -30,19 +30,29 @@ constexpr int cachePagesFor(StreamLayout layout) noexcept
 class StreamCache
 {
     static_assert (std::atomic<int>::is_always_lock_free && std::atomic<unsigned>::is_always_lock_free
-                   && std::atomic<bool>::is_always_lock_free);
+                   && std::atomic<bool>::is_always_lock_free && std::atomic<std::uint64_t>::is_always_lock_free);
+    static constexpr int maxExtraPages = 4;
+    static constexpr unsigned retireAfterMs = 1000;
+    static constexpr unsigned protectRecentMs = 140;
+
     struct Slot
     {
         std::atomic<int> readers { 0 }; // -1 = exclusive background writer
         std::atomic<int> page { -1 };
-        std::atomic<unsigned> used { 0 };
+        std::atomic<unsigned> used { 0 }, lastUseMs { 0 };
         std::vector<float> left, right;
     };
 public:
     using Decoder = std::function<bool(int, int, float*, float*)>;
+    static constexpr std::size_t sharedHeadroomBytes = 16u * 1024u * 1024u;
+    static void setMemoryPressure (bool pressure) noexcept
+    {
+        reserveSuspended.store (pressure, std::memory_order_relaxed);
+    }
     StreamCache (int length, bool stereo, Decoder decoder, StreamLayout layout = StreamLayout::standard, int immutableFrames=0)
         : frames (length), pageFrames (pageFramesFor(layout)), pageShift (layout==StreamLayout::compact?12:14), preloadFrames (std::max(2 * pageFrames,immutableFrames)),
-          slotCount (pageCount(length,layout)), twoChannels (stereo), decode (std::move (decoder))
+          slotCount (pageCount(length,layout)), twoChannels (stereo), compact (layout == StreamLayout::compact),
+          decode (std::move (decoder))
     {
         for (int i=0;i<slotCount;++i)
         {
@@ -50,7 +60,19 @@ public:
             slot.left.resize (pageFrames);
             if (stereo) slot.right.resize (pageFrames);
         }
-        for (auto& request : requests) request.store (-1);
+        for (auto& request : requests) request.store (0, std::memory_order_relaxed);
+    }
+
+    ~StreamCache()
+    {
+        const int extra = extraSlots.load (std::memory_order_relaxed);
+        for (int i = slotCount; i < slotCount + extra; ++i)
+        {
+            auto& slot = slots[static_cast<std::size_t> (i)];
+            std::vector<float>().swap (slot.left);
+            std::vector<float>().swap (slot.right);
+        }
+        reservedBytes.fetch_sub (extra * bytesPerPage(), std::memory_order_relaxed);
     }
 
     static constexpr int pageCount(int length, StreamLayout layout = StreamLayout::standard) noexcept
@@ -63,11 +85,16 @@ public:
         return std::size_t(pageCount(length,layout)) * pageFramesFor(layout) * (stereo ? 2 : 1) * sizeof(float);
     }
     std::size_t bytes() const noexcept { return std::size_t(slotCount)*pageFrames*(twoChannels?2:1)*sizeof(float); }
+    std::size_t extraBytes() const noexcept { return extraSlots.load (std::memory_order_relaxed) * bytesPerPage(); }
     int framesPerPage() const noexcept { return pageFrames; }
     unsigned misses() const noexcept { return missedBlocks.load (std::memory_order_relaxed); }
     unsigned errors() const noexcept { return readErrors.load (std::memory_order_relaxed); }
     unsigned offlineErrors() const noexcept { return failedOffline.load (std::memory_order_relaxed); }
     unsigned requestDrops() const noexcept { return droppedRequests.load (std::memory_order_relaxed); }
+    unsigned evictions() const noexcept { return evictedPages.load (std::memory_order_relaxed); }
+    unsigned pinDeferrals() const noexcept { return deferredPages.load (std::memory_order_relaxed); }
+    unsigned peakQueueMs() const noexcept { return longestQueue.load (std::memory_order_relaxed); }
+    unsigned peakReadyMs() const noexcept { return longestReady.load (std::memory_order_relaxed); }
     void recordMiss (bool offline) noexcept
     {
         missedBlocks.fetch_add (1, std::memory_order_relaxed);
@@ -87,7 +114,7 @@ public:
         {
             if (frame < cache.preloadFrames || frame >= cache.frames) return false;
             const int page = frame >> cache.pageShift;
-            if (failedPage == page) return false;
+            if (failedOwner == &cache && failedPage == page) return false;
             if (slot == nullptr || owner != &cache || currentPage != page)
             {
                 release();
@@ -103,11 +130,10 @@ public:
                         slot = cache.pin (page);
                     }
                     else cache.requestPage (page);
-                    if (slot == nullptr) { failedPage = page; return false; }
+                    if (slot == nullptr) { failedOwner = &cache; failedPage = page; return false; }
                 }
                 owner = &cache;
                 currentPage = page;
-                if (! offline) cache.requestPage (page + 1);
             }
             const auto index = static_cast<std::size_t> (frame & (cache.pageFrames - 1));
             l = slot->left[index];
@@ -147,39 +173,162 @@ public:
         }
         Slot* slot = nullptr;
         StreamCache* owner = nullptr;
+        StreamCache* failedOwner = nullptr;
         int currentPage = -1, failedPage = -1;
     };
 
-    void requestFrame (int frame) noexcept
+    // Zero lead is a demand read. Positive lead is the estimated time before
+    // playback reaches the page, supplied by the streaming voice.
+    void requestFrame (int frame, unsigned leadMs = 0) noexcept
     {
-        if (frame >= preloadFrames && frame < frames) requestPage (frame >> pageShift);
+        if (frame >= preloadFrames && frame < frames) requestPage (frame >> pageShift, leadMs);
     }
+
     // Called on import/edit threads, never live render.
     bool prime (int frame)
     {
         return frame >= 0 && frame < frames
             && (frame < preloadFrames || fill (frame >> pageShift));
     }
+
     bool pending() const noexcept { return pendingWork.load (std::memory_order_acquire); }
+
+    // The worker uses one request per recording per pass. Offline tests and
+    // tools may drain up to one queue's worth of requests explicitly.
     void service()
     {
-        if (! pendingWork.exchange (false, std::memory_order_acq_rel)) return;
-        for (auto& request : requests)
+        for (int i = 0; i < streamRequestSlots && serviceOne (false); ++i) {}
+    }
+
+    bool serviceOne (bool demandOnly)
+    {
+        if (demandOnly ? ! pending() : ! pendingWork.exchange (false, std::memory_order_acq_rel))
+            return false;
+        auto found = requests.end();
+        std::uint64_t selected = 0;
+        for (auto it = requests.begin(); it != requests.end(); ++it)
         {
-            const int page = request.exchange (-1, std::memory_order_acq_rel);
-            if (page >= 0) fill (page);
+            const auto entry = it->load (std::memory_order_acquire);
+            if (entry == 0 || (demandOnly && lead (entry) != 0)) continue;
+            const auto earlier = [](unsigned x, unsigned y) { return std::int32_t (x - y) < 0; };
+            if (selected == 0 || (lead (entry) == 0 && lead (selected) != 0)
+                || ((lead (entry) == 0) == (lead (selected) == 0)
+                    && earlier (deadline (entry), deadline (selected))))
+            {
+                found = it;
+                selected = entry;
+            }
+        }
+        if (found == requests.end()) return false;
+        pendingWork.store (true, std::memory_order_release);
+        const auto queuedAt = submitted (selected);
+        const auto began = nowMs();
+        trackPeak (longestQueue, began - queuedAt);
+        // Keep this entry visible until decoding completes, so repeated
+        // producers can coalesce even while I/O is in flight.
+        if (fill (requestedPage (selected), true))
+            trackPeak (longestReady, nowMs() - queuedAt);
+        found->compare_exchange_strong (selected, 0, std::memory_order_acq_rel);
+        return true;
+    }
+
+    // Only the shared worker calls this, periodically. A slot remains
+    // address-stable for the callback even when its PCM is returned.
+    void trimIdle (unsigned now)
+    {
+        if (extraSlots.load (std::memory_order_relaxed) == 0
+            || std::int32_t (now - lastActivity.load (std::memory_order_relaxed)) < static_cast<int> (retireAfterMs)) return;
+        std::lock_guard lock (decodeMutex);
+        while (const auto extra = extraSlots.load (std::memory_order_relaxed))
+        {
+            auto& slot = slots[static_cast<std::size_t> (slotCount + extra - 1)];
+            int free = 0;
+            if (! slot.readers.compare_exchange_strong (free, -1, std::memory_order_acq_rel)) break;
+            if (std::int32_t (now - lastActivity.load (std::memory_order_relaxed)) < static_cast<int> (retireAfterMs))
+            {
+                slot.readers.store (0, std::memory_order_release);
+                break;
+            }
+            if (slot.page.exchange (-1, std::memory_order_release) >= 0)
+                evictedPages.fetch_add (1, std::memory_order_relaxed);
+            std::vector<float>().swap (slot.left);
+            std::vector<float>().swap (slot.right);
+            extraSlots.store (extra - 1, std::memory_order_relaxed);
+            reservedBytes.fetch_sub (bytesPerPage(), std::memory_order_relaxed);
+            slot.readers.store (0, std::memory_order_release);
         }
     }
 
 private:
+    friend class StreamWorker;
+    std::size_t bytesPerPage() const noexcept
+    {
+        return std::size_t (pageFrames) * (twoChannels ? 2 : 1) * sizeof (float);
+    }
+    Slot* addExtraSlot() noexcept
+    {
+        const int count = extraSlots.load (std::memory_order_relaxed);
+        if (! compact || count >= maxExtraPages || reserveSuspended.load (std::memory_order_relaxed))
+            return nullptr;
+        auto allocated = reservedBytes.load (std::memory_order_relaxed);
+        const auto bytes = bytesPerPage();
+        // All audio-thread ownership is through the ordinary slot pins.
+        // Allocation and the process-wide reservation happen on the worker.
+        do
+        {
+            if (allocated > sharedHeadroomBytes - bytes) return nullptr;
+        }
+        while (! reservedBytes.compare_exchange_weak (allocated, allocated + bytes, std::memory_order_relaxed));
+        auto& slot = slots[static_cast<std::size_t> (slotCount + count)];
+        int free = 0;
+        if (! slot.readers.compare_exchange_strong (free, -1, std::memory_order_acq_rel))
+        {
+            reservedBytes.fetch_sub (bytes, std::memory_order_relaxed);
+            return nullptr;
+        }
+        try
+        {
+            std::vector<float> left (static_cast<std::size_t> (pageFrames));
+            std::vector<float> right (twoChannels ? static_cast<std::size_t> (pageFrames) : 0);
+            slot.left.swap (left);
+            slot.right.swap (right);
+        }
+        catch (...)
+        {
+            slot.readers.store (0, std::memory_order_release);
+            reservedBytes.fetch_sub (bytes, std::memory_order_relaxed);
+            return nullptr;
+        }
+        extraSlots.store (count + 1, std::memory_order_relaxed);
+        return &slot;
+    }
+    // A frame index is a signed int and even the smallest page is 4096
+    // frames. Twenty bits hold page+1, twelve hold lead time in ms.
+    static constexpr std::uint64_t pageMask = (1u << 20) - 1;
+    static unsigned nowMs() noexcept
+    {
+        using namespace std::chrono;
+        return static_cast<unsigned> (duration_cast<milliseconds> (steady_clock::now().time_since_epoch()).count());
+    }
+    static unsigned submitted (std::uint64_t entry) noexcept { return static_cast<unsigned> (entry >> 32); }
+    static unsigned lead (std::uint64_t entry) noexcept { return (entry >> 20) & 4095; }
+    static unsigned deadline (std::uint64_t entry) noexcept { return submitted (entry) + lead (entry); }
+    static int requestedPage (std::uint64_t entry) noexcept { return static_cast<int> (entry & pageMask) - 1; }
+    static void trackPeak (std::atomic<unsigned>& peak, unsigned value) noexcept
+    {
+        // Only the single service consumer writes these meters.
+        if (value > peak.load (std::memory_order_relaxed)) peak.store (value, std::memory_order_relaxed);
+    }
     bool validPage (int p) const noexcept
     {
-        return p >= 2 && p <= ((frames - 1) >> pageShift);
+        return p >= (preloadFrames >> pageShift) && p <= ((frames - 1) >> pageShift);
     }
     Slot* pin (int page) noexcept
     {
-        for (auto& slot : slots)
+        const int count = slotCount + extraSlots.load (std::memory_order_relaxed);
+        for (int i = 0; i < count; ++i)
         {
+            auto& slot = slots[static_cast<std::size_t> (i)];
             if (slot.page.load (std::memory_order_acquire) != page) continue;
             int n = slot.readers.load (std::memory_order_relaxed);
             // Bounded, nonblocking attempt. Recheck the tag after pinning.
@@ -187,39 +336,58 @@ private:
             if (slot.page.load (std::memory_order_acquire) == page)
             {
                 slot.used.store (clock.fetch_add (1, std::memory_order_relaxed), std::memory_order_relaxed);
+                if (compact)
+                {
+                    const auto now = nowMs();
+                    slot.lastUseMs.store (now, std::memory_order_relaxed);
+                    lastActivity.store (now, std::memory_order_relaxed);
+                }
                 return &slot;
             }
             slot.readers.fetch_sub (1, std::memory_order_release);
         }
         return nullptr;
     }
-    void requestPage (int page) noexcept
+    void requestPage (int page, unsigned leadMs = 0) noexcept
     {
         if (! validPage (page)) return;
-        for (const auto& slot : slots)
-            if (slot.page.load (std::memory_order_acquire) == page) return;
-        // A direct-mapped exchange could silently overwrite a different
-        // outstanding page (e.g. pages 2 and 34). Probe the fixed queue
-        // without replacing accepted work. Bounded lock-free producer path;
-        // a full queue drops the new request, which render may retry.
+        const int count = slotCount + extraSlots.load (std::memory_order_relaxed);
+        for (int i = 0; i < count; ++i)
+            if (slots[static_cast<std::size_t> (i)].page.load (std::memory_order_acquire) == page) return;
+
         const auto start = static_cast<std::size_t> (page) % requests.size();
-        for (std::size_t i = 0; i < requests.size(); ++i)
+        // Probe past holes before inserting: completing an earlier request
+        // must not make a still-pending page invisible to coalescing.
+        for (int attempt = 0; attempt < 2; ++attempt)
         {
-            auto& request = requests[(start + i) % requests.size()];
-            int expected = request.load (std::memory_order_relaxed);
-            if (expected == page) return;
-            if (expected != -1) continue;
-            if (request.compare_exchange_strong (expected, page, std::memory_order_acq_rel,
-                                                  std::memory_order_relaxed))
+            std::atomic<std::uint64_t>* free = nullptr;
+            for (std::size_t i = 0; i < requests.size(); ++i)
             {
+                auto& request = requests[(start + i) % requests.size()];
+                auto entry = request.load (std::memory_order_relaxed);
+                if (entry == 0 && free == nullptr) free = &request;
+                if (requestedPage (entry) != page) continue;
+                // Promote prefetches that have become demand reads. Retain
+                // their original queue timestamp for latency measurement.
+                if (leadMs == 0 && lead (entry) != 0)
+                    request.compare_exchange_strong (entry, entry & ~(std::uint64_t { 4095 } << 20),
+                                                     std::memory_order_acq_rel);
+                return;
+            }
+            if (free == nullptr) break;
+            auto empty = std::uint64_t { 0 };
+            const auto entry = (std::uint64_t (nowMs()) << 32)
+                | (std::uint64_t (std::min (leadMs, 4095u)) << 20) | std::uint64_t (page + 1);
+            if (free->compare_exchange_strong (empty, entry, std::memory_order_acq_rel))
+            {
+                if (compact) lastActivity.store (submitted (entry), std::memory_order_relaxed);
                 pendingWork.store (true, std::memory_order_release);
                 return;
             }
-            if (expected == page) return;
         }
         droppedRequests.fetch_add (1, std::memory_order_relaxed);
     }
-    bool fill (int page) noexcept
+    bool fill (int page, bool allowGrowth = false) noexcept
     {
         if (! validPage (page)) return false;
         // Multiple offline readers or edit threads may request a page; only
@@ -234,24 +402,37 @@ private:
                 return true;
             }
         Slot* chosen = nullptr;
-        for (int attempt = 0; attempt < slotCount; ++attempt)
+        const int countSlots = slotCount + extraSlots.load (std::memory_order_relaxed);
+        for (int attempt = 0; attempt < countSlots; ++attempt)
         {
             chosen = nullptr;
             unsigned oldest = 0;
-            for (int i=0;i<slotCount;++i)
+            for (int i = 0; i < countSlots; ++i)
             {
-                auto& slot=slots[static_cast<std::size_t>(i)];
+                auto& slot = slots[static_cast<std::size_t> (i)];
                 if (slot.readers.load (std::memory_order_acquire) != 0) continue;
+                if (slot.page.load (std::memory_order_relaxed) < 0) { chosen = &slot; break; }
                 const unsigned used = slot.used.load (std::memory_order_relaxed);
-                if (chosen == nullptr || used < oldest) { chosen = &slot; oldest = used; }
+                if (chosen == nullptr || std::int32_t (used - oldest) < 0) { chosen = &slot; oldest = used; }
             }
-            if (chosen == nullptr) return false;
+            if (allowGrowth && compact && (chosen == nullptr
+                || (chosen->page.load (std::memory_order_relaxed) >= 0
+                    && std::int32_t (nowMs() - chosen->lastUseMs.load (std::memory_order_relaxed)) < static_cast<int> (protectRecentMs))))
+            {
+                if (auto* extra = addExtraSlot()) { chosen = extra; break; }
+            }
+            if (chosen == nullptr) break;
             int free = 0;
             if (chosen->readers.compare_exchange_strong (free, -1, std::memory_order_acq_rel)) break;
             chosen = nullptr;
         }
-        if (chosen == nullptr) return false;
-        chosen->page.store (-1, std::memory_order_release);
+        if (chosen == nullptr)
+        {
+            deferredPages.fetch_add (1, std::memory_order_relaxed);
+            return false;
+        }
+        if (chosen->page.exchange (-1, std::memory_order_release) >= 0)
+            evictedPages.fetch_add (1, std::memory_order_relaxed);
         const int first = page * pageFrames;
         const int count = std::min (pageFrames, frames - first);
         bool ok = false;
@@ -260,6 +441,7 @@ private:
         if (ok)
         {
             chosen->used.store (clock.fetch_add (1, std::memory_order_relaxed), std::memory_order_relaxed);
+            chosen->lastUseMs.store (allowGrowth && compact ? nowMs() : 0, std::memory_order_relaxed);
             chosen->page.store (page, std::memory_order_release);
         }
         else readErrors.fetch_add (1, std::memory_order_relaxed);
@@ -268,12 +450,17 @@ private:
     }
 
     const int frames, pageFrames, pageShift, preloadFrames, slotCount;
-    const bool twoChannels;
+    const bool twoChannels, compact;
     Decoder decode;
-    std::array<Slot, streamCachePages> slots;
-    std::array<std::atomic<int>, streamRequestSlots> requests;
+    std::array<Slot, std::max (streamCachePages, cachePagesFor (StreamLayout::compact) + maxExtraPages)> slots;
+    inline static std::atomic<std::size_t> reservedBytes { 0 };
+    inline static std::atomic<bool> reserveSuspended { false };
+    std::atomic<int> extraSlots { 0 };
+    std::atomic<unsigned> lastActivity { 0 };
+    std::array<std::atomic<std::uint64_t>, streamRequestSlots> requests;
     std::atomic<unsigned> clock { 1 }, missedBlocks { 0 }, readErrors { 0 }, failedOffline { 0 };
-    std::atomic<unsigned> droppedRequests { 0 };
+    std::atomic<unsigned> droppedRequests { 0 }, evictedPages { 0 }, deferredPages { 0 };
+    std::atomic<unsigned> longestQueue { 0 }, longestReady { 0 };
     std::atomic<bool> pendingWork { false };
     std::mutex decodeMutex;
 };
@@ -302,27 +489,38 @@ private:
     StreamWorker() : thread ([this] { run(); }) {}
     void run()
     {
-        std::vector<std::shared_ptr<StreamCache>> work;
+        std::vector<std::shared_ptr<StreamCache>> work, idle;
+        auto lastTrim = StreamCache::nowMs();
         std::unique_lock lock (mutex);
         while (! stopping)
         {
-            work.clear();
+            const auto now = StreamCache::nowMs();
+            const bool trim = now - lastTrim >= 250;
+            if (trim) lastTrim = now;
             streams.erase (std::remove_if (streams.begin(), streams.end(),
                 [&] (auto& weak)
                 {
                     if (auto cache = weak.lock())
                     {
+                        if (trim && cache->extraBytes() > 0) idle.push_back (cache);
                         if (cache->pending()) work.push_back (std::move (cache));
                         return false;
                     }
                     return true;
                 }), streams.end());
             lock.unlock();
-            for (auto& cache : work) cache->service();
+            // Give every active recording a demand pass before serving
+            // read-ahead, and rescan without a sleep while work is flowing.
+            bool serviced = false;
+            for (auto& cache : work) serviced |= cache->serviceOne (true);
+            if (! serviced)
+                for (auto& cache : work) serviced |= cache->serviceOne (false);
+            for (auto& cache : idle) cache->trimIdle (now);
+            idle.clear();
             work.clear();
             lock.lock();
-            // Polling avoids even a condition-variable signal from audio.
-            wake.wait_for (lock, std::chrono::milliseconds (streams.empty() ? 40 : 4));
+            if (! serviced)
+                wake.wait_for (lock, std::chrono::milliseconds (streams.empty() ? 40 : 2));
         }
     }
     std::mutex mutex;

@@ -876,6 +876,8 @@ void Editor::refreshPerformance()
     }
     if (! performing) return;
     const auto& model = plugin.instrument();
+    pedalBehavior.setVisible (! model.zones.empty());
+    pedalBehaviorLabel.setVisible (! model.zones.empty());
     int available = 0, missing = 0;
     for (const auto& z : model.zones)
         if (z.mapping.sample && z.problem.isEmpty()) ++available; else ++missing;
@@ -991,11 +993,19 @@ void Editor::resized()
     const int width = jmax (1, viewport.getMaximumVisibleWidth() - viewport.getScrollBarThickness());
     if (page == Page::perform)
     {
-        const int height = line * 3 + button * 3 + gap * 5;
+        const int pedalHeight = pedalBehavior.isVisible() ? button + gap : 0;
+        const int height = line * 3 + button * 3 + gap * 5 + pedalHeight;
         body.setSize (width, jmax (viewport.getHeight(), height));
         auto content = body.getLocalBounds();
         playSummary.setBounds (content.removeFromTop (line));
         playHelp.setBounds (content.removeFromTop (line));
+        if (pedalHeight != 0)
+        {
+            auto pedalRow = content.removeFromTop (button);
+            put (pedalRow, pedalBehaviorLabel, jmin (m.span (155), pedalRow.getWidth() / 2));
+            pedalBehavior.setBounds (pedalRow.removeFromLeft (jmin (pedalRow.getWidth(), m.span (260))));
+            content.removeFromTop (gap);
+        }
         auto newRow=content.removeFromTop(button);
         if(findMissing.isVisible())
         {

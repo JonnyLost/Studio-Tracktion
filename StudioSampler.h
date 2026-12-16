@@ -218,6 +218,7 @@ public:
     juce::Result savePreset (const juce::File&);
     juce::Result loadPreset (const juce::File&);
     InstrumentDiagnosticSnapshot resourceSnapshot() const override;
+    void resetResourceDiagnostics() override;
     juce::Result verifyStreamSources (bool checkOfflineErrors) const;
 
 private:
@@ -227,6 +228,9 @@ private:
     void publish (Instrument);
     void timerCallback() override;
     juce::File projectDirectory() const;
+    InstrumentDiagnosticSnapshot resourceTotals() const;
+    InstrumentDiagnosticSnapshot diagnosticBaseline;
+    std::uint64_t diagnosticRevision = 0;
 
     Instrument model;
     juce::String restoreError;

@@ -24,6 +24,7 @@ on:
       - integration/studio-unified-u25
       - integration/studio-unified-u26
       - integration/studio-unified-u27
+      - fix/studio-p1-piano-streaming
       - feature/studio-native-audio-editor
       - feature/studio-native-library-gpo5-nl73
       - feature/studio-native-library-gpo5-nl731
@@ -222,6 +223,15 @@ jobs:
         run: |
           clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -pthread tests/SamplerStreamingTests.cpp SamplerEngine.cpp -o "$RUNNER_TEMP/studio-streaming-tests"
           "$RUNNER_TEMP/studio-streaming-tests"
+      - name: Compare P1 streaming with Unified U2.7
+        if: github.ref_name == 'fix/studio-p1-piano-streaming'
+        run: bash tools/benchmark-p1-streaming.sh "$RUNNER_TEMP/studio-p1" --quick
+      - uses: actions/upload-artifact@v4
+        if: github.ref_name == 'fix/studio-p1-piano-streaming'
+        with:
+          name: Studio-P1-streaming-Linux
+          path: ${{ runner.temp }}/studio-p1/
+          if-no-files-found: error
       - name: Check SFZ parser and voice playback before full build
         run: |
           clang++ -std=c++20 -O2 -Wall -Wextra tests/SfzParserTests.cpp -o "$RUNNER_TEMP/studio-sfz-parser-tests"

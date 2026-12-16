@@ -536,26 +536,43 @@ public:
     bool read (const File& file, int64 size, int64 modified, int first, int count, float* left, float* right)
     {
         std::lock_guard lock (mutex);
-        if (! file.existsAsFile() || file.getSize() != size
-            || file.getLastModificationTime().toMilliseconds() != modified) return false;
+        if (file.getSize() != size || file.getLastModificationTime().toMilliseconds() != modified) return false;
         auto found = std::find_if (entries.begin(), entries.end(), [&] (const auto& e)
         { return e.file == file && e.size == size && e.modified == modified; });
         if (found == entries.end())
         {
+            opens.fetch_add (1, std::memory_order_relaxed);
             auto reader = openSampleReader (file);
             if (! reader || reader->numChannels != (right ? 2u : 1u)
                 || static_cast<int64> (first) + count > reader->lengthInSamples) return false;
-            if (entries.size() >= 24) entries.erase (entries.begin());
+            if (entries.size() >= readerLimit)
+            {
+                entries.erase (entries.begin());
+                evictions.fetch_add (1, std::memory_order_relaxed);
+            }
             entries.push_back ({ file, size, modified, std::move (reader) });
         }
-        else if (found != entries.end() - 1)
-            std::rotate (found, found + 1, entries.end());
+        else
+        {
+            hits.fetch_add (1, std::memory_order_relaxed);
+            if (found != entries.end() - 1) std::rotate (found, found + 1, entries.end());
+        }
         return decodeFrames (*entries.back().reader, first, count, left, right);
     }
+    std::atomic<std::uint64_t> opens { 0 }, hits { 0 }, evictions { 0 };
 private:
+    // Match the maximum polyphony of one demanding native instrument.
+    // The limit is global, including simultaneous sampler instances.
+    static constexpr std::size_t readerLimit = 128;
     std::mutex mutex;
     std::vector<Entry> entries;
 };
+
+const std::shared_ptr<SampleReaderPool>& sampleReaders()
+{
+    static const auto pool = std::make_shared<SampleReaderPool>();
+    return pool;
+}
 
 // Immutable prefix must cover every authored trigger start. Round up to
 // complete pages so the first streamed page has the usual alignment.
@@ -631,8 +648,7 @@ Result readSample (const File& file, std::size_t budget, std::shared_ptr<const S
     }
     if (streamed)
     {
-        static const auto pool = std::make_shared<SampleReaderPool>();
-        auto sharedPool = pool;
+        auto sharedPool = sampleReaders();
         const auto size = sample->sourceBytes, modified = sample->sourceTime;
         sample->stream = std::make_shared<StreamCache> (frames, stereo,
             [sharedPool, file, size, modified] (int first, int count, float* left, float* right)
@@ -3143,37 +3159,85 @@ Result Plugin::verifyStreamSources (bool checkOfflineErrors) const
     return Result::ok();
 }
 
+void Plugin::resetResourceDiagnostics()
+{
+    diagnosticBaseline = resourceTotals();
+    diagnosticRevision = sampleRevision;
+    renderer.resetPeakVoices();
+}
+
 InstrumentDiagnosticSnapshot Plugin::resourceSnapshot() const
+{
+    auto stats = resourceTotals();
+    const auto delta = [] (auto& value, const auto& baseline)
+    {
+        if (value && baseline && *value >= *baseline) *value -= *baseline;
+    };
+    delta (stats.underruns, diagnosticBaseline.underruns);
+    delta (stats.voiceSteals, diagnosticBaseline.voiceSteals);
+    delta (stats.readerOpens, diagnosticBaseline.readerOpens);
+    delta (stats.readerHits, diagnosticBaseline.readerHits);
+    delta (stats.readerEvictions, diagnosticBaseline.readerEvictions);
+    if (diagnosticRevision == sampleRevision)
+    {
+        delta (stats.readErrors, diagnosticBaseline.readErrors);
+        delta (stats.requestDrops, diagnosticBaseline.requestDrops);
+        delta (stats.evictions, diagnosticBaseline.evictions);
+        delta (stats.pinDeferrals, diagnosticBaseline.pinDeferrals);
+    }
+    return stats;
+}
+
+InstrumentDiagnosticSnapshot Plugin::resourceTotals() const
 {
     InstrumentDiagnosticSnapshot stats;
     stats.attribution = ResourceAttribution::measured;
     std::unordered_set<const Sample*> counted;
-    counted.reserve(model.zones.size());
-    std::uint64_t resident = 0, cache = 0, streamed = 0, misses = 0, errors = 0;
-    unsigned streams = 0;
+    counted.reserve (model.zones.size());
+    std::uint64_t resident = 0, cache = 0, streamed = 0, errors = 0, drops = 0, evictions = 0, deferrals = 0;
+    std::uint64_t extra = 0;
+    unsigned streams = 0, queueMs = 0, readyMs = 0;
     for (const auto& zone : model.zones)
-        if (const auto* sample = zone.mapping.sample.get(); sample != nullptr
-            && counted.insert(sample).second)
+        if (const auto* sample = zone.mapping.sample.get(); sample != nullptr && counted.insert (sample).second)
         {
             resident += sample->residentBytes();
             cache += sample->cacheBytes();
-            if (sample->stream)
+            if (const auto* stream = sample->stream.get())
             {
                 ++streams;
+                extra += stream->extraBytes();
                 streamed += static_cast<std::uint64_t> (sample->frameCount()) * (sample->stereo() ? 2u : 1u) * sizeof (float);
-                misses += sample->stream->misses();
-                errors += sample->stream->errors();
+                errors += stream->errors();
+                drops += stream->requestDrops();
+                evictions += stream->evictions();
+                deferrals += stream->pinDeferrals();
+                queueMs = std::max (queueMs, stream->peakQueueMs());
+                readyMs = std::max (readyMs, stream->peakReadyMs());
             }
         }
     stats.sampleBytes = resident;
-    stats.cacheBytes = cache;
+    stats.cacheBytes = cache + extra;
     stats.streamingBytes = streamed;
-    stats.memoryBytes = loadedBytes;
+    stats.memoryBytes = loadedBytes + extra;
     stats.activeVoices = renderer.activeVoices();
+    stats.peakVoices = renderer.peakVoices();
+    stats.underruns = renderer.streamingMisses();
+    stats.readErrors = errors;
+    stats.requestDrops = drops;
+    stats.voiceSteals = renderer.voiceSteals();
+    if (streams > 0)
+    {
+        stats.evictions = evictions;
+        stats.pinDeferrals = deferrals;
+        stats.queueMs = queueMs;
+        stats.readyMs = readyMs;
+        const auto& pool = *sampleReaders();
+        stats.readerOpens = pool.opens.load (std::memory_order_relaxed);
+        stats.readerHits = pool.hits.load (std::memory_order_relaxed);
+        stats.readerEvictions = pool.evictions.load (std::memory_order_relaxed);
+    }
     stats.detail = String (loadedSamples) + " sample(s) | " + String (streams) + " streamed | "
-        + String (model.settings.polyphony) + " max voices | "
-        + String (static_cast<juce::int64> (misses)) + " stream underruns | "
-        + String (static_cast<juce::int64> (errors)) + " read errors. Shared recordings may appear in multiple track totals.";
+        + String (model.settings.polyphony) + " max voices. Shared recordings can contribute to multiple track totals.";
     return stats;
 }
 

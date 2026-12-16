@@ -236,6 +236,108 @@ void requestQueueTest()
     assert (decoded.back() == 40 + streamRequestSlots);
 }
 
+// A recording can be shared by multiple mapped notes and channels. Each
+// cursor below starts on a different cached page, far from its next boundary.
+// Filling every speculative page evicts some of those current pages.
+void overlappingCursorsTest()
+{
+    const int page = pageFramesFor (StreamLayout::compact);
+    std::atomic<unsigned> decodes { 0 };
+    auto sample = makeSample (true, true, decodes, StreamLayout::compact);
+    Bank bank;
+    bank.sampleRevision = 1;
+    bank.settings.polyphony = 8;
+    for (int i = 0; i < 3; ++i)
+    {
+        Zone zone;
+        zone.sample = sample;
+        zone.low = zone.high = zone.root = 60 + i;
+        zone.start = (2 + 3 * i) * page;
+        assert (sample->stream->prime (zone.start));
+        bank.zones.push_back (zone);
+    }
+    bank.buildIndex();
+    Engine engine;
+    engine.prepare (48000);
+    for (int block = 0; block < 8; ++block)
+    {
+        std::array<float, 128> output {};
+        engine.use (bank);
+        if (block == 0)
+            for (int note = 60; note < 63; ++note) engine.midi (0x90, note, 100);
+        engine.render (output.data(), nullptr, static_cast<int> (output.size()));
+        engine.publishMeters();
+        sample->stream->service();
+    }
+    assert (engine.activeVoices() == 3);
+    assert (sample->stream->misses() == 0);
+}
+
+void demandPriorityTest()
+{
+    constexpr auto page = streamPageFrames;
+    std::vector<int> decoded;
+    StreamCache cache (12 * page, false,
+        [&] (int start, int count, float* left, float*)
+        {
+            decoded.push_back (start / page);
+            std::fill_n (left, count, 0.f);
+            return true;
+        });
+    cache.requestFrame (4 * page, 40);
+    cache.requestFrame (3 * page, 20);
+    cache.requestFrame (5 * page, 30);
+    cache.requestFrame (5 * page); // Promote a queued request.
+    assert (cache.serviceOne (true));
+    assert (decoded.size() == 1 && decoded.front() == 5);
+    assert (! cache.serviceOne (true));
+    cache.service();
+    assert (decoded == std::vector<int> ({ 5, 3, 4 }));
+}
+
+void adaptiveHeadroomTest()
+{
+    const int page = pageFramesFor (StreamLayout::compact);
+    const auto decoder = [] (int first, int count, float* l, float*)
+    {
+        std::fill_n (l, count, static_cast<float> (first));
+        return true;
+    };
+    StreamCache cache (20 * page, false, decoder, StreamLayout::compact);
+    for (int p = 2; p < 10; ++p) cache.requestFrame (p * page);
+    cache.service();
+    assert (cache.extraBytes() == 4u * page * sizeof (float));
+    for (int p = 2; p < 10; ++p)
+    {
+        StreamCache::Cursor cursor;
+        float l = 0, r = 0;
+        assert (cursor.read (cache, p * page, l, r, false));
+        assert (l == static_cast<float> (p * page));
+    }
+
+    // An idle trim must keep any extra slot an audio cursor is still
+    // using, and return the headroom after that pin has been released.
+    const auto now = static_cast<unsigned> (std::chrono::duration_cast<std::chrono::milliseconds> (
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+    {
+        StreamCache::Cursor pin;
+        float l = 0, r = 0;
+        assert (pin.read (cache, 9 * page, l, r, false));
+        cache.trimIdle (now + 2000);
+        assert (cache.extraBytes() != 0);
+        assert (pin.read (cache, 9 * page, l, r, false) && l == static_cast<float> (9 * page));
+    }
+    cache.trimIdle (now + 2000);
+    assert (cache.extraBytes() == 0);
+
+    StreamCache::setMemoryPressure (true);
+    StreamCache constrained (20 * page, false, decoder, StreamLayout::compact);
+    for (int p = 2; p < 10; ++p) constrained.requestFrame (p * page);
+    constrained.service();
+    StreamCache::setMemoryPressure (false);
+    assert (constrained.extraBytes() == 0);
+}
+
 void pairedReadTest()
 {
     for (const auto layout : {StreamLayout::standard, StreamLayout::compact})
@@ -320,6 +422,9 @@ int main()
     }
     workerDiskTest();
     requestQueueTest();
+    overlappingCursorsTest();
+    demandPriorityTest();
+    adaptiveHeadroomTest();
     pairedReadTest();
     failureTest();
     std::puts ("Sampler disk streaming: resident equivalence, loops, offline, disk worker, pin safety and failure handling passed.");
