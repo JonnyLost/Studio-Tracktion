@@ -13,10 +13,10 @@ mkdir -p "$results"
 results="$(cd "$results" && pwd)"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/studio-p1.XXXXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
-mkdir -p "$scratch/baseline"
+mkdir -p "$scratch/baseline-source"
 
 git -C "$root" archive "$baseline" SamplerEngine.cpp SamplerEngine.h SamplerStream.h \
-    SamplerModulation.h SamplerTimbre.h | tar -x -C "$scratch/baseline"
+    SamplerModulation.h SamplerTimbre.h | tar -x -C "$scratch/baseline-source"
 {
     uname -a
     date -u
@@ -26,7 +26,7 @@ git -C "$root" archive "$baseline" SamplerEngine.cpp SamplerEngine.h SamplerStre
 
 for revision in baseline candidate; do
     source="$root"
-    if [[ "$revision" == baseline ]]; then source="$scratch/baseline"; fi
+    if [[ "$revision" == baseline ]]; then source="$scratch/baseline-source"; fi
     "${CXX:-c++}" -std=c++20 -O3 -pthread -I "$source" "$root/tests/SamplerP1Bench.cpp" \
         "$source/SamplerEngine.cpp" -o "$scratch/$revision"
     "$scratch/$revision" stepped 1 0 2 -9 > "$results/$revision-stepped.tsv"
