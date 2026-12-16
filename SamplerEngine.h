@@ -68,6 +68,12 @@ struct SfzRegion
     bool enabled = false, sustainLoop = false, powerFade = true;
     float attack = 0, decay = 0, sustain = 1, release = 0.001f;
     float velocityTrack = 100, pan = 0;
+    struct EnvelopeShape
+    {
+        float attack = 0, decay = 0, release = 0;
+        bool operator== (const EnvelopeShape&) const = default;
+        bool active() const noexcept { return *this != EnvelopeShape {}; }
+    } shape;
     float hold = 0, lowpassHz = 0; // Optional G1.7 imported region fields.
     bool cc1GainEnabled = false;
     int cc1Default = 0;
@@ -227,6 +233,8 @@ private:
         bool down = false, oneShot = false, loop = false, muted = false;
         int end = 0, loopStart = 0, loopEnd = 0, blend = 0, folder = 0, previewFrames = 0;
         double holdFrames = 0;
+        double envelopeFrame = 0, shapedReleaseFrames = 0;
+        float releaseStart = 0;
         float filterL = 0, filterR = 0;
         float lastOutputL=0, lastOutputR=0, exitL=0, exitR=0;
         int exitFrames=0, exitTotal=0;

@@ -34,12 +34,15 @@ class StreamCache
     static constexpr int maxExtraPages = 4;
     static constexpr unsigned retireAfterMs = 1000;
     static constexpr unsigned protectRecentMs = 140;
+    static constexpr unsigned deadlineGraceMs = 16;
+    static constexpr unsigned normalLeadMs = 45;
+    static constexpr unsigned maximumLeadMs = 100;
 
     struct Slot
     {
         std::atomic<int> readers { 0 }; // -1 = exclusive background writer
         std::atomic<int> page { -1 };
-        std::atomic<unsigned> used { 0 }, lastUseMs { 0 };
+        std::atomic<unsigned> used { 0 }, lastUseMs { 0 }, wantedUntilMs { 0 };
         std::vector<float> left, right;
     };
 public:
@@ -61,6 +64,7 @@ public:
             if (stereo) slot.right.resize (pageFrames);
         }
         for (auto& request : requests) request.store (0, std::memory_order_relaxed);
+        for (auto& eviction : recentEvictions) eviction.store (-1, std::memory_order_relaxed);
     }
 
     ~StreamCache()
@@ -87,6 +91,10 @@ public:
     std::size_t bytes() const noexcept { return std::size_t(slotCount)*pageFrames*(twoChannels?2:1)*sizeof(float); }
     std::size_t extraBytes() const noexcept { return extraSlots.load (std::memory_order_relaxed) * bytesPerPage(); }
     int framesPerPage() const noexcept { return pageFrames; }
+    unsigned readAheadMs() const noexcept
+    {
+        return compact ? recentLeadMs.load (std::memory_order_relaxed) : normalLeadMs;
+    }
     unsigned misses() const noexcept { return missedBlocks.load (std::memory_order_relaxed); }
     unsigned errors() const noexcept { return readErrors.load (std::memory_order_relaxed); }
     unsigned offlineErrors() const noexcept { return failedOffline.load (std::memory_order_relaxed); }
@@ -95,6 +103,13 @@ public:
     unsigned pinDeferrals() const noexcept { return deferredPages.load (std::memory_order_relaxed); }
     unsigned peakQueueMs() const noexcept { return longestQueue.load (std::memory_order_relaxed); }
     unsigned peakReadyMs() const noexcept { return longestReady.load (std::memory_order_relaxed); }
+    struct MissBreakdown { unsigned pending, evicted, unrequested, contention, protectedEvictions; };
+    MissBreakdown missBreakdown() const noexcept
+    {
+        return { pendingMisses.load (std::memory_order_relaxed), evictionMisses.load (std::memory_order_relaxed),
+                 unscheduledMisses.load (std::memory_order_relaxed), busyMisses.load (std::memory_order_relaxed),
+                 protectedEvictions.load (std::memory_order_relaxed) };
+    }
     void recordMiss (bool offline) noexcept
     {
         missedBlocks.fetch_add (1, std::memory_order_relaxed);
@@ -114,11 +129,13 @@ public:
         {
             if (frame < cache.preloadFrames || frame >= cache.frames) return false;
             const int page = frame >> cache.pageShift;
-            if (failedOwner == &cache && failedPage == page) return false;
+            const bool retry = failedOwner == &cache && failedPage == page;
+            if (retry && (offline || retryCountdown == 0 || --retryCountdown != 0)) return false;
             if (slot == nullptr || owner != &cache || currentPage != page)
             {
                 release();
-                slot = cache.pin (page);
+                bool busy = false;
+                slot = cache.pin (page, &busy);
                 if (slot == nullptr)
                 {
                     if (offline)
@@ -129,8 +146,23 @@ public:
                         cache.fill (page);
                         slot = cache.pin (page);
                     }
-                    else cache.requestPage (page);
-                    if (slot == nullptr) { failedOwner = &cache; failedPage = page; return false; }
+                    else
+                    {
+                        if (! retry) cache.observeMiss (page, busy);
+                        cache.requestPage (page);
+                    }
+                    if (slot == nullptr)
+                    {
+                        failedOwner = &cache;
+                        failedPage = page;
+                        retryCountdown = retry || offline ? 0 : 32;
+                        return false;
+                    }
+                }
+                if (retry)
+                {
+                    failedOwner = nullptr;
+                    failedPage = -1;
                 }
                 owner = &cache;
                 currentPage = page;
@@ -174,7 +206,7 @@ public:
         Slot* slot = nullptr;
         StreamCache* owner = nullptr;
         StreamCache* failedOwner = nullptr;
-        int currentPage = -1, failedPage = -1;
+        int currentPage = -1, failedPage = -1, retryCountdown = 0;
     };
 
     // Zero lead is a demand read. Positive lead is the estimated time before
@@ -226,8 +258,19 @@ public:
         trackPeak (longestQueue, began - queuedAt);
         // Keep this entry visible until decoding completes, so repeated
         // producers can coalesce even while I/O is in flight.
-        if (fill (requestedPage (selected), true))
-            trackPeak (longestReady, nowMs() - queuedAt);
+        if (fill (requestedPage (selected), selected))
+        {
+            const auto ready = nowMs();
+            const auto elapsed = ready - queuedAt;
+            trackPeak (longestReady, elapsed);
+            if (compact && elapsed > 30)
+            {
+                const auto lead = std::clamp (elapsed, 30u, maximumLeadMs) + deadlineGraceMs;
+                const auto previous = recentLeadMs.load (std::memory_order_relaxed);
+                recentLeadMs.store (std::max (previous, std::min (lead, maximumLeadMs)), std::memory_order_relaxed);
+                leadExpires.store (ready + 2000, std::memory_order_relaxed);
+            }
+        }
         found->compare_exchange_strong (selected, 0, std::memory_order_acq_rel);
         return true;
     }
@@ -249,8 +292,8 @@ public:
                 slot.readers.store (0, std::memory_order_release);
                 break;
             }
-            if (slot.page.exchange (-1, std::memory_order_release) >= 0)
-                evictedPages.fetch_add (1, std::memory_order_relaxed);
+            rememberEviction (slot.page.exchange (-1, std::memory_order_release));
+            slot.wantedUntilMs.store (0, std::memory_order_relaxed);
             std::vector<float>().swap (slot.left);
             std::vector<float>().swap (slot.right);
             extraSlots.store (extra - 1, std::memory_order_relaxed);
@@ -323,7 +366,37 @@ private:
     {
         return p >= (preloadFrames >> pageShift) && p <= ((frames - 1) >> pageShift);
     }
-    Slot* pin (int page) noexcept
+    static bool deadlineActive (unsigned deadlineMs, unsigned now) noexcept
+    {
+        return deadlineMs != 0 && std::int32_t (deadlineMs - now) > 0;
+    }
+    static void protect (Slot& slot, unsigned now, unsigned until) noexcept
+    {
+        auto previous = slot.wantedUntilMs.load (std::memory_order_relaxed);
+        if (! deadlineActive (previous, now) || std::int32_t (until - previous) > 0)
+            slot.wantedUntilMs.compare_exchange_strong (previous, until, std::memory_order_relaxed);
+    }
+    void rememberEviction (int page) noexcept
+    {
+        if (page < 0) return;
+        evictedPages.fetch_add (1, std::memory_order_relaxed);
+        recentEvictions[static_cast<std::size_t> (page) % recentEvictions.size()].store (page, std::memory_order_relaxed);
+    }
+    void observeMiss (int page, bool busy) noexcept
+    {
+        if (busy) { busyMisses.fetch_add (1, std::memory_order_relaxed); return; }
+        for (const auto& request : requests)
+            if (requestedPage (request.load (std::memory_order_relaxed)) == page)
+            {
+                pendingMisses.fetch_add (1, std::memory_order_relaxed);
+                return;
+            }
+        if (recentEvictions[static_cast<std::size_t> (page) % recentEvictions.size()].load (std::memory_order_relaxed) == page)
+            evictionMisses.fetch_add (1, std::memory_order_relaxed);
+        else
+            unscheduledMisses.fetch_add (1, std::memory_order_relaxed);
+    }
+    Slot* pin (int page, bool* busy = nullptr) noexcept
     {
         const int count = slotCount + extraSlots.load (std::memory_order_relaxed);
         for (int i = 0; i < count; ++i)
@@ -332,7 +405,12 @@ private:
             if (slot.page.load (std::memory_order_acquire) != page) continue;
             int n = slot.readers.load (std::memory_order_relaxed);
             // Bounded, nonblocking attempt. Recheck the tag after pinning.
-            if (n < 0 || ! slot.readers.compare_exchange_strong (n, n + 1, std::memory_order_acquire)) continue;
+            if (n < 0 || (! slot.readers.compare_exchange_strong (n, n + 1, std::memory_order_acquire)
+                && (n < 0 || ! slot.readers.compare_exchange_strong (n, n + 1, std::memory_order_acquire))))
+            {
+                if (busy != nullptr) *busy = true;
+                continue;
+            }
             if (slot.page.load (std::memory_order_acquire) == page)
             {
                 slot.used.store (clock.fetch_add (1, std::memory_order_relaxed), std::memory_order_relaxed);
@@ -340,6 +418,7 @@ private:
                 {
                     const auto now = nowMs();
                     slot.lastUseMs.store (now, std::memory_order_relaxed);
+                    protect (slot, now, now + deadlineGraceMs);
                     lastActivity.store (now, std::memory_order_relaxed);
                 }
                 return &slot;
@@ -353,7 +432,16 @@ private:
         if (! validPage (page)) return;
         const int count = slotCount + extraSlots.load (std::memory_order_relaxed);
         for (int i = 0; i < count; ++i)
-            if (slots[static_cast<std::size_t> (i)].page.load (std::memory_order_acquire) == page) return;
+        {
+            auto& slot = slots[static_cast<std::size_t> (i)];
+            if (slot.page.load (std::memory_order_acquire) != page) continue;
+            if (compact && leadMs > 0)
+            {
+                const auto now = nowMs();
+                protect (slot, now, now + std::min (leadMs, 4095u) + deadlineGraceMs);
+            }
+            return;
+        }
 
         const auto start = static_cast<std::size_t> (page) % requests.size();
         // Probe past holes before inserting: completing an earlier request
@@ -387,7 +475,7 @@ private:
         }
         droppedRequests.fetch_add (1, std::memory_order_relaxed);
     }
-    bool fill (int page, bool allowGrowth = false) noexcept
+    bool fill (int page, std::uint64_t request = 0) noexcept
     {
         if (! validPage (page)) return false;
         // Multiple offline readers or edit threads may request a page; only
@@ -402,28 +490,42 @@ private:
                 return true;
             }
         Slot* chosen = nullptr;
+        const bool liveCompact = request != 0 && compact;
+        const auto now = liveCompact ? nowMs() : 0u;
         const int countSlots = slotCount + extraSlots.load (std::memory_order_relaxed);
         for (int attempt = 0; attempt < countSlots; ++attempt)
         {
             chosen = nullptr;
             unsigned oldest = 0;
+            bool chosenProtected = false;
             for (int i = 0; i < countSlots; ++i)
             {
                 auto& slot = slots[static_cast<std::size_t> (i)];
                 if (slot.readers.load (std::memory_order_acquire) != 0) continue;
-                if (slot.page.load (std::memory_order_relaxed) < 0) { chosen = &slot; break; }
+                if (slot.page.load (std::memory_order_relaxed) < 0) { chosen = &slot; chosenProtected = false; break; }
+                const bool protectedPage = liveCompact && deadlineActive (slot.wantedUntilMs.load (std::memory_order_relaxed), now);
                 const unsigned used = slot.used.load (std::memory_order_relaxed);
-                if (chosen == nullptr || std::int32_t (used - oldest) < 0) { chosen = &slot; oldest = used; }
+                if (chosen == nullptr || (chosenProtected && ! protectedPage)
+                    || (chosenProtected == protectedPage && std::int32_t (used - oldest) < 0))
+                {
+                    chosen = &slot;
+                    oldest = used;
+                    chosenProtected = protectedPage;
+                }
             }
-            if (allowGrowth && compact && (chosen == nullptr
+            if (liveCompact && (chosen == nullptr || chosenProtected
                 || (chosen->page.load (std::memory_order_relaxed) >= 0
-                    && std::int32_t (nowMs() - chosen->lastUseMs.load (std::memory_order_relaxed)) < static_cast<int> (protectRecentMs))))
+                    && std::int32_t (now - chosen->lastUseMs.load (std::memory_order_relaxed)) < static_cast<int> (protectRecentMs))))
             {
                 if (auto* extra = addExtraSlot()) { chosen = extra; break; }
             }
             if (chosen == nullptr) break;
             int free = 0;
-            if (chosen->readers.compare_exchange_strong (free, -1, std::memory_order_acq_rel)) break;
+            if (chosen->readers.compare_exchange_strong (free, -1, std::memory_order_acq_rel))
+            {
+                if (chosenProtected) protectedEvictions.fetch_add (1, std::memory_order_relaxed);
+                break;
+            }
             chosen = nullptr;
         }
         if (chosen == nullptr)
@@ -431,8 +533,8 @@ private:
             deferredPages.fetch_add (1, std::memory_order_relaxed);
             return false;
         }
-        if (chosen->page.exchange (-1, std::memory_order_release) >= 0)
-            evictedPages.fetch_add (1, std::memory_order_relaxed);
+        rememberEviction (chosen->page.exchange (-1, std::memory_order_release));
+        chosen->wantedUntilMs.store (0, std::memory_order_relaxed);
         const int first = page * pageFrames;
         const int count = std::min (pageFrames, frames - first);
         bool ok = false;
@@ -441,11 +543,19 @@ private:
         if (ok)
         {
             chosen->used.store (clock.fetch_add (1, std::memory_order_relaxed), std::memory_order_relaxed);
-            chosen->lastUseMs.store (allowGrowth && compact ? nowMs() : 0, std::memory_order_relaxed);
-            chosen->page.store (page, std::memory_order_release);
+            const auto ready = liveCompact ? nowMs() : 0u;
+            chosen->lastUseMs.store (ready, std::memory_order_relaxed);
+            if (liveCompact)
+            {
+                const auto due = deadline (request);
+                protect (*chosen, ready, (deadlineActive (due, ready) ? due : ready) + deadlineGraceMs);
+            }
         }
         else readErrors.fetch_add (1, std::memory_order_relaxed);
+        // A visible page tag must already be pinnable. Publish it after
+        // releasing the decoder's exclusive pin.
         chosen->readers.store (0, std::memory_order_release);
+        if (ok) chosen->page.store (page, std::memory_order_release);
         return ok;
     }
 
@@ -455,12 +565,16 @@ private:
     std::array<Slot, std::max (streamCachePages, cachePagesFor (StreamLayout::compact) + maxExtraPages)> slots;
     inline static std::atomic<std::size_t> reservedBytes { 0 };
     inline static std::atomic<bool> reserveSuspended { false };
+    inline static std::atomic<unsigned> recentLeadMs { normalLeadMs }, leadExpires { 0 };
     std::atomic<int> extraSlots { 0 };
     std::atomic<unsigned> lastActivity { 0 };
     std::array<std::atomic<std::uint64_t>, streamRequestSlots> requests;
     std::atomic<unsigned> clock { 1 }, missedBlocks { 0 }, readErrors { 0 }, failedOffline { 0 };
     std::atomic<unsigned> droppedRequests { 0 }, evictedPages { 0 }, deferredPages { 0 };
     std::atomic<unsigned> longestQueue { 0 }, longestReady { 0 };
+    std::array<std::atomic<int>, 16> recentEvictions;
+    std::atomic<unsigned> pendingMisses { 0 }, evictionMisses { 0 }, unscheduledMisses { 0 },
+        busyMisses { 0 }, protectedEvictions { 0 };
     std::atomic<bool> pendingWork { false };
     std::mutex decodeMutex;
 };
@@ -495,6 +609,8 @@ private:
         while (! stopping)
         {
             const auto now = StreamCache::nowMs();
+            if (! StreamCache::deadlineActive (StreamCache::leadExpires.load (std::memory_order_relaxed), now))
+                StreamCache::recentLeadMs.store (StreamCache::normalLeadMs, std::memory_order_relaxed);
             const bool trim = now - lastTrim >= 250;
             if (trim) lastTrim = now;
             streams.erase (std::remove_if (streams.begin(), streams.end(),

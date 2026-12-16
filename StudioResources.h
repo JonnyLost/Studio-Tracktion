@@ -17,6 +17,7 @@ struct InstrumentDiagnosticSnapshot
     std::optional<unsigned> activeVoices, peakVoices;
     juce::String detail;
     std::optional<std::uint64_t> underruns, readErrors, requestDrops, voiceSteals, evictions, pinDeferrals;
+    std::optional<std::uint64_t> pendingMisses, evictionMisses, unrequestedMisses, contentionMisses, protectedEvictions;
     std::optional<unsigned> queueMs, readyMs;
     std::optional<std::uint64_t> readerOpens, readerHits, readerEvictions;
 };
@@ -60,7 +61,7 @@ private:
     tracktion::Edit* edit = nullptr;
     struct ProcessStats;
     std::unique_ptr<ProcessStats> process;
-    juce::Label current, peaks, system, streaming, voices, advancedStreaming, readers;
+    juce::Label current, peaks, system, streaming, voices, advancedStreaming, readers, missReasons;
     juce::TextButton reset { "Start measurement" };
     juce::ToggleButton details { "Streaming details" };
     juce::TableListBox table { "Instrument resources", this };

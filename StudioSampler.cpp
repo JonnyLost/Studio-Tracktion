@@ -21,7 +21,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 20;
+constexpr int version = 21;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -64,7 +64,9 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     const bool sourceOffsets=model.settings.sourceOffsetOverride>=0||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sourceOffsetDepth!=0;});
     const bool expandedSequences=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.group>previousSequenceCapacity;});
     const bool releaseDecay=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.releaseDecay!=std::array<float,5>{};});
-    xml.setAttribute ("version", releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool envelopeShape = std::any_of (model.zones.begin(), model.zones.end(),
+        [] (const auto& e) { return e.mapping.sfz.shape.active(); });
+    xml.setAttribute ("version", envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -155,6 +157,12 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         {
             const auto& f = z.sfz;
             node.setAttribute ("sfz", true);
+            if (f.shape.active())
+            {
+                node.setAttribute ("sfzAttackShape", f.shape.attack);
+                node.setAttribute ("sfzDecayShape", f.shape.decay);
+                node.setAttribute ("sfzReleaseShape", f.shape.release);
+            }
             if(f.releaseDecay!=std::array<float,5>{})
                 for(int i=0;i<5;++i)node.setAttribute("rtDecay"+String(i),double(f.releaseDecay[static_cast<std::size_t>(i)]));
             if(f.sourcePolyGroup||f.sourcePolyphony||f.sourceNotePolyphony){
@@ -395,8 +403,18 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
                 if(!validTimbre(f.timbre)||!f.mod.active)return Result::fail("Invalid native timbre program.");
             }
             if(xml->getIntAttribute("version")<11&&hasTimbreMod(f.mod))return Result::fail("Timbre modulation requires schema 11.");
+            const auto readShape = [&] (const char* name, float& shape)
+            {
+                if (! child->hasAttribute (name)) return true;
+                const auto value = sfz::number (child->getStringAttribute (name).toStdString());
+                if (xml->getIntAttribute ("version") < 21 || ! value || std::abs (*value) > 25) return false;
+                shape = static_cast<float> (*value);
+                return true;
+            };
+            if (! readShape ("sfzAttackShape", f.shape.attack) || ! readShape ("sfzDecayShape", f.shape.decay)
+                || ! readShape ("sfzReleaseShape", f.shape.release)) return Result::fail ("Invalid native envelope shape.");
             f.attack = bounded (*child, "sfzAttack", 0, 0, 100);
-            f.decay = bounded (*child, "sfzDecay", 0, 0, 100);
+            f.decay = bounded (*child, "sfzDecay", 0, 0, f.shape.active() ? 150.f : 100.f);
             f.sustain = bounded (*child, "sfzSustain", 1, 0, 1);
             f.release = bounded (*child, "sfzRelease", 0.001f, 0, 100);
             f.hold=bounded(*child,"sfzHold",0,0,100);
@@ -1557,6 +1575,12 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 classifications[key]="source loading preference; native bounded streaming";
                 continue;
             }
+            if (recovery && recovery->reviewedPiano
+                && (key == "ampeg_attack_shape" || key == "ampeg_decay_shape" || key == "ampeg_release_shape"))
+            {
+                classifications[key] = "authored stage shape mapped to native envelope";
+                continue;
+            }
             if(recovery&&recovery->reviewedPiano&&(key=="rt_decay1"||key=="rt_decay2"||key=="rt_decay3"||key=="rt_decay1_time"||key=="rt_decay2_time")){
                 const auto v=sfz::number(value);
                 if(!v||*v<0||*v>200||get("trigger")!="release")return Result::fail("Invalid piano release decay segment.");
@@ -1670,7 +1694,16 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         x.transpose = integer ("transpose", 0, -48, 48); x.keyTrack = integer ("pitch_keytrack", 100, 0, 200);
         if(recovery&&std::abs(z.cents)>100){const int semis=int(z.cents/100);x.transpose+=semis;z.cents-=100*semis;}
         x.pan = number ("pan", 0, -100, 100); x.velocityTrack = number ("amp_veltrack", 100, -100, 100);
-        x.attack = number ("ampeg_attack", 0, 0, 100); x.decay = number ("ampeg_decay", 0, 0, 100);
+        // The reviewed translator emits these only after validating the
+        // effective source envelope and its trigger cohort.
+        if (recovery && recovery->reviewedPiano)
+        {
+            x.shape.attack = number ("ampeg_attack_shape", 0, -25, 25);
+            x.shape.decay = number ("ampeg_decay_shape", 0, -25, 25);
+            x.shape.release = number ("ampeg_release_shape", 0, -25, 25);
+        }
+        x.attack = number ("ampeg_attack", 0, 0, 100);
+        x.decay = number ("ampeg_decay", 0, 0, x.shape.active() ? 150. : 100.);
         x.sustain = number ("ampeg_sustain", 100, 0, 100) / 100;
         x.release = number ("ampeg_release", 0.001, 0, 100);
         if(recovery){
@@ -3184,6 +3217,11 @@ InstrumentDiagnosticSnapshot Plugin::resourceSnapshot() const
         delta (stats.requestDrops, diagnosticBaseline.requestDrops);
         delta (stats.evictions, diagnosticBaseline.evictions);
         delta (stats.pinDeferrals, diagnosticBaseline.pinDeferrals);
+        delta (stats.pendingMisses, diagnosticBaseline.pendingMisses);
+        delta (stats.evictionMisses, diagnosticBaseline.evictionMisses);
+        delta (stats.unrequestedMisses, diagnosticBaseline.unrequestedMisses);
+        delta (stats.contentionMisses, diagnosticBaseline.contentionMisses);
+        delta (stats.protectedEvictions, diagnosticBaseline.protectedEvictions);
     }
     return stats;
 }
@@ -3195,7 +3233,7 @@ InstrumentDiagnosticSnapshot Plugin::resourceTotals() const
     std::unordered_set<const Sample*> counted;
     counted.reserve (model.zones.size());
     std::uint64_t resident = 0, cache = 0, streamed = 0, errors = 0, drops = 0, evictions = 0, deferrals = 0;
-    std::uint64_t extra = 0;
+    std::uint64_t extra = 0, queued = 0, evicted = 0, unscheduled = 0, contended = 0, protectedEvictions = 0;
     unsigned streams = 0, queueMs = 0, readyMs = 0;
     for (const auto& zone : model.zones)
         if (const auto* sample = zone.mapping.sample.get(); sample != nullptr && counted.insert (sample).second)
@@ -3211,6 +3249,12 @@ InstrumentDiagnosticSnapshot Plugin::resourceTotals() const
                 drops += stream->requestDrops();
                 evictions += stream->evictions();
                 deferrals += stream->pinDeferrals();
+                const auto misses = stream->missBreakdown();
+                queued += misses.pending;
+                evicted += misses.evicted;
+                unscheduled += misses.unrequested;
+                contended += misses.contention;
+                protectedEvictions += misses.protectedEvictions;
                 queueMs = std::max (queueMs, stream->peakQueueMs());
                 readyMs = std::max (readyMs, stream->peakReadyMs());
             }
@@ -3229,6 +3273,11 @@ InstrumentDiagnosticSnapshot Plugin::resourceTotals() const
     {
         stats.evictions = evictions;
         stats.pinDeferrals = deferrals;
+        stats.pendingMisses = queued;
+        stats.evictionMisses = evicted;
+        stats.unrequestedMisses = unscheduled;
+        stats.contentionMisses = contended;
+        stats.protectedEvictions = protectedEvictions;
         stats.queueMs = queueMs;
         stats.readyMs = readyMs;
         const auto& pool = *sampleReaders();

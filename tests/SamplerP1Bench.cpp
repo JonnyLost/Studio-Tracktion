@@ -6,6 +6,11 @@
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
+#include <cstdio>
+#include <filesystem>
+#include <list>
+#include <stdexcept>
+#include <unordered_map>
 #include <iostream>
 #include <string_view>
 
@@ -18,17 +23,95 @@ constexpr int sampleRate = 48000, blockFrames = 128, blocks = 3300;
 constexpr auto period = std::chrono::duration<double> (double (blockFrames) / sampleRate);
 using Output = std::array<float, blockFrames>;
 
+// The portable disk backend owns a bounded LRU of open PCM WAV readers.
+// It uses the same page requests as Studio, without linking JUCE.
+class WavReaders
+{
+public:
+    explicit WavReaders (std::size_t limit) : readerLimit (limit) {}
+    ~WavReaders() { for (const auto& reader : lru) std::fclose (reader.file); }
+
+    bool read (const std::string& path, int start, int count, float* left, float* right)
+    {
+        const auto begin = Clock::now();
+        auto found = readers.find (path);
+        if (found == readers.end())
+        {
+            ++opens;
+            auto* file = std::fopen (path.c_str(), "rb");
+            const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds> (Clock::now() - begin).count();
+            openUs.fetch_add (elapsed, std::memory_order_relaxed);
+            if (elapsed > peakOpenUs.load (std::memory_order_relaxed))
+                peakOpenUs.store (elapsed, std::memory_order_relaxed);
+            if (file == nullptr) return false;
+            if (lru.size() == readerLimit)
+            {
+                ++evictions;
+                readers.erase (lru.back().path);
+                std::fclose (lru.back().file);
+                lru.pop_back();
+            }
+            lru.push_front ({ path, file });
+            readers.emplace (path, lru.begin());
+        }
+        else
+        {
+            ++reuses;
+            lru.splice (lru.begin(), lru, found->second);
+        }
+        auto* file = lru.front().file;
+        if (std::fseek (file, 44L + 4L * start, SEEK_SET) != 0) return false;
+        std::array<std::int16_t, 2 * streamPageFrames> pcm;
+        if (std::fread (pcm.data(), 4, static_cast<std::size_t> (count), file) != static_cast<std::size_t> (count))
+            return false;
+        for (int i = 0; i < count; ++i)
+        {
+            left[i] = pcm[2 * i] / 32768.f;
+            right[i] = pcm[2 * i + 1] / 32768.f;
+        }
+        return true;
+    }
+
+    // Generation runs before registration. The single worker is the
+    // only reader during paced playback.
+    std::atomic<std::uint64_t> opens { 0 }, reuses { 0 }, evictions { 0 };
+    std::atomic<std::int64_t> openUs { 0 }, peakOpenUs { 0 };
+
+private:
+    struct Reader { std::string path; std::FILE* file; };
+    std::list<Reader> lru;
+    std::unordered_map<std::string, std::list<Reader>::iterator> readers;
+    std::size_t readerLimit;
+};
+
+void wavHeader (std::FILE* file, int frames)
+{
+    const auto write = [file] (std::uint32_t value, int bytes)
+    {
+        for (int i = 0; i < bytes; ++i) std::fputc (int ((value >> (8 * i)) & 255u), file);
+    };
+    std::fwrite ("RIFF", 1, 4, file); write (36 + 4 * frames, 4);
+    std::fwrite ("WAVEfmt ", 1, 8, file); write (16, 4); write (1, 2); write (2, 2);
+    write (sampleRate, 4); write (4 * sampleRate, 4); write (4, 2); write (16, 2);
+    std::fwrite ("data", 1, 4, file); write (4 * frames, 4);
+}
+
 struct Fixture
 {
     explicit Fixture (StreamLayout l) : layout (l), page (pageFramesFor (l)) {}
 
     StreamLayout layout;
     int page;
+    int preloadPages = 2;
+    std::filesystem::path wavRoot;
+    bool writeFixtures = false;
+    std::shared_ptr<WavReaders> readers;
     std::vector<std::shared_ptr<Sample>> samples;
     std::shared_ptr<std::atomic<unsigned>> decoded = std::make_shared<std::atomic<unsigned>> (0);
 
     std::shared_ptr<Sample> recording (int frames, float gain, int identity)
     {
+        if (readers && frames > 150000 && identity < 984) frames += 34240;
         // Periodic PCM with a per-recording phase and a slow amplitude
         // envelope keeps synthetic layers distinct without proprietary data.
         const auto makePcm = [gain, identity] (int first, int count, float* left, float* right)
@@ -45,18 +128,54 @@ struct Fixture
         auto sample = std::make_shared<Sample>();
         sample->rate = sampleRate;
         sample->totalFrames = frames;
-        sample->left.resize (2 * page);
-        sample->right.resize (2 * page);
-        makePcm (0, 2 * page, sample->left.data(), sample->right.data());
-        sample->stream = std::make_shared<StreamCache> (frames, true,
-            [counter = decoded, makePcm] (int first, int count, float* left, float* right)
+        const int preload = preloadPages * page;
+        sample->left.resize (preload);
+        sample->right.resize (preload);
+        makePcm (0, preload, sample->left.data(), sample->right.data());
+        StreamCache::Decoder decoder = [counter = decoded, makePcm] (int first, int count, float* left, float* right)
+        {
+            counter->fetch_add (1, std::memory_order_relaxed);
+            makePcm (first, count, left, right);
+            return true;
+        };
+        if (readers)
+        {
+            const auto path = (wavRoot / (std::to_string (identity) + ".wav")).string();
+            if (writeFixtures)
+            {
+                const auto close = [] (std::FILE* file) { std::fclose (file); };
+                std::unique_ptr<std::FILE, decltype (close)> wav (std::fopen (path.c_str(), "wb"), close);
+                if (! wav) throw std::runtime_error ("Could not create WAV fixture");
+                wavHeader (wav.get(), frames);
+                constexpr int chunk = 16384;
+                std::array<float, chunk> left, right;
+                std::array<std::int16_t, 2 * chunk> pcm;
+                for (int frame = 0; frame < frames; frame += chunk)
+                {
+                    const int count = std::min (chunk, frames - frame);
+                    makePcm (frame, count, left.data(), right.data());
+                    for (int i = 0; i < count; ++i)
+                    {
+                        pcm[2 * i] = static_cast<std::int16_t> (left[i] * 32768.f);
+                        pcm[2 * i + 1] = static_cast<std::int16_t> (right[i] * 32768.f);
+                    }
+                    if (std::fwrite (pcm.data(), 4, static_cast<std::size_t> (count), wav.get()) != static_cast<std::size_t> (count))
+                        throw std::runtime_error ("Incomplete WAV fixture");
+                }
+            }
+            if (std::filesystem::file_size (path) != static_cast<std::uint64_t> (44 + 4 * frames))
+                throw std::runtime_error ("WAV fixture has unexpected length");
+            if (! readers->read (path, 0, preload, sample->left.data(), sample->right.data()))
+                throw std::runtime_error ("Could not read WAV preload");
+            decoder = [pool = readers, counter = decoded, path] (int first, int count, float* left, float* right)
             {
                 counter->fetch_add (1, std::memory_order_relaxed);
-                makePcm (first, count, left, right);
-                return true;
-            }, layout);
-        sample->stream->prime (2 * page);
-        if (3 * page < frames) sample->stream->prime (3 * page);
+                return pool->read (path, first, count, left, right);
+            };
+        }
+        sample->stream = std::make_shared<StreamCache> (frames, true, std::move (decoder), layout, preload);
+        sample->stream->prime (preload);
+        if (preload + page < frames) sample->stream->prime (preload + page);
         samples.push_back (sample);
         return sample;
     }
@@ -151,6 +270,7 @@ struct Counters
 {
     std::uint64_t misses = 0, errors = 0, drops = 0, evictions = 0;
     unsigned queueMs = 0, readyMs = 0;
+    std::array<std::uint64_t, 5> missDetails {};
 
     template<class Cache>
     void add (const Cache& cache)
@@ -163,6 +283,12 @@ struct Counters
             evictions += cache.evictions();
             queueMs = std::max (queueMs, cache.peakQueueMs());
             readyMs = std::max (readyMs, cache.peakReadyMs());
+        }
+        if constexpr (requires { cache.missBreakdown(); })
+        {
+            const auto m = cache.missBreakdown();
+            const std::array<unsigned, 5> values { m.pending, m.evicted, m.unrequested, m.contention, m.protectedEvictions };
+            for (std::size_t i = 0; i < values.size(); ++i) missDetails[i] += values[i];
         }
     }
 };
@@ -183,6 +309,17 @@ unsigned steals (const EngineType& engine)
 
 void midiPiano (Engine& engine, int block, int part)
 {
+    if (block >= blocks)
+    {
+        const int run = block - blocks;
+        const int phase = run % 352;
+        if (phase == 0 || phase == 324)
+            engine.midi (0xb0, 64, phase == 0 ? 127 : 0);
+        const int key = 21 + (31 * (run / 11) + part * 5) % 88;
+        if (run % 11 == 0) engine.midi (0x90, key, 22 + (run / 11 * 7 + part * 17) % 105);
+        if (run % 11 == 5) engine.midi (0x80, key, 0);
+        return;
+    }
     const int root = 45 + 4 * part;
     const auto note = [&] (int key, int velocity) { engine.midi (0x90, key, velocity); };
     const auto pedal = [&] (int value) { engine.midi (0xb0, 64, value); };
@@ -235,15 +372,21 @@ void run (Fixture& fixture, const Bank& piano, const Bank& orchestra, int pianos
     }
     const auto before = counters (fixture);
     const auto priorDecodes = fixture.decoded->load();
+    const auto priorOpens = fixture.readers ? fixture.readers->opens.load() : 0;
+    const auto priorReuses = fixture.readers ? fixture.readers->reuses.load() : 0;
+    const auto priorReaderEvictions = fixture.readers ? fixture.readers->evictions.load() : 0;
+    const auto priorOpenUs = fixture.readers ? fixture.readers->openUs.load() : 0;
+    if (fixture.readers) fixture.readers->peakOpenUs.store (0, std::memory_order_relaxed);
     std::vector<double> callbackUs, serviceUs;
-    callbackUs.reserve (blocks);
-    serviceUs.reserve (blocks);
+    const int duration = fixture.readers ? 2 * blocks : blocks;
+    callbackUs.reserve (duration);
+    serviceUs.reserve (duration);
     unsigned peakVoices = 0, deadlines = 0;
     std::uint64_t peakExtra = 0;
     float peakInstrument = 0, peakSum = 0;
     std::array<float, 5> sectionPeaks {};
     const auto start = Clock::now();
-    for (int b = 0; b < blocks; ++b)
+    for (int b = 0; b < duration; ++b)
     {
         if (paced) std::this_thread::sleep_until (start + period * b);
         const auto begin = Clock::now();
@@ -328,19 +471,45 @@ void run (Fixture& fixture, const Bank& piano, const Bank& orchestra, int pianos
         << resident << '\t' << cache << '\t' << peakExtra << '\t' << logical << '\t'
         << std::setprecision (5) << peakInstrument << '\t' << peakSum;
     for (float value : sectionPeaks) std::cout << '\t' << value;
+    if (const auto& readers = fixture.readers)
+        std::cout << '\t' << readers->opens.load() - priorOpens << '\t' << readers->reuses.load() - priorReuses
+            << '\t' << readers->evictions.load() - priorReaderEvictions << '\t' << readers->openUs.load() - priorOpenUs
+            << '\t' << readers->peakOpenUs.load();
+    else
+        std::cout << "\tNA\tNA\tNA\tNA\tNA";
+    for (std::size_t i = 0; i < after.missDetails.size(); ++i)
+    {
+        const auto field = []<typename Cache> (std::uint64_t value)
+        {
+            if constexpr (requires (const Cache& cache) { cache.missBreakdown(); }) return std::to_string (value);
+            return std::string ("NA");
+        };
+        std::cout << '\t' << field.template operator()<StreamCache> (after.missDetails[i] - before.missDetails[i]);
+    }
     std::cout << std::endl;
 }
 }
 
 int main (int argc, char** argv)
 {
-    if (argc != 6) return 2;
+    if (argc != 6 && argc != 9 && argc != 10) return 2;
     const auto mode = std::string_view (argv[1]);
     const int pianos = std::atoi (argv[2]), players = std::atoi (argv[3]), passes = std::atoi (argv[4]);
     if (pianos < 1 || pianos > 3 || players < 0 || players > 8 || passes < 1 || passes > 2) return 2;
     const auto layout = mode == "standard" ? StreamLayout::standard : StreamLayout::compact;
     const bool paced = mode == "paced" || mode == "standard";
     Fixture fixture (layout);
+    if (argc >= 9)
+    {
+        if (argc == 10) fixture.preloadPages = std::atoi (argv[9]);
+        if (fixture.preloadPages < 2 || fixture.preloadPages > 3) return 2;
+        const int readerLimit = std::atoi (argv[7]);
+        if (readerLimit < 1 || readerLimit > 256) return 2;
+        fixture.wavRoot = argv[6];
+        fixture.writeFixtures = std::string_view (argv[8]) == "create";
+        if (fixture.writeFixtures && ! std::filesystem::create_directory (fixture.wavRoot)) return 2;
+        fixture.readers = std::make_shared<WavReaders> (static_cast<std::size_t> (readerLimit));
+    }
     const auto piano = fixture.piano (std::strtof (argv[5], nullptr));
     if (piano.zones.size() != 2223 || fixture.samples.size() != 1143) return 3;
     const auto orchestra = players == 0 ? Bank {} : fixture.ensemble();
@@ -349,7 +518,9 @@ int main (int argc, char** argv)
     std::cout << "layout\tpianos\tensemble_parts\tcache_state\tworker\tgain_db\tmisses\terrors\tdrops\tdecodes\tevictions"
                  "\tqueue_peak_ms_lifetime\tready_peak_ms_lifetime\tpeak_voices\tsteals"
                  "\tcallback_p99_us\tcallback_max_us\tdeadlines\tservice_p99_us\tpreload_bytes\tcache_bytes\tpeak_extra_cache_bytes\tlogical_bytes"
-                 "\tinstrument_peak\tsum_peak\tsingle_peak\trestrike_peak\tpedal_lift_peak\tdense_peak\tarpeggio_peak\n";
+                 "\tinstrument_peak\tsum_peak\tsingle_peak\trestrike_peak\tpedal_lift_peak\tdense_peak\tarpeggio_peak"
+                 "\treader_opens\treader_reuses\treader_evictions\topen_total_us\topen_peak_us"
+                 "\tpending_misses\tevicted_misses\tunrequested_misses\tcontended_misses\tprotected_evictions\n";
     for (int pass = 0; pass < passes; ++pass)
         run (fixture, piano, orchestra, pianos, players, paced, pass > 0);
 }

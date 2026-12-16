@@ -367,9 +367,10 @@ void ImportWindow::chooseNativeGpo()
                         "Neither mode certifies ARIA fidelity.",MessageBoxIconType::NoIcon);
                     dialog->addButton("Generate review candidates",1);
                     dialog->addButton("Strict mappings only",2);
+                    dialog->addButton("Concert piano envelope review",3);
                     dialog->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));
                     dialog->enterModalState(true,ModalCallbackFunction::create([safe,installation,wavs,conversionReport,output](int result){
-                        if(safe!=nullptr&&result>0)safe->startNativeGpo(installation,wavs,conversionReport,output,result==1);
+                        if(safe!=nullptr&&result>0)safe->startNativeGpo(installation,wavs,conversionReport,output,result!=2,result==3);
                     }),true);
                 });
             });
@@ -422,7 +423,7 @@ void ImportWindow::chooseNativeAssembly()
     });
 }
 
-void ImportWindow::startNativeGpo(File installation,File wavs,File conversionReport,File output,bool candidates)
+void ImportWindow::startNativeGpo(File installation,File wavs,File conversionReport,File output,bool candidates,bool pianoEnvelopesOnly)
 {
     if(task)return;
     // NL5 owns library registration; do not write into active catalog/content roots.
@@ -431,9 +432,9 @@ void ImportWindow::startNativeGpo(File installation,File wavs,File conversionRep
     }
     inventory={};instruments.clear(dontSendNotification);report=File();results.clear();
     task=std::make_unique<Task>();auto* job=task.get();job->kind=Task::Kind::nativeGpo;
-    job->worker=std::thread([job,installation,wavs,conversionReport,output,candidates]{
+    job->worker=std::thread([job,installation,wavs,conversionReport,output,candidates,pianoEnvelopesOnly]{
         nativegpo::Summary summary;
-        const auto result=nativegpo::run({installation,wavs,conversionReport,output},candidates,
+        const auto result=nativegpo::run({installation,wavs,conversionReport,output,pianoEnvelopesOnly},candidates,
             job->progress.cancelled,job->progress.completed,job->progress.instrumentPercent,summary);
         job->report=summary.report;job->imported=summary.candidates;job->total=summary.programs;
         job->error=result.getErrorMessage();
@@ -442,7 +443,7 @@ void ImportWindow::startNativeGpo(File installation,File wavs,File conversionRep
             +" | Verified distinct WAVs: "+String(summary.verified)
             +"\nUnprocessed: "+String(summary.programs-summary.candidates-summary.blocked)
             +"\nOutput: "+summary.directory.getFullPathName()
-            +"\nReview the compatibility report before library assembly. No factory registration performed.");
+            +(pianoEnvelopesOnly ? "\nOpen a reviewed preset separately to audition, or use the piano preset repair tool.": "\nReview the compatibility report before library assembly. No factory registration performed."));
         job->done.store(true,std::memory_order_release);
     });
     status.setText("Translating Garritan Standard bank programs...",dontSendNotification);

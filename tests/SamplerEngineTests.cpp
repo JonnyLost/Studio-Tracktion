@@ -58,6 +58,84 @@ struct Harness
     }
 };
 
+void authoredPianoEnvelope()
+{
+    const auto timeTo = [] (const std::vector<float>& output, float relative)
+    {
+        return 1000.0 * (std::find_if (output.begin(), output.end(), [relative] (float x) { return x <= relative; })
+            - output.begin()) / 48000.0;
+    };
+    const auto release = [] (float shape)
+    {
+        Harness h;
+        auto sample = tone();
+        sample->left.resize (48000 * 4, 1.f);
+        auto& voice = h.bank.zones[0];
+        voice.sample = sample;
+        voice.sfz.enabled = true;
+        voice.sfz.release = 1.75f;
+        voice.sfz.shape.release = shape;
+        h.bank.settings.pedalMode = PedalMode::piano;
+        h.use();
+        h.on();
+        require (h.render (4800).back() == 1.f, "piano staccato note reaches its natural hold");
+        h.off();
+        return h.render (84000);
+    };
+    const auto linear = release (0);
+    const auto shaped = release (-25);
+    const auto linear20 = timeTo (linear, .1f), linear40 = timeTo (linear, .01f);
+    const auto shaped20 = timeTo (shaped, .1f), shaped40 = timeTo (shaped, .01f);
+    require (std::abs (linear20 - 1575.) < 2 && std::abs (linear40 - 1732.5) < 2,
+        "legacy linear release retains its duration");
+    require (std::abs (shaped20 - 1750. * (1. - std::pow (.1, 1. / 26))) < .05
+        && std::abs (shaped40 - 1750. * (1. - std::pow (.01, 1. / 26))) < .05
+        && shaped.front() > .999f && shaped.back() == 0,
+        "signed release shape retains start, end and faster acoustic damping");
+    std::cout << "Piano 1.75 s release t20/t40 ms: linear " << linear20 << '/' << linear40
+              << ", shaped " << shaped20 << '/' << shaped40 << '\n';
+
+    Harness h;
+    h.bank.settings.pedalMode = PedalMode::piano;
+    auto sample = tone();
+    sample->left.resize (48000 * 4, 1.f);
+    auto& source = h.bank.zones.front();
+    source.sample = sample;
+    source.sfz.enabled = true;
+    source.sfz.attack = .010f;
+    source.sfz.hold = .010f;
+    source.sfz.decay = .250f;
+    source.sfz.sustain = .5f;
+    source.sfz.release = 1.75f;
+    source.sfz.shape = { 1, -11, -25 };
+    source.low = source.high = 60;
+    ModRoute route;
+    route.source = 5;
+    route.target = modRelease;
+    route.depth = -.75f;
+    route.curve[127] = 32767;
+    source.sfz.mod.active = true;
+    source.sfz.mod.count = 1;
+    source.sfz.mod.routes[0] = route;
+    auto held = source;
+    held.low = held.high = 64;
+    h.bank.zones.push_back (held);
+    h.use(); h.cc (64, 127); h.on (60);
+    require (std::abs (h.render (240).back() - .25f) < .0001f, "positive attack curve");
+    require (std::abs (h.render (360).back() - 1.f) < .0001f, "hold starts at the authored attack endpoint");
+    h.off (60); h.render (24000);
+    require (h.engine.activeVoices() == 1, "pedal holds the released shaped voice");
+    h.on (64); h.render (24000);
+    h.cc (5, 127); h.cc (64, 0);
+    const auto lifted = h.render (4800);
+    require (lifted.front() > .999f && lifted.back() > .5f && lifted.back() < .54f,
+        "pedal lift starts at current gain and uses the release controller while the held key sounds");
+    h.cc (64, 0);
+    require (std::abs (h.render (48000).back() - .5f) < .0001f
+        && h.engine.activeVoices() == 1 && h.engine.noteActive (64),
+        "repeated pedal-up leaves only the physically held key");
+}
+
 double frequency (const std::vector<float>& samples)
 {
     int positiveCrossings = 0;
@@ -373,6 +451,7 @@ void loopsAndOneShots()
 
 int main()
 {
+    authoredPianoEnvelope();
     notesAndExpression();
     envelopeAndPitch();
     mappingAndStealing();

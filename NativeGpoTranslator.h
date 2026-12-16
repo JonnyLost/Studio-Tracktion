@@ -6,7 +6,7 @@ namespace studio::nativegpo
 {
 using namespace juce;
 namespace fs=std::filesystem;
-struct Inputs { File installation,wavs,conversionReport,outputParent; };
+struct Inputs { File installation,wavs,conversionReport,outputParent; bool pianoEnvelopesOnly = false; };
 struct Summary { File directory,report; int banks=0,programs=0,candidates=0,blocked=0,verified=0; };
 inline void require(bool good,const char* message){if(!good)throw std::runtime_error(message);}
 inline bool sha(const String& s){
@@ -208,16 +208,18 @@ inline Result prepareReviewedPiano(sfz::Document& d,int expectedRegions)
             const auto decay=numeric("eg01_time3",0,150);
             const auto mode=sfz::get(o,"loop_mode");
             require(mode=="loop_continuous"||mode=="one_shot"||mode=="no_loop","Unexpected piano sample loop mode.");
-            double release=.001;
+            double release=.001, releaseShape=0;
             if(o.count("eg01_time4")){
                 release=numeric("eg01_time4",0,4);
-                numeric("eg01_time4_oncc258",0,2);numeric("eg01_shape4",-25,0);
+                numeric("eg01_time4_oncc258",0,2);releaseShape=numeric("eg01_shape4",-25,0);
             }else require(mode=="one_shot"&&!o.count("eg01_time4_oncc258")&&!o.count("eg01_shape4"),"Missing piano release envelope.");
             const auto lo=sfz::note(sfz::get(o,"lokey")),hi=sfz::note(sfz::get(o,"hikey"));
             const auto vl=sfz::integer(sfz::get(o,"lovel")),vh=sfz::integer(sfz::get(o,"hivel"));
             require(lo&&hi&&*lo==*hi&&*lo>=21&&*lo<=108&&vl&&vh&&*vl>=2&&*vh<=127&&*vl<=*vh
                 &&coverage.emplace(*lo,*vl,*vh).second&&!sfz::get(o,"sample").empty(),"Unexpected piano key/velocity coverage.");
-            require(!o.count("volume_oncc131")&&!o.count("ampeg_attack")&&!o.count("ampeg_release"),"Conflicting piano native mapping.");
+            require(!o.count("volume_oncc131")&&!o.count("ampeg_attack")&&!o.count("ampeg_release")
+                &&!o.count("ampeg_attack_shape")&&!o.count("ampeg_decay_shape")&&!o.count("ampeg_release_shape"),
+                "Conflicting piano native mapping.");
             // Only the exact inspected opcode family can be removed. Unknown
             // variants fail closed rather than silently changing behavior.
             static const std::set<std::string> mapped{
@@ -231,7 +233,9 @@ inline Result prepareReviewedPiano(sfz::Document& d,int expectedRegions)
             for(const auto& k:mapped)o.erase(k);
             o["volume_oncc131"]="60";o["volume_curvecc131"]="8";
             o["ampeg_attack"]="0.002";o["ampeg_hold"]=std::to_string(hold);
-            o["ampeg_decay"]=std::to_string(std::min(decay,100.));
+            o["ampeg_decay"]=std::to_string(decay);
+            o["ampeg_decay_shape"]="-11";
+            o["ampeg_release_shape"]=std::to_string(releaseShape);
             o["ampeg_sustain"]=level==0?"0":"100";
             o["ampeg_release"]=std::to_string(release);
             o["polyphony"]="128";
@@ -247,7 +251,7 @@ inline Result prepareReviewedPiano(sfz::Document& d,int expectedRegions)
         }
         d.regions=std::move(regions);d.curves[8]=std::move(curve);
         d.warnings.insert("NL7.4.7 review: source dB velocity curve mapped to native strike-velocity modulation. Dynamic Range and Release Length fixed at authored midpoint; controls 258/259 are not yet adjustable.");
-        d.warnings.insert("NL7.4.7 review: piano amplitude envelope approximated by native attack/hold/linear decay/sustain/release; decay above 100 seconds capped; original segment shapes and exact selfmask not reproduced. Three-voice per-note quota and native piano restrike retained.");
+        d.warnings.insert("P1.1 piano review: retained original attack, hold, decay, sustain and release timing and signed stage shapes. Studio uses its native signed power curve; verify ARIA response. Source voice quota and native restrike retained.");
         return Result::ok();
     }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
 }
@@ -319,6 +323,7 @@ inline Result prepareReviewedConcertD(sfz::Document& d,int layers=9)
             o["volume_oncc131"]="60";o["volume_curvecc131"]="8";
             o["ampeg_attack"]=std::to_string(attack);
             o["ampeg_decay"]=std::to_string(releaseDecayTime);
+            o["ampeg_decay_shape"]="-11";
             o["ampeg_sustain"]="0";o["ampeg_release"]="0.005";
             tails.push_back(std::move(region));
         }
@@ -335,7 +340,7 @@ inline Result prepareReviewedConcertD(sfz::Document& d,int layers=9)
         d.regions.insert(d.regions.end(),std::make_move_iterator(tails.begin()),std::make_move_iterator(tails.end()));
         d.curves[8]=std::move(up.curves[8]);
         d.warnings.insert(up.warnings.begin(),up.warnings.end());
-        d.warnings.insert("NL7.4.8: both pedal attack cohorts and all release regions preserved. Release attenuation uses the three authored dB/sec segments and elapsed time from the latest strike to damper closure. Release Volume=127, Release Decay=44, Release Xfade=63.5 and Dynamic Range=63.5 fixed at source defaults; release envelope approximated with native linear attack/decay. Exact ARIA voice stealing and retrigger behavior require audition.");
+        d.warnings.insert("NL7.4.8: both pedal attack cohorts and all release regions preserved. Release attenuation uses the three authored dB/sec segments and elapsed time from the latest strike to damper closure. Release Volume=127, Release Decay=44, Release Xfade=63.5 and Dynamic Range=63.5 fixed at source defaults; release envelope keeps source timing and signed shape. Exact ARIA voice stealing and retrigger behavior require audition.");
         return Result::ok();
     }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
 }
@@ -364,6 +369,13 @@ inline std::vector<Program> programs(const File& root,const std::atomic<bool>& c
     require(bankCount>0&&!result.empty(),"No Standard bank programs found.");
     return result;
 }
+inline bool pianoEnvelopeCandidate (const String& name)
+{
+    constexpr auto prefix = "Standard/05 Keyboards/Concert Pianos/";
+    if (! name.startsWith (prefix)) return false;
+    const auto piano = name.substring (static_cast<int> (std::char_traits<char>::length (prefix)));
+    return piano == "Concert D Grand Piano" || piano == "Intimate D" || piano == "Resonant B";
+}
 inline String sourceId(const File& root,const Program& p){
     return p.bank.getRelativePathFrom(root)+":"+p.entry.id;
 }
@@ -377,14 +389,22 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         bool gpo5=false;
         const auto recordings=readReport(in.conversionReport,&gpo5);
         require(recovery::checksum(in.conversionReport,cancelled)==reportHash,"Conversion report changed during read.");
-        auto list=programs(in.installation,cancelled,summary.banks,gpo5);summary.programs=int(list.size());
+        auto list=programs(in.installation,cancelled,summary.banks,gpo5);
+        if (in.pianoEnvelopesOnly)
+        {
+            require (gpo5 && allowReviewCandidates, "Choose the verified GPO5 originals and conversion report for piano envelope repair.");
+            std::erase_if (list, [] (const Program& program) { return ! pianoEnvelopeCandidate (program.entry.name); });
+            require (list.size() == 3, "Expected the three audited GPO5 concert piano programs.");
+        }
+        summary.programs=int(list.size());
         const auto defs=in.installation.getChildFile("Instruments");
         const auto definitionIndex=indexFiles(defs,cancelled);
         require(!cancelled.load(),"Cancelled before creating output.");
-        summary.directory=in.outputParent.getChildFile(String(gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
+        summary.directory=in.outputParent.getChildFile(String(in.pianoEnvelopesOnly?"P1.1 Piano Envelope Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
-        XmlElement report(gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope","Standard only");
+        XmlElement report(in.pianoEnvelopesOnly?"STUDIO_P11_PIANO_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);
+        report.setAttribute("scope",in.pianoEnvelopesOnly?"GPO5 concert piano envelopes":"Standard only");
         report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gpo5?"NL7.4.8.1":"NL4.3");report.setAttribute("conversionReportSha256",reportHash);
         report.setAttribute("sourceRoot",in.installation.getFullPathName());report.setAttribute("wavRoot",in.wavs.getFullPathName());
         report.setAttribute("bankCount",summary.banks);report.setAttribute("programCount",summary.programs);
@@ -647,7 +667,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                     recovery.compactStreaming=true;
                     recovery.reviewSourceRepair=[&](sfz::Document& d){
                         auto result=prepareReviewedPiano(d,792);
-                        if(result.wasOk())row->setAttribute("sourceRepair","NL7.4.7 native piano review at authored control defaults; envelope shape approximate");
+                        if(result.wasOk())row->setAttribute("sourceRepair","P1.1 native piano review with authored envelope stages and controller defaults");
                         return result;
                     };
                 }
@@ -661,6 +681,8 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                         return result;
                     };
                 }
+                require (! in.pianoEnvelopesOnly || recovery.reviewedPiano,
+                    "Piano definition or bank differs from the checksum-verified original.");
                 std::set<String> programRecordings;
                 recovery.installSample=[&](const File& requested,File& installed)->Result{
                     try{

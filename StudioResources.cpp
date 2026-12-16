@@ -127,6 +127,7 @@ StudioResources::StudioResources (tracktion::DeviceManager& manager)
         addAndMakeVisible (*item);
     addChildComponent (advancedStreaming);
     addChildComponent (readers);
+    addChildComponent (missReasons);
     reset.setTooltip ("Start a measurement for the current project without interrupting playback.");
     reset.onClick = [this]
     {
@@ -143,6 +144,7 @@ StudioResources::StudioResources (tracktion::DeviceManager& manager)
     {
         advancedStreaming.setVisible (details.getToggleState());
         readers.setVisible (details.getToggleState());
+        missReasons.setVisible (details.getToggleState());
         resized();
     };
 
@@ -192,8 +194,9 @@ void StudioResources::appearanceChanged()
 int StudioResources::minimumContentHeight (int width)
 {
     const auto& m = appearance;
+    const int summaryLines = width >= m.span (960) ? 3 : 6;
     return 2 * m.px (6) + studio::toolbarHeight (width - m.px (12), { { &reset, 148 }, { &details, 148 } })
-        + 10 * m.line (13, 2) + table.getHeaderHeight() + 3 * table.getRowHeight() + m.scrollbar();
+        + (summaryLines + 5) * m.line (13, 2) + table.getHeaderHeight() + 3 * table.getRowHeight() + m.scrollbar();
 }
 
 void StudioResources::resized()
@@ -201,15 +204,14 @@ void StudioResources::resized()
     const auto& m = appearance;
     auto area = getLocalBounds().reduced (m.px (6));
     studio::layoutToolbar (area, { { &reset, 148 }, { &details, 148 } });
+    const int summaryLines = getWidth() >= m.span (960) ? 1 : 2;
     for (auto* label : { &current, &peaks, &system })
-        label->setBounds (area.removeFromTop (2 * m.line (13, 2)));
+        label->setBounds (area.removeFromTop (summaryLines * m.line (13, 2)));
+    for (auto* label : { &streaming, &voices })
+        label->setBounds (area.removeFromTop (m.line (13, 2)));
     if (advancedStreaming.isVisible())
-    {
-        readers.setBounds (area.removeFromBottom (m.line (13, 2)));
-        advancedStreaming.setBounds (area.removeFromBottom (m.line (13, 2)));
-    }
-    for (auto* label : { &voices, &streaming })
-        label->setBounds (area.removeFromBottom (m.line (13, 2)));
+        for (auto* label : { &advancedStreaming, &missReasons, &readers })
+            label->setBounds (area.removeFromTop (m.line (13, 2)));
     table.setBounds (area);
 }
 
@@ -321,6 +323,10 @@ void StudioResources::updateSelected()
         + "  |  Voice steals " + count (stats.voiceSteals) : "", dontSendNotification);
     advancedStreaming.setText (valid ? "Lifetime queue / ready peaks " + time (stats.queueMs) + " / " + time (stats.readyMs)
         + "  |  Cache evictions " + count (stats.evictions) + "  |  Pin deferrals " + count (stats.pinDeferrals) : "", dontSendNotification);
+    missReasons.setText (valid ? "Page misses  |  Queued " + count (stats.pendingMisses) + "  |  Recently evicted " + count (stats.evictionMisses)
+        + "  |  No request seen " + count (stats.unrequestedMisses) + "  |  Contended " + count (stats.contentionMisses)
+        + "  |  Protected evictions " + count (stats.protectedEvictions) : "", dontSendNotification);
+    missReasons.setTooltip ("Observed page lookup failures. Recent eviction tracking is bounded and shared across tracks using the recording.");
     readers.setText (valid ? "Shared reader pool opens " + count (stats.readerOpens)
         + "  |  Reuses " + count (stats.readerHits) + "  |  Evictions " + count (stats.readerEvictions) : "", dontSendNotification);
     readers.setTooltip ("Process-wide reader activity since measurement start, shared across native sampler instruments.");

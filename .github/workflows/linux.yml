@@ -25,6 +25,7 @@ on:
       - integration/studio-unified-u26
       - integration/studio-unified-u27
       - fix/studio-p1-piano-streaming
+      - fix/studio-p11-piano-fidelity
       - feature/studio-native-audio-editor
       - feature/studio-native-library-gpo5-nl73
       - feature/studio-native-library-gpo5-nl731
@@ -258,6 +259,18 @@ jobs:
           "$RUNNER_TEMP/studio-articulation-tests"
           c++ -std=c++20 -O2 -pthread tests/SamplerMappingTests.cpp SamplerEngine.cpp -o "$RUNNER_TEMP/studio-mapping-tests"
           "$RUNNER_TEMP/studio-mapping-tests"
+      - name: Measure the paced P1.1 WAV streaming workload
+        if: github.ref_name == 'fix/studio-p11-piano-fidelity'
+        run: |
+          bash tools/benchmark-p11-disk.sh "$RUNNER_TEMP/studio-p11" --quick
+          python3 tools/piano-reference.py make "$RUNNER_TEMP/studio-p11/acceptance"
+          cp tools/piano-reference.py tools/piano-preset-fidelity.py "$RUNNER_TEMP/studio-p11/acceptance/"
+      - uses: actions/upload-artifact@v4
+        if: github.ref_name == 'fix/studio-p11-piano-fidelity'
+        with:
+          name: Studio-P1.1-WAV-streaming-Linux
+          path: ${{ runner.temp }}/studio-p11/
+          if-no-files-found: error
       - name: Fetch pinned Tracktion Engine and JUCE
         run: |
           git init "$RUNNER_TEMP/tracktion-engine"

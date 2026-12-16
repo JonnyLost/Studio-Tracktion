@@ -41,7 +41,7 @@ private:
     void startConversion (bool batch);
     void chooseNativeGpo();
     void chooseNativeAssembly();
-    void startNativeGpo (juce::File installation, juce::File wavs, juce::File conversionReport, juce::File output, bool candidates);
+    void startNativeGpo (juce::File installation, juce::File wavs, juce::File conversionReport, juce::File output, bool candidates, bool pianoEnvelopesOnly);
     void startRelink (const juce::File& preset, const juce::File& newRoot);
     void timerCallback() override;
     void refreshButtons();

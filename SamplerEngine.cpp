@@ -214,6 +214,7 @@ void Engine::updateLiveLayers (int channel, const GroupMask& before, const Group
             v.down=false;
             release(v);
             // At most a five-millisecond transition; never prolong a release.
+            v.shapedReleaseFrames=0;
             v.releaseStep=std::max(v.releaseStep,float(v.level/std::max(1.0,outputRate*.005)));
         }
     }
@@ -288,8 +289,21 @@ bool validStartRange (const Zone& zone) noexcept
         && (! zone.sample->stream || std::uint64_t(high) < zone.sample->left.size());
 }
 
+namespace
+{
+float shapedLevel (float start, float end, double progress, float shape) noexcept
+{
+    const auto time = static_cast<float> (std::min (progress, 1.0));
+    if (shape < 0) return std::lerp (end, start, std::pow (1.0f - time, 1.0f - shape));
+    return std::lerp (start, end, shape > 0 ? std::pow (time, 1.0f + shape) : time);
+}
+}
+
 bool validMapping (const Zone& z) noexcept
 {
+    const auto shapeValid = [] (float x) { return std::isfinite (x) && std::abs (x) <= 25.f; };
+    if (! shapeValid (z.sfz.shape.attack) || ! shapeValid (z.sfz.shape.decay)
+        || ! shapeValid (z.sfz.shape.release) || (! z.sfz.enabled && z.sfz.shape.active())) return false;
     if(!std::all_of(z.sfz.releaseDecay.begin(),z.sfz.releaseDecay.end(),[](float v){return std::isfinite(v)&&v>=0&&v<=200;}))return false;
     return validStartRange(z) && z.root >= 0 && z.root <= 127 && z.low >= 0 && z.low <= z.high && z.high <= 127
         && z.soft >= 1 && z.soft <= z.hard && z.hard <= 127 && z.group >= 0 && z.group <= maxSequences
@@ -298,7 +312,7 @@ bool validMapping (const Zone& z) noexcept
         && z.fadeIn >= 0 && z.fadeIn <= 127 && z.fadeOut >= 0 && z.fadeOut <= 127
         && z.chokeGroup>=0&&z.offBy>=0&&std::isfinite(z.chokeSeconds)&&z.chokeSeconds>=0&&z.chokeSeconds<=100
         && (! z.sfz.enabled || (validMod(z.sfz.mod) && validTimbre(z.sfz.timbre) && (!z.sfz.timbre.active()||z.sfz.mod.active) && z.sfz.sourcePolyGroup>=0&&z.sfz.sourcePolyphony>=0&&z.sfz.sourcePolyphony<=maxVoices&&z.sfz.sourceNotePolyphony>=0&&z.sfz.sourceNotePolyphony<=maxVoices && (!z.sfz.sourcePolyphony||z.sfz.sourcePolyGroup>0) && z.sfz.bendUpCents>=0&&z.sfz.bendUpCents<=2400&&z.sfz.bendDownCents>=-2400&&z.sfz.bendDownCents<=0 && std::isfinite(z.sfz.sourceGainDb)&&z.sfz.sourceGainDb>=0&&z.sfz.sourceGainDb<=48 && std::isfinite (z.sfz.attack) && z.sfz.attack >= 0 && z.sfz.attack <= 100
-            && std::isfinite (z.sfz.decay) && z.sfz.decay >= 0 && z.sfz.decay <= 100
+            && std::isfinite (z.sfz.decay) && z.sfz.decay >= 0 && z.sfz.decay <= (z.sfz.shape.active() ? 150.f : 100.f)
             && std::isfinite (z.sfz.sustain) && z.sfz.sustain >= 0 && z.sfz.sustain <= 1
             && std::isfinite (z.sfz.release) && z.sfz.release >= 0 && z.sfz.release <= 100
             && (!z.sfz.cc1GainEnabled || (z.sfz.cc1Default>=0 && z.sfz.cc1Default<=127
@@ -357,7 +371,7 @@ void Engine::use (const Bank& next) noexcept
     instrumentGain = amplitude (settings.gainDb);
     for (auto& voice : voices) if (voice.sample && controlNote (voice.channel, voice.note, false))
     { voice.down = false; release (voice); (*held)[static_cast<std::size_t> (voice.source)][static_cast<std::size_t> (voice.channel)][static_cast<std::size_t> (voice.note)] = {}; }
-    for (auto& voice : voices) if (voice.sample && ! voice.muted && ! audible (voice.folder)) { voice.muted = true; release (voice); voice.releaseStep = voice.level / 32; }
+    for (auto& voice : voices) if (voice.sample && ! voice.muted && ! audible (voice.folder)) { voice.muted = true; release (voice); voice.shapedReleaseFrames = 0; voice.releaseStep = voice.level / 32; }
     // Inactive slots are already empty. Avoid repeatedly zeroing their
     // large modulation/region state on every audio block.
     for (int i = settings.polyphony; i < maxVoices; ++i)
@@ -407,7 +421,14 @@ void Engine::release (Voice& voice) noexcept
     // A very short source envelope can click on a nonzero waveform.
     // Preserve longer releases and keyboard/percussion behavior.
     const double duration=voice.orchestral?std::max(.005,programmed):programmed;
-    voice.releaseStep=static_cast<float>(voice.level/std::max(1.0,duration*outputRate));
+    const double frames = std::max (1.0, duration * outputRate);
+    voice.releaseStep = static_cast<float> (voice.level / frames);
+    if (voice.sfz.enabled && voice.sfz.shape.release != 0)
+    {
+        voice.shapedReleaseFrames = frames;
+        voice.envelopeFrame = 0;
+        voice.releaseStart = voice.level;
+    }
     if(voice.sfz.enabled&&voice.sfz.sustainLoop&&voice.loop){
         // Turning off a blended sustain loop can abruptly replace the
         // blended waveform with the unblended recording. Bridge that
@@ -445,6 +466,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
                 }
                 if(count<limit||!oldest)break;
                 oldest->down=false;release(*oldest);
+                oldest->shapedReleaseFrames=0;
                 oldest->releaseStep=std::max(oldest->releaseStep,float(oldest->level/std::max(1.0,outputRate*.005)));
             }
         };
@@ -512,7 +534,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
         voice->modValues=p.base;
         for(int i=0;i<p.count;++i){const auto& r=p.routes[i];const float value=modulationValue(r,*voice,state);voice->modCurrent[i]=value;voice->modValues[r.target]+=value;}
         voice->sfz.attack=std::clamp(voice->sfz.attack+voice->modValues[modAttack],0.f,100.f);
-        voice->sfz.decay=std::clamp(voice->sfz.decay+voice->modValues[modDecay],0.f,100.f);
+        voice->sfz.decay=std::clamp(voice->sfz.decay+voice->modValues[modDecay],0.f,voice->sfz.shape.active()?150.f:100.f);
         voice->sfz.sustain=std::clamp(voice->sfz.sustain+voice->modValues[modSustain]*.01f,0.f,1.f);
         for(int i=0;i<modLfos;++i)voice->modLfoState[i].reset(p.lfos[i],std::uint32_t(voice->age*2654435761u+unsigned(i)+1));
         for(int i=0;i<modEnvelopes;++i)voice->modEgState[i].reset(std::clamp(voice->modValues[egParam(i,4)],-1.f,1.f));
@@ -711,6 +733,7 @@ void Engine::playZones (int source, int channel, int note, int velocity, bool re
             const float chokeStep=float(v.level/std::max(1.0,double(v.chokeSeconds)*outputRate));
             // A timed choke overrides the ordinary note-off envelope.
             // Never prolong an existing release or restart its fade.
+            v.shapedReleaseFrames=0;
             v.releaseStep=alreadyReleasing?std::max(previousStep,chokeStep):chokeStep;
         }
     });
@@ -909,7 +932,8 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
         const double step = v.baseStep * pitchRatio (settings.semitones + channel.bend * bendRange);
         const float vibrato = v.sfz.enabled ? 0.0f : 0.5f * std::max (channel.modulation, channel.pressure);
         const float sustainLevel = v.sfz.enabled ? v.sfz.sustain : settings.sustain;
-        const auto voiceAttack = v.sfz.enabled ? static_cast<float> (1 / std::max (1.0, v.sfz.attack * outputRate)) : attackStep;
+        const auto authoredAttackFrames = std::max (1.0, v.sfz.attack * outputRate);
+        const auto voiceAttack = v.sfz.enabled ? static_cast<float> (1 / authoredAttackFrames) : attackStep;
         const auto voiceDecay = v.sfz.enabled ? static_cast<float> ((1 - sustainLevel) / std::max (1.0, v.sfz.decay * outputRate)) : decayStep;
         const float filterAlpha=v.sfz.enabled&&!v.sfz.timbre.lowpass&&v.sfz.lowpassHz>0
             ? float(1-std::exp(-2*std::numbers::pi*std::min(double(v.sfz.lowpassHz),outputRate*.45)/outputRate)):1.f;
@@ -940,7 +964,7 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
             const auto position = static_cast<int> (v.position);
             const int pageFrames = stream->framesPerPage();
             const double estimatedStep = step * (modulated ? pitchRatio (std::clamp (v.modValues[modPitch], -9600.f, 9600.f) * .01) : 1.0);
-            const double leadFrames = std::max (2.0 * frames, .045 * outputRate) * estimatedStep;
+            const double leadFrames = std::max (2.0 * frames, stream->readAheadMs() * .001 * outputRate) * estimatedStep;
             const auto requestAhead = [&] (int frame, std::int64_t distance)
             {
                 if (distance <= leadFrames)
@@ -974,24 +998,47 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
             switch (v.stage)
             {
                 case Voice::attack:
-                    v.level = std::min (1.0f, v.level + voiceAttack);
-                    if (v.level >= 1) v.stage = v.holdFrames>0?Voice::hold:Voice::decay;
+                {
+                    const bool shaped = v.sfz.shape.attack != 0;
+                    if (shaped)
+                        v.level = shapedLevel (0, 1, ++v.envelopeFrame / authoredAttackFrames, v.sfz.shape.attack);
+                    else
+                        v.level = std::min (1.0f, v.level + voiceAttack);
+                    if (shaped ? v.envelopeFrame >= authoredAttackFrames : v.level >= 1)
+                    {
+                        v.stage = v.holdFrames > 0 ? Voice::hold : Voice::decay;
+                        v.envelopeFrame = 0;
+                    }
                     break;
+                }
                 case Voice::hold:
-                    if(--v.holdFrames<=0)v.stage=Voice::decay;
+                    if (--v.holdFrames <= 0) v.stage = Voice::decay;
                     break;
                 case Voice::decay:
-                    v.level = std::max (sustainLevel, v.level - voiceDecay);
-                    if (v.level <= sustainLevel) v.stage = Voice::sustain;
+                {
+                    const auto duration = std::max (1.0, v.sfz.decay * outputRate);
+                    const bool shaped = v.sfz.shape.decay != 0 && sustainLevel < 1;
+                    if (shaped)
+                        v.level = shapedLevel (1, sustainLevel, ++v.envelopeFrame / duration, v.sfz.shape.decay);
+                    else
+                        v.level = std::max (sustainLevel, v.level - voiceDecay);
+                    if (shaped ? v.envelopeFrame >= duration : v.level <= sustainLevel) v.stage = Voice::sustain;
                     break;
+                }
                 case Voice::sustain: v.level = sustainLevel; break;
-                case Voice::release: v.level = std::max (0.0f, v.level - v.releaseStep); break;
+                case Voice::release:
+                    if (v.shapedReleaseFrames > 0)
+                        v.level = shapedLevel (v.releaseStart, 0, ++v.envelopeFrame / v.shapedReleaseFrames, v.sfz.shape.release);
+                    else
+                        v.level = std::max (0.0f, v.level - v.releaseStep);
+                    break;
             }
 
             if(v.pianoGain>v.pianoTarget)
                 v.pianoGain=std::max(v.pianoTarget,v.pianoGain-v.pianoStep);
             if (v.position >= length || (v.stage == Voice::release && v.level <= 0)
-                || v.pianoGain<=0)
+                || v.pianoGain<=0 || (v.sfz.shape.active() && v.stage == Voice::sustain
+                    && v.level == 0 && filterAlpha >= 1.f && ! v.sfz.timbre.active()))
             {
                 v = {};
                 break;
@@ -1049,7 +1096,9 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
                                  float& outL, float& outR)
                 {
                     float al = 0, ar = 0, bl = 0, br = 0;
-                    if (! v.sample->readPair (a, b, c1, c2, al, ar, bl, br, offline)) return false;
+                    // A zero interpolation fraction does not need the
+                    // next page, including at a loop or preload boundary.
+                    if (! v.sample->readPair (a, fraction == 0 ? a : b, c1, c2, al, ar, bl, br, offline)) return false;
                     outL = std::lerp (al, bl, fraction);
                     outR = std::lerp (ar, br, fraction);
                     return true;

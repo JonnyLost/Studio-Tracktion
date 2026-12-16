@@ -338,6 +338,32 @@ void adaptiveHeadroomTest()
     assert (constrained.extraBytes() == 0);
 }
 
+void deadlineProtectionAndRetryTest()
+{
+    const int page = pageFramesFor (StreamLayout::compact);
+    StreamCache cache (20 * page, false, [] (int first, int count, float* l, float*)
+    {
+        std::fill_n (l, count, float (first));
+        return true;
+    }, StreamLayout::compact);
+    for (int p = 2; p <= 5; ++p) assert (cache.prime (p * page));
+    cache.requestFrame (2 * page, 100);
+    cache.requestFrame (6 * page);
+    StreamCache::setMemoryPressure (true);
+    cache.service();
+    StreamCache::setMemoryPressure (false);
+    float l = 0, r = 0;
+    StreamCache::Cursor protectedPage;
+    assert (protectedPage.read (cache, 2 * page, l, r, false) && l == 2 * page);
+    StreamCache::Cursor retry;
+    assert (! retry.read (cache, 3 * page, l, r, false));
+    assert (cache.missBreakdown().evicted == 1);
+    cache.service();
+    for (int i = 0; i < 31; ++i) assert (! retry.read (cache, 3 * page, l, r, false));
+    assert (retry.read (cache, 3 * page, l, r, false) && l == 3 * page);
+    assert (cache.missBreakdown().evicted == 1);
+}
+
 void pairedReadTest()
 {
     for (const auto layout : {StreamLayout::standard, StreamLayout::compact})
@@ -425,6 +451,7 @@ int main()
     overlappingCursorsTest();
     demandPriorityTest();
     adaptiveHeadroomTest();
+    deadlineProtectionAndRetryTest();
     pairedReadTest();
     failureTest();
     std::puts ("Sampler disk streaming: resident equivalence, loops, offline, disk worker, pin safety and failure handling passed.");

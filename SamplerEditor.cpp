@@ -911,7 +911,7 @@ void Editor::refreshPerformance()
     articulationChoice.setEnabled (! playableArticulations.empty());
     articulationChoice.setTextWhenNothingSelected (playableArticulations.empty() ? "No mapped articulations" : "Choose an articulation");
     applyArticulation.setEnabled (articulationChoice.getSelectedId() > 0);
-    for (auto* c : std::initializer_list<Component*> { &display, &samples, &filename, &mode, &loopEnabled, &envelope, &load, &locate, &remove, &editMapping, &meter, &audition, &pedalBehavior, &pedalBehaviorLabel })
+    for (auto* c : std::initializer_list<Component*> { &display, &samples, &filename, &mode, &loopEnabled, &envelope, &load, &locate, &remove, &editMapping, &meter, &audition })
         c->setVisible (false);
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
                      &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset })
@@ -997,8 +997,6 @@ void Editor::resized()
         const int height = line * 3 + button * 3 + gap * 5 + pedalHeight;
         body.setSize (width, jmax (viewport.getHeight(), height));
         auto content = body.getLocalBounds();
-        playSummary.setBounds (content.removeFromTop (line));
-        playHelp.setBounds (content.removeFromTop (line));
         if (pedalHeight != 0)
         {
             auto pedalRow = content.removeFromTop (button);
@@ -1006,6 +1004,8 @@ void Editor::resized()
             pedalBehavior.setBounds (pedalRow.removeFromLeft (jmin (pedalRow.getWidth(), m.span (260))));
             content.removeFromTop (gap);
         }
+        playSummary.setBounds (content.removeFromTop (line));
+        playHelp.setBounds (content.removeFromTop (line));
         auto newRow=content.removeFromTop(button);
         if(findMissing.isVisible())
         {
@@ -1905,7 +1905,9 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     if (!awaitDismissal(importReview)) return reviewFailure(__LINE__);
     if (! accepted) return reviewFailure (__LINE__);
     play.onClick();
-    if (page != Page::perform || display.isVisible() || root.slider.isVisible() || !gain.slider.isVisible() || !capture ("sampler-play.png")) return reviewFailure (__LINE__);
+    if (page != Page::perform || display.isVisible() || root.slider.isVisible() || !gain.slider.isVisible()
+        || ! pedalBehavior.isVisible() || ! pedalBehaviorLabel.isVisible() || pedalBehavior.getBounds().isEmpty()
+        || !capture ("sampler-play.png")) return reviewFailure (__LINE__);
     const auto savedPlay = viewState();
     const auto beforeViewChange = plugin.changeCount();
     setSize (460, 320);
