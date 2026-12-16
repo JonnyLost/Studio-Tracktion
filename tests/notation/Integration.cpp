@@ -559,6 +559,10 @@ int Window::runTest()
         splitStart->getSequence().getNotes().end(), [&] (const auto* note)
         { return note->state["studioSlurEnd"].toString().startsWith (violinRight->itemID.toString() + "/"); });
     if (! retainedSlur) return fail ("cross-region slur reference survives project reopen");
+    // The projection arrives before the worker finishes engraving it. The
+    // score deliberately ignores clipboard shortcuts until the canvas is ready.
+    if (! check ("!$('view').hasAttribute('aria-busy') && written.events.some(n=>n.part===written.parts[1].id && n.start===4)"))
+        return fail ("wait for the split quartet canvas before the clipboard gesture");
 
     window.browser.evaluateJavascript (R"JS(
         tool('select');ScoreInteraction.clear();
@@ -580,7 +584,17 @@ int Window::runTest()
         return nullptr;
     };
     if (! wait ([&] { return at (violinRight, 11_bp, 67) && at (violinTail, 12_bp, 67) && at (secondStaff, 12_bp, 62); }, 80))
+    {
+        window.browser.evaluateJavascript (
+            "[$('status').textContent,mode,entryPart,entryBeat,ScoreInteraction.selected().length, "
+            "$('view').hasAttribute('aria-busy')].join(' | ')", [] (auto result)
+        {
+            if (const auto* value = result.getResult())
+                std::fprintf (stderr, "Cross-region clipboard UI: %s\n", value->toString().toRawUTF8());
+        });
+        MessageManager::getInstance()->runDispatchLoopUntil (500);
         return fail ("multi-staff clipboard targets each available region");
+    }
     const auto* copiedLeft = at (violinRight, 11_bp, 67);
     const auto* copiedRight = at (violinTail, 12_bp, 67);
     if (copiedLeft->state["studioTieEnd"].toString() != violinTail->itemID.toString() + "/" + copiedRight->state["studioScoreId"].toString()
@@ -590,7 +604,7 @@ int Window::runTest()
         || ! composed->getUndoManager().redo() || ! at (violinTail, 12_bp, 67) || ! at (secondStaff, 12_bp, 62))
         return fail ("all regions in the pasted passage share one undo and redo");
     window.snapshot();
-    if (! check ("written.events.some(n=>n.start===12&&n.part===written.parts[1].id)"))
+    if (! check ("!$('view').hasAttribute('aria-busy') && written.events.some(n=>n.start===12&&n.part===written.parts[1].id)"))
         return fail ("multi-staff paste reaches the score view");
     window.browser.evaluateJavascript (R"JS(
         tool('select');ScoreInteraction.clear();
