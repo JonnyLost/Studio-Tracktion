@@ -34,6 +34,16 @@ inline std::pair<int, int> writtenTiming (double start, double duration, bool en
              std::max (exact ? 1 : 32, length) };
 }
 
+inline bool validWrittenDuration (double beats)
+{
+    if (! std::isfinite (beats) || beats < 0 || beats > 7) return false;
+    if (beats == 0) return true;
+    for (double value = 4; value >= 1.0 / 32.0; value /= 2)
+        if (beats == value || beats == value * 1.5 || beats == value * 1.75)
+            return true;
+    return false;
+}
+
 inline bool overlaps (Note a, Note b)
 {
     return a.pitch == b.pitch && a.start < b.start + b.length && b.start < a.start + a.length;

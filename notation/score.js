@@ -147,7 +147,7 @@ const Score = (() => {
         const clefLine=({G:2,C:3,F:4})[clef];
         const offset=Number(part.transpose)||0;
         const diatonic=({2:-1,7:-4,9:-5})[offset];
-        const transpose=diatonic?'<transpose><diatonic>'+diatonic+'</diatonic><chromatic>'+(-offset)+'</chromatic></transpose>':'';
+        const transpose=offset===-12?'<transpose><diatonic>0</diatonic><chromatic>0</chromatic><octave-change>1</octave-change></transpose>':diatonic?'<transpose><diatonic>'+diatonic+'</diatonic><chromatic>'+(-offset)+'</chromatic></transpose>':'';
         let xml='';
         bars.forEach(({first,last,n,d,partial},index)=>{
             const meter=!index || n!==bars[index-1].n || d!==bars[index-1].d;
@@ -212,7 +212,7 @@ const Score = (() => {
     function family(instrument) {
         return ({'bowed-strings':'Strings','plucked-strings':'Plucked strings',woodwinds:'Woodwinds',
             flutes:'Woodwinds','double-reeds':'Woodwinds','single-reeds':'Woodwinds',
-            brass:'Brass',percussion:'Percussion',keyboards:'Keyboards',voices:'Voices'})[instrument?.split('.')[0]]||'Other';
+            brass:'Brass',percussion:'Percussion',drums:'Percussion',keyboards:'Keyboards',voices:'Voices'})[instrument?.split('.')[0]]||'Other';
     }
     function projection(score, filter='', concert=false) {
         const bars=measures(score);

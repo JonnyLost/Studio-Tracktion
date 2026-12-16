@@ -43,9 +43,20 @@ inline std::vector<ScorePart> scoreParts (const juce::String& preset)
     if (preset == "quartet") parts = { violin, violin, viola, cello };
     if (preset == "brass") parts = { trumpet, trumpet, horn, trombone, tuba };
     if (preset == "chamber") parts = { flute, oboe, clarinet, horn, violin, violin, viola, cello };
-    if (preset == "orchestra") parts = { flute, oboe, clarinet, bassoon, horn, trumpet, trombone, tuba,
-                                       violin, violin, viola, cello,
-                                       doubleBass };
+    if (preset == "strings") parts = { violin, violin, viola, cello, doubleBass };
+    const Part piccolo {"flutes.piccolo", "physical:underscore-hollow-reed-air", "G", -12, "Piccolo"};
+    if (preset == "band")
+        parts = { piccolo, flute, oboe, clarinet, clarinet, bassoon,
+                  {"single-reeds.alto-saxophone", "physical:winds-dark-clarinet", "G", 9},
+                  horn, trumpet, trumpet, trombone, tuba, {"drums.timpani", "physical:percussion-low-timpani", "F"} };
+    if (preset == "choir")
+        parts = { {"voices.soprano-choir", "fm:factory.fm.pad.halo-choir"},
+                  {"voices.alto-choir", "fm:factory.fm.pad.halo-choir"},
+                  {"voices.tenor-choir", "fm:factory.fm.pad.halo-choir", "F"},
+                  {"voices.bass-choir", "fm:factory.fm.pad.halo-choir", "F"} };
+    if (preset == "orchestra") parts = { piccolo, flute, oboe, clarinet, bassoon, horn, horn, trumpet, trombone, tuba,
+                                       {"drums.timpani", "physical:percussion-low-timpani", "F"},
+                                       violin, violin, viola, cello, doubleBass };
     return parts;
 }
 

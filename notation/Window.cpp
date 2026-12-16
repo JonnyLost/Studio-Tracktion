@@ -3,6 +3,7 @@
 #include "NoteArticulations.h"
 #include "Expression.h"
 #include "StudioUI.h"
+#include "StudioLibraryManager.h"
 #include "FilmScoringState.h"
 #include "FilmScoringCueSheet.h"
 
@@ -76,15 +77,16 @@ struct SpanProperties
 {
     const char* end;
     const char* id;
+    const char* home;
     bool hairpin;
 };
 
 std::optional<SpanProperties> spanProperties (const String& kind)
 {
-    if (kind == "slur") return SpanProperties { "studioSlurEnd", "studioSlurId", false };
-    if (kind == "tie") return SpanProperties { "studioTieEnd", "studioTieId", false };
+    if (kind == "slur") return SpanProperties { "studioSlurEnd", "studioSlurId", "studioSlurHome", false };
+    if (kind == "tie") return SpanProperties { "studioTieEnd", "studioTieId", "studioTieHome", false };
     if (kind == "crescendo" || kind == "diminuendo")
-        return SpanProperties { "studioHairpinEnd", "studioHairpinId", true };
+        return SpanProperties { "studioHairpinEnd", "studioHairpinId", "studioHairpinHome", true };
     return {};
 }
 
@@ -92,42 +94,62 @@ void removeSpan (ValueTree tree, SpanProperties properties, UndoManager& undo)
 {
     tree.removeProperty (properties.end, &undo);
     tree.removeProperty (properties.id, &undo);
+    tree.removeProperty (properties.home, &undo);
     if (properties.hairpin) tree.removeProperty ("studioHairpinKind", &undo);
 }
 
-void removeInboundSpans (te::MidiList& seq, const std::set<String>& targets, UndoManager& undo)
-{
-    for (auto* note : seq.getNotes())
-        for (const auto* kind : { "slur", "tie", "crescendo" })
-        {
-            const auto properties = *spanProperties (kind);
-            if (targets.count (note->state[properties.end].toString())) removeSpan (note->state, properties, undo);
-        }
-}
-
 Result reconcileWrittenDynamics (te::MidiClip& clip, UndoManager& undo, bool apply, int controller,
-                                 double begin, const std::optional<designer::Profile>& profile, bool automatic)
+                                 const std::optional<designer::Profile>& profile, bool automatic)
 {
-    auto* c = &clip;
-    auto* um = &undo;
-    auto& seq = c->getSequence();
+    struct Region { te::MidiClip* clip; double first, last, offset; };
+    std::vector<Region> regions;
+    auto* track = clip.getAudioTrack();
+    if (! track) return Result::fail ("The instrument track is unavailable.");
+    const auto& tempo = clip.edit.tempoSequence;
+    for (auto* item : track->getClips())
+    {
+        auto* midi = dynamic_cast<te::MidiClip*> (item);
+        if (! midi || (apply && (! designer::supportedPerformanceClip (*midi)
+                               || midi->getMidiChannel().getChannelNumber() != clip.getMidiChannel().getChannelNumber())))
+        {
+            if (apply) return Result::fail ("Follow Score needs linear MIDI regions on one instrument channel.");
+            continue;
+        }
+        const auto position = midi->getPosition();
+        regions.push_back ({ midi, tempo.toBeats (position.getStart()).inBeats(),
+                             tempo.toBeats (position.getEnd()).inBeats(), midi->getContentStartBeat().inBeats() });
+    }
+    if (regions.empty() || (apply && regions.size() > 64))
+        return Result::fail ("Follow Score supports up to 64 linear MIDI regions on a staff.");
+    std::sort (regions.begin(), regions.end(), [] (const auto& left, const auto& right) { return left.first < right.first; });
+    if (apply)
+        for (size_t i = 1; i < regions.size(); ++i)
+            if (regions[i - 1].last > regions[i].first + 1.e-8)
+                return Result::fail ("Overlapping MIDI regions have independent performances. Their expression is preserved.");
+
     const auto controllerName = "CC" + String (controller);
     int initial = 86;
-    Array<ValueTree> owned;
+    std::vector<std::pair<te::MidiList*, ValueTree>> owned;
     bool manualExpression = false;
-    for (auto* event : seq.getControllerEvents())
+    for (const auto& region : regions)
     {
-        if (event->getType() != 1 && event->getType() != 11) continue;
-        if ((bool) event->state[generated]) owned.add (event->state);
-        else if (event->getType() == controller) manualExpression = true;
+        auto& sequence = region.clip->getSequence();
+        for (auto* event : sequence.getControllerEvents())
+        {
+            if (event->getType() != 1 && event->getType() != 11) continue;
+            const double at = event->getBeatPosition().inBeats() + region.offset;
+            if ((bool) event->state[generated]) owned.emplace_back (&sequence, event->state);
+            else if (event->getType() == controller && at >= region.first - 1.e-8 && at < region.last - 1.e-8)
+                manualExpression = true;
+        }
     }
     std::map<double, int> plan;
+    struct Ramp { double begin, end; bool up; };
+    std::vector<Ramp> ramps;
     if (apply)
     {
-        auto* track = c->getAudioTrack();
-        auto* native = noteart::nativeSampler (*c);
-        if (! native || ! track || track->getClips().size() != 1)
-            return Result::fail ("Apply dynamics currently requires one linear region on a native sampler track.");
+        auto* native = noteart::nativeSampler (clip);
+        if (! native) return Result::fail ("Follow Score dynamics requires a native sampler instrument.");
         if (controller == 1)
         {
             const auto authoredInitial = authoredDynamicsDefault (*native);
@@ -139,42 +161,52 @@ Result reconcileWrittenDynamics (te::MidiClip& clip, UndoManager& undo, bool app
             return Result::fail ("Existing " + controllerName + " is preserved. Choose another supported controller to apply score dynamics.");
         const std::map<String, int> levels { { "pp", 34 }, { "p", 50 }, { "mp", 68 },
                                             { "mf", 86 }, { "f", 106 }, { "ff", 127 } };
-        for (auto* note : seq.getNotes())
+        struct Anchor { te::MidiNote* note; const Region* region; double beat; };
+        std::vector<Anchor> anchors;
+        std::map<String, std::vector<size_t>> byId;
+        for (const auto& region : regions)
+            for (auto* note : region.clip->getSequence().getNotes())
+            {
+                const double at = note->getStartBeat().inBeats() + region.offset;
+                if (at < region.first - 1.e-8 || at >= region.last - 1.e-8
+                    || designer::isNamedEvent (note->state) || reservedPitch (*region.clip, note->getNoteNumber(), profile))
+                    continue;
+                const auto id = note->state["studioScoreId"].toString();
+                if (id.isNotEmpty()) byId[id].push_back (anchors.size());
+                anchors.push_back ({ note, &region, at });
+                const auto found = levels.find (note->state["studioWrittenDynamic"].toString());
+                if (found == levels.end()) continue;
+                const auto [item, inserted] = plan.emplace (at, found->second);
+                if (! inserted && item->second != found->second)
+                    return Result::fail ("Different written dynamics at one onset need separate tracks.");
+            }
+        for (const auto& anchor : anchors)
         {
-            if (designer::isNamedEvent (note->state) || reservedPitch (*c, note->getNoteNumber(), profile)) continue;
-            const auto found = levels.find (note->state["studioWrittenDynamic"].toString());
-            if (found == levels.end()) continue;
-            const double at = note->getStartBeat().inBeats();
-            if (! designer::fits (*c, at))
-                return Result::fail ("A written dynamic is outside the playable region.");
-            const auto [item, inserted] = plan.emplace (at, found->second);
-            if (! inserted && item->second != found->second)
-                return Result::fail ("Different written dynamics at one onset need separate tracks.");
-        }
-        struct Ramp { double begin, end; bool up; };
-        std::vector<Ramp> ramps;
-        std::map<String, te::MidiNote*> anchors;
-        std::set<String> ambiguous;
-        for (auto* note : seq.getNotes())
-        {
-            if (designer::isNamedEvent (note->state)) continue;
-            const auto id = note->state["studioScoreId"].toString();
-            if (id.isNotEmpty() && ! anchors.emplace (id, note).second) ambiguous.insert (id);
-        }
-        for (auto* note : seq.getNotes())
-        {
-            if (designer::isNamedEvent (note->state)) continue;
-            const auto kind = note->state["studioHairpinKind"].toString();
+            const auto kind = anchor.note->state["studioHairpinKind"].toString();
             if (kind != "crescendo" && kind != "diminuendo") continue;
-            const auto id = note->state["studioHairpinEnd"].toString();
-            const auto target = anchors.find (id);
-            const double begin = note->getStartBeat().inBeats();
-            if (id.isEmpty() || ambiguous.count (id) || target == anchors.end())
-                return Result::fail ("A hairpin endpoint is missing or ambiguous. Repair the marking before applying dynamics.");
-            const double end = target->second->getStartBeat().inBeats();
-            if (end <= begin || ! designer::fits (*c, begin) || ! designer::fits (*c, end))
-                return Result::fail ("A hairpin must end at a later note inside the region.");
-            ramps.push_back ({ begin, end, kind == "crescendo" });
+            const auto home = anchor.note->state["studioHairpinHome"].toString();
+            const auto source = anchor.region->clip->itemID.toString();
+            if (home.isNotEmpty() && home != source)
+                if (const auto notes = byId.find (anchor.note->state["studioScoreId"].toString()); notes != byId.end()
+                    && std::any_of (notes->second.begin(), notes->second.end(), [&] (size_t i)
+                                   { return anchors[i].region->clip->itemID.toString() == home; }))
+                    continue;
+            const auto reference = anchor.note->state["studioHairpinEnd"].toString();
+            const bool qualified = reference.containsChar ('/');
+            const auto destination = qualified ? reference.upToFirstOccurrenceOf ("/", false, false) : source;
+            const auto id = qualified ? reference.fromFirstOccurrenceOf ("/", false, false) : reference;
+            const auto found = byId.find (id);
+            const Anchor* end = nullptr;
+            if (found != byId.end())
+            {
+                auto exact = std::find_if (found->second.begin(), found->second.end(), [&] (size_t i)
+                    { return anchors[i].region->clip->itemID.toString() == destination; });
+                if (exact != found->second.end()) end = &anchors[*exact];
+                else if (found->second.size() == 1) end = &anchors[found->second.front()];
+            }
+            if (! end || end->beat <= anchor.beat)
+                return Result::fail ("A hairpin endpoint moved or is ambiguous. Repair the written marking before applying dynamics.");
+            ramps.push_back ({ anchor.beat, end->beat, kind == "crescendo" });
         }
         std::sort (ramps.begin(), ramps.end(), [] (const auto& a, const auto& b) { return a.begin < b.begin; });
         double previousEnd = -1;
@@ -210,39 +242,61 @@ Result reconcileWrittenDynamics (te::MidiClip& clip, UndoManager& undo, bool app
         }
         if (plan.empty() && ! automatic)
             return Result::fail ("Add a written dynamic or hairpin first.");
-        // A bounded initial value makes a preceding unmarked passage
-        // independent of the previous transport run. Explicit marks at
-        // the clip start take precedence.
-        if (! plan.empty())
-        {
-            if (! designer::fits (*c, begin))
-                return Result::fail ("This region's initial expression position is unsupported.");
-            plan.try_emplace (begin, initial);
-        }
     }
-    if (owned.isEmpty() && plan.empty() && ! automatic) return Result::fail ("No score-generated dynamics to clear.");
-    for (const auto& state : owned)
-        for (auto* event : seq.getControllerEvents())
-            if (event->state == state) { seq.removeControllerEvent (*event, um); break; }
-    for (const auto& [beat, level] : plan)
+    if (owned.empty() && plan.empty() && ! automatic) return Result::fail ("No score-generated dynamics to clear.");
+    for (const auto& [sequence, state] : owned)
+        for (auto* event : sequence->getControllerEvents())
+            if (event->state == state) { sequence->removeControllerEvent (*event, &undo); break; }
+    if (plan.empty()) return Result::ok();
+    for (const auto& region : regions)
     {
-        auto* event = seq.addControllerEvent (te::BeatPosition::fromBeats (beat), controller, level << 7, um);
-        if (! event) return Result::fail ("Could not generate score dynamics.");
-        event->state.setProperty (generated, true, um);
+        // Tracktion chases controllers within each region. Seed each boundary
+        // with its inherited value so seeking into a later clip is equivalent.
+        auto first = plan.lower_bound (region.first - 1.e-8);
+        if (first == plan.end() || first->first > region.first + 1.e-8)
+        {
+            int inherited = first == plan.begin() ? initial : std::prev (first)->second;
+            if (first != plan.end() && first != plan.begin() &&
+                std::any_of (ramps.begin(), ramps.end(), [&] (const auto& ramp)
+                             { return ramp.begin < region.first && ramp.end > region.first; }))
+            {
+                const auto prior = std::prev (first);
+                const auto ratio = (region.first - prior->first) / (first->first - prior->first);
+                inherited = (int) std::round (prior->second + ratio * (first->second - prior->second));
+            }
+            auto* event = region.clip->getSequence().addControllerEvent (
+                te::BeatPosition::fromBeats (region.first - region.offset), controller, inherited << 7, &undo);
+            if (! event) return Result::fail ("Could not seed score dynamics at the start of a region.");
+            event->state.setProperty (generated, true, &undo);
+        }
+        for (; first != plan.end() && first->first < region.last - 1.e-8; ++first)
+        {
+            auto* event = region.clip->getSequence().addControllerEvent (
+                te::BeatPosition::fromBeats (jmax (region.first, first->first) - region.offset), controller, first->second << 7, &undo);
+            if (! event) return Result::fail ("Could not generate score dynamics.");
+            event->state.setProperty (generated, true, &undo);
+        }
     }
     return Result::ok();
 }
 
-String refreshFollowDynamics (te::MidiClip& clip, UndoManager& undo, double begin,
+int scoreDynamicsController (te::MidiClip& clip)
+{
+    if (auto* track = clip.getAudioTrack(); track && track->state.hasProperty (followDynamics))
+        return (int) track->state[followDynamics];
+    return (int) clip.state[followDynamics];
+}
+
+String refreshFollowDynamics (te::MidiClip& clip, UndoManager& undo,
                               const std::optional<designer::Profile>& profile)
 {
-    const int controller = (int) clip.state[followDynamics];
+    const int controller = scoreDynamicsController (clip);
     if (controller != 1 && controller != 11) return {};
-    const auto result = reconcileWrittenDynamics (clip, undo, true, controller, begin, profile, true);
+    const auto result = reconcileWrittenDynamics (clip, undo, true, controller, profile, true);
     if (result.wasOk()) return {};
     // Written edits remain usable if an external controller or patch change
     // makes the previous score-owned playback invalid.
-    reconcileWrittenDynamics (clip, undo, false, controller, begin, profile, true);
+    reconcileWrittenDynamics (clip, undo, false, controller, profile, true);
     return result.getErrorMessage();
 }
 }
@@ -258,7 +312,11 @@ Window::Window (StudioPianoRoll& p, CurrentEdit getEdit, std::function<void(bool
     startTimerHz (20);
 }
 
-Window::~Window() { stopTimer(); watch ({}); }
+Window::~Window()
+{
+    stopTimer();
+    watch ({});
+}
 void Window::resized() { browser.setBounds (getLocalBounds()); }
 
 #if STUDIO_SPATIAL_TESTS
@@ -286,6 +344,8 @@ void Window::watch (ValueTree root)
 {
     if (root == watched) return;
     watched.removeListener (this);
+    if (scoreLibraryWindow) scoreLibraryWindow->exitModalState (0);
+    scoreLibraryPatches.clear();
     nativeDynamics.clear();
     scoreScope = Uuid().toString();
     watched = std::move (root);
@@ -431,6 +491,7 @@ void Window::snapshot()
     if (! edit || watched != edit->state) return;
     auto previous = std::move (rows);
     rows.clear();
+    rowsByWrittenId.clear();
     sources.clear();
     lastBeat.reset();
     changed = false;
@@ -582,7 +643,7 @@ void Window::snapshot()
             if (cached.state != native->state || cached.revision != native->changeCount())
                 cached = { native->state, native->changeCount(), authoredDynamicsDefault (*native).has_value() };
             p->setProperty ("authoredDynamics", cached.authored);
-            p->setProperty ("nativeDynamics", track && track->getClips().size() == 1);
+            p->setProperty ("nativeDynamics", track != nullptr);
             for (const auto& mapping : noteart::mappings (*staff.clips.front()))
             {
                 var item (new DynamicObject());
@@ -617,10 +678,11 @@ void Window::snapshot()
                 used.insert (writtenId);
                 const auto id = label + "/" + writtenId;
                 const double nominal = (double) n->state["studioWrittenDuration"];
-                const auto displayedDuration = jmin (nominal > 0 ? nominal : note.length, end - note.start);
+                const auto displayedDuration = nominal > 0 ? nominal : jmin (note.length, end - note.start);
                 const bool entry = (bool) n->state["studioScoreEntry"];
                 const auto [at, len] = writtenTiming (note.start + offset, displayedDuration, entry, nominal > 0);
-                rows.push_back ({ c->itemID, n->state, note, id, writtenId, n, at, len });
+                rowsByWrittenId[writtenId].push_back (rows.size());
+                rows.push_back ({ c->itemID, n->state, note, id, writtenId, staff.id, n, at, len });
                 if (rows.size() > 16384) return unavailable ("Reduce the ensemble to at most 16384 notes.");
                 var item (new DynamicObject());
                 auto* data = item.getDynamicObject();
@@ -639,21 +701,9 @@ void Window::snapshot()
                 data->setProperty ("performedArt", noteart::label (n->state));
                 data->setProperty ("generatedArt", (bool) n->state[techniqueOwned]);
                 data->setProperty ("followTechniques", (bool) c->state[followTechniques]);
-                data->setProperty ("followDynamics", (int) c->state[followDynamics]);
+                data->setProperty ("followDynamics", scoreDynamicsController (*c));
                 data->setProperty ("dynamic", n->state["studioWrittenDynamic"].toString());
-                const auto hairpinEnd = n->state["studioHairpinEnd"].toString();
-                const auto slurEnd = n->state["studioSlurEnd"].toString();
-                const auto tieEnd = n->state["studioTieEnd"].toString();
                 data->setProperty ("hairpin", n->state["studioHairpinKind"].toString());
-                data->setProperty ("hairpinEnd", hairpinEnd.isNotEmpty() ? label + "/" + hairpinEnd : String());
-                data->setProperty ("slurEnd", slurEnd.isNotEmpty() ? label + "/" + slurEnd : String());
-                data->setProperty ("tieEnd", tieEnd.isNotEmpty() ? label + "/" + tieEnd : String());
-                for (const auto& [key, property] : { std::pair { "hairpinId", "studioHairpinId" },
-                    { "slurId", "studioSlurId" }, { "tieId", "studioTieId" } })
-                {
-                    const auto spanId = n->state[property].toString();
-                    if (spanId.isNotEmpty()) data->setProperty (key, label + "/" + spanId);
-                }
                 notes.add (item);
                 if (selected == n->state) o->setProperty ("selected", id);
             }
@@ -679,12 +729,67 @@ void Window::snapshot()
             if (voice == starts.size()) continue;
             starts[voice] = at; ends[voice] = end; item->voice = (int) voice;
         }
+        for (size_t i = firstRow; i < rows.size(); ++i)
+        {
+            const auto& anchor = rows[i];
+            auto* data = notes.getReference ((int) (i - firstRow)).getDynamicObject();
+            for (const auto& [key, kind] : { std::pair { "hairpin", "crescendo" }, { "slur", "slur" }, { "tie", "tie" } })
+            {
+                const auto properties = *spanProperties (kind);
+                const auto home = anchor.state[properties.home].toString();
+                const auto* end = spanEndpoint (anchor, anchor.state[properties.end].toString(), home);
+                if (! end) continue;
+                data->setProperty (String (key) + "End", end->id);
+                const auto spanId = anchor.state[properties.id].toString();
+                if (spanId.isNotEmpty())
+                    data->setProperty (String (key) + "Id", (home.isNotEmpty() ? home : anchor.clip.toString()) + "/" + spanId);
+            }
+        }
         p->setProperty ("regions", regions);
         p->setProperty ("notes", notes);
         parts.add (part);
     }
     o->setProperty ("parts", parts);
     send ("clip", packet);
+}
+
+// A clip-qualified ID disambiguates a duplicate. When a split moves the
+// endpoint, recover its persistent note ID only if it is unique on this staff.
+const Window::Row* Window::spanEndpoint (const Row& anchor, const String& reference, const String& home) const
+{
+    if (reference.isEmpty()) return nullptr;
+    if (home.isNotEmpty() && home != anchor.clip.toString())
+        if (const auto owners = rowsByWrittenId.find (anchor.writtenId); owners != rowsByWrittenId.end())
+            for (const auto index : owners->second)
+                if (rows[index].staff == anchor.staff && rows[index].clip.toString() == home)
+                    return nullptr;
+
+    const auto clip = reference.containsChar ('/') ? reference.upToFirstOccurrenceOf ("/", false, false) : anchor.clip.toString();
+    const auto id = reference.containsChar ('/') ? reference.fromFirstOccurrenceOf ("/", false, false) : reference;
+    const auto matches = rowsByWrittenId.find (id);
+    if (matches == rowsByWrittenId.end()) return nullptr;
+    const Row* candidate = nullptr;
+    bool ambiguous = false;
+    for (const auto index : matches->second)
+    {
+        const auto& row = rows[index];
+        if (row.staff != anchor.staff) continue;
+        if (row.clip.toString() == clip) return &row;
+        ambiguous |= candidate != nullptr;
+        candidate = &row;
+    }
+    return ambiguous ? nullptr : candidate;
+}
+
+void Window::removeInboundSpans (const std::set<String>& targets, UndoManager& undo)
+{
+    for (const auto& row : rows)
+        for (const auto* kind : { "slur", "tie", "crescendo" })
+        {
+            const auto properties = *spanProperties (kind);
+            const auto* endpoint = spanEndpoint (row, row.state[properties.end].toString(), row.state[properties.home].toString());
+            if (endpoint && targets.count (endpoint->id)) removeSpan (row.state, properties, undo);
+        }
 }
 
 void Window::selectNote (te::MidiClip& clip, ValueTree note)
@@ -701,6 +806,7 @@ void Window::sendScoreParts (const String& name)
         return send ("notice", "The Universal Instrument catalog is unavailable.");
     const auto parts = scoreParts (name);
     const auto choices = scorePresets.find (name);
+    const auto libraryChoices = scoreLibraryPatches.find (name);
     std::map<String,int> repetitions;
     Array<var> rows;
     for (size_t i = 0; i < parts.size(); ++i)
@@ -711,6 +817,9 @@ void Window::sendScoreParts (const String& name)
         if (choices != scorePresets.end())
             if (const auto choice = choices->second.find ((int) i); choice != choices->second.end())
                 sound = choice->second.getFileNameWithoutExtension();
+        if (libraryChoices != scoreLibraryPatches.end())
+            if (const auto choice = libraryChoices->second.find ((int) i); choice != libraryChoices->second.end())
+                sound = choice->second.name;
         rows.add (Array<var> { label, sound });
     }
     send ("scoreParts", var (Array<var> { name, rows }));
@@ -728,11 +837,33 @@ void Window::scoreSetup (const var& request)
     if (op == "clearScorePreset")
     {
         scorePresets[name].erase (index);
+        scoreLibraryPatches[name].erase (index);
         return sendScoreParts (name);
     }
     if (chooser) return;
-    chooser = std::make_unique<FileChooser> ("Choose a converted Studio Sampler instrument", File(), "*.studiosampler", true);
     const Component::SafePointer<Window> safe (this);
+    if (op == "browseScoreLibrary")
+    {
+        if (scoreLibraryWindow) { scoreLibraryWindow->toFront (true); return; }
+        DialogWindow::LaunchOptions options;
+        options.dialogTitle = "Choose a score instrument from the Studio Library";
+        options.dialogBackgroundColour = colours::panel;
+        options.useNativeTitleBar = true;
+        options.resizable = true;
+        options.componentToCentreAround = this;
+        auto* manager = new library::Manager ([safe, project = watched, name, index]
+            (sampler::Instrument instrument, library::Presentation)
+        {
+            if (! safe || safe->watched != project || safe->pendingScore) return;
+            safe->scorePresets[name].erase (index);
+            safe->scoreLibraryPatches[name][index] = std::move (instrument);
+            safe->sendScoreParts (name);
+        });
+        options.content.setOwned (manager);
+        scoreLibraryWindow = options.launchAsync();
+        return;
+    }
+    chooser = std::make_unique<FileChooser> ("Choose a converted Studio Sampler instrument", File(), "*.studiosampler", true);
     chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
         [safe, name, index] (const FileChooser& completed)
         {
@@ -740,6 +871,7 @@ void Window::scoreSetup (const var& request)
             const auto file = completed.getResult();
             safe->chooser.reset();
             if (! file.existsAsFile() || ! file.hasFileExtension ("studiosampler")) return;
+            safe->scoreLibraryPatches[name].erase (index);
             safe->scorePresets[name][index] = file;
             safe->sendScoreParts (name);
         });
@@ -748,24 +880,39 @@ void Window::scoreSetup (const var& request)
 void Window::startScore (const var& request)
 {
     auto* edit = currentEdit();
-    if (! edit || pendingScore || chooser) return;
+    if (! edit || pendingScore || chooser || scoreLibraryWindow) return;
     if (! piano.canWritePerformance() || edit->getTransport().isPlaying() || edit->getTransport().isRecording())
         return send ("notice", "Stop playback before starting a new score.");
-    const auto choices = scorePresets.find (request["template"].toString());
-    if (choices == scorePresets.end() || choices->second.empty())
+    const auto name = request["template"].toString();
+    const auto choices = scorePresets.find (name);
+    const auto libraryChoices = scoreLibraryPatches.find (name);
+    if ((choices == scorePresets.end() || choices->second.empty())
+        && (libraryChoices == scoreLibraryPatches.end() || libraryChoices->second.empty()))
         return finishScore (*edit, request);
 
     pendingScore = std::make_unique<PendingScore>();
     auto* pending = pendingScore.get();
     pending->project = edit->state;
     pending->request = request;
-    pending->worker = std::thread ([pending, files = choices->second]
+    if (libraryChoices != scoreLibraryPatches.end()) pending->instruments = libraryChoices->second;
+    pending->worker = std::thread ([pending, files = choices == scorePresets.end()
+        ? std::map<int, File>() : choices->second]
     {
         try
         {
-            for (const auto& [index, file] : files)
+            for (const auto& [index, instrument] : pending->instruments)
             {
                 if (pending->cancelled.load()) break;
+                if (std::any_of (instrument.zones.begin(), instrument.zones.end(), [] (const auto& zone)
+                    { return ! zone.file.existsAsFile(); }))
+                {
+                    pending->error = "Recordings for " + instrument.name + " are unavailable. Reconnect the library or choose Studio Synth.";
+                    break;
+                }
+            }
+            for (const auto& [index, file] : files)
+            {
+                if (pending->cancelled.load() || pending->error.isNotEmpty()) break;
                 sampler::Instrument instrument;
                 const auto result = sampler::Plugin::preparePreset (file, {}, instrument, &pending->cancelled);
                 if (result.failed() || instrument.zones.empty()
@@ -792,6 +939,7 @@ void Window::finishScore (te::Edit& edit, const var& request, ScoreInstruments i
     if (const auto result = createScore (edit, request, std::move (instruments)); result.failed())
         return send ("notice", result.getErrorMessage());
     scorePresets.clear();
+    scoreLibraryPatches.clear();
     ensemble = true;
     snapshot();
 }
@@ -811,7 +959,7 @@ void Window::receive (const var& v)
     if (edit->state != watched) return;
     auto& timeline = edit->getTransport();
     if (op == "newScore") return startScore (v);
-    if (op == "scoreParts" || op == "chooseScorePreset" || op == "clearScorePreset") return scoreSetup (v);
+    if (op == "scoreParts" || op == "chooseScorePreset" || op == "clearScorePreset" || op == "browseScoreLibrary") return scoreSetup (v);
     if (op == "midiStep")
     {
         const bool armed = (bool) v["enabled"] && linked && isShowing()
@@ -866,7 +1014,7 @@ void Window::receive (const var& v)
         auto* clip = s == sources.end() ? nullptr : dynamic_cast<te::MidiClip*> (te::findClipForID (*edit, s->id));
         if (! clip || ! clip->getAudioTrack()) return;
         const int value = (int) v["value"];
-        if (value != 0 && value != 2 && value != 7 && value != 9) return;
+        if (value != 0 && value != 2 && value != 7 && value != 9 && value != -12) return;
         auto& undo = edit->getUndoManager();
         undo.beginNewTransaction ("Written staff transposition");
         clip->getAudioTrack()->state.setProperty ("studioNotationTranspose", value, &undo);
@@ -974,7 +1122,7 @@ void Window::receive (const var& v)
             else if (! properties->hairpin || n->state["studioHairpinKind"].toString() == kind)
                 removeSpan (n->state, *properties, *um);
             const auto notice = ! properties || properties->hairpin
-                ? refreshFollowDynamics (*c, *um, source->begin, profile) : String();
+                ? refreshFollowDynamics (*c, *um, profile) : String();
             um->beginNewTransaction();
             piano.refresh();
             if (piano.onMidiChanged) piano.onMidiChanged();
@@ -985,12 +1133,18 @@ void Window::receive (const var& v)
         if (! properties) return;
         const auto find = [&] (const String& id)
         {
-            return std::find_if (rows.begin(), rows.end(), [&] (const auto& r) { return r.id == id && r.clip == row->clip; });
+            return std::find_if (rows.begin(), rows.end(), [&] (const auto& r) { return r.id == id && r.staff == row->staff; });
         };
         const auto endpoint = find (v["end"].toString());
-        if (endpoint == rows.end() || endpoint->writtenAt <= row->writtenAt || endpoint->note.start <= row->note.start)
-            return send ("notice", "Choose a later note in the same region for the end of the marking.");
-        auto* endNote = seq.getNoteFor (endpoint->state);
+        if (endpoint == rows.end() || endpoint->writtenAt <= row->writtenAt)
+            return send ("notice", "Choose a later note on the same staff for the end of the marking.");
+        const auto endSource = std::find_if (sources.begin(), sources.end(), [&] (const auto& item) { return item.id == endpoint->clip; });
+        auto* endClip = dynamic_cast<te::MidiClip*> (te::findClipForID (*edit, endpoint->clip));
+        if (endSource == sources.end() || ! endClip || ! current (*endSource, *endClip))
+            return send ("notice", "The destination region has changed. Select the notes again.");
+        if (endSource != source && source->offset + source->end > endSource->offset + endSource->begin + 1.e-8)
+            return send ("notice", "The two endpoint regions overlap. Move them apart to join their notation.");
+        auto* endNote = endClip->getSequence().getNoteFor (endpoint->state);
         if (! endNote || performed (*endNote) != endpoint->note || designer::isNamedEvent (endNote->state))
             return send ("notice", "The endpoint changed. Choose the notes again.");
         const bool tie = kind == "tie";
@@ -1009,19 +1163,17 @@ void Window::receive (const var& v)
             return send ("notice", "This note already starts a marking of this type.");
         for (const auto& other : rows)
         {
-            if (other.clip != row->clip || other.state == row->state
+            if (other.staff != row->staff || other.state == row->state
                 || (previous != rows.end() && previous->state == other.state)) continue;
-            const auto previousEnd = other.state[properties->end].toString();
-            if (previousEnd.isEmpty()) continue;
+            const auto* end = spanEndpoint (other, other.state[properties->end].toString(), other.state[properties->home].toString());
+            if (! end) continue;
             if (tie)
             {
-                if (previousEnd == endpoint->writtenId)
+                if (end->id == endpoint->id)
                     return send ("notice", "The destination note already has an incoming tie.");
                 continue;
             }
-            const auto end = std::find_if (rows.begin(), rows.end(), [&] (const auto& candidate)
-                { return candidate.clip == row->clip && candidate.writtenId == previousEnd; });
-            if (end != rows.end() && end->writtenAt > other.writtenAt
+            if (end->writtenAt > other.writtenAt
                 && other.writtenAt < endpoint->writtenAt && end->writtenAt > row->writtenAt)
                 return send ("notice", "Overlapping markings of this type are not supported yet.");
         }
@@ -1032,14 +1184,19 @@ void Window::receive (const var& v)
         n->state.setProperty ("studioScoreId", row->writtenId, um);
         endNote->state.setProperty ("studioScoreId", endpoint->writtenId, um);
         n->state.setProperty (properties->id, spanId, um);
-        n->state.setProperty (properties->end, endpoint->writtenId, um);
+        const bool crossRegion = endpoint->clip != row->clip;
+        n->state.setProperty (properties->end, crossRegion ? endpoint->id : endpoint->writtenId, um);
+        if (crossRegion) n->state.setProperty (properties->home, row->clip.toString(), um);
+        else n->state.removeProperty (properties->home, um);
         if (properties->hairpin) n->state.setProperty ("studioHairpinKind", kind, um);
-        const auto notice = properties->hairpin ? refreshFollowDynamics (*c, *um, source->begin, profile) : String();
+        const auto notice = properties->hairpin ? refreshFollowDynamics (*c, *um, profile) : String();
         um->beginNewTransaction();
         piano.refresh();
         if (piano.onMidiChanged) piano.onMidiChanged();
         snapshot();
         if (notice.isNotEmpty()) send ("notice", notice);
+        else if (crossRegion && properties->hairpin && ! scoreDynamicsController (*c))
+            send ("notice", "Cross-region hairpin saved. Enable Follow Score to generate playback on a compatible track.");
         return;
     }
     if (op == "applyDynamics" || op == "clearDynamics" || op == "followDynamics")
@@ -1054,15 +1211,24 @@ void Window::receive (const var& v)
         }
         um->beginNewTransaction (follow ? "Follow score dynamics"
             : apply ? "Apply written dynamics" : "Clear score-generated dynamics");
-        if (const auto result = reconcileWrittenDynamics (*c, *um, apply, controller, source->begin, profile, follow);
+        if (const auto result = reconcileWrittenDynamics (*c, *um, apply, controller, profile, follow);
             result.failed())
         {
             um->undoCurrentTransactionOnly();
             um->beginNewTransaction();
             return send ("notice", result.getErrorMessage());
         }
-        if (follow && apply) c->state.setProperty (followDynamics, controller, um);
-        else c->state.removeProperty (followDynamics, um);
+        if (auto* track = c->getAudioTrack())
+        {
+            if (follow && apply) track->state.setProperty (followDynamics, controller, um);
+            else track->state.removeProperty (followDynamics, um);
+            for (auto* item : track->getClips())
+                if (auto* midi = dynamic_cast<te::MidiClip*> (item))
+                {
+                    if (follow && apply) midi->state.setProperty (followDynamics, controller, um);
+                    else midi->state.removeProperty (followDynamics, um);
+                }
+        }
         um->beginNewTransaction();
         piano.refresh();
         if (piano.onMidiChanged) piano.onMidiChanged();
@@ -1077,7 +1243,7 @@ void Window::receive (const var& v)
     if (written)
     {
         if (op == "spelling" && value != "flat" && value != "sharp" && value.isNotEmpty()) return;
-        if (op == "writtenDuration" && ! StringArray { "0", "0.25", "0.5", "1", "2", "4" }.contains (value)) return;
+        if (op == "writtenDuration" && (! validWrittenDuration ((double) v["value"]) || v["value"].isVoid())) return;
     }
     if (mark)
     {
@@ -1151,7 +1317,7 @@ void Window::receive (const var& v)
     um->beginNewTransaction ("Studio Notation");
     if (op == "delete")
     {
-        removeInboundSpans (seq, { row->writtenId }, *um);
+        removeInboundSpans ({ row->id }, *um);
         seq.removeNote (*n, um);
         n = nullptr;
     }
@@ -1178,7 +1344,7 @@ void Window::receive (const var& v)
         n->state.removeProperty ("studioWrittenPitch", um);
         n->state.setProperty ("studioWrittenSpelling", value, um);
     }
-    else if (op == "writtenDuration") n->state.setProperty ("studioWrittenDuration", value.getDoubleValue(), um);
+    else if (op == "writtenDuration") n->state.setProperty ("studioWrittenDuration", (double) v["value"], um);
     else setWrittenMark (n->state, op, value, *um);
     if (n && row) n->state.setProperty ("studioScoreId", row->writtenId, um);
     if (rebuildTechnique)
@@ -1190,7 +1356,7 @@ void Window::receive (const var& v)
             return send ("notice", result.getErrorMessage());
         }
     const auto notice = op == "dynamic" || op == "delete" || op == "move"
-        ? refreshFollowDynamics (*c, *um, source->begin, profile) : String();
+        ? refreshFollowDynamics (*c, *um, profile) : String();
     um->beginNewTransaction();
     selectNote (*c, n ? n->state : ValueTree());
     if (n && entries.size() == 1 && (bool) v["audition"])
@@ -1207,8 +1373,10 @@ void Window::editSelection (te::Edit& edit, const var& request)
         return send ("notice", "Stop playback and wait for the score to refresh.");
     const auto action = request["action"].toString(), value = request["value"].toString();
     const bool mark = action == "art" || action == "dynamic";
+    const bool written = action == "writtenDuration";
     const bool move = action == "move";
-    if ((! mark && action != "delete" && ! move) || (mark && ! acceptedMark (action, value))) return;
+    if ((! mark && ! written && action != "delete" && ! move) || (mark && ! acceptedMark (action, value))
+        || (written && (! validWrittenDuration ((double) request["value"]) || request["value"].isVoid()))) return;
     const auto delta = (double) request["delta"];
     if (move && (! std::isfinite (delta) || delta == 0 || std::abs (delta) > length)) return;
     const auto ids = request["ids"];
@@ -1247,7 +1415,7 @@ void Window::editSelection (te::Edit& edit, const var& request)
     }
     for (const auto& [key, region] : regions)
     {
-        if (mark) continue;
+        if (mark || written) continue;
         const auto& seq = region.clip->getSequence();
         std::set<const te::MidiNote*> selectedNotes;
         for (const auto& target : region.targets) selectedNotes.insert (target.note);
@@ -1268,28 +1436,27 @@ void Window::editSelection (te::Edit& edit, const var& request)
 
     auto& undo = edit.getUndoManager();
     String notice;
-    undo.beginNewTransaction (mark ? "Apply marking to score selection" : move ? "Move score selection" : "Delete score selection");
+    undo.beginNewTransaction (written ? "Set written duration of score selection" : mark ? "Apply marking to score selection" : move ? "Move score selection" : "Delete score selection");
+    if (! mark && ! written && ! move) removeInboundSpans (seen, undo);
     for (auto& [key, region] : regions)
     {
         auto& seq = region.clip->getSequence();
-        std::set<String> deleted;
         for (const auto& target : region.targets)
         {
             auto tree = target.note->state;
-            if (! mark && ! move)
+            if (! mark && ! written && ! move)
             {
-                deleted.insert (target.row->writtenId);
                 seq.removeNote (*target.note, &undo);
                 continue;
             }
             if (mark) setWrittenMark (tree, action, value, undo);
+            else if (written) tree.setProperty ("studioWrittenDuration", (double) request["value"], &undo);
             else target.note->setStartAndLength (te::BeatPosition::fromBeats (target.destination.start),
                                                 te::BeatDuration::fromBeats (target.destination.length), &undo);
             tree.setProperty ("studioScoreId", target.row->writtenId, &undo);
         }
-        if (! deleted.empty()) removeInboundSpans (seq, deleted, undo);
-        if (((bool) region.clip->state[followTechniques] && action != "dynamic")
-            || (! mark && hasWrittenTechniques (*region.clip)))
+        if (! written && (((bool) region.clip->state[followTechniques] && action != "dynamic")
+            || (! mark && hasWrittenTechniques (*region.clip))))
         {
             const auto result = reconcileWrittenTechniques (*region.clip, undo, true);
             if (result.failed())
@@ -1300,9 +1467,9 @@ void Window::editSelection (te::Edit& edit, const var& request)
                 return send ("notice", result.getErrorMessage());
             }
         }
-        if (action != "art")
+        if (! written && action != "art")
         {
-            const auto result = refreshFollowDynamics (*region.clip, undo, region.source->begin,
+            const auto result = refreshFollowDynamics (*region.clip, undo,
                                                        piano.performanceProfile (*region.clip));
             if (result.isNotEmpty()) notice = result;
         }
@@ -1323,23 +1490,21 @@ void Window::pasteSelection (te::Edit& edit, const var& request)
     const auto notes = request["notes"];
     const auto* input = notes.getArray();
     if (! input || input->isEmpty() || input->size() > 8192 || ! std::isfinite (start)) return;
-    const auto source = std::find_if (sources.begin(), sources.end(), [&] (const auto& s)
-        { return s.staff == part && start - s.offset >= s.begin && start - s.offset < s.end; });
-    auto* clip = source == sources.end() ? nullptr : dynamic_cast<te::MidiClip*> (te::findClipForID (edit, source->id));
-    if (! clip || ! current (*source, *clip))
-        return send ("notice", "Choose a destination inside one editable region.");
-    const auto profile = piano.performanceProfile (*clip);
-    auto& seq = clip->getSequence();
-    if (seq.getNumNotes() + input->size() > 8192)
-        return send ("notice", "The destination region is too large for this passage.");
-    struct Entry { Note note; int velocity; var original; String id; };
+    struct Region
+    {
+        const Source* source;
+        te::MidiClip* clip;
+        std::optional<designer::Profile> profile;
+        std::map<int, std::vector<Note>> used;
+        int count;
+    };
+    struct Entry { Note note; int velocity; var original; String id; Region* region; };
     std::vector<Entry> entries;
     std::map<String, size_t> indexes;
-    // Validate the entire paste first. Clipboard pitches are sounding pitch,
-    // and the destination keeps its original instrument and performance data.
-    std::map<int, std::vector<Note>> used;
-    for (auto* event : seq.getNotes())
-        if (! noteart::generated (event->state)) used[event->getNoteNumber()].push_back (performed (*event));
+    std::map<String, Region> regions;
+
+    // Resolve each performed onset independently. A destination must cover the
+    // entire note, and the whole paste must validate before any clip changes.
     for (const auto& item : *input)
     {
         const auto old = item["id"].toString();
@@ -1349,21 +1514,57 @@ void Window::pasteSelection (te::Edit& edit, const var& request)
             || item["start"].isVoid() || offset < 0
             || ! acceptedMark ("dynamic", item["dynamic"].toString()) || ! acceptedMark ("art", item["art"].toString()))
             return send ("notice", "The copied passage contains an invalid note or marking.");
-        const Note note { start - source->offset + offset, (double) item["duration"], (int) pitch };
-        if (! valid (note, source->begin, source->end) || reservedPitch (*clip, note.pitch, profile))
-            return send ("notice", "The pasted passage would extend outside the region or use a reserved pitch.");
-        auto& samePitch = used[note.pitch];
+        const auto staff = item["part"].toString().isNotEmpty() ? item["part"].toString() : part;
+        const double beat = start + offset, duration = (double) item["duration"];
+        const auto destination = std::find_if (sources.begin(), sources.end(), [&] (const auto& s)
+            { return s.staff == staff && beat - s.offset >= s.begin - 1.e-8 && beat - s.offset < s.end - 1.e-8; });
+        if (destination == sources.end())
+            return send ("notice", "Place the whole passage over editable score regions on the destination staves.");
+        for (const auto& source : sources)
+            if (source.id != destination->id && source.staff == staff &&
+                source.begin + source.offset < beat + duration - 1.e-8 && source.end + source.offset > beat + 1.e-8)
+                return send ("notice", "The destination overlaps two regions on one staff.");
+        const auto key = destination->id.toString();
+        auto found = regions.find (key);
+        if (found == regions.end())
+        {
+            auto* clip = dynamic_cast<te::MidiClip*> (te::findClipForID (edit, destination->id));
+            if (! clip || ! current (*destination, *clip))
+                return send ("notice", "A destination region changed. Try the paste again.");
+            auto& seq = clip->getSequence();
+            Region region { &*destination, clip, piano.performanceProfile (*clip), {}, seq.getNumNotes() };
+            for (auto* event : seq.getNotes())
+                if (! noteart::generated (event->state))
+                    region.used[event->getNoteNumber()].push_back (performed (*event));
+            found = regions.emplace (key, std::move (region)).first;
+        }
+        auto& region = found->second;
+        if (auto* track = region.clip->getAudioTrack())
+            for (auto* other : track->getClips())
+            {
+                if (other == region.clip || ! dynamic_cast<te::MidiClip*> (other)) continue;
+                const auto position = other->getPosition();
+                if (edit.tempoSequence.toBeats (position.getStart()).inBeats() < origin + beat + duration - 1.e-8
+                    && edit.tempoSequence.toBeats (position.getEnd()).inBeats() > origin + beat + 1.e-8)
+                    return send ("notice", "The destination also contains an overlapping MIDI region.");
+            }
+        if (++region.count > 8192) return send ("notice", "A destination region is too large for this passage.");
+        const Note note { jmax (destination->begin, beat - destination->offset), duration, (int) pitch };
+        if (! valid (note, destination->begin, destination->end) || reservedPitch (*region.clip, note.pitch, region.profile))
+            return send ("notice", "A copied note crosses a destination region boundary or uses a reserved pitch.");
+        auto& samePitch = region.used[note.pitch];
         if (std::any_of (samePitch.begin(), samePitch.end(), [&] (Note existing) { return overlaps (note, existing); }))
             return send ("notice", "The pasted passage overlaps existing notes. Choose a different destination.");
         samePitch.push_back (note);
-        entries.push_back ({ note, jlimit (1, 127, item["velocity"].isVoid() ? 100 : (int) item["velocity"]), item, Uuid().toString() });
+        entries.push_back ({ note, jlimit (1, 127, item["velocity"].isVoid() ? 100 : (int) item["velocity"]), item,
+                             Uuid().toString(), &region });
     }
     auto& undo = edit.getUndoManager();
     undo.beginNewTransaction ("Paste score passage");
     for (const auto& item : entries)
     {
         const auto& note = item.note;
-        auto* created = seq.addNote (note.pitch, te::BeatPosition::fromBeats (note.start),
+        auto* created = item.region->clip->getSequence().addNote (note.pitch, te::BeatPosition::fromBeats (note.start),
             te::BeatDuration::fromBeats (note.length), item.velocity, 0, &undo);
         created->state.setProperty ("studioScoreId", item.id, &undo);
         if ((bool) item.original["entry"]) created->state.setProperty ("studioScoreEntry", true, &undo);
@@ -1383,23 +1584,34 @@ void Window::pasteSelection (te::Edit& edit, const var& request)
             const auto actual = type == "hairpin" ? item.original["hairpin"].toString() : type;
             const auto properties = spanProperties (actual);
             const auto end = indexes.find (item.original[Identifier (type + "End")].toString());
-            if (! properties || end == indexes.end() || entries[end->second].note.start <= note.start) continue;
+            if (! properties || end == indexes.end()) continue;
             const auto& destination = entries[end->second];
+            const double from = note.start + item.region->source->offset;
+            const double to = destination.note.start + destination.region->source->offset;
+            if (from >= to || item.region->source->staff != destination.region->source->staff) continue;
             if (type == "tie" && destination.note.pitch != note.pitch) continue;
-            created->state.setProperty (properties->end, destination.id, &undo);
+            const bool crossRegion = item.region != destination.region;
+            const auto target = crossRegion ? destination.region->clip->itemID.toString() + "/" + destination.id : destination.id;
+            created->state.setProperty (properties->end, target, &undo);
+            if (crossRegion) created->state.setProperty (properties->home, item.region->clip->itemID.toString(), &undo);
             created->state.setProperty (properties->id, Uuid().toString(), &undo);
             if (properties->hairpin) created->state.setProperty ("studioHairpinKind", actual, &undo);
         }
     }
-    if ((bool) clip->state[followTechniques])
-        if (const auto result = reconcileWrittenTechniques (*clip, undo, true); result.failed())
-        {
-            undo.undoCurrentTransactionOnly();
-            undo.beginNewTransaction();
-            snapshot();
-            return send ("notice", result.getErrorMessage());
-        }
-    const auto notice = refreshFollowDynamics (*clip, undo, source->begin, profile);
+    String notice;
+    for (auto& [key, region] : regions)
+    {
+        if ((bool) region.clip->state[followTechniques])
+            if (const auto result = reconcileWrittenTechniques (*region.clip, undo, true); result.failed())
+            {
+                undo.undoCurrentTransactionOnly();
+                undo.beginNewTransaction();
+                snapshot();
+                return send ("notice", result.getErrorMessage());
+            }
+        const auto result = refreshFollowDynamics (*region.clip, undo, region.profile);
+        if (result.isNotEmpty()) notice = result;
+    }
     undo.beginNewTransaction();
     piano.refresh();
     if (piano.onMidiChanged) piano.onMidiChanged();

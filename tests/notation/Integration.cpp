@@ -525,6 +525,87 @@ int Window::runTest()
         return fail ("pasting the quartet passage undoes and redoes as one transaction");
     std::puts ("PASS N4.8 quartet lasso, range, command toggle, bulk accent, cached hairpin drag, tie, slur, clipboard, undo and reopen");
 
+    // Split underneath existing notation, then author another spanner and copy
+    // a passage whose destination is distributed across three real MIDI clips.
+    auto* violinTrack = first->getAudioTrack();
+    const auto atBeat = [&] (te::BeatPosition beat) { return composed->tempoSequence.toTime (beat); };
+    auto* violinRight = dynamic_cast<te::MidiClip*> (violinTrack->splitClip (*first, atBeat (4_bp)));
+    auto* violinTail = violinRight ? dynamic_cast<te::MidiClip*> (violinTrack->splitClip (*violinRight, atBeat (12_bp))) : nullptr;
+    te::MidiClip* secondStaff = nullptr;
+    for (auto* staff : te::getAudioTracks (*composed))
+        if (staff != violinTrack && staff->state.hasProperty ("studioNotationInstrument"))
+        {
+            secondStaff = dynamic_cast<te::MidiClip*> (staff->getClips().getFirst());
+            break;
+        }
+    if (! violinRight || ! violinTail || ! secondStaff) return fail ("create adjacent quartet regions");
+    auto* answer = secondStaff->getSequence().addNote (62, 4_bp, te::BeatDuration::fromBeats (.95), 83, 0, nullptr);
+    answer->state.setProperty ("studioScoreId", Uuid().toString(), nullptr);
+    window.snapshot();
+    if (! check ("written.parts[0].regions.length===3 && written.spans.some(s=>s.kind==='tie' && "
+                 "s.first.startsWith(written.parts[0].regions[0][0]+'/') && s.last.startsWith(written.parts[0].regions[1][0]+'/'))"
+                 " && written.spans.some(s=>s.kind==='crescendo'&&s.last===scoreTestId(4))"))
+        return fail ("hairpin and tie resolve across the split without moving musical notes");
+    window.browser.evaluateJavascript (R"JS(
+        send('span',{kind:'slur',id:scoreTestId(2),end:scoreTestId(4)});
+    )JS");
+    if (! check ("written.spans.some(s=>s.kind==='slur' && s.first===scoreTestId(2) && s.last===scoreTestId(4))"))
+        return fail ("author a slur across a MIDI region boundary");
+    if (! te::EditFileOperations (*composed).writeToFile (composedFile.getFile(), false))
+        return fail ("save cross-region quartet");
+    auto splitReopened = te::loadEditFromFile (engine, composedFile.getFile());
+    auto* splitStart = splitReopened ? dynamic_cast<te::MidiClip*> (te::findClipForID (*splitReopened, first->itemID)) : nullptr;
+    const auto retainedSlur = splitStart && std::any_of (splitStart->getSequence().getNotes().begin(),
+        splitStart->getSequence().getNotes().end(), [&] (const auto* note)
+        { return note->state["studioSlurEnd"].toString().startsWith (violinRight->itemID.toString() + "/"); });
+    if (! retainedSlur) return fail ("cross-region slur reference survives project reopen");
+
+    window.browser.evaluateJavascript (R"JS(
+        tool('select');ScoreInteraction.clear();
+        const startNote=written.events.find(n=>n.id===scoreTestId(3)),
+              lastNote=written.events.find(n=>n.part===written.parts[1].id && n.start===4);
+        ScoreInteraction.selectNote(startNote);
+        ScoreInteraction.selectNote(lastNote,{shiftKey:true});
+        $('view').focus({preventScroll:true});
+        $('view').dispatchEvent(new KeyboardEvent('keydown',{key:'c',metaKey:true,bubbles:true}));
+        tool('note');selectStaff(written.parts[0].id,'');entryBeat=11;
+        $('view').dispatchEvent(new KeyboardEvent('keydown',{key:'v',metaKey:true,bubbles:true}));
+    )JS");
+    const auto at = [&] (te::MidiClip* region, te::BeatPosition beat, int pitch) -> te::MidiNote*
+    {
+        const auto local = region->getContentBeatAtTime (atBeat (beat));
+        for (auto* item : region->getSequence().getNotes())
+            if (std::abs ((item->getStartBeat() - local).inBeats()) < 1.e-7 && item->getNoteNumber() == pitch)
+                return item;
+        return nullptr;
+    };
+    if (! wait ([&] { return at (violinRight, 11_bp, 67) && at (violinTail, 12_bp, 67) && at (secondStaff, 12_bp, 62); }, 80))
+        return fail ("multi-staff clipboard targets each available region");
+    const auto* copiedLeft = at (violinRight, 11_bp, 67);
+    const auto* copiedRight = at (violinTail, 12_bp, 67);
+    if (copiedLeft->state["studioTieEnd"].toString() != violinTail->itemID.toString() + "/" + copiedRight->state["studioScoreId"].toString()
+        || at (secondStaff, 12_bp, 62)->getVelocity() != 83)
+        return fail ("multi-staff paste keeps the cross-region tie and performed velocity");
+    if (! composed->getUndoManager().undo() || at (violinRight, 11_bp, 67) || at (secondStaff, 12_bp, 62)
+        || ! composed->getUndoManager().redo() || ! at (violinTail, 12_bp, 67) || ! at (secondStaff, 12_bp, 62))
+        return fail ("all regions in the pasted passage share one undo and redo");
+    window.snapshot();
+    if (! check ("written.events.some(n=>n.start===12&&n.part===written.parts[1].id)"))
+        return fail ("multi-staff paste reaches the score view");
+    window.browser.evaluateJavascript (R"JS(
+        tool('select');ScoreInteraction.clear();
+        const chosen=written.events.filter(n=>n.start===12);
+        ScoreInteraction.selectNote(chosen[0]);
+        ScoreInteraction.selectNote(chosen[1],{shiftKey:true});
+        $('duration').value='5';setDots(2);$('write-duration').click();
+    )JS");
+    if (! wait ([&] { return (double) at (violinTail, 12_bp, 67)->state["studioWrittenDuration"] == .875
+                         && (double) at (secondStaff, 12_bp, 62)->state["studioWrittenDuration"] == .875; }, 80)
+        || std::abs (at (secondStaff, 12_bp, 62)->getLengthBeats().inBeats() - .95) > 1.e-6
+        || ! check ("written.xml.includes('<type>eighth</type><dot/><dot/>')"))
+        return fail ("double-dotted written duration changes several voices while preserving MIDI lengths");
+    std::puts ("PASS N4.9 cross-region spanners and reopen, multi-staff cross-region paste and written rhythm");
+
     // N4: synthetic original recording, no installed commercial library
     // required. Exercise the same native bridge commands the palette sends.
     TemporaryFile sampleFile (".wav");
@@ -924,6 +1005,46 @@ int Window::runTest()
         || musical[0]["studioHairpinEnd"].toString().isNotEmpty())
         return fail ("deleting a score marking respects a newly recorded expression override");
     std::puts ("PASS N4.8 automatic expression regeneration, audible native routing and manual controller ownership");
+    performed.removeControllerEvent (*performedOverride, nullptr);
+    const auto splitTime = expressionEdit->tempoSequence.toTime (1_bp);
+    auto* expressionRight = dynamic_cast<te::MidiClip*> (voiceTrack->splitClip (*voice, splitTime));
+    if (! expressionRight) return fail ("split a native sampler passage inside the hairpin");
+    window.snapshot();
+    const auto later = std::find_if (window.rows.begin(), window.rows.end(), [&] (const auto& item)
+        { return item.clip == expressionRight->itemID && item.writtenId == musical[1]["studioScoreId"].toString(); });
+    if (later == window.rows.end() || ! issue ("span", musical[0], {}, "crescendo", later->id))
+        return fail ("apply a written crescendo across the native region split");
+    const auto nativeSeam = expressionRight->getContentBeatAtTime (splitTime);
+    const auto pointAtSeam = std::find_if (expressionRight->getSequence().getControllerEvents().begin(),
+        expressionRight->getSequence().getControllerEvents().end(), [&] (const auto* point)
+        { return point->getType() == 1 && point->getBeatPosition() == nativeSeam
+            && (bool) point->state["studioNotationGeneratedDynamics"]; });
+    if (pointAtSeam == expressionRight->getSequence().getControllerEvents().end()
+        || (*pointAtSeam)->getControllerValue() != (81 << 7) || manualGain->getControllerValue() != (96 << 7))
+        return fail ("own the correct authored cross-region seam level and preserve manual gain");
+    expressionEdit->dispatchPendingUpdatesSynchronously();
+    expressionTransport.ensureContextAllocated (true);
+    expressionTransport.setPosition (0_tp);
+    expressionTransport.play (false);
+    if (! wait ([&] { return expressionTransport.isPlaying(); }, 80))
+        return fail ("start automatic cross-region score dynamics");
+    expressionPlayback = expressionTransport.getCurrentPlaybackContext();
+    if (! expressionPlayback) return fail ("cross-region score dynamics playback context");
+    float splitQuiet = 0.f, splitLoud = 0.f;
+    for (int i = 0; i < 270; ++i)
+    {
+        buffer.clear(); midi.clear();
+        audio.processBlock (buffer, midi);
+        const auto beat = expressionEdit->tempoSequence.toBeats (expressionPlayback->getPosition()).inBeats();
+        if (beat > .15 && beat < .35) splitQuiet = jmax (splitQuiet, buffer.getRMSLevel (0, 0, blockSize));
+        if (beat > 2.15 && beat < 2.35) splitLoud = jmax (splitLoud, buffer.getRMSLevel (0, 0, blockSize));
+        if (i % 12 == 0) MessageManager::getInstance()->runDispatchLoopUntil (2);
+    }
+    expressionTransport.stop (false, false);
+    std::printf ("N4.9 native cross-region hairpin RMS pp %.6f ff %.6f\n", (double) splitQuiet, (double) splitLoud);
+    if (! std::isfinite (splitQuiet) || ! std::isfinite (splitLoud)
+        || splitQuiet < .0001f || splitLoud < splitQuiet * 1.6f)
+        return fail ("audible score-derived layer contrast survives clip boundaries");
     TemporaryFile arrangedFile (".tracktionedit");
     auto arranged = te::createEmptyEdit (engine, arrangedFile.getFile());
     const ScopeGuard restoreArrangement { [&] { roll.setClip (nullptr); shownEdit = expressionEdit.get(); window.watch (expressionEdit->state); } };

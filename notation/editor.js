@@ -240,7 +240,7 @@ function choose(id) {
         shown+(n.pitch!==n.displayedPitch?' / MIDI '+Score.name(n.pitch):'')+' · '+n.duration.toFixed(3)+' beats':
         'Select a performed note';
     $('spelling').value=n?.spelling||'';
-    $('written-duration').value=String(n?.writtenDuration||0);
+    $('reset-duration').disabled=!ScoreInteraction.selected().some(note=>note.writtenDuration>0);
     const binding=$('native-technique-binding');
     if(binding){
         const staff=written?.parts.find(p=>p.id===n?.part);
@@ -477,7 +477,8 @@ $('part').onchange=()=>{selectStaff($('part').value);markEntry();};
 $('pitch-view').onchange=()=>queue(async()=>{concert=$('pitch-view').value==='concert';await project(clip);});
 $('transpose').onchange=()=>send('transpose',{part:entryPart,value:Number($('transpose').value)});
 $('spelling').onchange=()=>{if($('event').value) send('spelling',{value:$('spelling').value});};
-$('written-duration').onchange=()=>{if($('event').value) send('writtenDuration',{value:$('written-duration').value});};
+$('write-duration').onclick=()=>ScoreInteraction.mark('writtenDuration',selectedDuration());
+$('reset-duration').onclick=()=>ScoreInteraction.mark('writtenDuration',0);
 $('part-view').onchange=()=>queue(async()=>{filter=$('part-view').value;await project(clip);});
 $('next').onclick=()=>queue(async()=>{await engine.selectNextChord();await highlight();});
 $('earlier').onclick=()=>ScoreInteraction.move(-.25);
@@ -532,7 +533,11 @@ function scorePartSounds([name,parts]) {
         choose.type='button';choose.textContent='Choose native preset…';
         choose.setAttribute('aria-label','Choose a native preset for '+label);
         choose.onclick=()=>send('chooseScorePreset',{template:name,partIndex});
-        row.append(details,choose);
+        const browse=document.createElement('button');
+        browse.type='button';browse.textContent='Browse Library…';
+        browse.setAttribute('aria-label','Browse the Studio Library for '+label);
+        browse.onclick=()=>send('browseScoreLibrary',{template:name,partIndex});
+        row.append(details,browse,choose);
         if(sound){
             const reset=document.createElement('button');
             reset.type='button';reset.textContent='Use Studio Synth';

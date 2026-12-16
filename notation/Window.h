@@ -6,6 +6,7 @@
 #include "StepInput.h"
 #include "Composition.h"
 #include <thread>
+#include <set>
 #include <juce_gui_extra/juce_gui_extra.h>
 
 namespace studio::notation
@@ -45,7 +46,7 @@ private:
         te::EditItemID clip;
         juce::ValueTree state;
         Note note;
-        juce::String id, writtenId;
+        juce::String id, writtenId, staff;
         te::MidiNote* instance = nullptr;
         int writtenAt = 0, writtenLength = 0, voice = -1;
     };
@@ -64,6 +65,8 @@ private:
         }
     };
     std::map<juce::String, std::map<int, juce::File>> scorePresets;
+    std::map<juce::String, ScoreInstruments> scoreLibraryPatches;
+    juce::Component::SafePointer<juce::DialogWindow> scoreLibraryWindow;
     std::unique_ptr<PendingScore> pendingScore;
     StudioPianoRoll& piano;
     CurrentEdit currentEdit;
@@ -77,6 +80,7 @@ private:
     juce::ValueTree watched, selected;
     std::vector<Source> sources;
     std::vector<Row> rows;
+    std::map<juce::String, std::vector<size_t>> rowsByWrittenId;
     juce::String revision, scoreScope;
     double origin = 0, length = 0;
     std::optional<double> lastBeat;
@@ -98,6 +102,8 @@ private:
     void startScore (const juce::var&);
     void finishScore (te::Edit&, const juce::var&, ScoreInstruments = {});
     void receive (const juce::var&);
+    const Row* spanEndpoint (const Row&, const juce::String& reference, const juce::String& home = {}) const;
+    void removeInboundSpans (const std::set<juce::String>&, juce::UndoManager&);
     void editSelection (te::Edit&, const juce::var&);
     void pasteSelection (te::Edit&, const juce::var&);
     void send (const char*, const juce::var&);

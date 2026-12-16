@@ -35,9 +35,19 @@ const ScoreInteraction = (() => {
             hostEcho=null;pendingSpan=null;
         }
         scope=packet.scope;
-        const active=new Set((packet.parts||[{notes:packet.notes||[]}]).flatMap(p=>p.notes.map(n=>n.id)));
-        selection.ids=new Set([...selection.ids].filter(id=>active.has(id)));
-        if(selection.anchor && !active.has(selection.anchor.id) && selection.anchor.id) selection.anchor=null;
+        const identifiers=new Map(), active=new Set();
+        const oldParts=new Map((clip?.parts||[]).flatMap(p=>p.notes.map(n=>[n.id,p.id])));
+        for(const p of packet.parts||[{notes:packet.notes||[]}]) for(const n of p.notes) {
+            active.add(n.id);
+            const key=p.id+'|'+n.id.slice(n.id.indexOf('/')+1);
+            identifiers.set(key,identifiers.has(key)?null:n.id);
+        }
+        const resolve=id=>active.has(id)?id:identifiers.get(oldParts.get(id)+'|'+id.slice(id.indexOf('/')+1));
+        selection.ids=new Set([...selection.ids].map(resolve).filter(Boolean));
+        if(selection.anchor?.id) {
+            const next=resolve(selection.anchor.id);
+            selection.anchor=next?{...selection.anchor,id:next}:null;
+        }
         if(drag && drag.revision!==packet.revision) cancelDrag();
         if(placement && placement.revision!==packet.revision) cancelPlacement();
     }
@@ -205,6 +215,8 @@ const ScoreInteraction = (() => {
         present(id);
     }
     function refreshSelection(id) {
+        if(selection.anchor?.id)
+            selection.anchor=written.events.find(n=>n.id===selection.anchor.id)||selection.anchor;
         if(pendingSpan) {
             const match=spans.find(s=>s.kind===pendingSpan.kind && s.first===pendingSpan.first && s.last===pendingSpan.last);
             if(match) {selection={...empty(),span:match.id};pendingSpan=null;}
@@ -289,7 +301,7 @@ const ScoreInteraction = (() => {
     const label=kind=>kind[0].toUpperCase()+kind.slice(1);
     const region=n=>n.id.includes('/')?n.id.slice(0,n.id.indexOf('/')):n.part;
     function validSpan(kind,a,b) {
-        return a && b && a.part===b.part && region(a)===region(b) && a.at<b.at &&
+        return a && b && a.part===b.part && a.at<b.at &&
             (kind!=='slur'||a.voice===b.voice) &&
             (kind!=='tie'||(a.voice===b.voice&&a.pitch===b.pitch&&a.end===b.at));
     }
@@ -300,7 +312,7 @@ const ScoreInteraction = (() => {
     }
     function placeSpan(kind,first,last,previous) {
         if(!validSpan(kind,first,last))
-            return statusText(kind==='tie'?'A tie needs adjacent notes with the same pitch and voice.':'Choose a later note in the same region and staff.');
+            return statusText(kind==='tie'?'A tie needs adjacent notes with the same pitch and voice.':'Choose a later note on the same staff.');
         pendingSpan={kind,first:first.id,last:last.id,revision:clip.revision};
         send('span',{kind,id:first.id,end:last.id,...(previous?{previous:previous.first}:{})});
     }
@@ -364,7 +376,7 @@ const ScoreInteraction = (() => {
         else if(drag.side==='end') b=next;
         else {
             const displacement=next.at-drag.pivot.at;
-            const candidates=written.events.filter(n=>n.part===span.part && region(n)===region(first));
+            const candidates=written.events.filter(n=>n.part===span.part);
             a=candidates.find(n=>n.at===first.at+displacement && n.voice===first.voice && n.pitch===first.pitch)
                 ||candidates.find(n=>n.at===first.at+displacement && n.voice===first.voice);
             b=candidates.find(n=>n.at===last.at+displacement && n.voice===last.voice && (span.kind!=='tie'||n.pitch===a?.pitch));
@@ -459,23 +471,25 @@ const ScoreInteraction = (() => {
     function copy(cut=false) {
         const targets=data();
         if(!targets.length) return statusText('Select notes or a passage to copy.');
-        const partIds=[...new Set(targets.map(n=>n.part))];
-        const start=Math.min(...targets.map(n=>n.start));
-        clipboard={parts:partIds.length,notes:targets.map(n=>({id:n.id,start:n.start-start,duration:n.duration,
+        const top=selection.range?.low??Math.min(...targets.map(n=>partIndex(n.part)));
+        const start=Math.min(selection.range?timeOf(selection.range.first):Infinity,...targets.map(n=>n.start));
+        clipboard=targets.map(n=>({id:n.id,staffOffset:partIndex(n.part)-top,start:n.start-start,duration:n.duration,
             pitch:n.pitch,velocity:n.velocity,written:n.written,spelling:n.spelling,entry:n.entry,
             writtenDuration:n.writtenDuration,art:n.art,dynamic:n.dynamic,hairpin:n.hairpin,hairpinEnd:n.hairpinEnd,
-            slurEnd:n.slurEnd,tieEnd:n.tieEnd}))};
+            slurEnd:n.slurEnd,tieEnd:n.tieEnd}));
         if(cut) remove();
         else statusText(`Copied ${targets.length} notes to the score clipboard.`);
     }
     function paste() {
         if(!clipboard) return statusText('Copy notes in the score first.');
-        if(clipboard.parts!==1) return statusText('Paste supports a passage from one staff at a time.');
         const current=data().at(0);
         const at=mode!=='select'?entryBeat:selection.range?timeOf(selection.range.first):current?.start;
         if(at===undefined) return statusText('Select the destination note or measure, or place the entry cursor.');
-        const part=mode!=='select'?entryPart:current?.part||selection.anchor?.part||entryPart;
-        send('pasteNotes',{part,start:at,notes:clipboard.notes});
+        const top=mode!=='select'?partIndex(entryPart):selection.range?.low??partIndex(current?.part||entryPart);
+        const part=written.parts[top]?.id;
+        const notes=clipboard.map(({staffOffset,...note})=>({...note,part:written.parts[top+staffOffset]?.id}));
+        if(!part || notes.some(n=>!n.part)) return statusText('Choose a destination with enough visible staves below it.');
+        send('pasteNotes',{part,start:at,notes});
     }
     function move(delta) {
         const ids=data().map(n=>n.id);
