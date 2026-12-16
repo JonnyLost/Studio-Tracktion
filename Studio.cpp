@@ -57,6 +57,7 @@ using namespace tracktion::literals;
 extern "C" void studioNoteRecentDocument (const char* path, bool directory);
 #endif
 #include "SamplerEditor.h"
+#include "SamplerAuthoring.h"
 #include "SamplerReviewCapture.h"
 #include "StudioSynth.h"
 #include "StudioSoundFont.h"
@@ -2917,7 +2918,7 @@ private:
     bool collapsedDockLinks = false;
     TextButton viewButton { "View..." }, inspectorButton { "Inspector" }, projectMenu { "Project..." },
                trackMenu { "Tracks..." }, dockMenu { "Layout..." };
-    te::Engine engine { std::make_unique<StudioPropertyStorage> ("Studio 0.1"), std::make_unique<StudioPluginWindows>(), std::make_unique<StudioRecordingBehaviour>() };
+    te::Engine engine { std::make_unique<StudioPropertyStorage> (studio::sampler::authoring::studioPrefsName), std::make_unique<StudioPluginWindows>(), std::make_unique<StudioRecordingBehaviour>() };
     studio::StudioEnvironmentWelcome environmentWelcome { engine.getPropertyStorage().getPropertiesFile() };
     ComboBox performanceMode;
     studio::InstrumentPerformance performance;
@@ -12037,11 +12038,25 @@ class StudioApplication final : public JUCEApplication
     };
 
 public:
-    const String getApplicationName() override { return "Studio"; }
+    const String getApplicationName() override { return isSamplerBundle() ? studio::sampler::authoring::name : "Studio"; }
     const String getApplicationVersion() override { return "0.2.0"; }
     bool moreThanOneInstanceAllowed() override { return false; }
     void initialise (const String& commandLine) override
     {
+       #if STUDIO_SPATIAL_TESTS
+        if (commandLine == "--studio-test-standalone-sampler" || commandLine == "--studio-test-sampler-bundle")
+        {
+            setApplicationReturnValue (commandLine == "--studio-test-sampler-bundle" && ! isSamplerBundle()
+                ? 9 : studio::sampler::authoring::roundTripTest());
+            quit();
+            return;
+        }
+       #endif
+        if (isSamplerBundle() || commandLine == "--studio-sampler")
+        {
+            samplerWindow = std::make_unique<studio::sampler::authoring::Window>();
+            return;
+        }
        #if STUDIO_SPATIAL_TESTS
         #if JUCE_MAC
         if (commandLine == "--studio-test-dls-playback")
@@ -12193,6 +12208,12 @@ public:
     }
     void anotherInstanceStarted (const String& commandLine) override
     {
+        if (samplerWindow != nullptr)
+        {
+            samplerWindow->setMinimised (false);
+            samplerWindow->toFront (true);
+            return;
+        }
         const auto files = studio::documents::parse (commandLine);
         for (const auto& file : files)
         {
@@ -12213,16 +12234,26 @@ public:
         appMenu.target = nullptr;
        #endif
         const auto started=Time::getMillisecondCounterHiRes();
+        samplerWindow.reset();
         window.reset();
         workflowTiming("Close: full window, Edit and engine destruction",started);
     }
     void systemRequestedQuit() override
     {
-        if (window != nullptr)
+        if (samplerWindow != nullptr)
+            samplerWindow->requestQuit();
+        else if (window != nullptr)
             static_cast<StudioView*> (window->getContentComponent())->requestQuit();
     }
 
 private:
+    static bool isSamplerBundle()
+    {
+        return File::getSpecialLocation (File::currentExecutableFile).getFileNameWithoutExtension()
+            == studio::sampler::authoring::executable;
+    }
+
+    std::unique_ptr<studio::sampler::authoring::Window> samplerWindow;
     StudioApplicationMenu appMenu;
     Array<File> startupDocuments;
     std::unique_ptr<Window> window;

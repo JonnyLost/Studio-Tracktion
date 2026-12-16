@@ -196,7 +196,7 @@ private:
 };
 }
 
-Editor::Editor (Plugin& p) : plugin (p)
+Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::move (library))
 {
     setLookAndFeel (&look);
     setName ("Studio Sampler");
@@ -301,8 +301,10 @@ Editor::Editor (Plugin& p) : plugin (p)
     build.setTooltip ("Edit individual recordings, keyboard mapping, groups and loops.");
     loadPreset.setButtonText ("Open");
     loadPreset.setTitle ("Open instrument");
-    savePreset.setButtonText ("Save");
+    savePreset.setButtonText (authoringLibrary == File() ? "Save" : "Save to Studio");
     savePreset.setTitle ("Save instrument");
+    if (authoringLibrary != File())
+        savePreset.setTooltip ("Save a native preset in Studio’s Imported Instruments folder. Recordings stay where they are.");
     articulationLabel.setText ("Articulation", dontSendNotification);
     articulationChoice.setTextWhenNothingSelected ("No articulation selected");
     articulationChoice.setTitle ("Available instrument articulations");
@@ -1284,9 +1286,28 @@ void Editor::paint (Graphics& g)
 void Editor::choose (bool presetFile, bool save, bool replace)
 {
     if (chooser) return;
+    auto destinationFolder = File::getSpecialLocation (File::userDocumentsDirectory);
+    if (save && authoringLibrary != File())
+    {
+        if (plugin.instrument().zones.empty())
+        {
+            setStatus ("Add recordings before saving an instrument.");
+            return;
+        }
+        if (const auto result = authoringLibrary.createDirectory(); result.failed())
+        {
+            setStatus (result.getErrorMessage());
+            return;
+        }
+        destinationFolder = authoringLibrary;
+    }
+    const auto legalName = File::createLegalFileName (plugin.instrument().name).trim();
+    const auto fileStem = legalName.isEmpty() ? String ("Studio Instrument") : legalName;
+    const auto suggested = authoringLibrary == File() ? destinationFolder.getChildFile (fileStem + ".studiosampler")
+                                                      : destinationFolder.getNonexistentChildFile (fileStem, ".studiosampler");
     chooser = std::make_unique<FileChooser> (presetFile ? (save ? "Save Studio Sampler preset" : "Load Studio preset, SFZ, EXS or sound bank")
                                                        : (replace ? "Locate sample" : "Load sample"),
-        save ? File::getSpecialLocation (File::userDocumentsDirectory).getChildFile (File::createLegalFileName (plugin.instrument().name) + ".studiosampler") : File(),
+        save ? suggested : File(),
         presetFile ? (save ? "*.studiosampler" : "*.studiosampler;*.sfz;*.sf2;*.sf3;*.dls;*.exs;*.gig;*.p1;*.p3;*.s1;*.s3;*.dspreset;*.dslibrary;*.nki") : (replace ? "*.wav;*.wave;*.aif;*.aiff;*.aifc;*.caf;*.flac" : "*.wav;*.wave;*.aif;*.aiff;*.aifc;*.caf;*.flac;*.sfz;*.sf2;*.sf3;*.dls;*.exs;*.gig;*.p1;*.p3;*.s1;*.s3;*.dspreset;*.dslibrary;*.nki"), true, false, this);
     const auto modeFlags = save ? FileBrowserComponent::saveMode | FileBrowserComponent::warnAboutOverwriting
                                 : FileBrowserComponent::openMode;
@@ -1320,10 +1341,20 @@ void Editor::choose (bool presetFile, bool save, bool replace)
                     return;
                 }
                 if (! save) { safe->startImport ({ file }, false, -1, true); return; }
+                if (safe->authoringLibrary != File())
+                {
+                    for (const auto& zone : safe->plugin.instrument().zones)
+                        if (! zone.mapping.sample || zone.problem.isNotEmpty() || ! zone.file.existsAsFile())
+                        {
+                            safe->setStatus ("Locate the missing recording before saving: " + zone.file.getFileName());
+                            return;
+                        }
+                }
                 const auto result = safe->plugin.savePreset (destination);
                 if (result.wasOk() && ! save) safe->selection = safe->initialZone();
                 safe->refresh();
                 if (result.failed()) safe->setStatus (result.getErrorMessage());
+                else if (safe->authoringLibrary != File()) safe->setStatus ("Saved: " + destination.getFileName());
             });
         });
 }

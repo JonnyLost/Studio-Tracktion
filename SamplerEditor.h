@@ -18,7 +18,7 @@ class Editor final : public NativeInstrumentEditor,
                      private juce::ListBoxModel
 {
 public:
-    explicit Editor (Plugin&);
+    explicit Editor (Plugin&, juce::File authoringLibrary = {});
     ~Editor() override;
     bool allowWindowResizing() override { return true; }
     juce::ComponentBoundsConstrainer* getBoundsConstrainer() override { return &limits; }
@@ -111,6 +111,7 @@ private:
     };
 
     Plugin& plugin;
+    juce::File authoringLibrary;
     StudioLookAndFeel look;
     juce::ComponentBoundsConstrainer limits;
     Page page = Page::perform, lastBuildPage = Page::mapping;
