@@ -1498,6 +1498,15 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             if (! v) { if (invalid.empty()) invalid = k + "=" + get (k); return fallback; }
             return *v;
         };
+        if(recovery&&recovery->gosExpression){
+            for(const auto* offset:{"note_offset","octave_offset"}){
+                if(has(offset)){
+                    const auto value=sfz::integer(get(offset));
+                    if(!value||*value!=0)
+                        return Result::fail(String(prefix+"GOS authored "+offset+" requires verified note-offset translation; no misleading review preset generated."));
+                }
+            }
+        }
         sfz::ModTranslation modulation;
         try{modulation=sfz::translateModulation(document,o,recovery&&recovery->gosExpression);}
         catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}

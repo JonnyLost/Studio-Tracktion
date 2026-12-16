@@ -361,11 +361,11 @@ void ImportWindow::chooseNativeGpo()
             choosePath("Choose original GOS_Samples folder (WAV hierarchy)",true,[this,installation](File wavs){
                 choosePath("Choose separate GOS native review output parent",true,[this,installation,wavs](File output){
                     const auto safe=Component::SafePointer<ImportWindow>(this);
-                    auto* dialog=new AlertWindow("Standalone GOS native translation",
-                        "Original GOS recordings will be verified directly. This creates review presets only, not a registered library. "
+                    auto* dialog=new AlertWindow("GOS4.5 — representative instrument pilot",
+                        "Convert seven registered test programs (both violin trills included). Original recordings will be verified directly. This creates review presets only, not a registered library. "
                         "Unsupported mappings may be blocked; review candidates can have documented approximations. Original files remain unchanged.",
                         MessageBoxIconType::NoIcon);
-                    dialog->addButton("Generate review candidates",1);
+                    dialog->addButton("Generate pilot review presets",1);
                     dialog->addButton("Strict mappings only",2);
                     dialog->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));
                     dialog->enterModalState(true,ModalCallbackFunction::create([safe,installation,wavs,output](int result){
@@ -452,7 +452,7 @@ void ImportWindow::startNativeGpo(File installation,File wavs,File conversionRep
     task=std::make_unique<Task>();auto* job=task.get();job->kind=Task::Kind::nativeGpo;
     job->worker=std::thread([job,installation,wavs,conversionReport,output,candidates,gos]{
         nativegpo::Summary summary;
-        const auto result=nativegpo::run({installation,wavs,conversionReport,output,gos},candidates,
+        const auto result=nativegpo::run({installation,wavs,conversionReport,output,gos,gos},candidates,
             job->progress.cancelled,job->progress.completed,job->progress.instrumentPercent,summary);
         job->report=summary.report;job->imported=summary.candidates;job->total=summary.programs;
         job->error=result.getErrorMessage();
@@ -462,9 +462,22 @@ void ImportWindow::startNativeGpo(File installation,File wavs,File conversionRep
             +"\nUnprocessed: "+String(summary.programs-summary.candidates-summary.blocked)
             +"\nOutput: "+summary.directory.getFullPathName()
             +"\nReview the compatibility report before library assembly. No factory registration performed.");
+        if(gos&&summary.report.existsAsFile()){
+            if(const auto report=XmlDocument::parse(summary.report)){
+                if(const auto* rows=report->getChildByName("PROGRAMS")){
+                    for(const auto* row:rows->getChildIterator()){
+                        const auto name=row->getStringAttribute("name");
+                        if(row->getStringAttribute("status")=="review-candidate")
+                            job->installed.add(name+"\n"+summary.directory.getChildFile(row->getStringAttribute("preset")).getFullPathName());
+                        else if(const auto* error=row->getChildByName("ERROR"))
+                            job->installed.add(name+" — BLOCKED\n"+error->getAllSubText());
+                    }
+                }
+            }
+        }
         job->done.store(true,std::memory_order_release);
     });
-    status.setText(gos?"Translating standalone GOS review programs...":"Translating Garritan Standard bank programs...",dontSendNotification);
+    status.setText(gos?"Translating seven GOS4.5 pilot programs...":"Translating Garritan Standard bank programs...",dontSendNotification);
     refreshButtons();startTimer(100);
 }
 

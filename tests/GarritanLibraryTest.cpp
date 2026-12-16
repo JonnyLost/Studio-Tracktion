@@ -610,6 +610,38 @@ int runLibraryTest()
         std::puts("GOS4: scoped bank normalization, ordered definitions and duplicate provenance.");
     }
     {
+        // GOS4.5 pilot selection is tested independently of privately owned WAVs.
+        const std::array<std::pair<const char*,const char*>,7> expected{{
+            {"Violins 1/Violins 1 Long Bows/Violins 1 SusV","../../Instruments/Violins 1/1st Vln SusV.sfz"},
+            {"Violins 1/Violins 1 Additional Techniques/Violins 1 Trills Half","../../Instruments/Violins 1/1st Vln Trills_Half.sfz"},
+            {"Violins 1/Violins 1 Additional Techniques/Violins 1 Trills Whole","../../Instruments/Violins 1/1st Vln Trills_Whole.sfz"},
+            {"Basses/Basses Lite/Basses Sus Lite Looped","../../Instruments/Basses/Basses Lite Sus.sfz"},
+            {"Violins 1/Violins 1 Short Bows/Violins 1 Sul Tasto Alt 9","../../Instruments/Violins 1/Violins 1 Round Robin alt bow emulation 9 robins.sfz"},
+            {"Full Strings/Full Strings Long/Full Strings Gentle 2","../../Instruments/Ashif Hollywood Strings/Full Strings Gentle 2.sfz"},
+            {"Combos/Violins and Cellos Rich","../../Instruments/Combos/Violins and Cellos.sfz"}
+        }};
+        std::vector<nativegpo::Program> entries;
+        for(const auto& [name,path]:expected){
+            nativegpo::Program p;p.entry.name=name;p.entry.path=path;entries.push_back(p);
+        }
+        nativegpo::Program other;other.entry.name="Unselected";entries.push_back(other);
+        std::reverse(entries.begin(),entries.end());
+        const auto pilot=nativegpo::selectGosPilot(entries);
+        if(pilot.size()!=expected.size())return fail("GOS4.5 exact pilot count");
+        for(std::size_t i=0;i<pilot.size();++i)
+            if(pilot[i].entry.name!=expected[i].first)return fail("GOS4.5 deterministic pilot order");
+        auto rejects=[](const auto& rows){
+            try{(void)nativegpo::selectGosPilot(rows);return false;}
+            catch(const std::exception&){return true;}
+        };
+        auto missing=entries;missing.pop_back();
+        auto duplicate=entries;duplicate.push_back(entries.back());
+        auto wrong=entries;wrong.back().entry.path="../../Instruments/Wrong.sfz";
+        if(!rejects(missing)||!rejects(duplicate)||!rejects(wrong))
+            return fail("GOS4.5 missing, duplicate or changed pilot identity rejection");
+        std::puts("GOS4.5: seven exact pilot identities, deterministic ordering and fail-closed selection.");
+    }
+    {
         const auto install=sandbox.getChildFile("Synthetic standalone GOS");
         const auto defs=install.getChildFile("Instruments");
         const auto banks=install.getChildFile("Banks").getChildFile("Standard");

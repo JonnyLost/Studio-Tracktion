@@ -6,7 +6,7 @@ namespace studio::nativegpo
 {
 using namespace juce;
 namespace fs=std::filesystem;
-struct Inputs { File installation,wavs,conversionReport,outputParent; bool gos=false; };
+struct Inputs { File installation,wavs,conversionReport,outputParent; bool gos=false; bool gosPilot=false; };
 struct Summary { File directory,report; int banks=0,programs=0,candidates=0,blocked=0,verified=0; };
 inline void require(bool good,const char* message){if(!good)throw std::runtime_error(message);}
 inline bool sha(const String& s){
@@ -364,6 +364,30 @@ inline std::vector<Program> programs(const File& root,const std::atomic<bool>& c
     require(bankCount>0&&!result.empty(),"No Standard bank programs found.");
     return result;
 }
+// Exact registered program identity from the standalone Standard bank.
+// Both trills are included so the pilot exercises all eight float recordings.
+// The unregistered Basses Lite KS definition is not invented as a bank entry.
+inline std::vector<Program> selectGosPilot(const std::vector<Program>& all){
+    const std::array<std::pair<const char*,const char*>,7> wanted{{
+        {"Violins 1/Violins 1 Long Bows/Violins 1 SusV","../../Instruments/Violins 1/1st Vln SusV.sfz"},
+        {"Violins 1/Violins 1 Additional Techniques/Violins 1 Trills Half","../../Instruments/Violins 1/1st Vln Trills_Half.sfz"},
+        {"Violins 1/Violins 1 Additional Techniques/Violins 1 Trills Whole","../../Instruments/Violins 1/1st Vln Trills_Whole.sfz"},
+        {"Basses/Basses Lite/Basses Sus Lite Looped","../../Instruments/Basses/Basses Lite Sus.sfz"},
+        {"Violins 1/Violins 1 Short Bows/Violins 1 Sul Tasto Alt 9","../../Instruments/Violins 1/Violins 1 Round Robin alt bow emulation 9 robins.sfz"},
+        {"Full Strings/Full Strings Long/Full Strings Gentle 2","../../Instruments/Ashif Hollywood Strings/Full Strings Gentle 2.sfz"},
+        {"Combos/Violins and Cellos Rich","../../Instruments/Combos/Violins and Cellos.sfz"}
+    }};
+    std::vector<Program> result;
+    for(const auto& [name,path]:wanted){
+        const auto matches=std::count_if(all.begin(),all.end(),[&](const auto& p){return p.entry.name==name;});
+        require(matches==1,"GOS4.5 pilot program missing or ambiguous in Standard bank.");
+        const auto it=std::find_if(all.begin(),all.end(),[&](const auto& p){return p.entry.name==name;});
+        require(key(sfz::path(it->entry.path.toStdString()))==key(sfz::path(path)),
+            "GOS4.5 pilot program definition differs from inspected bank.");
+        result.push_back(*it);
+    }
+    return result;
+}
 inline String sourceId(const File& root,const Program& p){
     return p.bank.getRelativePathFrom(root)+":"+p.entry.id;
 }
@@ -373,6 +397,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         in.installation=canonicalDirectory(in.installation);in.wavs=canonicalDirectory(in.wavs);in.outputParent=canonicalDirectory(in.outputParent);
         require(recovery::separateDestination(in.installation,in.outputParent)&&recovery::separateDestination(in.wavs,in.outputParent),"Choose an output directory separate from both source trees.");
         const bool gos=in.gos;
+        require(!in.gosPilot||gos,"GOS pilot requires standalone GOS mode.");
         bool gpo5=false;
         String reportHash;
         Recordings recordings;
@@ -386,17 +411,21 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
             recordings=readReport(in.conversionReport,&gpo5);
             require(recovery::checksum(in.conversionReport,cancelled)==reportHash,"Conversion report changed during read.");
         }
-        auto list=programs(in.installation,cancelled,summary.banks,gpo5,gos);summary.programs=int(list.size());
+        auto list=programs(in.installation,cancelled,summary.banks,gpo5,gos);
+        const auto bankProgramCount=int(list.size());
+        if(in.gosPilot)list=selectGosPilot(list);
+        summary.programs=int(list.size());
         const auto defs=in.installation.getChildFile("Instruments");
         const auto definitionIndex=indexFiles(defs,cancelled);
         require(!cancelled.load(),"Cancelled before creating output.");
-        summary.directory=in.outputParent.getChildFile(String(gos?"GOS4 Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
+        summary.directory=in.outputParent.getChildFile(String(in.gosPilot?"GOS4.5 Pilot ":gos?"GOS4 Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
-        XmlElement report(gos?"STUDIO_GOS4_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",gos?"Standalone GOS review":"Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?"GOS4.3":gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
+        XmlElement report(gos?"STUDIO_GOS4_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.gosPilot?"GOS4.5 seven-program pilot":gos?"Standalone GOS review":"Standard only");
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?"GOS4.5":gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
         report.setAttribute("sourceRoot",in.installation.getFullPathName());report.setAttribute("wavRoot",in.wavs.getFullPathName());
         report.setAttribute("bankCount",summary.banks);report.setAttribute("programCount",summary.programs);
+        if(gos){report.setAttribute("bankProgramCount",bankProgramCount);report.setAttribute("pilot",in.gosPilot);}
         report.setAttribute("reviewCandidatesApproved",allowReviewCandidates);
         auto* rows=report.createNewChildElement("PROGRAMS");
         auto* used=report.createNewChildElement("VERIFIED_RECORDINGS");
@@ -757,6 +786,10 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 row->setAttribute("presetSha256",studio::recovery::checksum(target,cancelled));
                 row->setAttribute("regions",int(instrument.zones.size()));row->setAttribute("groups",int(instrument.groups.size()));
                 row->setAttribute("recordings",int(programRecordings.size()));
+                if(in.gosPilot){
+                    row->setAttribute("auditionStatus","pending-owner");
+                    // Readable names are report metadata; hash-based filenames remain stable.
+                }
                 auto* refs=row->createNewChildElement("RECORDINGS");for(const auto& k:programRecordings)refs->createNewChildElement("REF")->setAttribute("source",k);
                 auto* deps=row->createNewChildElement("DEPENDENCIES");for(const auto& [file,hash]:dependencies){auto* dep=deps->createNewChildElement("FILE");dep->setAttribute("path",file.getRelativePathFrom(in.installation));dep->setAttribute("sha256",hash);}
                 ++summary.candidates;

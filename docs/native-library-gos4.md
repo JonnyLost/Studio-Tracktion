@@ -83,3 +83,32 @@ crossfade/legato response require owner comparison. Synthetic integration
 and engine fixtures cover CC104 defaults, pressure vibrato and envelope
 route persistence, per-channel explicit zero, reset, and invalid defaults.
 Real GOS conversion and listening remain pending.
+
+## GOS4.5 — representative pilot (owner validation pending)
+
+The native translator UI now selects seven exact registered Standard-bank
+programs: Violins 1 SusV, Violins 1 Trills Half, Violins 1 Trills Whole,
+Basses Sus Lite Looped, Violins 1 Sul Tasto Alt 9, Full Strings Gentle 2,
+and Violins and Cellos Rich. Both trill patches are included to exercise
+all eight originally unsupported float WAVs. Basses Lite KS is an unregistered
+SFZ in this archive and is deferred; the registered looped bass is substituted.
+The pilot selects exact name and definition pairs in deterministic order and
+rejects missing, duplicate or changed registrations. It writes a separate
+GOS4.5 Pilot folder, a report with selected and total bank counts, explicit
+pending-owner audition state, and candidate/blocked outcomes. UI results
+include original names and exact native preset paths. No catalog registration,
+assembly, copying or modification of the originals. The remaining programs
+are not converted by the UI pilot. Nonzero note_offset and octave_offset are
+blocked rather than silently ignored: Sul Tasto Alt 9 and Violins and Cellos
+Rich are known to use these controls and require semantic translation before
+acceptance. The pilot is a diagnostic gate, not a promise of seven playable
+presets. Tests cover exact selection and existing GOS conversion fixtures.
+
+Owner workflow: open Instrument Importer, GPO4 / GPO5 / GOS Native Translator,
+select the installation containing Banks and Instruments, select original
+GOS_Samples, choose a separate output parent, Generate pilot review presets.
+Return Translation Report.xml even if programs are blocked. Open successful
+.studiosampler candidates in the native Sampler preset loader and audition
+against original GOS where available: pitch, key/velocity range, note-on/off,
+CC1 sweep, pressure vibrato where supported, sustain/legato, stereo, loops and
+repeat notes; test project save/reopen. No full-library approval yet.
