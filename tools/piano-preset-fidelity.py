@@ -14,6 +14,7 @@ import wave
 import xml.etree.ElementTree as ET
 
 SHAPES = ("sfzAttackShape", "sfzDecayShape", "sfzReleaseShape")
+CONTROLS = ("sfzPianoControls", "sfzPianoRelease", "sfzPianoCrossfadeDepth")
 TIMES = ("sfzAttack", "sfzHold", "sfzDecay", "sfzSustain", "sfzRelease")
 MAPPING = ("folder", "root", "low", "high", "soft", "hard", "start", "end",
            "loop", "loopStart", "loopEnd", "oneShot", "group", "sequenceLength",
@@ -124,6 +125,9 @@ def repair(original_path, report_path, output):
                     raise ValueError("Invalid reviewed envelope shape")
                 zone.set(field, source.attrib[field])
                 changed += int(shape != 0)
+        for field in CONTROLS:
+            if field in source.attrib:
+                zone.set(field, source.attrib[field])
         # Only lift the old translator's cap. Keep any other user duration.
         if (float(zone.get("sfzDecay", "0")) == 100 and float(source.get("sfzDecay", "0")) > 100
                 and "sfzDecayShape" in source.attrib):
@@ -132,6 +136,8 @@ def repair(original_path, report_path, output):
         zone.set("file", str(existing_wav))
     if not changed:
         raise ValueError("Review supplied no shaped stages")
+    if "pianoDecayTimes" in candidate.attrib:
+        original.set("pianoDecayTimes", candidate.attrib["pianoDecayTimes"])
     original.set("version", "21")
     with tempfile.NamedTemporaryFile(dir=output.parent) as temp:
         ET.ElementTree(original).write(temp, encoding="utf-8", xml_declaration=True)
@@ -145,10 +151,11 @@ def compare(first, second):
         root = preset(path)
         by_recording = Counter()
         by_mapping = Counter()
+        group_metadata = groups(root)
         for zone in root.findall("ZONE"):
             pcm = decoded_sha(wav_path(zone, path.parent))
             by_recording[pcm] += 1
-            group = groups(root).get(zone.get("folder"), {})
+            group = group_metadata.get(zone.get("folder"), {})
             programming = tuple(sorted((k, v) for k, v in zone.attrib.items() if k not in ("file", "relative", "folder")))
             by_mapping[(pcm, programming, tuple(sorted(group.items())))] += 1
         return by_recording, by_mapping

@@ -291,6 +291,11 @@ bool validStartRange (const Zone& zone) noexcept
 
 namespace
 {
+float pianoTailAmplitude (float volume)
+{
+    return volume < 1.f ? 0.f : amplitude (-15.f * (1.f - volume / 127.f));
+}
+
 float shapedLevel (float start, float end, double progress, float shape) noexcept
 {
     const auto time = static_cast<float> (std::min (progress, 1.0));
@@ -302,6 +307,9 @@ float shapedLevel (float start, float end, double progress, float shape) noexcep
 bool validMapping (const Zone& z) noexcept
 {
     const auto shapeValid = [] (float x) { return std::isfinite (x) && std::abs (x) <= 25.f; };
+    if (! std::isfinite (z.sfz.pianoCrossfadeDepth) || z.sfz.pianoCrossfadeDepth < 0
+        || z.sfz.pianoCrossfadeDepth > 2 || (! z.sfz.pianoControls && (z.sfz.pianoReleaseSample || z.sfz.pianoCrossfadeDepth != 0))
+        || (! z.sfz.enabled && z.sfz.pianoControls)) return false;
     if (! shapeValid (z.sfz.shape.attack) || ! shapeValid (z.sfz.shape.decay)
         || ! shapeValid (z.sfz.shape.release) || (! z.sfz.enabled && z.sfz.shape.active())) return false;
     if(!std::all_of(z.sfz.releaseDecay.begin(),z.sfz.releaseDecay.end(),[](float v){return std::isfinite(v)&&v>=0&&v<=200;}))return false;
@@ -361,6 +369,11 @@ void Engine::use (const Bank& next) noexcept
     bank = &next;
     settings = next.settings;
     settings.polyphony=std::clamp(settings.polyphony,1,maxVoices);
+    const auto knob = [] (float value, float fallback) { return std::isfinite (value) ? std::clamp (value, 0.f, 127.f) : fallback; };
+    settings.pianoReleaseVolume = knob (settings.pianoReleaseVolume, 127.f);
+    settings.pianoReleaseDecay = knob (settings.pianoReleaseDecay, 44.f);
+    settings.pianoCrossfade = knob (settings.pianoCrossfade, 63.5f);
+    settings.pianoDynamicRange = knob (settings.pianoDynamicRange, 63.5f);
     anySolo = next.hasSoloGroup;
     if (!next.indexed)
     {
@@ -397,7 +410,10 @@ float Engine::modulationValue(const ModRoute& r,const Voice& v,const Channel& c)
     else if(r.source==129)value=int(std::lround(c.pressure*127));
     else if(r.source==130)value=c.polyPressure[static_cast<std::size_t>(v.note)];
     else if(c.received.test(static_cast<std::size_t>(r.source)))value=c.cc[static_cast<std::size_t>(r.source)];
-    return modCurve(r,value);
+    const auto result = modCurve (r, value);
+    if (v.sfz.pianoControls && r.source == 131 && r.target == modVolume)
+        return result * std::lerp (.67f, 1.33f, settings.pianoDynamicRange / 127.f);
+    return result;
 }
 
 void Engine::release (Voice& voice) noexcept
@@ -420,6 +436,8 @@ void Engine::release (Voice& voice) noexcept
     }
     // A very short source envelope can click on a nonzero waveform.
     // Preserve longer releases and keyboard/percussion behavior.
+    if (voice.sfz.pianoControls && ! voice.sfz.pianoReleaseSample)
+        programmed = std::max (0., programmed + voice.sfz.pianoCrossfadeDepth * (settings.pianoCrossfade / 63.5f - 1.f));
     const double duration=voice.orchestral?std::max(.005,programmed):programmed;
     const double frames = std::max (1.0, duration * outputRate);
     voice.releaseStep = static_cast<float> (voice.level / frames);
@@ -445,6 +463,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
 {
     if (! zone.sample || !validStartRange(zone) || zone.sample->frameCount() < 2 || zone.start < 0 || zone.start >= zone.sample->frameCount()
         || zone.end < 0 || (zone.end && (zone.end <= zone.start || zone.end > zone.sample->frameCount()))) return;
+    if (zone.sfz.pianoReleaseSample && settings.pianoReleaseVolume < 1.f) return;
     // Source-group limits are independent of the native articulation folders,
     // sequence IDs and choke IDs. Apply a bounded short fade to the oldest
     // matching live voice, leaving unrelated channels/groups and natural
@@ -538,6 +557,20 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
         voice->sfz.sustain=std::clamp(voice->sfz.sustain+voice->modValues[modSustain]*.01f,0.f,1.f);
         for(int i=0;i<modLfos;++i)voice->modLfoState[i].reset(p.lfos[i],std::uint32_t(voice->age*2654435761u+unsigned(i)+1));
         for(int i=0;i<modEnvelopes;++i)voice->modEgState[i].reset(std::clamp(voice->modValues[egParam(i,4)],-1.f,1.f));
+    }
+    if (voice->sfz.pianoReleaseSample)
+    {
+        voice->sfz.attack = std::max (0.f, voice->sfz.attack
+            + voice->sfz.pianoCrossfadeDepth * (settings.pianoCrossfade / 63.5f - 1.f));
+        if (settings.pianoDecayAvailable)
+        {
+            const auto control = static_cast<std::size_t> (settings.pianoReleaseDecay);
+            const auto next = std::min (control + 1, std::size_t { 127 });
+            const auto duration = std::lerp (settings.pianoDecayTimes[control], settings.pianoDecayTimes[next],
+                                             settings.pianoReleaseDecay - static_cast<float> (control));
+            voice->sfz.decay = std::clamp (voice->sfz.decay + duration - settings.pianoDecayTimes[44], 0.f, 100.f);
+        }
+        voice->pianoTailGain = pianoTailAmplitude (settings.pianoReleaseVolume);
     }
     if(zone.sfz.enabled&&zone.sfz.cc1GainEnabled){
         const auto& state=channels[static_cast<std::size_t>(channel)];
@@ -940,6 +973,7 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
         const float panL = v.sfz.enabled&&!v.sfz.timbre.panWidth ? 1.0f - std::max (0.0f, v.sfz.pan / 100.0f) : 1.0f;
         const float panR = v.sfz.enabled&&!v.sfz.timbre.panWidth ? 1.0f + std::min (0.0f, v.sfz.pan / 100.0f) : 1.0f;
         const float gain = v.velocityGain * instrumentGain * channel.volume * channel.expression;
+        const float tailGain = v.sfz.pianoReleaseSample ? pianoTailAmplitude (settings.pianoReleaseVolume) : 1.f;
         const bool dynamicGain=v.sfz.enabled&&v.sfz.cc1GainEnabled;
         const int controller=channel.modulationReceived?channel.cc[1]:v.sfz.cc1Default;
         const float targetGain=dynamicGain?v.sfz.cc1Gain[static_cast<std::size_t>(controller)]:1.0f;
@@ -1083,7 +1117,9 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
             }
             const auto endFade = v.loop ? 1.0 : std::min (1.0, (length - v.position) / (32 * advance));
             if(dynamicGain)v.controllerGain+=gainSlew*(targetGain-v.controllerGain);
-            const auto level = v.level * gain * v.controllerGain * modGain * v.pianoGain * static_cast<float> (endFade);
+            if (v.pianoTailGain != tailGain)
+                v.pianoTailGain += std::clamp (tailGain - v.pianoTailGain, -overlapStep, overlapStep);
+            const auto level = v.level * gain * v.controllerGain * modGain * v.pianoGain * v.pianoTailGain * static_cast<float> (endFade);
             float l = 0, r = 0;
             if (! stream)
             {

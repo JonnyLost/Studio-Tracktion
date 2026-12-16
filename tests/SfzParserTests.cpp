@@ -7,6 +7,15 @@
 using namespace studio::sfz;
 int main()
 {
+    {
+        studio::sfz::Document program;
+        program.curves[10] = { { "v000", ".5" }, { "v040", "2.7" }, { "v060", "4.4" }, { "v127", "8" } };
+        const auto decay = studio::sfz::pianoReleaseDecayCurve (program);
+        assert (decay && std::abs ((*decay)[44] - 3.05f) < 1.e-5f && std::abs ((*decay)[127] - 8.01f) < 1.e-5f);
+        program.curves[10].erase ("v127");
+        assert (! studio::sfz::pianoReleaseDecayCurve (program));
+    }
+
     const Path main = "/library/main.sfz";
     std::map<Path, std::string> fixtures {
         { main, R"sfz(

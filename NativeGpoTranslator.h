@@ -208,17 +208,18 @@ inline Result prepareReviewedPiano(sfz::Document& d,int expectedRegions)
             const auto decay=numeric("eg01_time3",0,150);
             const auto mode=sfz::get(o,"loop_mode");
             require(mode=="loop_continuous"||mode=="one_shot"||mode=="no_loop","Unexpected piano sample loop mode.");
-            double release=.001, releaseShape=0;
+            double release=.001, releaseShape=0, crossfadeDepth=0;
             if(o.count("eg01_time4")){
                 release=numeric("eg01_time4",0,4);
-                numeric("eg01_time4_oncc258",0,2);releaseShape=numeric("eg01_shape4",-25,0);
+                crossfadeDepth=numeric("eg01_time4_oncc258",0,2);releaseShape=numeric("eg01_shape4",-25,0);
             }else require(mode=="one_shot"&&!o.count("eg01_time4_oncc258")&&!o.count("eg01_shape4"),"Missing piano release envelope.");
             const auto lo=sfz::note(sfz::get(o,"lokey")),hi=sfz::note(sfz::get(o,"hikey"));
             const auto vl=sfz::integer(sfz::get(o,"lovel")),vh=sfz::integer(sfz::get(o,"hivel"));
             require(lo&&hi&&*lo==*hi&&*lo>=21&&*lo<=108&&vl&&vh&&*vl>=2&&*vh<=127&&*vl<=*vh
                 &&coverage.emplace(*lo,*vl,*vh).second&&!sfz::get(o,"sample").empty(),"Unexpected piano key/velocity coverage.");
             require(!o.count("volume_oncc131")&&!o.count("ampeg_attack")&&!o.count("ampeg_release")
-                &&!o.count("ampeg_attack_shape")&&!o.count("ampeg_decay_shape")&&!o.count("ampeg_release_shape"),
+                &&!o.count("ampeg_attack_shape")&&!o.count("ampeg_decay_shape")&&!o.count("ampeg_release_shape")
+                &&!o.count("studio_piano_xfade")&&!o.count("studio_piano_tail"),
                 "Conflicting piano native mapping.");
             // Only the exact inspected opcode family can be removed. Unknown
             // variants fail closed rather than silently changing behavior.
@@ -236,6 +237,7 @@ inline Result prepareReviewedPiano(sfz::Document& d,int expectedRegions)
             o["ampeg_decay"]=std::to_string(decay);
             o["ampeg_decay_shape"]="-11";
             o["ampeg_release_shape"]=std::to_string(releaseShape);
+            o["studio_piano_xfade"]=std::to_string(crossfadeDepth);
             o["ampeg_sustain"]=level==0?"0":"100";
             o["ampeg_release"]=std::to_string(release);
             o["polyphony"]="128";
@@ -250,7 +252,7 @@ inline Result prepareReviewedPiano(sfz::Document& d,int expectedRegions)
             require(next==128&&layers==expectedRegions/88,"Unexpected piano velocity layer count.");
         }
         d.regions=std::move(regions);d.curves[8]=std::move(curve);
-        d.warnings.insert("NL7.4.7 review: source dB velocity curve mapped to native strike-velocity modulation. Dynamic Range and Release Length fixed at authored midpoint; controls 258/259 are not yet adjustable.");
+        d.warnings.insert("NL7.4.7 review: source dB velocity curve mapped to native strike-velocity modulation. Release Crossfade and Dynamic Range start at the authored midpoint.");
         d.warnings.insert("P1.1 piano review: retained original attack, hold, decay, sustain and release timing and signed stage shapes. Studio uses its native signed power curve; verify ARIA response. Source voice quota and native restrike retained.");
         return Result::ok();
     }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
@@ -303,7 +305,8 @@ inline Result prepareReviewedConcertD(sfz::Document& d,int layers=9)
             n("eg06_shape2",-11,-11);n("eg06_time2",.01,.01);
             exact("eg06_time1_curvecc258","1");exact("eg06_time2_curvecc257","10");exact("eg06_time2_oncc257","1");
             const double attack=n("eg06_time1",.001,1);
-            n("eg06_time1_oncc258",0,1);
+            const double crossfadeDepth=n("eg06_time1_oncc258",0,1);
+            require(!o.count("studio_piano_xfade")&&!o.count("studio_piano_tail"),"Conflicting Concert D native control mapping.");
             n("rt_decay1",0,200);n("rt_decay2",0,200);n("rt_decay3",0,200);
             n("rt_decay1_time",0,200);n("rt_decay2_time",0,200);
             const auto lo=sfz::note(sfz::get(o,"lokey")),hi=sfz::note(sfz::get(o,"hikey"));
@@ -324,6 +327,8 @@ inline Result prepareReviewedConcertD(sfz::Document& d,int layers=9)
             o["ampeg_attack"]=std::to_string(attack);
             o["ampeg_decay"]=std::to_string(releaseDecayTime);
             o["ampeg_decay_shape"]="-11";
+            o["studio_piano_xfade"]=std::to_string(crossfadeDepth);
+            o["studio_piano_tail"]="1";
             o["ampeg_sustain"]="0";o["ampeg_release"]="0.005";
             tails.push_back(std::move(region));
         }
@@ -340,7 +345,7 @@ inline Result prepareReviewedConcertD(sfz::Document& d,int layers=9)
         d.regions.insert(d.regions.end(),std::make_move_iterator(tails.begin()),std::make_move_iterator(tails.end()));
         d.curves[8]=std::move(up.curves[8]);
         d.warnings.insert(up.warnings.begin(),up.warnings.end());
-        d.warnings.insert("NL7.4.8: both pedal attack cohorts and all release regions preserved. Release attenuation uses the three authored dB/sec segments and elapsed time from the latest strike to damper closure. Release Volume=127, Release Decay=44, Release Xfade=63.5 and Dynamic Range=63.5 fixed at source defaults; release envelope keeps source timing and signed shape. Exact ARIA voice stealing and retrigger behavior require audition.");
+        d.warnings.insert("NL7.4.8: both pedal attack cohorts and all release regions preserved. Release attenuation uses the three authored dB/sec segments and elapsed time from the latest strike to damper closure. Release Volume, Release Crossfade and Dynamic Range start at source defaults. Release Decay remains at source value 44; the release envelope keeps its signed shape. Exact ARIA voice stealing and retrigger behavior require audition.");
         return Result::ok();
     }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
 }

@@ -222,6 +222,30 @@ inline bool neutralChoke(const Document& d)
              values[i]=lo->second+(hi->second-lo->second)*double(i-lo->first)/double(hi->first-lo->first);
      return values;
  }
+ // Curve 10 on the audited Concert D has values in seconds. Only
+ // expose its control when the local source defines the full range.
+ inline std::optional<std::array<float, 128>> pianoReleaseDecayCurve (const Document& document)
+ {
+     const auto found = document.curves.find (10);
+     if (found == document.curves.end() || document.ambiguousCurves.count (10)) return {};
+     std::map<int, double> points;
+     for (const auto& [key, raw] : found->second)
+     {
+         if (key == "curve_index") continue;
+         const auto index = key.starts_with ("v") ? integer (std::string_view (key).substr (1)) : std::nullopt;
+         const auto seconds = number (raw);
+         if (! index || *index < 0 || *index > 127 || ! seconds || *seconds < 0 || *seconds > 99.99
+             || ! points.emplace (*index, *seconds).second) return {};
+     }
+     if (! points.count (0) || ! points.count (127)) return {};
+     std::array<float, 128> result {};
+     for (auto lower = points.begin(), upper = std::next (lower); upper != points.end(); ++lower, ++upper)
+         for (int i = lower->first; i <= upper->first; ++i)
+             result[static_cast<std::size_t> (i)] = static_cast<float> (.01
+                 + std::lerp (lower->second, upper->second, double (i - lower->first) / (upper->first - lower->first)));
+     return result;
+ }
+
  inline Cc1Gain cc1Gain(const Document& d,const Opcodes& o,bool fallback,bool musicalDynamics=false,bool garritanFluteExpression=false)
  {
      Cc1Gain result;

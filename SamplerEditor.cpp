@@ -455,6 +455,21 @@ Editor::Editor (Plugin& p) : plugin (p)
     attack.slider.setSkewFactorFromMidPoint (80);
     decay.slider.setSkewFactorFromMidPoint (200);
     release.slider.setSkewFactorFromMidPoint (250);
+    setup (pianoVolume, "Release volume", 0, 100, 1, "%", setSetting (&Settings::pianoReleaseVolume, 1.27));
+    setup (pianoDecay, "Release decay", 0, 100, 1, "%", setSetting (&Settings::pianoReleaseDecay, 1.27));
+    const auto onPianoMacro = [this] (float Settings::* member, double midpoint, double scale)
+    {
+        return [this, member, midpoint, scale] (double value)
+        {
+            auto settings = plugin.instrument().settings;
+            settings.*member = static_cast<float> (63.5 + (value - midpoint) * scale);
+            plugin.editSettings (settings);
+        };
+    };
+    setup (pianoCrossfade, "Release crossfade", -100, 100, 1, "%", onPianoMacro (&Settings::pianoCrossfade, 0, .635));
+    setup (pianoRange, "Dynamic range", 67, 133, 1, "%", onPianoMacro (&Settings::pianoDynamicRange, 100, 127. / 66.));
+    pianoDecay.slider.setTooltip ("Changes the decay of the recorded damper-release layer using the source instrument curve.");
+    pianoRange.slider.setTooltip ("Scales the original velocity-to-volume curve while retaining the recorded velocity layers.");
     setup (gain, "Volume", -60, 12, 0.1, " dB", setSetting (&Settings::gainDb));
     setup (tune, "Tune", -24, 24, 0.1, " st", setSetting (&Settings::semitones));
     setup (voices, "Maximum voices", 1, maxVoices, 1, {}, setSetting (&Settings::polyphony));
@@ -732,6 +747,12 @@ void Editor::refresh()
         decay.slider.setSkewFactorFromMidPoint (200);
         release.slider.setSkewFactorFromMidPoint (250);
     }
+    const int decayLimit = sfzEnvelope ? (z.sfz.shape.active() ? 150000 : 100000) : 10000;
+    if (decay.slider.getMaximum() != decayLimit)
+    {
+        decay.slider.setRange (0, decayLimit, 1);
+        decay.slider.setSkewFactorFromMidPoint (200);
+    }
     const String scope=sfzEnvelope?" Selected recording only.":" Entire instrument.";
     attack.slider.setTooltip("Time from pressing a key until the sound reaches full level."+scope);
     decay.slider.setTooltip("Time for the sound to settle from its peak to the sustain level."+scope);
@@ -742,6 +763,10 @@ void Editor::refresh()
     value (sustain, (sfzEnvelope ? z.sfz.sustain : s.sustain) * 100);
     value (release, (sfzEnvelope ? z.sfz.release : s.release) * 1000);
     value (gain, s.gainDb);
+    value (pianoVolume, s.pianoReleaseVolume / 1.27);
+    value (pianoDecay, s.pianoReleaseDecay / 1.27);
+    value (pianoCrossfade, (s.pianoCrossfade - 63.5) / .635);
+    value (pianoRange, 67 + s.pianoDynamicRange * 66. / 127.);
     value (tune, s.semitones);
     value (voices, s.polyphony);
     pedalBehavior.setSelectedId (static_cast<int>(s.pedalMode)+1, dontSendNotification);
@@ -874,8 +899,19 @@ void Editor::refreshPerformance()
         root.label.setVisible (false); root.slider.setVisible (false);
         tune.label.setVisible (true); tune.slider.setVisible (true);
     }
-    if (! performing) return;
     const auto& model = plugin.instrument();
+    const bool hasAuthoredPiano = performing && std::any_of (model.zones.begin(), model.zones.end(),
+        [] (const auto& zone) { return zone.mapping.sfz.pianoControls; });
+    const bool hasPianoTail = hasAuthoredPiano && std::any_of (model.zones.begin(), model.zones.end(),
+        [] (const auto& zone) { return zone.mapping.sfz.pianoReleaseSample; });
+    for (const auto& [control, visible] : std::array<std::pair<Control*, bool>, 4> {{
+             { &pianoVolume, hasPianoTail }, { &pianoDecay, hasPianoTail && model.settings.pianoDecayAvailable },
+             { &pianoCrossfade, hasAuthoredPiano }, { &pianoRange, hasAuthoredPiano } }})
+    {
+        control->label.setVisible (visible);
+        control->slider.setVisible (visible);
+    }
+    if (! performing) return;
     pedalBehavior.setVisible (! model.zones.empty());
     pedalBehaviorLabel.setVisible (! model.zones.empty());
     int available = 0, missing = 0;
@@ -994,7 +1030,12 @@ void Editor::resized()
     if (page == Page::perform)
     {
         const int pedalHeight = pedalBehavior.isVisible() ? button + gap : 0;
-        const int height = line * 3 + button * 3 + gap * 5 + pedalHeight;
+        const std::array pianoControls { &pianoVolume, &pianoDecay, &pianoCrossfade, &pianoRange };
+        const auto visibleControls = static_cast<int> (std::count_if (pianoControls.begin(), pianoControls.end(),
+            [] (const auto* c) { return c->slider.isVisible(); }));
+        const int pianoColumns = width >= m.span (720) ? 4 : 2;
+        const int pianoRows = (visibleControls + pianoColumns - 1) / pianoColumns;
+        const int height = line * 3 + button * 3 + gap * 5 + pedalHeight + pianoRows * (line + button + gap);
         body.setSize (width, jmax (viewport.getHeight(), height));
         auto content = body.getLocalBounds();
         if (pedalHeight != 0)
@@ -1023,6 +1064,22 @@ void Editor::resized()
         put (row, gain.label, m.span (85));
         gain.slider.setBounds (row.removeFromLeft (jmin (row.getWidth(), m.span (280))));
         content.removeFromTop (gap);
+        const int columnWidth = (width - (pianoColumns - 1) * gap) / pianoColumns;
+        int column = 0;
+        Rectangle<int> pianoRow;
+        for (auto* c : pianoControls)
+        {
+            if (! c->slider.isVisible()) continue;
+            if (column++ % pianoColumns == 0)
+            {
+                pianoRow = content.removeFromTop (line + button);
+                content.removeFromTop (gap);
+            }
+            auto cell = pianoRow.removeFromLeft (columnWidth);
+            pianoRow.removeFromLeft (gap);
+            c->label.setBounds (cell.removeFromTop (line));
+            c->slider.setBounds (cell);
+        }
         status.setVisible (status.getText().isNotEmpty());
         status.setBounds (content.removeFromTop (line));
         return;

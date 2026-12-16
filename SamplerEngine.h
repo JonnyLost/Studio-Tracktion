@@ -74,6 +74,8 @@ struct SfzRegion
         bool operator== (const EnvelopeShape&) const = default;
         bool active() const noexcept { return *this != EnvelopeShape {}; }
     } shape;
+    bool pianoControls = false, pianoReleaseSample = false;
+    float pianoCrossfadeDepth = 0;
     float hold = 0, lowpassHz = 0; // Optional G1.7 imported region fields.
     bool cc1GainEnabled = false;
     int cc1Default = 0;
@@ -147,6 +149,9 @@ struct Settings
     float gainDb = -9, semitones = 0, bendRange = 2;
     int polyphony = 32;
     PedalMode pedalMode = PedalMode::sustain;
+    float pianoReleaseVolume = 127, pianoReleaseDecay = 44, pianoCrossfade = 63.5f, pianoDynamicRange = 63.5f;
+    bool pianoDecayAvailable = false;
+    std::array<float, 128> pianoDecayTimes {};
     int sourceOffsetOverride = -1; // -1 restores each zone's authored default, 0..127 overrides.
 };
 
@@ -234,7 +239,7 @@ private:
         int end = 0, loopStart = 0, loopEnd = 0, blend = 0, folder = 0, previewFrames = 0;
         double holdFrames = 0;
         double envelopeFrame = 0, shapedReleaseFrames = 0;
-        float releaseStart = 0;
+        float releaseStart = 0, pianoTailGain = 1;
         float filterL = 0, filterR = 0;
         float lastOutputL=0, lastOutputR=0, exitL=0, exitR=0;
         int exitFrames=0, exitTotal=0;

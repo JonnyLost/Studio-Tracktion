@@ -34,7 +34,8 @@ std::shared_ptr<Sample> tone (float gain = 1, double rate = 48000, bool sine = f
 
 struct Harness
 {
-    Engine engine;
+    std::unique_ptr<Engine> renderer = std::make_unique<Engine>();
+    Engine& engine = *renderer;
     Bank bank;
     Harness()
     {
@@ -134,6 +135,61 @@ void authoredPianoEnvelope()
     require (std::abs (h.render (48000).back() - .5f) < .0001f
         && h.engine.activeVoices() == 1 && h.engine.noteActive (64),
         "repeated pedal-up leaves only the physically held key");
+}
+
+void authoredPianoControls()
+{
+    Harness h;
+    auto tail = tone();
+    tail->left.resize (48000 * 4, 1.f);
+    auto& strike = h.bank.zones.front();
+    strike.sfz.enabled = true;
+    strike.sfz.release = 0;
+    strike.sfz.pianoControls = true;
+    strike.sfz.mod.active = true;
+    strike.sfz.mod.count = 1;
+    auto& velocity = strike.sfz.mod.routes[0];
+    velocity.source = 131;
+    velocity.target = modVolume;
+    velocity.depth = -12;
+    velocity.curve.fill (32767);
+    Group release;
+    release.id = 1;
+    release.releaseTrigger = true;
+    h.bank.groups.push_back (release);
+    Zone layer;
+    layer.folder = 1;
+    layer.sample = tail;
+    layer.sfz.enabled = true;
+    layer.sfz.pianoControls = true;
+    layer.sfz.pianoReleaseSample = true;
+    layer.sfz.pianoCrossfadeDepth = .05f;
+    layer.sfz.decay = 1;
+    layer.sfz.shape.decay = -1;
+    layer.sfz.sustain = 0;
+    h.bank.zones.push_back (layer);
+    h.bank.settings.pedalMode = PedalMode::piano;
+    h.bank.settings.pianoDynamicRange = 0;
+    h.bank.settings.pianoReleaseVolume = 0;
+    h.use(); h.on();
+    require (std::abs (h.render (512).back() - std::pow (10.f, -12.f * .67f / 20.f)) < .0001f,
+        "reviewed dynamic range scales the authored velocity dB route");
+    h.off();
+    require (h.render (128).back() == 0 && h.engine.activeVoices() == 0,
+        "release volume zero gates only the dedicated tail");
+
+    h.bank.settings.pianoReleaseVolume = 127;
+    h.bank.settings.pianoCrossfade = 127;
+    h.bank.settings.pianoDecayAvailable = true;
+    h.bank.settings.pianoDecayTimes.fill (1);
+    h.bank.settings.pianoDecayTimes[127] = 2;
+    h.bank.settings.pianoReleaseDecay = 127;
+    h.use(); h.on(); h.render (512); h.off();
+    const auto tailAttack = h.render (1200);
+    require (std::abs (tailAttack.back() - .5f) < .001f, "crossfade control applies the source tail attack depth");
+    h.render (1200);
+    const auto tailDecay = h.render (48000);
+    require (std::abs (tailDecay.back() - .25f) < .001f, "release decay uses the source seconds curve at tail onset");
 }
 
 double frequency (const std::vector<float>& samples)
@@ -452,6 +508,7 @@ void loopsAndOneShots()
 int main()
 {
     authoredPianoEnvelope();
+    authoredPianoControls();
     notesAndExpression();
     envelopeAndPitch();
     mappingAndStealing();

@@ -154,6 +154,7 @@ private:
     juce::Label name, preset, filename, status, meter;
     juce::ComboBox samples, mode, groupList, triggerMode, triggerChannel, pedalBehavior;
     juce::Label pedalBehaviorLabel;
+    Control pianoVolume, pianoDecay, pianoCrossfade, pianoRange;
     juce::Label triggerLabel, channelLabel;
     juce::ToggleButton groupMute { "Mute" }, groupSolo { "Solo" }, releaseTrigger { "On note release" };
     juce::TextButton editMapping { "Edit Mapping" }, cancelImport { "Cancel import" }, playView { "Play view" };

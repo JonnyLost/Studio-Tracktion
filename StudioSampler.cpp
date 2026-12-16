@@ -64,8 +64,11 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     const bool sourceOffsets=model.settings.sourceOffsetOverride>=0||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sourceOffsetDepth!=0;});
     const bool expandedSequences=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.group>previousSequenceCapacity;});
     const bool releaseDecay=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.releaseDecay!=std::array<float,5>{};});
-    const bool envelopeShape = std::any_of (model.zones.begin(), model.zones.end(),
-        [] (const auto& e) { return e.mapping.sfz.shape.active(); });
+    const bool pianoSettings = model.settings.pianoDecayAvailable || model.settings.pianoReleaseVolume != 127.f
+        || model.settings.pianoReleaseDecay != 44.f || model.settings.pianoCrossfade != 63.5f
+        || model.settings.pianoDynamicRange != 63.5f;
+    const bool envelopeShape = pianoSettings || std::any_of (model.zones.begin(), model.zones.end(),
+        [] (const auto& e) { return e.mapping.sfz.shape.active() || e.mapping.sfz.pianoControls; });
     xml.setAttribute ("version", envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
@@ -84,6 +87,16 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     xml.setAttribute ("bend", s.bendRange);
     xml.setAttribute ("voices", s.polyphony);
     if(s.sourceOffsetOverride>=0)xml.setAttribute("sourceOffsetOverride",s.sourceOffsetOverride);
+    if (s.pianoReleaseVolume != 127.f) xml.setAttribute ("pianoReleaseVolume", s.pianoReleaseVolume);
+    if (s.pianoReleaseDecay != 44.f) xml.setAttribute ("pianoReleaseDecay", s.pianoReleaseDecay);
+    if (s.pianoDecayAvailable)
+    {
+        StringArray seconds;
+        for (const auto v : s.pianoDecayTimes) seconds.add (String (v, 6));
+        xml.setAttribute ("pianoDecayTimes", seconds.joinIntoString (","));
+    }
+    if (s.pianoCrossfade != 63.5f) xml.setAttribute ("pianoCrossfade", s.pianoCrossfade);
+    if (s.pianoDynamicRange != 63.5f) xml.setAttribute ("pianoDynamicRange", s.pianoDynamicRange);
     if(s.pedalMode!=PedalMode::sustain)xml.setAttribute("pedalMode",static_cast<int>(s.pedalMode));
     for (const auto& group : model.groups)
     {
@@ -157,6 +170,12 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         {
             const auto& f = z.sfz;
             node.setAttribute ("sfz", true);
+            if (f.pianoControls)
+            {
+                node.setAttribute ("sfzPianoControls", true);
+                node.setAttribute ("sfzPianoRelease", f.pianoReleaseSample);
+                node.setAttribute ("sfzPianoCrossfadeDepth", f.pianoCrossfadeDepth);
+            }
             if (f.shape.active())
             {
                 node.setAttribute ("sfzAttackShape", f.shape.attack);
@@ -250,6 +269,30 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
     if(xml->hasAttribute("compactStreaming")){
         if(xml->getIntAttribute("version")<19)return Result::fail("Compact streaming preference requires schema 19.");
         model.compactStreaming=xml->getBoolAttribute("compactStreaming");
+    }
+    const auto readKnob = [&] (const char* name, float& knob)
+    {
+        if (! xml->hasAttribute (name)) return true;
+        const auto value = sfz::number (xml->getStringAttribute (name).toStdString());
+        if (xml->getIntAttribute ("version") < 21 || ! value || *value < 0 || *value > 127) return false;
+        knob = static_cast<float> (*value);
+        return true;
+    };
+    if (! readKnob ("pianoReleaseVolume", s.pianoReleaseVolume) || ! readKnob ("pianoReleaseDecay", s.pianoReleaseDecay)
+        || ! readKnob ("pianoCrossfade", s.pianoCrossfade) || ! readKnob ("pianoDynamicRange", s.pianoDynamicRange))
+        return Result::fail ("Invalid native piano controls.");
+    if (xml->hasAttribute ("pianoDecayTimes"))
+    {
+        const auto seconds = StringArray::fromTokens (xml->getStringAttribute ("pianoDecayTimes"), ",", {});
+        if (xml->getIntAttribute ("version") < 21 || seconds.size() != 128)
+            return Result::fail ("Invalid piano release decay curve.");
+        for (int i = 0; i < seconds.size(); ++i)
+        {
+            const auto v = sfz::number (seconds[i].toStdString());
+            if (! v || *v < .01 || *v > 100) return Result::fail ("Invalid piano release decay point.");
+            s.pianoDecayTimes[static_cast<std::size_t> (i)] = static_cast<float> (*v);
+        }
+        s.pianoDecayAvailable = true;
     }
     const int groupCapacity=xml->getIntAttribute("version")>=14?maxGroups:previousGroupCapacity;
     if (xml->getChildByName ("GROUP")) model.groups.clear();
@@ -403,6 +446,16 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
                 if(!validTimbre(f.timbre)||!f.mod.active)return Result::fail("Invalid native timbre program.");
             }
             if(xml->getIntAttribute("version")<11&&hasTimbreMod(f.mod))return Result::fail("Timbre modulation requires schema 11.");
+            if (child->hasAttribute ("sfzPianoControls") || child->hasAttribute ("sfzPianoRelease")
+                || child->hasAttribute ("sfzPianoCrossfadeDepth"))
+            {
+                const auto depth = sfz::number (child->getStringAttribute ("sfzPianoCrossfadeDepth").toStdString());
+                if (xml->getIntAttribute ("version") < 21 || ! child->getBoolAttribute ("sfzPianoControls")
+                    || ! depth || *depth < 0 || *depth > 2) return Result::fail ("Invalid reviewed piano control mapping.");
+                f.pianoControls = true;
+                f.pianoReleaseSample = child->getBoolAttribute ("sfzPianoRelease");
+                f.pianoCrossfadeDepth = static_cast<float> (*depth);
+            }
             const auto readShape = [&] (const char* name, float& shape)
             {
                 if (! child->hasAttribute (name)) return true;
@@ -1413,6 +1466,13 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
     bool scopedPolyphony=false;
     converted.name = definition.getFileNameWithoutExtension().substring (0, 120);
     converted.compactStreaming=recovery&&recovery->compactStreaming;
+    if (recovery && recovery->reviewedPiano && std::any_of (document.regions.begin(), document.regions.end(),
+        [] (const auto& region) { return sfz::get (region.ops, "studio_piano_tail") == "1"; }))
+        if (const auto curve = sfz::pianoReleaseDecayCurve (document))
+        {
+            converted.settings.pianoDecayAvailable = true;
+            converted.settings.pianoDecayTimes = *curve;
+        }
     converted.settings.gainDb = 0;
     converted.groups.clear();
     std::set<std::string> warnings = std::move (document.warnings);
@@ -1576,7 +1636,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 continue;
             }
             if (recovery && recovery->reviewedPiano
-                && (key == "ampeg_attack_shape" || key == "ampeg_decay_shape" || key == "ampeg_release_shape"))
+                && (key == "ampeg_attack_shape" || key == "ampeg_decay_shape" || key == "ampeg_release_shape"
+                    || key == "studio_piano_xfade" || key == "studio_piano_tail"))
             {
                 classifications[key] = "authored stage shape mapped to native envelope";
                 continue;
@@ -1701,6 +1762,9 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             x.shape.attack = number ("ampeg_attack_shape", 0, -25, 25);
             x.shape.decay = number ("ampeg_decay_shape", 0, -25, 25);
             x.shape.release = number ("ampeg_release_shape", 0, -25, 25);
+            x.pianoControls = has ("studio_piano_xfade");
+            x.pianoReleaseSample = x.pianoControls && get ("studio_piano_tail") == "1";
+            x.pianoCrossfadeDepth = number ("studio_piano_xfade", 0, 0, 2);
         }
         x.attack = number ("ampeg_attack", 0, 0, 100);
         x.decay = number ("ampeg_decay", 0, 0, x.shape.active() ? 150. : 100.);

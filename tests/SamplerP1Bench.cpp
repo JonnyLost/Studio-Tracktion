@@ -381,15 +381,25 @@ void run (Fixture& fixture, const Bank& piano, const Bank& orchestra, int pianos
     const int duration = fixture.readers ? 2 * blocks : blocks;
     callbackUs.reserve (duration);
     serviceUs.reserve (duration);
-    unsigned peakVoices = 0, deadlines = 0;
+    unsigned peakVoices = 0, deadlines = 0, lateStarts = 0;
+    double peakWakeUs = 0;
     std::uint64_t peakExtra = 0;
     float peakInstrument = 0, peakSum = 0;
     std::array<float, 5> sectionPeaks {};
-    const auto start = Clock::now();
+    auto nextBlock = std::chrono::time_point_cast<std::chrono::duration<double>> (Clock::now());
     for (int b = 0; b < duration; ++b)
     {
-        if (paced) std::this_thread::sleep_until (start + period * b);
+        if (paced) std::this_thread::sleep_until (nextBlock);
         const auto begin = Clock::now();
+        if (paced)
+        {
+            const auto wakeDelay = begin - nextBlock;
+            peakWakeUs = std::max (peakWakeUs, std::chrono::duration<double, std::micro> (wakeDelay).count());
+            if (wakeDelay > period) ++lateStarts;
+            // Record late wakes separately. Never compress several future
+            // MIDI blocks into a single period after the host stalls.
+            nextBlock = std::max (nextBlock, std::chrono::time_point_cast<std::chrono::duration<double>> (begin)) + period;
+        }
         Output sum {}, rightSum {};
         unsigned active = 0;
         for (auto& part : parts)
@@ -486,7 +496,7 @@ void run (Fixture& fixture, const Bank& piano, const Bank& orchestra, int pianos
         };
         std::cout << '\t' << field.template operator()<StreamCache> (after.missDetails[i] - before.missDetails[i]);
     }
-    std::cout << std::endl;
+    std::cout << '\t' << lateStarts << '\t' << peakWakeUs << std::endl;
 }
 }
 
@@ -520,7 +530,7 @@ int main (int argc, char** argv)
                  "\tcallback_p99_us\tcallback_max_us\tdeadlines\tservice_p99_us\tpreload_bytes\tcache_bytes\tpeak_extra_cache_bytes\tlogical_bytes"
                  "\tinstrument_peak\tsum_peak\tsingle_peak\trestrike_peak\tpedal_lift_peak\tdense_peak\tarpeggio_peak"
                  "\treader_opens\treader_reuses\treader_evictions\topen_total_us\topen_peak_us"
-                 "\tpending_misses\tevicted_misses\tunrequested_misses\tcontended_misses\tprotected_evictions\n";
+                 "\tpending_misses\tevicted_misses\tunrequested_misses\tcontended_misses\tprotected_evictions\tlate_wakes\tpeak_wake_us\n";
     for (int pass = 0; pass < passes; ++pass)
         run (fixture, piano, orchestra, pianos, players, paced, pass > 0);
 }

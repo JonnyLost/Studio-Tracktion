@@ -728,17 +728,21 @@ int runLibraryTest()
             const auto& z=convertedPiano.zones.front().mapping;
             if(!z.sample||!z.loop||z.loopEnd!=100001||z.sfz.sourceNotePolyphony!=3
                 ||z.sfz.release!=1.5f||z.sfz.decay!=120.f||z.sfz.shape.decay!=-11.f||z.sfz.shape.release!=-4.f||z.sfz.mod.count!=1
+                ||!z.sfz.pianoControls||z.sfz.pianoReleaseSample||z.sfz.pianoCrossfadeDepth!=1.f
                 ||z.sfz.mod.routes[0].source!=131||z.sfz.mod.routes[0].target!=sampler::modVolume
                 ||std::abs(sampler::modCurve(z.sfz.mod.routes[0],0)+36.f)>.01f
                 ||std::abs(sampler::modCurve(z.sfz.mod.routes[0],127))>.01f)
                 return fail("NL7.4.7 piano velocity and envelope mapping");
             const auto pianoPreset=sandbox.getChildFile("PianoReview.studiosampler");
             sampler::Instrument reopenedPiano;
+            convertedPiano.settings.pianoDynamicRange = 83;
             if(sampler::Plugin::writeConvertedPreset(convertedPiano,pianoPreset).failed()
                 ||sampler::Plugin::preparePreset(pianoPreset,{},reopenedPiano).failed()
                 ||reopenedPiano.zones.size()!=88||reopenedPiano.settings.pedalMode!=sampler::PedalMode::piano
                 ||!reopenedPiano.compactStreaming||reopenedPiano.zones.front().mapping.sfz.mod.count!=1
+                ||reopenedPiano.settings.pianoDynamicRange != 83.f
                 ||reopenedPiano.zones.front().mapping.sfz.shape != z.sfz.shape
+                ||reopenedPiano.zones.front().mapping.sfz.pianoCrossfadeDepth != 1.f
                 ||reopenedPiano.zones[86].mapping.sfz.shape.release != -25.f)
                 return fail("NL7.4.7 piano preset reopen");
             if(!offsetSource.replaceWithText(source.replace("note_selfmask=on","note_selfmask=off"))
