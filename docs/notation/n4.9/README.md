@@ -28,6 +28,8 @@ Written ties and slurs leave the performed releases and onsets intact. Follow Sc
 
 Browser tests exercised region-split selection identity, hairpin resizing across a clip boundary, multi-staff clipboard routing, double-dotted written rhythm, and the Library Manager request. They used the pinned real WebKit engraving worker with a simulated Studio message boundary. The projection test covered qualified hairpin, slur and tie endpoints and piccolo octave transposition. The real Studio test fixture covers written relationships across Tracktion splits and sampler audio using synthetic original recordings. [Browser tests](../../../tests/notation/direct_manipulation.py) · [MusicXML projection tests](../../../tests/notation/projection.js) · [Studio workflow](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49687128622)
 
+The offline publishing fixture used a four-part score with a cross-region hairpin, tie and slur plus double-dotted rhythm. The real engraving worker exported and reopened its MusicXML. LilyPond 2.24.4 created an A4 conductor score and four extracted parts in PDF and SVG. [Round-trip MusicXML](quartet.musicxml) · [Conductor PDF](quartet-conductor.pdf)
+
 ## Intel engraving comparison
 
 The runs used the same independent-score workload and the existing visible-page renderer. Pitch edits include SVG output, decode and presentation. The figures compare two separate hosted Intel runs. The probes did not run Studio audio. [N4.9 scaling workflow](https://github.com/JonnyLost/Studio-Tracktion/actions/runs/49687128454) · [N4.9 raw data](intel-scale.json) · [N4.8 baseline](../n4.8/intel-scale.json)
