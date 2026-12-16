@@ -217,5 +217,52 @@ with sync_playwright() as playwright:
     page.mouse.up()
     settle()
     assert command()["op"] == "art" and command()["id"] == "region0/6" and command()["value"] == "pizzicato", command()
+    # Relaunch after the WebKit native drag session and verify a region split.
+    page.close()
+    page = browser.new_page(viewport={"width": 1366, "height": 768})
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script("""window.events={};window.sent=[];
+        window.__JUCE__={backend:{addEventListener:(n,f)=>events[n]=f,emitEvent:(_,data)=>sent.push(data)}};""")
+    page.goto((args.resources / "index.html").resolve().as_uri())
+    deliver()
+    location("region0/6",True)
+    click_note("region0/6")
+    assert selected() == ["region0/6"], (selected(),command(),location("region0/6"))
+    split_notes = violin[4:48]
+    for note in split_notes:
+        note["id"] = note["id"].replace("region0/", "split0/")
+    packet["parts"][0]["regions"] = [["region0",0,4],["split0",4,48]]
+    packet["revision"] = "regions"
+    deliver()
+    assert selected() == ["split0/6"], selected()
+    location("region0/2", True)
+    click_note("region0/2")
+    page.evaluate("""()=>ScoreInteraction.selectNote(written.events.find(n=>n.id==='split0/5'),{shiftKey:true})""")
+    assert set(selected()) == {"region0/2","region0/3","split0/4","split0/5"}, selected()
+    page.get_by_role("button", name="Crescendo", exact=True).click()
+    assert command()["op"] == "span" and command()["end"] == "split0/5", command()
+    violin[2].update(hairpin="crescendo",hairpinEnd="split0/5",hairpinId="region0/long")
+    packet["revision"] = "cross-region-span"
+    deliver()
+    end = page.locator('[data-span="region0/long"][data-handle="end"]').bounding_box()
+    assert end
+    drag((end["x"]+end["width"]/2,end["y"]+end["height"]/2),location("split0/6"))
+    assert command()["previous"] == "region0/2" and command()["end"] == "split0/6", command()
+
+    page.focus("#view")
+    page.keyboard.press("Escape")
+    click_note("region0/2")
+    page.evaluate("""()=>ScoreInteraction.selectNote(written.events.find(n=>n.id==='region1/4'),{shiftKey:true})""")
+    page.focus("#view")
+    page.keyboard.press("Meta+c")
+    page.evaluate("tool('note');selectStaff(written.parts[0].id,'');entryBeat=24")
+    page.keyboard.press("Meta+v")
+    pasted=command()
+    assert pasted["op"]=="pasteNotes" and pasted["start"]==24
+    assert {note["part"] for note in pasted["notes"]}=={"staff0","staff1"}
+    assert {note["start"] for note in pasted["notes"]}=={0,1,2}
+    page.evaluate("tool('select');$('duration').value='5';setDots(2);$('write-duration').click()")
+    assert command()["action"] == "writtenDuration" and command()["value"] == .875 and len(command()["ids"]) >= 6
+    print("PASS region-split selection identity, cross-region gestures, multi-staff clipboard and dotted written rhythm")
     assert not errors, errors
     print("PASS quartet rectangular selection, range, additive toggle, bulk accent, graphical hairpin resize, cross-system hit targets, whole marking movement, placement and layout/zoom persistence")

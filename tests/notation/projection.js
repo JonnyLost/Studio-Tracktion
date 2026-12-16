@@ -85,3 +85,23 @@ assert.equal((linkedTie.xml.match(/<tied type="stop"\/>/g)||[]).length,1);
 const invalidTie=Score.projection({...clip,notes:[tiedNotes[0],{...tiedNotes[1],pitch:65}]});
 assert.ok(!invalidTie.xml.includes('<tied'));
 console.log('PASS linked written ties and same-pitch validation');
+
+const splitScore = Score.projection({
+    name:'Across two regions',length:8,numerator:4,denominator:4,parts:[
+        {id:'strings',name:'Violin',clef:'G',notes:[
+            {id:'left/lead',start:2,duration:1,pitch:65,entry:true,slurEnd:'right/second',hairpin:'crescendo',hairpinEnd:'right/second'},
+            {id:'left/first',start:3,duration:1,pitch:67,entry:true,tieEnd:'right/second'},
+            {id:'right/second',start:4,duration:1,pitch:67,entry:true}
+        ]},
+        {id:'piccolo',name:'Piccolo',clef:'G',transpose:-12,notes:[
+            {id:'piano/other',start:4,duration:1,pitch:84,entry:true}
+        ]}
+    ]
+});
+assert.deepStrictEqual(splitScore.spans.map(s=>[s.kind,s.first,s.last]),[
+    ['crescendo','left/lead','right/second'],['slur','left/lead','right/second'],['tie','left/first','right/second']
+]);
+assert.match(splitScore.xml, /<wedge type="stop"/);
+assert.match(splitScore.xml, /<tied type="stop"/);
+assert.match(splitScore.xml, /<octave-change>1<\/octave-change>/);
+console.log("PASS multi-region MusicXML relationships and piccolo written pitch");

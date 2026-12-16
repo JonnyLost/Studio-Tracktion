@@ -333,6 +333,9 @@ with sync_playwright() as p:
     t.fill('#score-bpm','108')
     t.evaluate("events.scoreParts(['brass', [['Trumpet I',''],['Trumpet II','Existing local patch']]])")
     t.locator('#score-sounds summary').click()
+    t.get_by_role('button',name='Browse the Studio Library for Trumpet I',exact=True).click()
+    assert t.evaluate('sent.at(-1).op')=='browseScoreLibrary'
+    assert t.evaluate('sent.at(-1).partIndex')==0
     t.get_by_role('button',name='Choose a native preset for Trumpet I',exact=True).click()
     assert t.evaluate('sent.at(-1).op')=='chooseScorePreset'
     assert t.evaluate('sent.at(-1).partIndex')==0
