@@ -24,6 +24,7 @@ on:
       - integration/studio-unified-u25
       - integration/studio-unified-u26
       - integration/studio-unified-u27
+      - fix/studio-p1-piano-streaming
       - feature/studio-native-audio-editor
       - feature/studio-native-library-gpo5-nl73
       - feature/studio-native-library-gpo5-nl731

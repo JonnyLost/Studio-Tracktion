@@ -186,6 +186,10 @@ public:
     void render (float* left, float* right, int frames, bool offline = false) noexcept;
     void publishMeters() noexcept;
     unsigned activeVoices() const noexcept { return active.load (std::memory_order_relaxed); }
+    unsigned peakVoices() const noexcept { return peak.load (std::memory_order_relaxed); }
+    std::uint64_t streamingMisses() const noexcept { return liveMisses.load (std::memory_order_relaxed); }
+    std::uint64_t voiceSteals() const noexcept { return stolenVoices.load (std::memory_order_relaxed); }
+    void resetPeakVoices() noexcept { resetPeak.store (true, std::memory_order_relaxed); }
     bool noteActive (int note) const noexcept;
     int activeKeyswitch (int channel) const noexcept { return channel >= 1 && channel <= 16 ? keyMeters[static_cast<std::size_t> (channel - 1)].load (std::memory_order_relaxed) : -1; }
 
@@ -241,7 +245,9 @@ private:
     std::array<std::uint32_t, maxSequences + 1> roundRobin {};
     std::array<std::atomic<std::uint64_t>, 2> notes {};
     std::array<std::atomic<int>, 16> keyMeters {};
-    std::atomic<unsigned> active { 0 };
+    std::atomic<unsigned> active { 0 }, peak { 0 };
+    std::atomic<bool> resetPeak { false };
+    std::atomic<std::uint64_t> liveMisses { 0 }, stolenVoices { 0 };
     const Bank* bank = nullptr; // Borrowed only during the current render call.
     std::uint64_t age = 0, revision = 0;
     std::uint32_t offsetRng = 0x9e3779b9u;
