@@ -295,6 +295,49 @@ void demandPriorityTest()
     assert (decoded == std::vector<int> ({ 5, 3, 4 }));
 }
 
+void adaptiveHeadroomTest()
+{
+    const int page = pageFramesFor (StreamLayout::compact);
+    const auto decoder = [] (int first, int count, float* l, float*)
+    {
+        std::fill_n (l, count, static_cast<float> (first));
+        return true;
+    };
+    StreamCache cache (20 * page, false, decoder, StreamLayout::compact);
+    for (int p = 2; p < 10; ++p) cache.requestFrame (p * page);
+    cache.service();
+    assert (cache.extraBytes() == 4u * page * sizeof (float));
+    for (int p = 2; p < 10; ++p)
+    {
+        StreamCache::Cursor cursor;
+        float l = 0, r = 0;
+        assert (cursor.read (cache, p * page, l, r, false));
+        assert (l == static_cast<float> (p * page));
+    }
+
+    // An idle trim must keep any extra slot an audio cursor is still
+    // using, and return the headroom after that pin has been released.
+    const auto now = static_cast<unsigned> (std::chrono::duration_cast<std::chrono::milliseconds> (
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+    {
+        StreamCache::Cursor pin;
+        float l = 0, r = 0;
+        assert (pin.read (cache, 9 * page, l, r, false));
+        cache.trimIdle (now + 2000);
+        assert (cache.extraBytes() != 0);
+        assert (pin.read (cache, 9 * page, l, r, false) && l == static_cast<float> (9 * page));
+    }
+    cache.trimIdle (now + 2000);
+    assert (cache.extraBytes() == 0);
+
+    StreamCache::setMemoryPressure (true);
+    StreamCache constrained (20 * page, false, decoder, StreamLayout::compact);
+    for (int p = 2; p < 10; ++p) constrained.requestFrame (p * page);
+    constrained.service();
+    StreamCache::setMemoryPressure (false);
+    assert (constrained.extraBytes() == 0);
+}
+
 void pairedReadTest()
 {
     for (const auto layout : {StreamLayout::standard, StreamLayout::compact})
@@ -381,6 +424,7 @@ int main()
     requestQueueTest();
     overlappingCursorsTest();
     demandPriorityTest();
+    adaptiveHeadroomTest();
     pairedReadTest();
     failureTest();
     std::puts ("Sampler disk streaming: resident equivalence, loops, offline, disk worker, pin safety and failure handling passed.");

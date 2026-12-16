@@ -2,6 +2,7 @@
 #include "StudioResources.h"
 #include "StudioMixing.h"
 #include "ResourceSample.h"
+#include "SamplerStream.h"
 #include "SpatialRouting.h"
 #include "StudioUI.h"
 
@@ -63,6 +64,8 @@ struct StudioResources::ProcessStats
                 if (auto* stats = static_cast<ProcessStats*> (context))
                 {
                     const auto state = dispatch_source_get_data (stats->source);
+                    sampler::StreamCache::setMemoryPressure ((state & (DISPATCH_MEMORYPRESSURE_WARN
+                        | DISPATCH_MEMORYPRESSURE_CRITICAL)) != 0);
                     stats->pressure = (state & DISPATCH_MEMORYPRESSURE_CRITICAL) != 0 ? "Critical"
                         : (state & DISPATCH_MEMORYPRESSURE_WARN) != 0 ? "Warning" : "Normal";
                 }
@@ -123,6 +126,7 @@ StudioResources::StudioResources (tracktion::DeviceManager& manager)
              &current, &peaks, &system, &reset, &streaming, &voices, &details, &table })
         addAndMakeVisible (*item);
     addChildComponent (advancedStreaming);
+    addChildComponent (readers);
     reset.setTooltip ("Start a measurement for the current project without interrupting playback.");
     reset.onClick = [this]
     {
@@ -138,6 +142,7 @@ StudioResources::StudioResources (tracktion::DeviceManager& manager)
     details.onClick = [this]
     {
         advancedStreaming.setVisible (details.getToggleState());
+        readers.setVisible (details.getToggleState());
         resized();
     };
 
@@ -188,7 +193,7 @@ int StudioResources::minimumContentHeight (int width)
 {
     const auto& m = appearance;
     return 2 * m.px (6) + studio::toolbarHeight (width - m.px (12), { { &reset, 148 }, { &details, 148 } })
-        + 9 * m.line (13, 2) + table.getHeaderHeight() + 3 * table.getRowHeight() + m.scrollbar();
+        + 10 * m.line (13, 2) + table.getHeaderHeight() + 3 * table.getRowHeight() + m.scrollbar();
 }
 
 void StudioResources::resized()
@@ -199,7 +204,10 @@ void StudioResources::resized()
     for (auto* label : { &current, &peaks, &system })
         label->setBounds (area.removeFromTop (2 * m.line (13, 2)));
     if (advancedStreaming.isVisible())
+    {
+        readers.setBounds (area.removeFromBottom (m.line (13, 2)));
         advancedStreaming.setBounds (area.removeFromBottom (m.line (13, 2)));
+    }
     for (auto* label : { &voices, &streaming })
         label->setBounds (area.removeFromBottom (m.line (13, 2)));
     table.setBounds (area);
@@ -313,6 +321,9 @@ void StudioResources::updateSelected()
         + "  |  Voice steals " + count (stats.voiceSteals) : "", dontSendNotification);
     advancedStreaming.setText (valid ? "Lifetime queue / ready peaks " + time (stats.queueMs) + " / " + time (stats.readyMs)
         + "  |  Cache evictions " + count (stats.evictions) + "  |  Pin deferrals " + count (stats.pinDeferrals) : "", dontSendNotification);
+    readers.setText (valid ? "Shared reader pool opens " + count (stats.readerOpens)
+        + "  |  Reuses " + count (stats.readerHits) + "  |  Evictions " + count (stats.readerEvictions) : "", dontSendNotification);
+    readers.setTooltip ("Process-wide reader activity since measurement start, shared across native sampler instruments.");
     streaming.setTooltip ("Cumulative since measurement start. Underruns count voice render segments with a missing page. Read errors and drops include work on shared recordings.");
     voices.setTooltip ("Current voices, peak sampled at callback end, and cumulative forced replacements when the voice pool fills.");
     advancedStreaming.setTooltip ("Queue and ready peaks are worker measurements since the cache was created. Cache evictions and pin deferrals are cumulative since measurement start.");
