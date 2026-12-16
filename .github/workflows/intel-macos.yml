@@ -27,6 +27,7 @@ on:
       - integration/studio-unified-u27
       - fix/studio-p1-piano-streaming
       - fix/studio-p11-piano-fidelity
+      - feature/studio-sampler-zone-lasso
       - feature/studio-native-audio-editor
       - feature/studio-native-library-gpo5-nl73
       - feature/studio-native-library-gpo5-nl731
@@ -482,6 +483,7 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == "integration/studio-unified-u27" || "$GITHUB_HEAD_REF" == "integration/studio-unified-u27" ]]; then archive=Studio-Unified-U2.7-Intel; fi
           if [[ "$GITHUB_REF_NAME" == "fix/studio-p1-piano-streaming" || "$GITHUB_HEAD_REF" == "fix/studio-p1-piano-streaming" ]]; then archive=Studio-Unified-P1-Intel; fi
           if [[ "$GITHUB_REF_NAME" == "fix/studio-p11-piano-fidelity" || "$GITHUB_HEAD_REF" == "fix/studio-p11-piano-fidelity" ]]; then archive=Studio-Unified-P1.1-Intel; fi
+          if [[ "$GITHUB_REF_NAME" == "feature/studio-sampler-zone-lasso" ]]; then archive=Studio-Sampler-Zone-Lasso-Intel; fi
           if [[ "$GITHUB_REF_NAME" == "feature/studio-adaptive-interface-c101" ]]; then archive=Studio-C10.1-Intel; fi
           test -s assets/Studio.png
           test -s build/StudioIcon/Studio.png

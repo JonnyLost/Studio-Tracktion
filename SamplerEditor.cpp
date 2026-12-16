@@ -664,6 +664,8 @@ void Editor::setPage (Page value)
 {
     page = value;
     if (page != Page::perform && page != Page::basic) lastBuildPage = page;
+    const bool showMap = page == Page::mapping || page == Page::groups;
+    display.setTooltip (showMap ? "Drag from empty grid space to box-select zones. Option-drag starts a selection over a zone; hold Command to add to the selection." : String());
     viewport.setViewPosition (0, 0);
     refresh();
 }
@@ -1616,9 +1618,21 @@ Rectangle<int> Editor::Display::plot() const
     if ((owner.page == Page::mapping || owner.page == Page::groups)) area.removeFromLeft (appearance.span (24));
     return area;
 }
+Rectangle<float> Editor::Display::mappingArea() const
+{
+    return plot().withTrimmedBottom (appearance.line (10, 4)).toFloat();
+}
+
+Rectangle<float> Editor::Display::marqueeAt (Point<float> end) const
+{
+    return Rectangle<float> (jmin (marqueeStart.x, end.x), jmin (marqueeStart.y, end.y),
+                             std::abs (end.x - marqueeStart.x), std::abs (end.y - marqueeStart.y))
+        .getIntersection (mappingArea());
+}
+
 Rectangle<float> Editor::Display::zoneBounds (const Zone& z) const
 {
-    const auto area = plot().withTrimmedBottom (appearance.line (10, 4)).toFloat();
+    const auto area = mappingArea();
     return { area.getX() + (z.low - owner.mapFirst()) * area.getWidth() / owner.mapSpan(), area.getY() + (127 - z.hard) * area.getHeight() / 127,
              (z.high - z.low + 1) * area.getWidth() / owner.mapSpan(), (z.hard - z.soft + 1) * area.getHeight() / 127 };
 }
@@ -1672,6 +1686,13 @@ void Editor::Display::paint (Graphics& g)
         for (const auto& sample : owner.plugin.instrument().zones)
             if (&sample != entry) draw (sample, sample.mapping, owner.selectedZones.count (static_cast<int> (&sample - owner.plugin.instrument().zones.data())) != 0);
         draw (*entry, marker != 0 ? dragZone : entry->mapping, true);
+        if (selectingMarquee && ! marquee.isEmpty())
+        {
+            g.setColour (colours::focus.withAlpha (0.18f));
+            g.fillRect (marquee);
+            g.setColour (colours::focus);
+            g.drawRect (marquee, 1.0f);
+        }
         return;
     }
 
@@ -1786,10 +1807,27 @@ void Editor::Display::paint (Graphics& g)
 void Editor::Display::mouseDown (const MouseEvent& event)
 {
     dragRevision = owner.plugin.changeCount();
+    selectingMarquee = false;
+    marquee = {};
+    marker = 0;
     if ((owner.page == Page::mapping || owner.page == Page::groups))
     {
+        if (! event.mods.isLeftButtonDown()) return;
         const auto& zones = owner.plugin.instrument().zones;
+        const auto inScope = [&] (const SampleZone& z)
+        {
+            return owner.page != Page::groups || z.folder == owner.groupList.getSelectedId() - 1;
+        };
         const auto hit = [&] (const Zone& z) { return zoneBounds (z).expanded (4, 2).contains (event.position); };
+        if (mappingArea().contains (event.position)
+            && (event.mods.isAltDown()
+                || std::none_of (zones.begin(), zones.end(), [&] (const auto& z) { return inScope (z) && hit (z.mapping); })))
+        {
+            marqueeStart = event.position;
+            selectingMarquee = true;
+            addingMarquee = event.mods.isCommandDown();
+            return;
+        }
         const auto* entry = owner.zone();
         if (owner.page == Page::groups && entry && entry->folder != owner.groupList.getSelectedId() - 1) entry = nullptr;
         if (event.mods.isCommandDown() || ! entry || ! hit (entry->mapping))
@@ -1831,7 +1869,13 @@ void Editor::Display::mouseDown (const MouseEvent& event)
 
 void Editor::Display::mouseDrag (const MouseEvent& event)
 {
-    if (marker == 0) return;
+    if (selectingMarquee)
+    {
+        marquee = marqueeAt (event.position);
+        repaint();
+        return;
+    }
+    if (marker == 0 || dragRevision != owner.plugin.changeCount()) return;
     const auto area = plot();
     const auto ratio = jlimit (0.0f, 1.0f, (event.position.x - area.getX()) / jmax (1, area.getWidth()));
     if ((owner.page == Page::mapping || owner.page == Page::groups))
@@ -1867,6 +1911,43 @@ void Editor::Display::mouseDrag (const MouseEvent& event)
 
 void Editor::Display::mouseUp (const MouseEvent& event)
 {
+    if (selectingMarquee)
+    {
+        const auto box = marqueeAt (event.position);
+        selectingMarquee = false;
+        marquee = {};
+        if (event.mouseWasDraggedSinceMouseDown() && ! box.isEmpty()
+            && dragRevision == owner.plugin.changeCount()
+            && (owner.page == Page::mapping || owner.page == Page::groups))
+        {
+            const auto& zones = owner.plugin.instrument().zones;
+            const auto inScope = [&] (int i)
+            {
+                return isPositiveAndBelow (i, static_cast<int> (zones.size()))
+                    && (owner.page != Page::groups || zones[static_cast<std::size_t> (i)].folder == owner.groupList.getSelectedId() - 1);
+            };
+            std::set<int> hits;
+            for (int i = 0; i < static_cast<int> (zones.size()); ++i)
+                if (inScope (i) && zoneBounds (zones[static_cast<std::size_t> (i)].mapping).intersects (box))
+                    hits.insert (i);
+            if (! hits.empty())
+            {
+                if (addingMarquee)
+                {
+                    // The first selected zone is implicit in a freshly opened instrument.
+                    if (owner.selectedZones.empty() && inScope (owner.selection))
+                        hits.insert (owner.selection);
+                    for (const int i : owner.selectedZones)
+                        if (inScope (i)) hits.insert (i);
+                }
+                if (hits.count (owner.selection) == 0) owner.selection = *hits.begin();
+                owner.selectedZones = std::move (hits);
+                owner.refresh();
+            }
+        }
+        repaint();
+        return;
+    }
     if (marker != 0 && event.mouseWasDraggedSinceMouseDown() && dragRevision == owner.plugin.changeCount())
     {
         if (marker == 3 && (owner.page == Page::mapping || owner.page == Page::groups) && owner.selectedZones.size() > 1)
@@ -2067,10 +2148,47 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
         else { z.mapping.soft = 64; z.mapping.fadeIn = 32; }
     plugin.commitImport (crossfaded); selectZone (0); mapping.onClick();
     if (! capture ("sampler-velocity-crossfade.png")) return reviewFailure (__LINE__);
-    selectedZones = { 0, 1 }; soft.slider.setValue (2, sendNotificationSync);
-    if (plugin.instrument().zones[0].mapping.soft != 2 || plugin.instrument().zones[1].mapping.soft != 2) return reviewFailure (__LINE__);
+    auto boxFixture = crossfaded;
+    if (boxFixture.zones.size() != 4) return reviewFailure (__LINE__);
+    for (int i = 0; i < 4; ++i)
+    {
+        auto& z = boxFixture.zones[static_cast<std::size_t> (i)].mapping;
+        z.low = z.root = 36 + 12 * i;
+        z.high = z.low + 5;
+    }
+    plugin.commitImport (boxFixture);
+    selectZone (3);
+    const auto rectFor = [&] (int i) { return display.zoneBounds (boxFixture.zones[static_cast<std::size_t> (i)].mapping); };
+    const auto dragBox = [&] (Point<float> from, Point<float> to, int flags)
+    {
+        const auto makeEvent = [&] (Point<float> where, bool dragged, int modifiers)
+        {
+            const auto time = Time::getCurrentTime();
+            return MouseEvent (Desktop::getInstance().getMainMouseSource(), where, ModifierKeys (modifiers), 0, 0, 0, 0, 0,
+                               &display, &display, time, from, time, 1, dragged);
+        };
+        display.mouseDown (makeEvent (from, false, flags | ModifierKeys::leftButtonModifier));
+        display.mouseDrag (makeEvent (to, true, flags | ModifierKeys::leftButtonModifier));
+        display.mouseUp (makeEvent (to, true, flags));
+    };
+    const auto reviewRevision = plugin.changeCount();
+    const auto from = Point<float> (rectFor (0).getX() - 8, rectFor (2).getY() + 4);
+    const auto to = rectFor (1).getCentre();
+    dragBox (from, to, 0);
+    if (selectedZones != std::set<int> { 0, 1 } || plugin.changeCount() != reviewRevision) return reviewFailure (__LINE__);
+    soft.slider.setValue (2, sendNotificationSync);
+    if (plugin.instrument().zones[0].mapping.soft != 2 || plugin.instrument().zones[1].mapping.soft != 2
+        || plugin.instrument().zones[2].mapping.soft != 64 || plugin.instrument().zones[3].mapping.soft != 64) return reviewFailure (__LINE__);
     plugin.undoMapping (false); refresh();
     if (plugin.instrument().zones[0].mapping.soft != 1 || plugin.instrument().zones[1].mapping.soft != 1) return reviewFailure (__LINE__);
+    const auto c = rectFor (2).getCentre();
+    dragBox (c, c + Point<float> (8, 8), ModifierKeys::altModifier | ModifierKeys::commandModifier);
+    if (selectedZones != std::set<int> { 0, 1, 2 }) return reviewFailure (__LINE__);
+    groups.onClick(); groupRows.selectRow (1);
+    dragBox (rectFor (1).getCentre(), rectFor (2).getCentre(), ModifierKeys::altModifier | ModifierKeys::commandModifier);
+    if (selectedZones != std::set<int> { 2 }) return reviewFailure (__LINE__);
+    plugin.commitImport (crossfaded);
+    selectZone (0);
     selectedZones = { 0 }; setSize (1100, 800); loops.onClick(); loopFade.slider.setValue (256, sendNotificationSync);
     zoom.slider.setValue (8, sendNotificationSync); position.slider.setValue (69, sendNotificationSync);
     if (plugin.instrument().zones[0].mapping.loopCrossfade != 256 || ! capture ("sampler-loop-crossfade.png")) return reviewFailure (__LINE__);

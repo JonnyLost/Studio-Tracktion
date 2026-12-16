@@ -44,7 +44,7 @@ private:
     };
 
     class Display final : public juce::Component, public juce::FileDragAndDropTarget,
-                          private juce::ChangeListener
+                          public juce::SettableTooltipClient, private juce::ChangeListener
     {
     public:
         explicit Display (Editor&);
@@ -88,6 +88,14 @@ private:
         bool draggingFiles = false;
         juce::Rectangle<int> plot() const;
         juce::Rectangle<float> zoneBounds (const Zone&) const;
+        juce::Rectangle<float> mappingArea() const;
+        juce::Rectangle<float> marqueeAt (juce::Point<float>) const;
+        juce::Point<float> marqueeStart;
+        juce::Rectangle<float> marquee;
+        bool selectingMarquee = false, addingMarquee = false;
+       #if STUDIO_SPATIAL_TESTS
+        friend class Editor;
+       #endif
     };
 
     class Keyboard final : public juce::MidiKeyboardComponent
