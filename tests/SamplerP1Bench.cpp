@@ -62,12 +62,16 @@ public:
         auto* file = lru.front().file;
         if (std::fseek (file, 44L + 4L * start, SEEK_SET) != 0) return false;
         std::array<std::int16_t, 2 * streamPageFrames> pcm;
-        if (std::fread (pcm.data(), 4, static_cast<std::size_t> (count), file) != static_cast<std::size_t> (count))
-            return false;
-        for (int i = 0; i < count; ++i)
+        for (int offset = 0; offset < count; offset += streamPageFrames)
         {
-            left[i] = pcm[2 * i] / 32768.f;
-            right[i] = pcm[2 * i + 1] / 32768.f;
+            const int frames = std::min (streamPageFrames, count - offset);
+            if (std::fread (pcm.data(), 4, static_cast<std::size_t> (frames), file) != static_cast<std::size_t> (frames))
+                return false;
+            for (int i = 0; i < frames; ++i)
+            {
+                left[offset + i] = pcm[2 * i] / 32768.f;
+                right[offset + i] = pcm[2 * i + 1] / 32768.f;
+            }
         }
         return true;
     }

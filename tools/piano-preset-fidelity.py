@@ -2,6 +2,7 @@
 """Audit converted piano presets or apply reviewed envelope fields to a new copy."""
 # SPDX-License-Identifier: GPL-3.0-or-later
 import argparse
+from array import array
 from collections import Counter
 from functools import lru_cache
 import hashlib
@@ -10,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import tempfile
+import sys
 import wave
 import xml.etree.ElementTree as ET
 
@@ -47,13 +49,35 @@ def file_sha(path):
 
 @lru_cache(maxsize=8192)
 def decoded_sha(path):
-    """Compare PCM payload plus rate, channel order and sample width."""
+    """Hash little-endian decoded samples at a canonical signed 32 bits."""
     with wave.open(str(path), "rb") as source:
-        meta = (source.getnchannels(), source.getsampwidth(), source.getframerate(), source.getnframes())
+        width = source.getsampwidth()
+        if not 1 <= width <= 4:
+            raise ValueError("Expected integer PCM WAV")
+        meta = (source.getnchannels(), source.getframerate(), source.getnframes())
         digest = hashlib.sha256(repr(meta).encode())
         for chunk in iter(lambda: source.readframes(16384), b""):
-            digest.update(chunk)
+            if width == 1:
+                pcm = array("i", ((sample - 128) << 24 for sample in chunk))
+            elif width == 2:
+                narrow = array("h")
+                narrow.frombytes(chunk)
+                if sys.byteorder != "little":
+                    narrow.byteswap()
+                pcm = array("i", (sample << 16 for sample in narrow))
+            elif width == 3:
+                padded = bytearray(len(chunk) * 4 // 3)
+                padded[1::4], padded[2::4], padded[3::4] = chunk[::3], chunk[1::3], chunk[2::3]
+                digest.update(padded)
+                continue
+            else:
+                digest.update(chunk)
+                continue
+            if sys.byteorder != "little":
+                pcm.byteswap()
+            digest.update(pcm.tobytes())
     return digest.hexdigest()
+
 
 
 def zone_key(zone):
