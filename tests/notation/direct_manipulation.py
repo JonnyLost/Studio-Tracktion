@@ -264,5 +264,28 @@ with sync_playwright() as playwright:
     page.evaluate("tool('select');$('duration').value='5';setDots(2);$('write-duration').click()")
     assert command()["action"] == "writtenDuration" and command()["value"] == .875 and len(command()["ids"]) >= 6
     print("PASS region-split selection identity, cross-region gestures, multi-staff clipboard and dotted written rhythm")
+    # Keep the real editor busy long enough to exercise its clipboard gate.
+    # The fixture must wait for the new score to become interactive.
+    page.evaluate("""()=>{
+        const rpc=engine.rpc.bind(engine);
+        engine.rpc=(name,...args)=>name==='load'
+            ? new Promise(resolve=>window.releaseClipboardLoad=resolve).then(()=>rpc(name,...args))
+            : rpc(name,...args);
+    }""")
+    violin[1]["pitch"] += 1
+    packet["revision"] = "slow-engraving"
+    page.evaluate("next=>{events.clip(next);}",packet)
+    page.wait_for_function("typeof releaseClipboardLoad==='function' && $('view').hasAttribute('aria-busy')")
+    sent_before = page.evaluate("sent.length")
+    page.evaluate("""$('view').dispatchEvent(new KeyboardEvent('keydown',{key:'v',metaKey:true,bubbles:true}))""")
+    assert page.evaluate("sent.length") == sent_before
+    page.evaluate("releaseClipboardLoad()")
+    settle()
+    page.wait_for_function("!$('view').hasAttribute('aria-busy')")
+    page.evaluate("tool('note');selectStaff(written.parts[0].id,'');entryBeat=24")
+    page.focus("#view")
+    page.keyboard.press("Meta+v")
+    assert command()["op"]=="pasteNotes" and command()["revision"]=="slow-engraving"
+    print("PASS clipboard waits for the replacement engraving to become interactive")
     assert not errors, errors
     print("PASS quartet rectangular selection, range, additive toggle, bulk accent, graphical hairpin resize, cross-system hit targets, whole marking movement, placement and layout/zoom persistence")
