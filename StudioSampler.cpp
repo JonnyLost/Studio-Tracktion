@@ -691,9 +691,9 @@ Result readSample (const File& file, std::size_t budget, std::shared_ptr<const S
     static const auto configuredPoolLimit = []
     {
         const auto ramMiB = SystemStats::getMemorySizeInMegabytes();
-        const auto desiredMiB = ramMiB > 0 ? std::clamp<std::int64_t>(ramMiB / 8, 768, 3072) : 768;
-        sharedSamples().setLimit(static_cast<std::size_t>(desiredMiB) * 1024 * 1024);
-        return desiredMiB;
+        const auto poolCeiling = sharedSampleBudgetForRamMiB(ramMiB);
+        sharedSamples().setLimit(poolCeiling);
+        return poolCeiling;
     }();
     (void)configuredPoolLimit;
     const auto outcome=sharedSamples().acquire(key,budget,memory,output,[&]() -> std::shared_ptr<const Sample>
@@ -747,7 +747,17 @@ Result readSample (const File& file, std::size_t budget, std::shared_ptr<const S
     });
     if(cancelled&&cancelled->load()){output.reset();return Result::fail("Import cancelled.");}
     if(outcome==SharedSamplePool::Outcome::budgetExceeded)
-        return Result::fail("Sampler memory budget reached (512 MiB per instrument or adaptive shared PCM/cache pool). Unload unused instruments or reduce the mapping size.");
+    {
+        const auto snapshot=sharedSamples().snapshot();
+        const auto ceiling=sharedSamples().capacityBytes();
+        constexpr std::size_t MiB=1024ull*1024;
+        return Result::fail("Shared sample PCM/cache budget reached: "
+            + String(static_cast<juce::int64>(snapshot.bytes/MiB)) + " / "
+            + String(static_cast<juce::int64>(ceiling/MiB))
+            + " MiB allocated; attempted recording needs "
+            + String(static_cast<juce::int64>((memory+MiB-1)/MiB))
+            + " MiB. Unload unused instruments or reduce the mapping size.");
+    }
     if(outcome!=SharedSamplePool::Outcome::ready)return Result::fail(failure.isEmpty()?"Cannot load sample.":failure);
     if(file.getSize()!=sizeBefore||file.getLastModificationTime().toMilliseconds()!=timeBefore)
     {output.reset();return Result::fail("Sample changed during loading.");}
