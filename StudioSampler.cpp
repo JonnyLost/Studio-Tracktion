@@ -685,6 +685,17 @@ Result readSample (const File& file, std::size_t budget, std::shared_ptr<const S
 
     const SharedSamplePool::Key key{file.getFullPathName().toStdString(),sizeBefore,timeBefore,layout,preload};
     String failure;
+    // Budget is a ceiling, not a preallocation. Scale the shared pool with
+    // installed physical RAM, retaining a conservative 768 MiB fallback.
+    // Import is never executed on the audio callback.
+    static const auto configuredPoolLimit = []
+    {
+        const auto ramMiB = SystemStats::getMemorySizeInMegabytes();
+        const auto poolCeiling = sharedSampleBudgetForRamMiB(ramMiB);
+        sharedSamples().setLimit(poolCeiling);
+        return poolCeiling;
+    }();
+    (void)configuredPoolLimit;
     const auto outcome=sharedSamples().acquire(key,budget,memory,output,[&]() -> std::shared_ptr<const Sample>
     {
     const auto reject=[&](String message)->std::shared_ptr<const Sample>{failure=std::move(message);return {};};
@@ -736,7 +747,17 @@ Result readSample (const File& file, std::size_t budget, std::shared_ptr<const S
     });
     if(cancelled&&cancelled->load()){output.reset();return Result::fail("Import cancelled.");}
     if(outcome==SharedSamplePool::Outcome::budgetExceeded)
-        return Result::fail("Sampler memory budget reached (256 MiB per instrument, 768 MiB shared PCM/cache pool). Unload instruments or use smaller mappings.");
+    {
+        const auto snapshot=sharedSamples().snapshot();
+        const auto ceiling=sharedSamples().capacityBytes();
+        constexpr std::size_t MiB=1024ull*1024;
+        return Result::fail("Shared sample PCM/cache budget reached: "
+            + String(static_cast<juce::int64>(snapshot.bytes/MiB)) + " / "
+            + String(static_cast<juce::int64>(ceiling/MiB))
+            + " MiB allocated; attempted recording needs "
+            + String(static_cast<juce::int64>((memory+MiB-1)/MiB))
+            + " MiB. Unload unused instruments or reduce the mapping size.");
+    }
     if(outcome!=SharedSamplePool::Outcome::ready)return Result::fail(failure.isEmpty()?"Cannot load sample.":failure);
     if(file.getSize()!=sizeBefore||file.getLastModificationTime().toMilliseconds()!=timeBefore)
     {output.reset();return Result::fail("Sample changed during loading.");}
