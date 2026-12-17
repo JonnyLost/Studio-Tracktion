@@ -2854,9 +2854,15 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
                 || m.start > starts[n] || m.end < starts[n] + 11520 || m.end > starts[n] + 12800)
                 return reviewFailure(__LINE__);
         }
-        if (plugin.savePreset(mappedPreset.getFile()).failed()) return reviewFailure(__LINE__);
+        // Saving itself is a sampler transaction. Test Undo directly after
+        // creating the slices, then redo before testing preset persistence.
         undo.onClick();
-        if (plugin.instrument().zones.size() != singleSource.zones.size()) return reviewFailure(__LINE__);
+        if (plugin.instrument().zones.size() != singleSource.zones.size()
+            || plugin.instrument().zones.front().file != originalFile
+            || plugin.instrument().zones.front().mapping.end != 0) return reviewFailure(__LINE__);
+        redo.onClick();
+        if (plugin.instrument().zones.size() != singleSource.zones.size() + 2
+            || plugin.savePreset(mappedPreset.getFile()).failed()) return reviewFailure(__LINE__);
         if (plugin.loadPreset(mappedPreset.getFile()).failed() || plugin.instrument().zones.size() != singleSource.zones.size() + 2
             || plugin.instrument().zones[2].mapping.root != 57 || plugin.instrument().zones[2].mapping.start <= starts[1])
             return reviewFailure(__LINE__);
