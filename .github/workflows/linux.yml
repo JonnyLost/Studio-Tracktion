@@ -26,6 +26,7 @@ on:
       - integration/studio-unified-u27
       - fix/studio-p1-piano-streaming
       - fix/studio-p11-piano-fidelity
+      - fix/studio-p12-orchestral-memory
       - feature/studio-native-audio-editor
       - feature/studio-native-library-gpo5-nl73
       - feature/studio-native-library-gpo5-nl731
