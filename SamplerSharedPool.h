@@ -41,10 +41,10 @@ public:
                 out=std::move(sample);return Outcome::ready;
             }
         }
-        if(estimate>bankBudget||estimate>limit-totals.bytes)return Outcome::budgetExceeded;
+        if(estimate>bankBudget||totals.bytes>limit||estimate>limit-totals.bytes)return Outcome::budgetExceeded;
         auto sample=factory();
         if(!sample)return Outcome::failed;
-        if(sample->bytes()>bankBudget||sample->bytes()>limit-totals.bytes)return Outcome::budgetExceeded;
+        if(sample->bytes()>bankBudget||totals.bytes>limit||sample->bytes()>limit-totals.bytes)return Outcome::budgetExceeded;
         entries[key]=sample;out=std::move(sample);return Outcome::ready;
     }
     Snapshot snapshot(){std::lock_guard lock(mutex);return prune();}
@@ -53,7 +53,14 @@ public:
     void setLimit(std::size_t maximum)
     {
         std::lock_guard lock(mutex);
-        limit = std::clamp<std::size_t>(maximum, 768ull*1024*1024, 3ull*1024*1024*1024);
+        // A lowered cap never frees a live recording. It only prevents new
+        // allocations until enough existing owners release their samples.
+        limit = std::clamp<std::size_t>(maximum, 1ull*1024*1024, 3ull*1024*1024*1024);
+    }
+    std::size_t capacityBytes()
+    {
+        std::lock_guard lock(mutex);
+        return limit;
     }
 private:
     Snapshot prune()
@@ -71,6 +78,15 @@ private:
     std::mutex mutex;
     std::map<Key,std::weak_ptr<const Sample>> entries;
 };
+// One-eighth of installed physical RAM, with a conservative fallback and
+// a bounded ceiling. Returns a limit only; never preallocates memory.
+inline constexpr std::size_t sharedSampleBudgetForRamMiB(std::int64_t physicalMiB) noexcept
+{
+    constexpr std::int64_t minMiB = 768, maxMiB = 3072;
+    const auto cappedMiB = physicalMiB > 0
+        ? std::clamp<std::int64_t>(physicalMiB / 8, minMiB, maxMiB) : minMiB;
+    return static_cast<std::size_t>(cappedMiB) * 1024 * 1024;
+}
 inline constexpr std::size_t maxSharedSampleBytes=768ull*1024*1024;
 inline SharedSamplePool& sharedSamples()
 {
