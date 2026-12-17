@@ -29,11 +29,11 @@ device acceptance remains a Mac test.
 Map the non-vibrato and vibrato recordings over the same keys and velocity
 range. Keep both in normal-playing groups, not a shared round robin or a
 controller-gated group. In **Mapping**, select the non-vibrato zones and set
-**Crossfade CC** to your controller number (for the mod wheel, use 1). Set
+**Crossfade CC** by name and number (for the mod wheel, choose **CC1: Mod Wheel (Modulation)**). Set
 **CC fade direction** to **Fade out**. Set the same CC on the vibrato zones
 and choose **Fade in**. Set identical start and end values on both layers
 (0–127 by default, or a narrower range to focus the blend). Mapping accepts
-any controller number 0–127; **Off** removes that fade slot.
+any controller number 0–127, including unassigned values; **Off** removes that fade slot.
 
 Hold a note and sweep the control in both directions. Both layers play from
 the strike at their own sample position, even when one is inaudible. Use

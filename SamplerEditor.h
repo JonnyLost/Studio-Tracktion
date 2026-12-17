@@ -162,8 +162,8 @@ private:
     Keyboard keyboard { *this, keys };
     juce::Label name, preset, filename, status, meter;
     juce::ComboBox samples, mode, groupList, triggerMode, triggerChannel, pedalBehavior;
-    juce::ComboBox crossfadeSlot;
-    juce::Label crossfadeSlotLabel;
+    juce::ComboBox crossfadeSlot, crossfadeCC;
+    juce::Label crossfadeSlotLabel, crossfadeCCLabel;
     std::size_t selectedCrossfadeSlot() const
     {
         return static_cast<std::size_t>(juce::jmax(0, crossfadeSlot.getSelectedItemIndex()));
@@ -185,7 +185,7 @@ private:
     void refreshPerformance();
     juce::TextButton load { "Load Sample" }, locate { "Locate Sample" }, remove { "Remove Zone" }, audition { "Audition" };
     Control attack, decay, sustain, release, gain, tune, root, low, high, soft, hard, zoneGain, cents,
-            mapZoom, mapPosition, keySwitch, ccNumber, ccLow, ccHigh, fadeIn, fadeOut, crossfadeCC, crossfadeDirection, crossfadeLow, crossfadeHigh, loopFade, zoom, position, sampleStart, sampleEnd, loopStart, loopEnd, voices, bend, group, sourceOffset;
+            mapZoom, mapPosition, keySwitch, ccNumber, ccLow, ccHigh, fadeIn, fadeOut, crossfadeDirection, crossfadeLow, crossfadeHigh, loopFade, zoom, position, sampleStart, sampleEnd, loopStart, loopEnd, voices, bend, group, sourceOffset;
     juce::OwnedArray<juce::Component> owned;
     std::unique_ptr<juce::FileChooser> chooser;
 
