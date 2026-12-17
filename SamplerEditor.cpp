@@ -747,8 +747,8 @@ void Editor::SampleListModel::paintListBoxItem (int row, Graphics& g, int w, int
     if (selected) g.fillAll(colours::selected);
     else if (row % 2) g.fillAll(colours::control.withAlpha(.35f));
     g.setColour(colours::text);
-    g.setFont(FontOptions(owner.appearance.fontSize(12.f)));
-    g.drawFittedText(getNameForRow(row), Rectangle<int>(0, 0, w, h).reduced(owner.appearance.px(6), 0),
+    g.setFont(FontOptions(appearance.fontSize(12.f)));
+    g.drawFittedText(getNameForRow(row), Rectangle<int>(0, 0, w, h).reduced(appearance.px(6), 0),
                      Justification::centredLeft, 1);
 }
 
