@@ -1014,6 +1014,13 @@ if(BUILD_TESTING)
     target_link_libraries(StudioSamplerEngineTests PRIVATE Threads::Threads)
     add_test(NAME StudioSamplerEngine COMMAND StudioSamplerEngineTests)
 
+    add_executable(StudioSamplerMemoryTests tests/SamplerMemoryTests.cpp SamplerEngine.cpp)
+    target_compile_features(StudioSamplerMemoryTests PRIVATE cxx_std_20)
+    target_compile_options(StudioSamplerMemoryTests PRIVATE -UNDEBUG)
+    target_link_libraries(StudioSamplerMemoryTests PRIVATE Threads::Threads)
+    add_test(NAME StudioSamplerMemory COMMAND StudioSamplerMemoryTests)
+    set_tests_properties(StudioSamplerMemory PROPERTIES TIMEOUT 30)
+
     add_executable(StudioSamplerStreamingTests tests/SamplerStreamingTests.cpp SamplerEngine.cpp)
     target_compile_features(StudioSamplerStreamingTests PRIVATE cxx_std_20)
     target_compile_options(StudioSamplerStreamingTests PRIVATE -UNDEBUG)
