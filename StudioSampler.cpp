@@ -21,7 +21,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 21;
+constexpr int version = 22;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -69,7 +69,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         || model.settings.pianoDynamicRange != 63.5f;
     const bool envelopeShape = pianoSettings || std::any_of (model.zones.begin(), model.zones.end(),
         [] (const auto& e) { return e.mapping.sfz.shape.active() || e.mapping.sfz.pianoControls; });
-    xml.setAttribute ("version", envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool controllerFades = std::ranges::any_of(model.zones, [](const auto& e) { return e.mapping.controllerFade.number >= 0; });
+    xml.setAttribute ("version", controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -166,6 +167,13 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         }
         node.setAttribute ("loopCrossfade", z.loopCrossfade);
         node.setAttribute ("fadeIn", z.fadeIn); node.setAttribute ("fadeOut", z.fadeOut);
+        if (z.controllerFade.number >= 0)
+        {
+            node.setAttribute("crossfadeCC", z.controllerFade.number);
+            node.setAttribute("crossfadeLow", z.controllerFade.low);
+            node.setAttribute("crossfadeHigh", z.controllerFade.high);
+            node.setAttribute("crossfadeFalling", z.controllerFade.falling ? 1 : 0);
+        }
         if (z.sfz.enabled)
         {
             const auto& f = z.sfz;
@@ -403,6 +411,16 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
         }
         z.loopCrossfade = child->getIntAttribute ("loopCrossfade", -1);
         z.fadeIn = child->getIntAttribute ("fadeIn"); z.fadeOut = child->getIntAttribute ("fadeOut");
+        if (child->hasAttribute("crossfadeCC") || child->hasAttribute("crossfadeLow")
+            || child->hasAttribute("crossfadeHigh") || child->hasAttribute("crossfadeFalling"))
+        {
+            const auto get = [&] (const char* key) { return sfz::integer(child->getStringAttribute(key).toStdString()); };
+            const auto cc = get("crossfadeCC"), low = get("crossfadeLow"), high = get("crossfadeHigh"), falling = get("crossfadeFalling");
+            if (xml->getIntAttribute("version") < 22 || !cc || !low || !high || !falling
+                || *cc < 0 || *cc > 127 || *low < 0 || *low >= *high || *high > 127 || (*falling != 0 && *falling != 1))
+                return Result::fail("Invalid sampler controller crossfade.");
+            z.controllerFade = { *cc, *low, *high, *falling != 0 };
+        }
         if (child->getBoolAttribute ("sfz"))
         {
             auto& f = z.sfz; f.enabled = true;
@@ -1037,7 +1055,10 @@ void Plugin::publish (Instrument next)
 {
     const auto sameSamples = std::ranges::equal (model.zones, next.zones, [] (const auto& a, const auto& b)
     {
-        return a.mapping.sample == b.mapping.sample;
+        const auto& x = a.mapping.controllerFade;
+        const auto& y = b.mapping.controllerFade;
+        return a.mapping.sample == b.mapping.sample && x.number == y.number
+            && (x.number < 0 || (x.low == y.low && x.high == y.high && x.falling == y.falling));
     });
     if (! sameSamples) ++sampleRevision;
     const bool sameSwitches = std::ranges::equal (model.groups, next.groups, [] (const auto& a, const auto& b)

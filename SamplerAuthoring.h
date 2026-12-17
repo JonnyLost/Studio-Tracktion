@@ -266,6 +266,7 @@ inline int roundTripTest()
         auto& a = instrument.zones[0].mapping;
         a.loop = true; a.loopStart = 120; a.loopEnd = 2400;
         a.soft = 15; a.hard = 93; a.gainDb = -3.75f;
+        a.controllerFade = { 74, 12, 117, true };
         const auto& b = instrument.zones[1].mapping;
         if (a.root == b.root || a.low > a.root || a.high < a.root) return 5;
         sampler->commitImport (std::move (instrument));
@@ -279,7 +280,10 @@ inline int roundTripTest()
         || ! reopened.zones[0].mapping.sample || ! reopened.zones[1].mapping.sample) return 7;
     const auto& a = reopened.zones[0].mapping;
     return a.loop && a.loopStart == 120 && a.loopEnd == 2400
-        && a.soft == 15 && a.hard == 93 && a.gainDb == -3.75f ? 0 : 8;
+        && a.soft == 15 && a.hard == 93 && a.gainDb == -3.75f
+        && a.controllerFade.number == 74 && a.controllerFade.low == 12
+        && a.controllerFade.high == 117 && a.controllerFade.falling
+        && reopened.zones[1].mapping.controllerFade.number == -1 ? 0 : 8;
 }
 #endif
 }

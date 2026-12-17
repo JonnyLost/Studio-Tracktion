@@ -499,6 +499,15 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     setup (fadeOut, "Velocity fade out", 0, 127, 1, " steps", editZone ([] (Zone& z, double n) { z.fadeOut = roundToInt (n); }));
     fadeIn.slider.setTooltip ("Fade in over this many velocity steps from the lowest velocity. Overlap adjacent zones to crossfade.");
     fadeOut.slider.setTooltip ("Fade out towards the highest velocity. Example: soft 1-95 / fade out 32, loud 64-127 / fade in 32.");
+    setup (crossfadeCC, "Crossfade CC", -1, 127, 1, {}, editZone ([] (Zone& z, double n) { z.controllerFade.number = roundToInt(n); }));
+    crossfadeCC.slider.textFromValueFunction = [] (double n) { return n < 0 ? String("Off") : String(roundToInt(n)); };
+    crossfadeCC.slider.valueFromTextFunction = [] (const String& t) { return t.trim().equalsIgnoreCase("Off") ? -1.0 : t.getDoubleValue(); };
+    crossfadeCC.slider.setTooltip("Choose any MIDI CC from 0 to 127. Pair overlapping layers with the same CC and opposite directions.");
+    setup (crossfadeDirection, "CC fade direction", 0, 1, 1, {}, editZone ([] (Zone& z, double n) { z.controllerFade.falling = n > .5; }));
+    crossfadeDirection.slider.textFromValueFunction = [] (double n) { return n > .5 ? String("Fade out") : String("Fade in"); };
+    crossfadeDirection.slider.valueFromTextFunction = [] (const String& t) { return t.trim().equalsIgnoreCase("Fade out") ? 1.0 : t.getDoubleValue(); };
+    setup (crossfadeLow, "CC fade starts", 0, 126, 1, {}, editZone ([] (Zone& z, double n) { z.controllerFade.low = jmin(roundToInt(n), z.controllerFade.high - 1); }));
+    setup (crossfadeHigh, "CC fade ends", 1, 127, 1, {}, editZone ([] (Zone& z, double n) { z.controllerFade.high = jmax(roundToInt(n), z.controllerFade.low + 1); }));
     setup (loopFade, "Loop crossfade (frames)", -1, 1000000, 1, {}, editZone ([] (Zone& z, double n) { z.loopCrossfade = roundToInt (n); }));
     loopFade.slider.textFromValueFunction = [] (double n) { return n < 0 ? String ("Legacy 64") : String (roundToInt (n)); };
     loopFade.slider.setTooltip ("Blend the loop tail with its beginning. Zero disables smoothing; Legacy preserves old presets. Limited to a quarter of the loop length.");
@@ -779,6 +788,8 @@ void Editor::refresh()
     const bool hasSourceOffset=std::any_of(plugin.instrument().zones.begin(),plugin.instrument().zones.end(),[](const auto& e){return e.mapping.sourceOffsetDepth!=0;});
     sourceOffset.slider.setEnabled(hasSourceOffset);
     value (fadeIn, z.fadeIn); value (fadeOut, z.fadeOut); value (loopFade, z.loopCrossfade);
+    value (crossfadeCC, z.controllerFade.number); value (crossfadeDirection, z.controllerFade.falling ? 1 : 0);
+    value (crossfadeLow, z.controllerFade.low); value (crossfadeHigh, z.controllerFade.high);
     value (root, z.root);
     value (low, z.low);
     value (high, z.high);
@@ -857,10 +868,10 @@ void Editor::refresh()
     pedalBehavior.setVisible (page == Page::advanced);
     pedalBehaviorLabel.setVisible (page == Page::advanced);
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
-                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset })
+                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeCC, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset })
     {
         const bool show = main ? c == &attack || c == &decay || c == &sustain || c == &release || c == &gain || c == &root
-            : map ? (grouping ? (c == &keySwitch && triggerMode.getSelectedId() == 2) || ((c == &ccNumber || c == &ccLow || c == &ccHigh) && triggerMode.getSelectedId() == 3) : c == &root || c == &low || c == &high || c == &soft || c == &hard || c == &zoneGain || c == &fadeIn || c == &fadeOut) || c == &mapZoom || c == &mapPosition
+            : map ? (grouping ? (c == &keySwitch && triggerMode.getSelectedId() == 2) || ((c == &ccNumber || c == &ccLow || c == &ccHigh) && triggerMode.getSelectedId() == 3) : c == &root || c == &low || c == &high || c == &soft || c == &hard || c == &zoneGain || c == &fadeIn || c == &fadeOut || c == &crossfadeCC || c == &crossfadeDirection || c == &crossfadeLow || c == &crossfadeHigh) || c == &mapZoom || c == &mapPosition
             : loop ? c == &loopFade || c == &zoom || c == &position || c == &sampleStart || c == &sampleEnd || c == &loopStart || c == &loopEnd : c == &voices || c == &bend || c == &tune || c == &group || c == &cents || (c == &sourceOffset && hasSourceOffset);
         c->label.setVisible (show);
         c->slider.setVisible (show);
@@ -872,6 +883,8 @@ void Editor::refresh()
         c->slider.setEnabled (entry != nullptr && ! z.sfz.enabled);
         c->slider.setTooltip (z.sfz.enabled ? "SFZ crossfade endpoints preserved from the source definition." : "Native velocity crossfade steps.");
     }
+    for (auto* c : { &crossfadeCC, &crossfadeDirection, &crossfadeLow, &crossfadeHigh })
+        c->slider.setEnabled (entry != nullptr);
     loopFade.slider.setEnabled (entry != nullptr);
     refreshPerformance();
     resized();
@@ -954,7 +967,7 @@ void Editor::refreshPerformance()
     for (auto* c : std::initializer_list<Component*> { &display, &samples, &filename, &mode, &loopEnabled, &envelope, &load, &locate, &remove, &editMapping, &meter, &audition })
         c->setVisible (false);
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
-                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset })
+                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeCC, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset })
     { c->label.setVisible (c == &gain); c->slider.setVisible (c == &gain); }
 }
 
@@ -964,7 +977,7 @@ void Editor::appearanceChanged()
     for (auto* label : { &preset, &filename, &status, &meter, &playSummary, &playHelp, &articulationLabel, &soundScope, &pedalBehaviorLabel })
         label->setFont (FontOptions (12));
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
-                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset })
+                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeCC, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset })
     {
         c->label.setFont (FontOptions (12));
         const bool note=c==&root||c==&low||c==&high||c==&keySwitch;
@@ -1097,7 +1110,9 @@ void Editor::resized()
         const int toolsHeight = (toolRows + 2) * (button + gap);
         const int propertyRows = page == Page::groups ? 8 : 4;
         const int graphHeight = wide ? jmax (m.px (300), jmax (8 * propertyHeight, viewport.getHeight() - toolsHeight - 2 * line)) : m.px (240);
-        body.setSize (width, jmax (viewport.getHeight(), toolsHeight + graphHeight + line * 2 + (wide ? 0 : propertyRows * propertyHeight)));
+        const int fadeColumns = wide ? 4 : 2;
+        const int fadeHeight = page == Page::mapping ? gap + (4 / fadeColumns) * propertyHeight : 0;
+        body.setSize (width, jmax (viewport.getHeight(), toolsHeight + graphHeight + line * 2 + fadeHeight + (wide ? 0 : propertyRows * propertyHeight)));
         auto content = body.getLocalBounds();
         samples.setBounds (content.removeFromTop (button)); content.removeFromTop (gap);
         std::array<Component*, 6> tools { &load, &locate, &duplicate, &undo, &redo, &remove };
@@ -1148,6 +1163,16 @@ void Editor::resized()
             controls[static_cast<std::size_t> (i)]->label.setBounds (cell.removeFromTop (line));
             controls[static_cast<std::size_t> (i)]->slider.setBounds (cell.removeFromTop (button));
         }
+        content.removeFromTop(gap);
+        const std::array<Control*, 4> fades { &crossfadeCC, &crossfadeDirection, &crossfadeLow, &crossfadeHigh };
+        for (int i = 0; i < 4; ++i)
+        {
+            const int col = i % fadeColumns, row = i / fadeColumns, span = content.getWidth() / fadeColumns;
+            auto cell = Rectangle<int>(content.getX() + col * span, content.getY() + row * propertyHeight, span - gap, propertyHeight);
+            fades[static_cast<std::size_t>(i)]->label.setBounds(cell.removeFromTop(line));
+            fades[static_cast<std::size_t>(i)]->slider.setBounds(cell.removeFromTop(button));
+        }
+        content.removeFromTop((4 / fadeColumns) * propertyHeight);
         status.setVisible (status.getText().isNotEmpty()); status.setBounds (content.removeFromTop (line * 2));
         return;
     }
@@ -2179,6 +2204,16 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
         else { z.mapping.soft = 64; z.mapping.fadeIn = 32; }
     plugin.commitImport (crossfaded); selectZone (0); mapping.onClick();
     if (! capture ("sampler-velocity-crossfade.png")) return reviewFailure (__LINE__);
+    crossfadeCC.slider.setValue(74, sendNotificationSync);
+    crossfadeDirection.slider.setValue(1, sendNotificationSync);
+    crossfadeLow.slider.setValue(24, sendNotificationSync);
+    crossfadeHigh.slider.setValue(100, sendNotificationSync);
+    const auto mapped = plugin.instrument().zones[0].mapping.controllerFade;
+    if (mapped.number != 74 || !mapped.falling || mapped.low != 24 || mapped.high != 100)
+        return reviewFailure (__LINE__);
+    if (! capture ("sampler-controller-crossfade.png")) return reviewFailure (__LINE__);
+    plugin.commitImport (crossfaded);
+
     auto boxFixture = crossfaded;
     if (boxFixture.zones.size() != 4) return reviewFailure (__LINE__);
     for (int i = 0; i < 4; ++i)

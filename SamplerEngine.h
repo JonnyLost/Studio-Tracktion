@@ -97,6 +97,19 @@ struct SfzRegion
     TimbreSpec timbre;
 };
 
+struct ControllerCrossfade
+{
+    int number = -1, low = 0, high = 127;
+    bool falling = false;
+
+    bool valid() const noexcept { return number >= -1 && number <= 127 && low >= 0 && low < high && high <= 127; }
+    float gain(int value) const noexcept
+    {
+        const float mix = value <= low ? 0.f : value >= high ? 1.f : float(value - low) / float(high - low);
+        return falling ? 1.f - mix : mix;
+    }
+};
+
 struct Zone
 {
     int root = 60, low = 0, high = 127, soft = 1, hard = 127;
@@ -107,6 +120,7 @@ struct Zone
     int sequenceLength=0,sequencePosition=0; // Explicit positions can contain multiple simultaneous layers.
     int folder = 0, loopCrossfade = -1; // -1 preserves legacy 64-frame smoothing.
     int fadeIn = 0, fadeOut = 0; // Velocity steps inside the zone range.
+    ControllerCrossfade controllerFade;
     int offsetController = -1, offsetDepth = 0, offsetDefault = 0; // Trigger-time linear MIDI CC, in frames.
     int randomOffsetDepth = 0; // SFZ extended source 135: signed unipolar random offset at trigger.
     int sourceOffsetDepth = 0, sourceOffsetDefault = 64; // GPO5 GUI Offset (260); not an external MIDI CC.
@@ -175,6 +189,7 @@ struct Bank
     // are eligible for the explicit native live-layer policy.
     GroupMask liveLayerGroups;
     std::array<GroupMask,120> liveLayerControllers {};
+    std::bitset<128> crossfadeControllers;
     bool hasSoloGroup = false;
     bool indexed = false;
     void buildIndex(); // Writer thread only; immutable after publication.
@@ -223,6 +238,8 @@ private:
         float velocityGain = 0, level = 0, releaseStep = 0;
         float streamGain = 1, lastLeft = 0, lastRight = 0;
         float controllerGain = 1;
+        ControllerCrossfade controllerFade;
+        float controllerFadeGain = 1;
         // Native piano only: independent retrike damping, not the
         // programmed envelope or the track volume.
         float pianoGain = 1, pianoTarget = 1, pianoStep = 0;

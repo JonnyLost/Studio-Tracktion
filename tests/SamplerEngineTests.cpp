@@ -505,8 +505,56 @@ void loopsAndOneShots()
 }
 }
 
+// Distinct constant levels expose gain and a rising attack fixture exposes
+// any accidental retrigger of a layer that started at zero gain.
+void controllerCrossfade()
+{
+    for (int cc = 0; cc < 128; ++cc)
+    {
+        Harness h;
+        h.bank.zones[0].sample = tone(.2f);
+        auto high = tone(.8f);
+        std::fill_n(high->left.begin(), 1000, .05f);
+        h.bank.zones[0].controllerFade = { cc, 20, 100, true };
+        auto rising = h.bank.zones[0];
+        rising.sample = high;
+        rising.controllerFade.falling = false;
+        h.bank.zones.push_back(rising);
+        h.use();
+        h.cc(cc, 20);
+        h.on();
+        auto audio = h.render(2400);
+        require(std::abs(audio.back() - .2f) < 1e-5f && h.engine.activeVoices() == 2,
+            "CC fade starts both layers on one strike, one initially inaudible");
+        h.cc(cc, 100, 1);
+        require(std::abs(h.render(128).back() - .2f) < 1e-5f, "CC fade is channel-specific");
+        h.cc(cc, 60);
+        audio = h.render(2400);
+        require(audio.front() > .2f && audio.front() < .203f && std::abs(audio.back() - .5f) < .001f,
+            "CC fade smooths the change and reveals the already-playing body, not a new attack");
+        h.cc(cc, 127);
+        require(std::abs(h.render(2400).back() - .8f) < .001f, "CC fade reaches the high layer");
+        h.cc(cc, 0);
+        require(std::abs(h.render(2400).back() - .2f) < .001f, "CC fade can return without retriggering");
+        h.off();
+        require(h.render(1000).back() == 0 && h.engine.activeVoices() == 0, "CC fade layers both release");
+        h.cc(cc, 127);
+        h.on();
+        require(std::abs(h.render(1200).back() - .8f) < .001f, "A new note starts at the current CC position");
+        h.engine.panic();
+        require(h.render(64).back() == 0, "Transport panic still clears crossfading voices");
+    }
+    Harness h;
+    auto invalid = h.bank.zones[0];
+    invalid.controllerFade = { 128, 20, 100, false };
+    require(!validMapping(invalid), "CC fades reject invalid controllers");
+    invalid.controllerFade = { 16, 60, 60, false };
+    require(!validMapping(invalid), "CC fades reject empty ranges");
+}
+
 int main()
 {
+    controllerCrossfade();
     authoredPianoEnvelope();
     authoredPianoControls();
     notesAndExpression();

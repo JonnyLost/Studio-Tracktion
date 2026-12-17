@@ -23,3 +23,27 @@ The round-trip regression authors a fixture in the standalone surface, then
 loads the file after the surface closes and checks recordings, velocity,
 loop points and gain with Studio's native preset reader. Physical audio/MIDI
 device acceptance remains a Mac test.
+
+## Blend two recordings with a MIDI controller
+
+Map the non-vibrato and vibrato recordings over the same keys and velocity
+range. Keep both in normal-playing groups, not a shared round robin or a
+controller-gated group. In **Mapping**, select the non-vibrato zones and set
+**Crossfade CC** to your controller number (for the mod wheel, use 1). Set
+**CC fade direction** to **Fade out**. Set the same CC on the vibrato zones
+and choose **Fade in**. Set identical start and end values on both layers
+(0–127 by default, or a narrower range to focus the blend). Mapping accepts
+any controller number 0–127; **Off** disables this envelope for the zone.
+
+Hold a note and sweep the control in both directions. Both layers play from
+the strike at their own sample position, even when one is inaudible. Use
+sustained recordings or loop both layers if the note needs to outlast the
+recordings. Assigning CC7, CC11, CC64 or a MIDI channel-mode number (120–127)
+gives the crossfade precedence over that controller's normal sampler function;
+other instruments or MIDI devices may still treat those numbers specially.
+The Studio transport panic remains available. CC1 or an unused assignable
+knob is a good starting point.
+
+Save with a new name. This feature writes version 22 only when active; load
+the preset in a controller-crossfade build of Studio. Existing presets and
+Garritan-authored dynamics are not converted or replaced.

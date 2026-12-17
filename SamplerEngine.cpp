@@ -63,6 +63,7 @@ void Bank::buildIndex()
     shareOmniLiveSwitches=true;
     releaseGroupPositions.clear();
     liveLayerGroups.reset();
+    crossfadeControllers.reset();
     for(auto& mask:liveLayerControllers)mask.reset();
     hasSoloGroup=false;
     for(std::size_t i=0;i<groups.size();++i)
@@ -103,6 +104,7 @@ void Bank::buildIndex()
     {
         const auto& z=zones[i];
         if(!validMapping(z)||!z.sample||z.sample->frameCount()<2)continue;
+        if (z.controllerFade.number >= 0) crossfadeControllers.set(static_cast<std::size_t>(z.controllerFade.number));
         const auto event=events[static_cast<std::size_t>(z.folder)];
         auto& notes=eventZones[static_cast<std::size_t>(event)];
         for(int note=z.low;note<=z.high;++note)notes[static_cast<std::size_t>(note)].push_back(static_cast<std::uint16_t>(i));
@@ -317,6 +319,7 @@ bool validMapping (const Zone& z) noexcept
         && z.soft >= 1 && z.soft <= z.hard && z.hard <= 127 && z.group >= 0 && z.group <= maxSequences
         && ((z.sequenceLength==0&&z.sequencePosition==0)||(z.group>0&&z.sequenceLength>=2&&z.sequenceLength<=100&&z.sequencePosition>=1&&z.sequencePosition<=z.sequenceLength))
         && z.folder >= 0 && z.folder < maxGroups && z.loopCrossfade >= -1 && z.loopCrossfade <= 1000000
+        && z.controllerFade.valid()
         && z.fadeIn >= 0 && z.fadeIn <= 127 && z.fadeOut >= 0 && z.fadeOut <= 127
         && z.chokeGroup>=0&&z.offBy>=0&&std::isfinite(z.chokeSeconds)&&z.chokeSeconds>=0&&z.chokeSeconds<=100
         && (! z.sfz.enabled || (validMod(z.sfz.mod) && validTimbre(z.sfz.timbre) && (!z.sfz.timbre.active()||z.sfz.mod.active) && z.sfz.sourcePolyGroup>=0&&z.sfz.sourcePolyphony>=0&&z.sfz.sourcePolyphony<=maxVoices&&z.sfz.sourceNotePolyphony>=0&&z.sfz.sourceNotePolyphony<=maxVoices && (!z.sfz.sourcePolyphony||z.sfz.sourcePolyGroup>0) && z.sfz.bendUpCents>=0&&z.sfz.bendUpCents<=2400&&z.sfz.bendDownCents>=-2400&&z.sfz.bendDownCents<=0 && std::isfinite(z.sfz.sourceGainDb)&&z.sfz.sourceGainDb>=0&&z.sfz.sourceGainDb<=48 && std::isfinite (z.sfz.attack) && z.sfz.attack >= 0 && z.sfz.attack <= 100
@@ -576,6 +579,11 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
         const auto& state=channels[static_cast<std::size_t>(channel)];
         const auto cc=source==0&&state.modulationReceived?state.cc[1]:zone.sfz.cc1Default;
         voice->controllerGain=zone.sfz.cc1Gain[static_cast<std::size_t>(cc)];
+    }
+    if (!direct && zone.controllerFade.number >= 0)
+    {
+        voice->controllerFade = zone.controllerFade;
+        voice->controllerFadeGain = voice->controllerFade.gain(channels[static_cast<std::size_t>(channel)].cc[static_cast<std::size_t>(zone.controllerFade.number)]);
     }
     voice->holdFrames=zone.sfz.enabled?zone.sfz.hold*outputRate:0;
     float velocityGain = static_cast<float> (velocity) / 127;
@@ -872,6 +880,16 @@ void Engine::midi (int status, int data1, int data2, bool sharedLive) noexcept
         case 0xe0: state.bend = (static_cast<float> (data1 | (data2 << 7)) - 8192) / 8192; break;
         case 0xb0:
         {
+            // Explicit instrument mapping owns a controller that would otherwise
+            // change channel volume, pedal, or channel mode. Transport panic is separate.
+            if ((data1 == 7 || data1 == 11 || data1 == 64 || data1 >= 120)
+                && (bank->indexed ? bank->crossfadeControllers.test(static_cast<std::size_t>(data1))
+                    : std::ranges::any_of(bank->zones, [data1](const Zone& z) { return z.controllerFade.number == data1; })))
+            {
+                state.cc[static_cast<std::size_t>(data1)] = static_cast<unsigned char>(data2);
+                state.received.set(static_cast<std::size_t>(data1));
+                break;
+            }
             GroupMask liveCandidates, previousLayers;
             if(settings.pedalMode==PedalMode::liveLayers&&bank->indexed){
                 if(data1==121)liveCandidates=bank->liveLayerGroups;
@@ -924,6 +942,7 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
     const auto decayStep = static_cast<float> ((1 - settings.sustain) / std::max (1.0, settings.decay * outputRate));
     const auto phaseStep = 2 * std::numbers::pi * 5 / outputRate;
     const auto basePhase = vibratoPhase;
+    const float crossfadeSlew = static_cast<float>(1 - std::exp(-1.0 / (.005 * outputRate)));
     // Budget distinct sounding pitches during pedal-down legato. Do not
     // count multiple sample layers for the same pitch as separate notes.
     // Use the outgoing envelope level so fading notes gradually relinquish
@@ -974,6 +993,9 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
         const float panR = v.sfz.enabled&&!v.sfz.timbre.panWidth ? 1.0f + std::min (0.0f, v.sfz.pan / 100.0f) : 1.0f;
         const float gain = v.velocityGain * instrumentGain * channel.volume * channel.expression;
         const float tailGain = v.sfz.pianoReleaseSample ? pianoTailAmplitude (settings.pianoReleaseVolume) : 1.f;
+        const bool authoredFade = v.controllerFade.number >= 0;
+        const float fadeTarget = authoredFade
+            ? v.controllerFade.gain(channels[static_cast<std::size_t>(v.channel)].cc[static_cast<std::size_t>(v.controllerFade.number)]) : 1.f;
         const bool dynamicGain=v.sfz.enabled&&v.sfz.cc1GainEnabled;
         const int controller=channel.modulationReceived?channel.cc[1]:v.sfz.cc1Default;
         const float targetGain=dynamicGain?v.sfz.cc1Gain[static_cast<std::size_t>(controller)]:1.0f;
@@ -1117,9 +1139,10 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
             }
             const auto endFade = v.loop ? 1.0 : std::min (1.0, (length - v.position) / (32 * advance));
             if(dynamicGain)v.controllerGain+=gainSlew*(targetGain-v.controllerGain);
+            if (authoredFade) v.controllerFadeGain += crossfadeSlew * (fadeTarget - v.controllerFadeGain);
             if (v.pianoTailGain != tailGain)
                 v.pianoTailGain += std::clamp (tailGain - v.pianoTailGain, -overlapStep, overlapStep);
-            const auto level = v.level * gain * v.controllerGain * modGain * v.pianoGain * v.pianoTailGain * static_cast<float> (endFade);
+            const auto level = v.level * gain * v.controllerGain * v.controllerFadeGain * modGain * v.pianoGain * v.pianoTailGain * static_cast<float> (endFade);
             float l = 0, r = 0;
             if (! stream)
             {
