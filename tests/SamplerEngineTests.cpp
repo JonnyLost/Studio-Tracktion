@@ -515,10 +515,10 @@ void controllerCrossfade()
         h.bank.zones[0].sample = tone(.2f);
         auto high = tone(.8f);
         std::fill_n(high->left.begin(), 1000, .05f);
-        h.bank.zones[0].controllerFade = { cc, 20, 100, true };
+        h.bank.zones[0].controllerFades[0] = { cc, 20, 100, true };
         auto rising = h.bank.zones[0];
         rising.sample = high;
-        rising.controllerFade.falling = false;
+        rising.controllerFades[0].falling = false;
         h.bank.zones.push_back(rising);
         h.use();
         h.cc(cc, 20);
@@ -546,15 +546,81 @@ void controllerCrossfade()
     }
     Harness h;
     auto invalid = h.bank.zones[0];
-    invalid.controllerFade = { 128, 20, 100, false };
+    invalid.controllerFades[0] = { 128, 20, 100, false };
     require(!validMapping(invalid), "CC fades reject invalid controllers");
-    invalid.controllerFade = { 16, 60, 60, false };
+    invalid.controllerFades[0] = { 16, 60, 60, false };
     require(!validMapping(invalid), "CC fades reject empty ranges");
+}
+
+void stackedControllerFades()
+{
+    {
+        // Four recordings ordered soft/straight, soft/vibrato, loud/straight, loud/vibrato.
+        Harness h;
+        h.bank.zones.clear();
+        const std::array<float,4> levels { .12f, .34f, .53f, .91f };
+        for (int i = 0; i < 4; ++i)
+        {
+            Zone z;
+            z.sample = tone(levels[static_cast<std::size_t>(i)]);
+            z.controllerFades[0] = { 74, 80, 110, i < 2 };
+            z.controllerFades[7] = { 1, 100, 127, i % 2 == 0 };
+            h.bank.zones.push_back(z);
+        }
+        h.use();
+        h.on();
+        const auto reaches = [&h](float gain)
+        {
+            require(std::abs(h.render(1800).back() - gain) < .001f
+                && h.engine.activeVoices() == 4, "Independent fades select or combine four samples on one held note");
+        };
+        reaches(.12f);
+        h.cc(74, 110); reaches(.53f);
+        h.cc(1, 127); reaches(.91f);
+        h.cc(74, 80); reaches(.34f);
+        h.cc(74, 95); h.cc(1, 109);
+        reaches(((.12f + .53f) * 2 + (.34f + .91f)) / 6);
+        h.off();
+        require(h.render(1000).back() == 0 && h.engine.activeVoices() == 0, "All four layers release");
+    }
+    {
+        // A shared knob walks four sounds; the middle recordings each
+        // need a falling ramp in addition to their rising ramp.
+        Harness h;
+        h.bank.zones.clear();
+        const std::array<float,4> levels { .1f, .3f, .5f, .7f };
+        const std::array<int,3> starts { 40, 80, 100 };
+        const std::array<int,3> ends { 60, 100, 127 };
+        for (int i = 0; i < 4; ++i)
+        {
+            Zone z;
+            z.sample = tone(levels[static_cast<std::size_t>(i)]);
+            if (i > 0) z.controllerFades[0] = { 16, starts[i - 1], ends[i - 1], false };
+            if (i < 3) z.controllerFades[1] = { 16, starts[i], ends[i], true };
+            if (i == 3) { z.low = 60; z.high = 72; }
+            h.bank.zones.push_back(z);
+        }
+        h.use();
+        h.on();
+        for (auto [cc, expected] : std::array<std::pair<int,float>,7> {{
+            { 0, .1f }, { 50, .2f }, { 80, .3f }, { 90, .4f },
+            { 100, .5f }, { 127, .7f }, { 60, .3f } }})
+        {
+            h.cc(16, cc);
+            require(std::abs(h.render(1800).back() - expected) < .001f
+                && h.engine.activeVoices() == 4, "One CC stages four neighboring recordings without bump or retrigger");
+        }
+        h.off();
+        h.render(1000);
+        h.on (59);
+        require(h.render(64).back() > 0 && h.engine.activeVoices() == 3, "Key ranges still determine eligible fade zones");
+    }
 }
 
 int main()
 {
     controllerCrossfade();
+    stackedControllerFades();
     authoredPianoEnvelope();
     authoredPianoControls();
     notesAndExpression();

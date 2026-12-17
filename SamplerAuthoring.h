@@ -255,6 +255,7 @@ inline int roundTripTest()
     }
 
     const auto saved = out.getChildFile ("Standalone handoff.studiosampler");
+    const auto single = out.getChildFile ("Single fade handoff.studiosampler");
     {
         Surface surface (false, root);
         auto* sampler = surface.testPlugin();
@@ -266,13 +267,21 @@ inline int roundTripTest()
         auto& a = instrument.zones[0].mapping;
         a.loop = true; a.loopStart = 120; a.loopEnd = 2400;
         a.soft = 15; a.hard = 93; a.gainDb = -3.75f;
-        a.controllerFade = { 74, 12, 117, true };
+        a.controllerFades[0] = { 74, 12, 117, true };
         const auto& b = instrument.zones[1].mapping;
         if (a.root == b.root || a.low > a.root || a.high < a.root) return 5;
+        sampler->commitImport (instrument);
+        if (sampler->savePreset (single).failed()) return 9;
+        a.controllerFades[1] = { 74, 4, 40, false };
+        a.controllerFades[7] = { 1, 100, 127, false };
         sampler->commitImport (std::move (instrument));
         if (sampler->savePreset (saved).failed() || surface.isDirty()) return 6;
     }
     // The standalone edit is gone. Reopen via Studio's existing preset reader.
+    Instrument previous;
+    if (Plugin::preparePreset(single, {}, previous).failed() || previous.zones.size() != 2
+        || previous.zones[0].mapping.controllerFades[0] != ControllerCrossfade { 74, 12, 117, true }
+        || previous.zones[0].mapping.controllerFades[1].number != -1) return 10;
     Instrument reopened;
     if (Plugin::preparePreset (saved, {}, reopened).failed() || reopened.name != "Standalone handoff"
         || reopened.zones.size() != 2 || reopened.zones[0].file != recordings[0]
@@ -281,9 +290,12 @@ inline int roundTripTest()
     const auto& a = reopened.zones[0].mapping;
     return a.loop && a.loopStart == 120 && a.loopEnd == 2400
         && a.soft == 15 && a.hard == 93 && a.gainDb == -3.75f
-        && a.controllerFade.number == 74 && a.controllerFade.low == 12
-        && a.controllerFade.high == 117 && a.controllerFade.falling
-        && reopened.zones[1].mapping.controllerFade.number == -1 ? 0 : 8;
+        && a.controllerFades[0].number == 74 && a.controllerFades[0].low == 12
+        && a.controllerFades[0].high == 117 && a.controllerFades[0].falling
+        && a.controllerFades[1] == ControllerCrossfade { 74, 4, 40, false }
+        && a.controllerFades[7] == ControllerCrossfade { 1, 100, 127, false }
+        && a.controllerFades[6].number == -1
+        && reopened.zones[1].mapping.controllerFades[0].number == -1 ? 0 : 8;
 }
 #endif
 }

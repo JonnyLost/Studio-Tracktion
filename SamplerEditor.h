@@ -162,6 +162,12 @@ private:
     Keyboard keyboard { *this, keys };
     juce::Label name, preset, filename, status, meter;
     juce::ComboBox samples, mode, groupList, triggerMode, triggerChannel, pedalBehavior;
+    juce::ComboBox crossfadeSlot;
+    juce::Label crossfadeSlotLabel;
+    std::size_t selectedCrossfadeSlot() const
+    {
+        return static_cast<std::size_t>(juce::jmax(0, crossfadeSlot.getSelectedItemIndex()));
+    }
     juce::Label pedalBehaviorLabel;
     Control pianoVolume, pianoDecay, pianoCrossfade, pianoRange;
     juce::Label triggerLabel, channelLabel;

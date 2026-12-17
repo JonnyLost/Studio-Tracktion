@@ -33,7 +33,7 @@ controller-gated group. In **Mapping**, select the non-vibrato zones and set
 **CC fade direction** to **Fade out**. Set the same CC on the vibrato zones
 and choose **Fade in**. Set identical start and end values on both layers
 (0–127 by default, or a narrower range to focus the blend). Mapping accepts
-any controller number 0–127; **Off** disables this envelope for the zone.
+any controller number 0–127; **Off** removes that fade slot.
 
 Hold a note and sweep the control in both directions. Both layers play from
 the strike at their own sample position, even when one is inaudible. Use
@@ -44,6 +44,26 @@ other instruments or MIDI devices may still treat those numbers specially.
 The Studio transport panic remains available. CC1 or an unused assignable
 knob is a good starting point.
 
-Save with a new name. This feature writes version 22 only when active; load
-the preset in a controller-crossfade build of Studio. Existing presets and
-Garritan-authored dynamics are not converted or replaced.
+### Stack fades on the same recording
+
+Use **Controller fade slot** to choose one of eight slots per zone. Set a CC
+number to enable the slot. Type the precise beginning and ending values, and
+choose a direction. Each active fade scales the zone's level, so two active
+slots at half gain each produce one quarter gain for that zone. For pairs of
+complementary fades across four otherwise-matched samples, this makes each
+corner or blend respond independently to its own control.
+
+- **Two knobs, four recordings:** Use CC74 from 80–110 for dynamics and CC1
+  from 100–127 for vibrato. Give each recording both slots. Soft straight =
+  Out/Out; soft vibrato = Out/In; loud straight = In/Out; loud vibrato = In/In.
+- **One knob, a staged sweep:** Use the same CC in both slots on a middle
+  layer. For example, fade it in from 80–100, then fade it out from 100–127.
+  The preceding layer fades out from 80–100 and the next fades in from 100–127.
+  Add another stage earlier in the range for four layers.
+- **Different behavior over the keyboard:** Set the relevant zones' key
+  ranges and assign each range its own fade settings.
+
+Save with a new name. The first fade slot uses the existing version 22 layout.
+Using any additional slot writes version 23; load that preset in a
+stack-enabled build of Studio. Existing presets and Garritan-authored
+dynamics are not converted or replaced.

@@ -52,6 +52,14 @@ float velocityWeight (const Zone& z, int v) noexcept
     if (z.fadeOut > 0) weight = std::min (weight, float (z.hard - v + 1) / (z.fadeOut + 1));
     return weight;
 }
+static float stackedFadeGain(const ControllerFades& fades, const std::array<unsigned char,128>& cc) noexcept
+{
+    float gain = 1.f;
+    for (const auto& fade : fades)
+        if (fade.number >= 0) gain *= fade.gain(cc[static_cast<std::size_t>(fade.number)]);
+    return gain;
+}
+
 void Bank::buildIndex()
 {
     indexed=false;
@@ -104,7 +112,8 @@ void Bank::buildIndex()
     {
         const auto& z=zones[i];
         if(!validMapping(z)||!z.sample||z.sample->frameCount()<2)continue;
-        if (z.controllerFade.number >= 0) crossfadeControllers.set(static_cast<std::size_t>(z.controllerFade.number));
+        for (const auto& fade : z.controllerFades)
+            if (fade.number >= 0) crossfadeControllers.set(static_cast<std::size_t>(fade.number));
         const auto event=events[static_cast<std::size_t>(z.folder)];
         auto& notes=eventZones[static_cast<std::size_t>(event)];
         for(int note=z.low;note<=z.high;++note)notes[static_cast<std::size_t>(note)].push_back(static_cast<std::uint16_t>(i));
@@ -319,7 +328,7 @@ bool validMapping (const Zone& z) noexcept
         && z.soft >= 1 && z.soft <= z.hard && z.hard <= 127 && z.group >= 0 && z.group <= maxSequences
         && ((z.sequenceLength==0&&z.sequencePosition==0)||(z.group>0&&z.sequenceLength>=2&&z.sequenceLength<=100&&z.sequencePosition>=1&&z.sequencePosition<=z.sequenceLength))
         && z.folder >= 0 && z.folder < maxGroups && z.loopCrossfade >= -1 && z.loopCrossfade <= 1000000
-        && z.controllerFade.valid()
+        && std::ranges::all_of(z.controllerFades, &ControllerCrossfade::valid)
         && z.fadeIn >= 0 && z.fadeIn <= 127 && z.fadeOut >= 0 && z.fadeOut <= 127
         && z.chokeGroup>=0&&z.offBy>=0&&std::isfinite(z.chokeSeconds)&&z.chokeSeconds>=0&&z.chokeSeconds<=100
         && (! z.sfz.enabled || (validMod(z.sfz.mod) && validTimbre(z.sfz.timbre) && (!z.sfz.timbre.active()||z.sfz.mod.active) && z.sfz.sourcePolyGroup>=0&&z.sfz.sourcePolyphony>=0&&z.sfz.sourcePolyphony<=maxVoices&&z.sfz.sourceNotePolyphony>=0&&z.sfz.sourceNotePolyphony<=maxVoices && (!z.sfz.sourcePolyphony||z.sfz.sourcePolyGroup>0) && z.sfz.bendUpCents>=0&&z.sfz.bendUpCents<=2400&&z.sfz.bendDownCents>=-2400&&z.sfz.bendDownCents<=0 && std::isfinite(z.sfz.sourceGainDb)&&z.sfz.sourceGainDb>=0&&z.sfz.sourceGainDb<=48 && std::isfinite (z.sfz.attack) && z.sfz.attack >= 0 && z.sfz.attack <= 100
@@ -580,10 +589,11 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
         const auto cc=source==0&&state.modulationReceived?state.cc[1]:zone.sfz.cc1Default;
         voice->controllerGain=zone.sfz.cc1Gain[static_cast<std::size_t>(cc)];
     }
-    if (!direct && zone.controllerFade.number >= 0)
+    if (!direct && std::ranges::any_of(zone.controllerFades, [](const auto& fade) { return fade.number >= 0; }))
     {
-        voice->controllerFade = zone.controllerFade;
-        voice->controllerFadeGain = voice->controllerFade.gain(channels[static_cast<std::size_t>(channel)].cc[static_cast<std::size_t>(zone.controllerFade.number)]);
+        voice->controllerFades = zone.controllerFades;
+        voice->controllerFadesActive = true;
+        voice->controllerFadeGain = stackedFadeGain(voice->controllerFades, channels[static_cast<std::size_t>(channel)].cc);
     }
     voice->holdFrames=zone.sfz.enabled?zone.sfz.hold*outputRate:0;
     float velocityGain = static_cast<float> (velocity) / 127;
@@ -884,7 +894,9 @@ void Engine::midi (int status, int data1, int data2, bool sharedLive) noexcept
             // change channel volume, pedal, or channel mode. Transport panic is separate.
             if ((data1 == 7 || data1 == 11 || data1 == 64 || data1 >= 120)
                 && (bank->indexed ? bank->crossfadeControllers.test(static_cast<std::size_t>(data1))
-                    : std::ranges::any_of(bank->zones, [data1](const Zone& z) { return z.controllerFade.number == data1; })))
+                    : std::ranges::any_of(bank->zones, [data1](const Zone& z) {
+                        return std::ranges::any_of(z.controllerFades, [data1](const auto& fade) { return fade.number == data1; });
+                    })))
             {
                 state.cc[static_cast<std::size_t>(data1)] = static_cast<unsigned char>(data2);
                 state.received.set(static_cast<std::size_t>(data1));
@@ -993,9 +1005,9 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
         const float panR = v.sfz.enabled&&!v.sfz.timbre.panWidth ? 1.0f + std::min (0.0f, v.sfz.pan / 100.0f) : 1.0f;
         const float gain = v.velocityGain * instrumentGain * channel.volume * channel.expression;
         const float tailGain = v.sfz.pianoReleaseSample ? pianoTailAmplitude (settings.pianoReleaseVolume) : 1.f;
-        const bool authoredFade = v.controllerFade.number >= 0;
+        const bool authoredFade = v.controllerFadesActive;
         const float fadeTarget = authoredFade
-            ? v.controllerFade.gain(channels[static_cast<std::size_t>(v.channel)].cc[static_cast<std::size_t>(v.controllerFade.number)]) : 1.f;
+            ? stackedFadeGain(v.controllerFades, channels[static_cast<std::size_t>(v.channel)].cc) : 1.f;
         const bool dynamicGain=v.sfz.enabled&&v.sfz.cc1GainEnabled;
         const int controller=channel.modulationReceived?channel.cc[1]:v.sfz.cc1Default;
         const float targetGain=dynamicGain?v.sfz.cc1Gain[static_cast<std::size_t>(controller)]:1.0f;
