@@ -53,7 +53,7 @@ public:
     void setLimit(std::size_t maximum)
     {
         std::lock_guard lock(mutex);
-        limit = std::clamp(maximum, 768ull*1024*1024, 3ull*1024*1024*1024);
+        limit = std::clamp<std::size_t>(maximum, 768ull*1024*1024, 3ull*1024*1024*1024);
     }
 private:
     Snapshot prune()
