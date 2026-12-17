@@ -17,7 +17,8 @@ namespace studio::sampler
 constexpr int maxVoices = 128, maxZones = 8192, maxGroups = 512, maxSequences = 1024;
 constexpr int previousSequenceCapacity = 128;
 constexpr std::size_t maxSampleBytes = 64 * 1024 * 1024;
-constexpr std::size_t maxBankBytes = 256 * 1024 * 1024;
+// Resident/preload + cache limit for one instrument; shared allocation is bounded separately.
+constexpr std::size_t maxBankBytes = 512ull * 1024 * 1024;
 
 struct Sample
 {
