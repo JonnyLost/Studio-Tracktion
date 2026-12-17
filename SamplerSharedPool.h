@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "SamplerEngine.h"
+#include <algorithm>
 #include <map>
 #include <mutex>
 #include <string>
@@ -47,6 +48,13 @@ public:
         entries[key]=sample;out=std::move(sample);return Outcome::ready;
     }
     Snapshot snapshot(){std::lock_guard lock(mutex);return prune();}
+    // Import/control threads only. Raising the ceiling does not allocate memory.
+    // The hard upper bound prevents runaway allocations on large machines.
+    void setLimit(std::size_t maximum)
+    {
+        std::lock_guard lock(mutex);
+        limit = std::clamp(maximum, 768ull*1024*1024, 3ull*1024*1024*1024);
+    }
 private:
     Snapshot prune()
     {
@@ -59,7 +67,7 @@ private:
         }
         return totals;
     }
-    const std::size_t limit;
+    std::size_t limit;
     std::mutex mutex;
     std::map<Key,std::weak_ptr<const Sample>> entries;
 };
