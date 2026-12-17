@@ -48,6 +48,7 @@ void orchestra()
     }
     assert(created==16); // no eager allocation on a rejected request
     pool.setLimit(128*MiB); // raising a ceiling never allocates memory
+    assert(pool.capacityBytes()==128*MiB);
     assert(pool.snapshot().bytes==64*MiB);
     for(int i=16;i<20;++i) {
         std::shared_ptr<const Sample> s;
@@ -86,5 +87,9 @@ void orchestra()
 int main()
 {
     static_assert(maxBankBytes>=512*MiB);
+    static_assert(sharedSampleBudgetForRamMiB(0)==768*MiB);
+    static_assert(sharedSampleBudgetForRamMiB(4096)==768*MiB);
+    static_assert(sharedSampleBudgetForRamMiB(16384)==2048*MiB);
+    static_assert(sharedSampleBudgetForRamMiB(32768)==3072*MiB);
     orchestra();
 }
