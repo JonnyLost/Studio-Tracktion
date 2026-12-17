@@ -2495,11 +2495,13 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
         || !capture("sampler-mapping-filtered-ff.png")) return reviewFailure (__LINE__);
     sampleFilter.setText("no matches here", false); refreshSampleRows();
     if (selectMatches.isEnabled() || selectedZones != std::set<int> { 2, 3 }) return reviewFailure (__LINE__);
-    sampleFilter.clear(); refreshSampleRows();
-    SparseSet<int> multi;
-    multi.addRange(Range<int>(0, 1)); multi.addRange(Range<int>(3, 4));
-    sampleRows.setSelectedRows(multi, sendNotificationSync);
+    sampleFilter.setText({}, false); refreshSampleRows();
+    sampleRows.selectRowsBasedOnModifierKeys(0, ModifierKeys(), true);
+    sampleRows.selectRowsBasedOnModifierKeys(3, ModifierKeys(ModifierKeys::commandModifier), true);
     if (selectedZones != std::set<int> { 0, 3 }) return reviewFailure (__LINE__);
+    sampleRows.selectRowsBasedOnModifierKeys(0, ModifierKeys(), true);
+    sampleRows.selectRowsBasedOnModifierKeys(3, ModifierKeys(ModifierKeys::shiftModifier), true);
+    if (selectedZones != std::set<int> { 0, 1, 2, 3 }) return reviewFailure (__LINE__);
     plugin.commitImport(crossfaded); selectZone(0); setSize(960, 700);
 
     auto boxFixture = crossfaded;
