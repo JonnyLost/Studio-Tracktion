@@ -142,7 +142,8 @@ private:
                       juce::File exsRoot = {}, bool exsRootChosen = false);
     void chooseExsRoot (const juce::File&);
     void openGuidedBuilder();
-    juce::Component::SafePointer<juce::DialogWindow> guidedWindow, helpWindow;
+    void openSilenceSplit();
+    juce::Component::SafePointer<juce::DialogWindow> guidedWindow, helpWindow, silenceWindow;
     void showContextHelp();
     void showBankCatalog (const ImportTask&);
     juce::Component::SafePointer<juce::DialogWindow> importReview;
@@ -167,7 +168,7 @@ private:
     juce::StringArray shownSampleNames;
     juce::Label sampleListTitle, sampleListCount, controllerToolsTitle;
     juce::TextEditor sampleFilter;
-    juce::TextButton selectMatches { "Select matches" };
+    juce::TextButton selectMatches { "Select matches" }, splitSilence { "Split by Silence" };
     SampleListModel sampleListModel { *this };
     juce::ListBox sampleRows { "Sample zones", &sampleListModel };
     juce::ListBox groupRows { "Instrument groups", this };

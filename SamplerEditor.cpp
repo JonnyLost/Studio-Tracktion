@@ -6,6 +6,7 @@
 #include "SamplerNoteText.h"
 #include "StudioLibraryPresentation.h"
 #include "SamplerReviewCapture.h"
+#include "SamplerSilenceSlices.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -204,6 +205,246 @@ private:
         const auto& z = proposal->zones[static_cast<std::size_t> (zones.getSelectedId() - 1)].mapping;
         const int data[] { z.root, z.low, z.high, z.soft, z.hard };
         for (int i = 0; i < 5; ++i) values[i].setValue (data[i], dontSendNotification);
+    }
+};
+
+class SilenceSplitPanel final : public Component, private Timer
+{
+public:
+    using Apply = std::function<Result(const std::vector<slices::Range>&, int, int)>;
+    SilenceSplitPanel(File file, int from, int to, std::shared_ptr<const Sample> recording, int root, Apply apply)
+        : source(std::move(file)), begin(from), end(to), sample(std::move(recording)), sampleRate(sample->rate),
+          bytes(source.getSize()), modified(source.getLastModificationTime()), commit(std::move(apply))
+    {
+        setSize(560, 430);
+        for (Component* c : std::initializer_list<Component*>{ &intro, &message, &preview, &scan, &create, &cancel })
+            addAndMakeVisible(*c);
+        intro.setText(source.getFileName() + "\nRegions reference the original recording. No audio is rewritten.",
+                      dontSendNotification);
+        intro.setJustificationType(Justification::centredLeft);
+        preview.setTitle("Detected slice preview");
+        preview.setMultiLine(true);
+        preview.setReadOnly(true);
+        preview.setScrollbarsShown(true);
+        preview.setFont(Font(FontOptions(Font::getDefaultMonospacedFontName(), 13.f, Font::plain)));
+        constexpr const char* names[] = { "Silence threshold (dBFS)", "Minimum gap (ms)", "Edge padding (ms)",
+                                          "First MIDI note", "Semitones per slice", "Expected slices (0 = any)" };
+        const int defaults[] = { -55, 180, 20, root, 1, 0 };
+        const int mins[] = { -95, 25, 0, 0, 1, 0 };
+        const int maxs[] = { -5, 5000, 500, 127, 12, 128 };
+        for (int i = 0; i < 6; ++i)
+        {
+            addAndMakeVisible(labels[i]); addAndMakeVisible(fields[i]);
+            labels[i].setText(names[i], dontSendNotification);
+            fields[i].setTitle(names[i]);
+            fields[i].setRange(mins[i], maxs[i], 1);
+            fields[i].setSliderStyle(Slider::LinearHorizontal);
+            fields[i].setTextBoxStyle(Slider::TextBoxRight, false, 55, 24);
+            fields[i].setValue(defaults[i], dontSendNotification);
+            fields[i].onValueChange = [this, i]
+            {
+                if (i < 3)
+                {
+                    detected.clear();
+                    message.setText("Scan again after changing the silence settings.", dontSendNotification);
+                }
+                updatePreview();
+            };
+        }
+        create.setEnabled(false);
+        scan.onClick = [this] { startScan(); };
+        create.onClick = [this]
+        {
+            if (!validMapping()) return;
+            if (source.getSize() != bytes || source.getLastModificationTime() != modified)
+            {
+                message.setText("The recording changed. Reload it before splitting.", dontSendNotification);
+                create.setEnabled(false);
+                return;
+            }
+            const auto result = commit(detected, value(3), value(4));
+            if (result.wasOk()) close();
+            else message.setText(result.getErrorMessage(), dontSendNotification);
+        };
+        cancel.onClick = [this] { close(); };
+        message.setText("Set the first note, then scan for gaps.", dontSendNotification);
+        resized();
+    }
+
+    ~SilenceSplitPanel() override
+    {
+        stopTimer();
+        cancelled.store(true);
+        if (worker.joinable()) worker.join();
+    }
+
+    void resized() override
+    {
+        auto a = getLocalBounds().reduced(12);
+        intro.setBounds(a.removeFromTop(48));
+        for (auto i = 0; i < 6; i += 2)
+        {
+            auto row = a.removeFromTop(50);
+            auto left = row.removeFromLeft(row.getWidth() / 2).withTrimmedRight(5);
+            labels[i].setBounds(left.removeFromTop(20)); fields[i].setBounds(left);
+            row.removeFromLeft(5);
+            labels[i + 1].setBounds(row.removeFromTop(20)); fields[i + 1].setBounds(row);
+        }
+        auto actions = a.removeFromBottom(32);
+        cancel.setBounds(actions.removeFromRight(85));
+        actions.removeFromRight(8);
+        create.setBounds(actions.removeFromRight(135));
+        scan.setBounds(actions.removeFromLeft(120));
+        message.setBounds(a.removeFromBottom(32));
+        preview.setBounds(a.reduced(0, 3));
+    }
+
+#if STUDIO_SPATIAL_TESTS
+    bool review()
+    {
+        fields[3].setValue(55, sendNotificationSync);
+        fields[5].setValue(4, sendNotificationSync);
+        scan.onClick();
+        const auto timeout = Time::getMillisecondCounter() + 5000;
+        while (worker.joinable() && Time::getMillisecondCounter() < timeout)
+        { timerCallback(); MessageManager::getInstance()->runDispatchLoopUntil(5); }
+        if (worker.joinable() || create.isEnabled() || detected.size() != 3) return false;
+        fields[5].setValue(3, sendNotificationSync);
+        return create.isEnabled();
+    }
+    void applyForReview() { create.onClick(); }
+#endif
+private:
+    const File source;
+    const int begin, end;
+    const std::shared_ptr<const Sample> sample;
+    const double sampleRate;
+    const int64 bytes;
+    const Time modified;
+    Apply commit;
+    Label intro, message;
+    TextEditor preview;
+    std::array<Label, 6> labels;
+    std::array<Slider, 6> fields;
+    TextButton scan { "Scan recording" }, create { "Create zones" }, cancel { "Cancel" };
+    std::atomic<bool> cancelled { false }, done { false };
+    std::thread worker;
+    std::vector<slices::Range> detected, pending;
+    String failure;
+    int value(int n) const { return roundToInt(fields[n].getValue()); }
+    bool validMapping() const
+    {
+        const int count = static_cast<int>(detected.size());
+        return count >= 2 && (value(5) == 0 || value(5) == count)
+            && value(3) + (count - 1) * value(4) <= 127;
+    }
+    void close()
+    {
+        cancelled.store(true);
+        if (auto* w = findParentComponentOfClass<DialogWindow>()) w->exitModalState(0);
+    }
+    void updatePreview()
+    {
+        String summary;
+        for (std::size_t i = 0; i < detected.size(); ++i)
+        {
+            const int midi = value(3) + static_cast<int>(i) * value(4);
+            const auto& part = detected[i];
+            summary += (midi <= 127 ? noteName(midi) + " (MIDI " + String(midi) + ")" : "Outside MIDI range")
+                       + "    " + String(part.start / sampleRate, 3) + "–"
+                       + String(part.end / sampleRate, 3) + " sec\n";
+        }
+        preview.setText(summary, false);
+        preview.moveCaretToTop(false);
+        create.setEnabled(!worker.joinable() && validMapping());
+        if (detected.empty()) return;
+        const int count = static_cast<int>(detected.size());
+        const auto status = count < 2 ? "Fewer than two sounds. Try a shorter gap or lower threshold."
+            : value(5) != 0 && value(5) != count ? "Slice count differs from expected. Check the gaps before mapping."
+            : !validMapping() ? "The proposed notes extend beyond MIDI 127."
+            : "Review the proposed notes. Starting pitch is assigned, not detected.";
+        message.setText(String(count) + " found. " + status, dontSendNotification);
+    }
+    void startScan()
+    {
+        if (worker.joinable()) return;
+        if (source.getSize() != bytes || source.getLastModificationTime() != modified)
+        {
+            message.setText("The recording changed. Reload it before splitting.", dontSendNotification);
+            create.setEnabled(false);
+            return;
+        }
+        detected.clear(); pending.clear(); failure.clear();
+        updatePreview();
+        scan.setEnabled(false);
+        for (auto& field : fields) field.setEnabled(false);
+        message.setText("Scanning the recording…", dontSendNotification);
+        done.store(false);
+        const auto threshold = Decibels::decibelsToGain(static_cast<float>(value(0)), -120.f);
+        const int gap = roundToInt(sampleRate * value(1) / 1000.0);
+        const int padding = roundToInt(sampleRate * value(2) / 1000.0);
+        worker = std::thread([this, threshold, gap, padding]
+        {
+            try
+            {
+                AudioFormatManager formats; formats.registerBasicFormats();
+                std::unique_ptr<AudioFormatReader> reader(formats.createReaderFor(source));
+                if (!reader || reader->lengthInSamples < end || reader->sampleRate != sampleRate
+                            || reader->numChannels == 0 || reader->numChannels > 2)
+                    failure = "The file could not be read as the loaded mono or stereo recording.";
+                else
+                {
+                    const int hop = jmax(1, roundToInt(sampleRate * .005));
+                    const int blockSize = hop * 32;
+                    AudioBuffer<float> buffer(static_cast<int>(reader->numChannels), blockSize);
+                    slices::Detector detector(gap, roundToInt(sampleRate * .04), padding, threshold);
+                    for (int pos = begin; pos < end && !cancelled.load() && !detector.tooMany;)
+                    {
+                        const int count = jmin(blockSize, end - pos);
+                        if (!reader->read(&buffer, 0, count, pos, true, reader->numChannels > 1))
+                        { failure = "Could not read the entire recording."; break; }
+                        for (int offset = 0; offset < count; offset += hop)
+                        {
+                            const auto length = jmin(hop, count - offset);
+                            float peak = 0.f;
+                            for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+                                peak = jmax(peak, buffer.getMagnitude(channel, offset, length));
+                            detector.feed(pos + offset, pos + offset + length, peak);
+                        }
+                        pos += count;
+                    }
+                    detector.finish(begin, end);
+                    if (detector.tooMany) failure = "More than 128 sounds. Try a longer gap or scan a smaller region.";
+                    else
+                    {
+                        // Warm the standard streaming cache off the message thread.
+                        // A large set still uses the cache's existing bounded eviction policy.
+                        if (failure.isEmpty() && sample->stream)
+                            for (const auto& range : detector.found)
+                                if (!cancelled.load() && !sample->stream->prime(range.start))
+                                { failure = "Could not preload a slice from disk."; break; }
+                        pending = std::move(detector.found);
+                    }
+                }
+            }
+            catch (...) { failure = "The recording scan could not finish."; }
+            done.store(true);
+        });
+        startTimerHz(20);
+    }
+    void timerCallback() override
+    {
+        if (!done.load() || !worker.joinable()) return;
+        stopTimer(); worker.join();
+        scan.setEnabled(true);
+        for (auto& field : fields) field.setEnabled(true);
+        if (failure.isNotEmpty()) message.setText(failure, dontSendNotification);
+        else
+        {
+            detected = std::move(pending);
+            if (detected.empty()) message.setText("No sounds found. Try lowering the silence threshold.", dontSendNotification);
+            updatePreview();
+        }
     }
 };
 
@@ -449,10 +690,13 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     audition.onClick = [this] { playAudition(); };
 
     for (Component* c : std::initializer_list<Component*> { &sampleListTitle, &sampleListCount, &controllerToolsTitle,
-             &sampleFilter, &selectMatches, &sampleRows })
+             &sampleFilter, &selectMatches, &sampleRows, &splitSilence })
         body.addAndMakeVisible(*c);
     sampleListTitle.setText("Samples", dontSendNotification);
     controllerToolsTitle.setText("Controller fades", dontSendNotification);
+    splitSilence.setTitle("Split selected recording by silence");
+    splitSilence.setTooltip("Scan one selected WAV or AIFF and preview playable zones without changing the recording.");
+    splitSilence.onClick = [this] { openSilenceSplit(); };
     sampleFilter.setTitle("Filter sample filenames");
     sampleFilter.setTextToShowWhenEmpty("Filter by name", colours::secondary);
     sampleFilter.setTooltip("Filter sample filenames, for example LGFF. Filtering alone does not change which zones are selected.");
@@ -676,6 +920,7 @@ Editor::~Editor()
     if (importReview) importReview->exitModalState (0);
     if (guidedWindow) guidedWindow->exitModalState (0);
     if (helpWindow) helpWindow->exitModalState (0);
+    if (silenceWindow) silenceWindow->exitModalState (0);
     keys.removeListener (this);
     setLookAndFeel (nullptr);
     plugin.preview (1, 1, -1, 0);
@@ -794,7 +1039,8 @@ void Editor::refreshSampleRows()
         const auto& entry = zones[i];
         const auto file = entry.file.getFileName();
         if (filter.isNotEmpty() && !file.containsIgnoreCase(filter)) continue;
-        labels.add(file + " [group " + String(entry.folder + 1) + "]" + (entry.mapping.sample ? "" : " (Unavailable)"));
+        labels.add(file + " · " + noteName(entry.mapping.root) + " [group " + String(entry.folder + 1) + "]"
+                   + (entry.mapping.sample ? "" : " (Unavailable)"));
         indices.push_back(static_cast<int>(i));
     }
     if (shownSampleZones != indices || shownSampleNames != labels)
@@ -822,6 +1068,59 @@ void Editor::refreshSampleRows()
     sampleListCount.setText(String(static_cast<int>(shownSampleZones.size())) + " shown"
         + (hiddenSelected > 0 ? " | " + String(hiddenSelected) + " selected outside filter" : " | " + String(shownSelected) + " selected"),
         dontSendNotification);
+}
+
+void Editor::openSilenceSplit()
+{
+    if (importTask || importReview || !splitSilence.isEnabled()) return;
+    if (silenceWindow) { silenceWindow->toFront(true); return; }
+    const auto* entry = zone();
+    if (!entry || !entry->mapping.sample) return;
+    const auto& z = entry->mapping;
+    if (entry->file.getSize() != z.sample->sourceBytes
+        || entry->file.getLastModificationTime().toMilliseconds() != z.sample->sourceTime)
+    { setStatus("The recording changed on disk. Reload it before splitting."); return; }
+    const int end = z.end > 0 ? z.end : z.sample->frameCount();
+    if (end - z.start < 2) return;
+    const auto safe = Component::SafePointer<Editor>(this);
+    const auto revision = plugin.changeCount();
+    const int index = selection;
+    DialogWindow::LaunchOptions options;
+    options.dialogTitle = "Split by Silence";
+    options.dialogBackgroundColour = colours::panel;
+    options.useNativeTitleBar = true;
+    options.resizable = false;
+    options.componentToCentreAround = this;
+    options.content.setOwned(new SilenceSplitPanel(entry->file, z.start, end, z.sample, z.root,
+        [safe, revision, index](const std::vector<slices::Range>& parts, int first, int step) -> Result
+        {
+            if (!safe || safe->plugin.changeCount() != revision)
+                return Result::fail("The instrument changed. Open Split by Silence again.");
+            auto next = safe->plugin.instrument();
+            if (next.zones.size() + parts.size() - 1 > maxZones)
+                return Result::fail("These slices would exceed the instrument’s zone limit.");
+            const auto original = next.zones[static_cast<std::size_t>(index)];
+            std::vector<SampleZone> replacements;
+            auto note = first;
+            for (const auto& part : parts)
+            {
+                auto slice = original;
+                auto& map = slice.mapping;
+                map.root = map.low = map.high = note;
+                map.start = part.start; map.end = part.end;
+                map.loop = false; map.loopStart = map.loopEnd = 0; map.loopCrossfade = -1;
+                map.offsetController = -1; map.offsetDepth = map.randomOffsetDepth = map.sourceOffsetDepth = 0;
+                note += step;
+                replacements.push_back(std::move(slice));
+            }
+            auto nextZone = next.zones.erase(next.zones.begin() + index);
+            next.zones.insert(nextZone, replacements.begin(), replacements.end());
+            safe->plugin.commitImport(std::move(next));
+            safe->selectZone(index);
+            safe->setStatus("Created " + String(static_cast<int>(parts.size())) + " zones from the original file. Undo restores the source zone.");
+            return Result::ok();
+        }));
+    silenceWindow = options.launchAsync();
 }
 
 void Editor::showContextHelp()
@@ -1062,8 +1361,10 @@ void Editor::refresh()
     display.setVisible (main || map || loop);
     samples.setVisible (! main && page != Page::mapping);
     for (Component* c : std::initializer_list<Component*> { &sampleListTitle, &sampleListCount, &controllerToolsTitle,
-             &sampleFilter, &selectMatches, &sampleRows })
+             &sampleFilter, &selectMatches, &sampleRows, &splitSilence })
         c->setVisible(page == Page::mapping);
+    splitSilence.setEnabled(playable && selectedZones.size() <= 1 && !entry->soundFont && !z.sfz.enabled
+        && entry->file.hasFileExtension("wav;wave;aif;aiff;aifc"));
     filename.setVisible (main || loop);
     mode.setVisible (loop);
     loopEnabled.setVisible (loop);
@@ -1175,7 +1476,7 @@ void Editor::refreshPerformance()
     articulationChoice.setTextWhenNothingSelected (playableArticulations.empty() ? "No mapped articulations" : "Choose an articulation");
     applyArticulation.setEnabled (articulationChoice.getSelectedId() > 0);
     for (auto* c : std::initializer_list<Component*> { &display, &samples, &filename, &mode, &loopEnabled, &envelope, &load, &locate, &remove, &editMapping, &meter, &audition, &crossfadeSlot, &crossfadeSlotLabel, &crossfadeCC, &crossfadeCCLabel,
-        &sampleListTitle, &sampleListCount, &controllerToolsTitle, &sampleFilter, &selectMatches, &sampleRows })
+        &sampleListTitle, &sampleListCount, &controllerToolsTitle, &sampleFilter, &selectMatches, &sampleRows, &splitSilence })
         c->setVisible (false);
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
                      &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset })
@@ -1342,9 +1643,15 @@ void Editor::resized()
         }
         auto zoomRow = content.removeFromTop(button);
         content.removeFromTop(gap);
+        if (!groupsPage)
+        {
+            splitSilence.setBounds(zoomRow.removeFromRight(jmin(m.span(155), width / 3)));
+            zoomRow.removeFromRight(gap);
+        }
+        const int zoomCell = zoomRow.getWidth() / 2;
         for (auto* c : { &mapZoom, &mapPosition })
         {
-            auto cell = zoomRow.removeFromLeft(width / 2);
+            auto cell = zoomRow.removeFromLeft(zoomCell);
             c->label.setBounds(cell.removeFromLeft(m.span(95)));
             c->slider.setBounds(cell.reduced(gap, 0));
         }
@@ -2503,6 +2810,58 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     sampleRows.selectRowsBasedOnModifierKeys(3, ModifierKeys(ModifierKeys::shiftModifier), true);
     if (selectedZones != std::set<int> { 0, 1, 2, 3 }) return reviewFailure (__LINE__);
     plugin.commitImport(crossfaded); selectZone(0); setSize(960, 700);
+
+    {
+        TemporaryFile recording(".wav"), mappedPreset(".studiosampler");
+        const auto originalFile = recording.getFile();
+        AudioBuffer<float> signal(2, 72000); signal.clear();
+        constexpr int starts[] { 2400, 26400, 50400 };
+        for (int n = 0; n < 3; ++n)
+            for (int frame = 0; frame < 11520; ++frame)
+                signal.setSample(n % 2, starts[n] + frame, .4f * std::sin(frame * (.024f + .002f * n)));
+        {
+            WavAudioFormat wav;
+            std::unique_ptr<OutputStream> stream = originalFile.createOutputStream();
+            auto writer = wav.createWriterFor(stream, AudioFormatWriterOptions().withSampleRate(48000)
+                .withNumChannels(2).withBitsPerSample(24));
+            if (!writer || !writer->writeFromAudioSampleBuffer(signal, 0, signal.getNumSamples()))
+                return reviewFailure(__LINE__);
+        }
+        const auto originalSize = originalFile.getSize();
+        const auto originalTime = originalFile.getLastModificationTime();
+        if (plugin.loadSample(originalFile, 0).failed()) return reviewFailure(__LINE__);
+        auto raw = plugin.instrument();
+        raw.zones[0].mapping.start = raw.zones[0].mapping.end = 0;
+        raw.zones[0].mapping.loop = false;
+        plugin.commitImport(std::move(raw)); selectZone(0);
+        const auto singleSource = plugin.instrument();
+        const auto before = plugin.changeCount();
+        splitSilence.onClick();
+        auto* panel = silenceWindow ? dynamic_cast<SilenceSplitPanel*>(silenceWindow->getContentComponent()) : nullptr;
+        if (!panel || !panel->review() || plugin.changeCount() != before) return reviewFailure(__LINE__);
+        panel->applyForReview();
+        if (!awaitDismissal(silenceWindow)) return reviewFailure(__LINE__);
+        const auto& sliced = plugin.instrument().zones;
+        if (sliced.size() != singleSource.zones.size() + 2 || sliced[3].file != singleSource.zones[1].file
+            || originalFile.getSize() != originalSize || originalFile.getLastModificationTime() != originalTime)
+            return reviewFailure(__LINE__);
+        for (int n = 0; n < 3; ++n)
+        {
+            const auto& part = sliced[static_cast<std::size_t>(n)];
+            const auto& m = part.mapping;
+            if (part.file != originalFile || m.sample != sliced.front().mapping.sample || m.root != 55 + n
+                || m.low != m.root || m.high != m.root || m.loop || m.start < starts[n] - 1200
+                || m.start > starts[n] || m.end < starts[n] + 11520 || m.end > starts[n] + 12800)
+                return reviewFailure(__LINE__);
+        }
+        if (plugin.savePreset(mappedPreset.getFile()).failed()) return reviewFailure(__LINE__);
+        undo.onClick();
+        if (plugin.instrument().zones.size() != singleSource.zones.size()) return reviewFailure(__LINE__);
+        if (plugin.loadPreset(mappedPreset.getFile()).failed() || plugin.instrument().zones.size() != singleSource.zones.size() + 2
+            || plugin.instrument().zones[2].mapping.root != 57 || plugin.instrument().zones[2].mapping.start <= starts[1])
+            return reviewFailure(__LINE__);
+        plugin.commitImport(crossfaded); selectZone(0);
+    }
 
     auto boxFixture = crossfaded;
     if (boxFixture.zones.size() != 4) return reviewFailure (__LINE__);

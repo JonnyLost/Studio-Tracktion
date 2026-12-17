@@ -77,3 +77,19 @@ Save with a new name. The first fade slot uses the existing version 22 layout.
 Using any additional slot writes version 23; load that preset in a
 stack-enabled build of Studio. Existing presets and Garritan-authored
 dynamics are not converted or replaced.
+
+## Split a long recording into playable notes
+
+In **Build → Mapping**, add a mono or stereo WAV/AIFF and select just its
+zone. Click **Split by Silence**. Enter the first recorded MIDI note (55 is
+G3), the spacing in semitones, and optionally the expected number of notes.
+Scan and review the timestamps and proposed keys. The scanner detects gaps,
+not pitch or dynamics: use the recording's documented note order, and scan
+each dynamic or articulation separately. Increase the minimum gap or lower the
+silence threshold if an internal pause or quiet tail is being mistaken for a
+split. The optional expected count prevents applying a mismatched scan.
+
+**Create zones** replaces the selected zone with the reviewed per-note zones,
+which point at ranges in the same audio file. Other zones stay untouched. Undo
+restores the source zone. The resulting ranges can be fine-tuned and looped in
+**Waveform**. The feature is shared by the standalone sampler and Studio.
