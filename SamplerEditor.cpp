@@ -448,6 +448,21 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     };
     audition.onClick = [this] { playAudition(); };
 
+    for (Component* c : std::initializer_list<Component*> { &sampleListTitle, &sampleListCount, &controllerToolsTitle,
+             &sampleFilter, &selectMatches, &sampleRows })
+        body.addAndMakeVisible(*c);
+    sampleListTitle.setText("Samples", dontSendNotification);
+    controllerToolsTitle.setText("Controller fades", dontSendNotification);
+    sampleFilter.setTitle("Filter sample filenames");
+    sampleFilter.setTextToShowWhenEmpty("Filter by name", colours::secondary);
+    sampleFilter.setTooltip("Filter sample filenames, for example LGFF. Filtering alone does not change which zones are selected.");
+    sampleFilter.onTextChange = [this] { refreshSampleRows(); };
+    sampleRows.setTitle("Sample zones");
+    sampleRows.setMultipleSelectionEnabled(true);
+    sampleRows.setColour(ListBox::backgroundColourId, colours::panel);
+    selectMatches.setTooltip("Replace the current selection with all visible samples matching the filter.");
+    selectMatches.onClick = [this] { selectMatchingSamples(); };
+
     samples.setTitle ("Sample zones");
     samples.setTextWhenNothingSelected ("Choose a sample zone");
     samples.onChange = [this] { if (! updating) selectZone (samples.getSelectedItemIndex()); };
@@ -656,6 +671,7 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
 Editor::~Editor()
 {
     stopTimer();
+    sampleRows.setModel(nullptr);
     importTask.reset();
     if (importReview) importReview->exitModalState (0);
     if (guidedWindow) guidedWindow->exitModalState (0);
@@ -714,6 +730,98 @@ void Editor::selectZone (int index)
     selection = index;
     selectedZones = { index };
     refresh();
+}
+
+int Editor::SampleListModel::getNumRows()
+{
+    return static_cast<int>(owner.shownSampleZones.size());
+}
+
+String Editor::SampleListModel::getNameForRow (int row)
+{
+    return owner.shownSampleNames[row];
+}
+
+void Editor::SampleListModel::paintListBoxItem (int row, Graphics& g, int w, int h, bool selected)
+{
+    if (selected) g.fillAll(colours::selected);
+    else if (row % 2) g.fillAll(colours::control.withAlpha(.35f));
+    g.setColour(colours::text);
+    g.setFont(FontOptions(owner.appearance.fontSize(12.f)));
+    g.drawFittedText(getNameForRow(row), Rectangle<int>(0, 0, w, h).reduced(owner.appearance.px(6), 0),
+                     Justification::centredLeft, 1);
+}
+
+void Editor::SampleListModel::selectedRowsChanged (int row)
+{
+    if (owner.syncingSampleRows || owner.updating || owner.page != Page::mapping) return;
+    const auto rows = owner.sampleRows.getSelectedRows();
+    std::set<int> zones;
+    for (int i = 0; i < rows.size(); ++i)
+    {
+        const int idx = rows[i];
+        if (isPositiveAndBelow(idx, getNumRows())) zones.insert(owner.shownSampleZones[static_cast<std::size_t>(idx)]);
+    }
+    if (zones.empty())
+    {
+        // The editor always keeps one inspected zone when the instrument has zones.
+        owner.refreshSampleRows();
+        return;
+    }
+    const auto lead = isPositiveAndBelow(row, getNumRows()) ? owner.shownSampleZones[static_cast<std::size_t>(row)] : -1;
+    owner.selection = zones.count(lead) ? lead : *zones.begin();
+    owner.selectedZones = std::move(zones);
+    owner.refresh();
+}
+
+void Editor::selectMatchingSamples()
+{
+    if (shownSampleZones.empty()) return;
+    selectedZones = std::set<int>(shownSampleZones.begin(), shownSampleZones.end());
+    if (!selectedZones.count(selection)) selection = shownSampleZones.front();
+    refresh();
+}
+
+void Editor::refreshSampleRows()
+{
+    const ScopedValueSetter<bool> guard(syncingSampleRows, true);
+    const auto filter = sampleFilter.getText().trim();
+    const auto& zones = plugin.instrument().zones;
+    std::vector<int> indices;
+    StringArray labels;
+    for (std::size_t i = 0; i < zones.size(); ++i)
+    {
+        const auto& entry = zones[i];
+        const auto file = entry.file.getFileName();
+        if (filter.isNotEmpty() && !file.containsIgnoreCase(filter)) continue;
+        labels.add(file + " [group " + String(entry.folder + 1) + "]" + (entry.mapping.sample ? "" : " (Unavailable)"));
+        indices.push_back(static_cast<int>(i));
+    }
+    if (shownSampleZones != indices || shownSampleNames != labels)
+    {
+        shownSampleZones = std::move(indices);
+        shownSampleNames = std::move(labels);
+        sampleRows.updateContent();
+        sampleRows.repaint();
+    }
+    SparseSet<int> activeRows;
+    int shownSelected = 0;
+    for (std::size_t row = 0; row < shownSampleZones.size(); ++row)
+    {
+        const int i = shownSampleZones[row];
+        if (selectedZones.count(i) || (selectedZones.empty() && selection == i))
+        {
+            activeRows.addRange(Range<int>(static_cast<int>(row), static_cast<int>(row) + 1));
+            ++shownSelected;
+        }
+    }
+    sampleRows.setSelectedRows(activeRows, dontSendNotification);
+    selectMatches.setEnabled(!shownSampleZones.empty());
+    const int totalSelected = selectedZones.empty() ? (zone() ? 1 : 0) : static_cast<int>(selectedZones.size());
+    const int hiddenSelected = jmax(0, totalSelected - shownSelected);
+    sampleListCount.setText(String(static_cast<int>(shownSampleZones.size())) + " shown"
+        + (hiddenSelected > 0 ? " | " + String(hiddenSelected) + " selected outside filter" : " | " + String(shownSelected) + " selected"),
+        dontSendNotification);
 }
 
 void Editor::showContextHelp()
@@ -794,6 +902,8 @@ void Editor::refresh()
         samples.addItemList (filenames, 1);
     }
     samples.setSelectedItemIndex (zone() ? selection : -1, dontSendNotification);
+    std::erase_if(selectedZones, [&zones = model.zones](int i) { return !isPositiveAndBelow(i, static_cast<int>(zones.size())); });
+    if (page == Page::mapping) refreshSampleRows();
     const auto* entry = zone();
     const Zone z = entry ? entry->mapping : Zone();
     const auto& s = model.settings;
@@ -950,7 +1060,10 @@ void Editor::refresh()
     audition.setVisible (true);
     audition.setEnabled (playable);
     display.setVisible (main || map || loop);
-    samples.setVisible (! main);
+    samples.setVisible (! main && page != Page::mapping);
+    for (Component* c : std::initializer_list<Component*> { &sampleListTitle, &sampleListCount, &controllerToolsTitle,
+             &sampleFilter, &selectMatches, &sampleRows })
+        c->setVisible(page == Page::mapping);
     filename.setVisible (main || loop);
     mode.setVisible (loop);
     loopEnabled.setVisible (loop);
@@ -1061,7 +1174,8 @@ void Editor::refreshPerformance()
     articulationChoice.setEnabled (! playableArticulations.empty());
     articulationChoice.setTextWhenNothingSelected (playableArticulations.empty() ? "No mapped articulations" : "Choose an articulation");
     applyArticulation.setEnabled (articulationChoice.getSelectedId() > 0);
-    for (auto* c : std::initializer_list<Component*> { &display, &samples, &filename, &mode, &loopEnabled, &envelope, &load, &locate, &remove, &editMapping, &meter, &audition, &crossfadeSlot, &crossfadeSlotLabel, &crossfadeCC, &crossfadeCCLabel })
+    for (auto* c : std::initializer_list<Component*> { &display, &samples, &filename, &mode, &loopEnabled, &envelope, &load, &locate, &remove, &editMapping, &meter, &audition, &crossfadeSlot, &crossfadeSlotLabel, &crossfadeCC, &crossfadeCCLabel,
+        &sampleListTitle, &sampleListCount, &controllerToolsTitle, &sampleFilter, &selectMatches, &sampleRows })
         c->setVisible (false);
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
                      &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset })
@@ -1071,7 +1185,7 @@ void Editor::refreshPerformance()
 void Editor::appearanceChanged()
 {
     name.setFont (FontOptions (20, Font::bold));
-    for (auto* label : { &preset, &filename, &status, &meter, &playSummary, &playHelp, &articulationLabel, &soundScope, &pedalBehaviorLabel, &crossfadeSlotLabel, &crossfadeCCLabel })
+    for (auto* label : { &preset, &filename, &status, &meter, &playSummary, &playHelp, &articulationLabel, &soundScope, &pedalBehaviorLabel, &crossfadeSlotLabel, &crossfadeCCLabel, &sampleListTitle, &sampleListCount, &controllerToolsTitle })
         label->setFont (FontOptions (12));
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
                      &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset })
@@ -1080,6 +1194,7 @@ void Editor::appearanceChanged()
         const bool note=c==&root||c==&low||c==&high||c==&keySwitch;
         c->slider.setTextBoxStyle (c->slider.getTextBoxPosition(), false, appearance.span (note?92:67), appearance.control (23, 10));
     }
+    sampleRows.setRowHeight(appearance.control(23, 8));
     viewport.setScrollBarThickness (appearance.scrollbar());
     keyboard.setKeyWidth (static_cast<float> (appearance.px (16)));
     resized();
@@ -1200,92 +1315,102 @@ void Editor::resized()
     }
     if (page == Page::mapping || page == Page::groups)
     {
-        const bool wide = width >= m.span (720);
-        const int propertyHeight = line + button + m.px (4);
+        const bool groupsPage = page == Page::groups;
+        const bool wide = width >= m.span(720);
         const int toolColumns = wide ? 6 : 3;
         const int toolRows = 6 / toolColumns;
-        const int toolsHeight = (toolRows + 2) * (button + gap);
-        const int propertyRows = page == Page::groups ? 8 : 4;
-        const int graphHeight = wide ? jmax (m.px (300), jmax (8 * propertyHeight, viewport.getHeight() - toolsHeight - 2 * line)) : m.px (240);
-        const int fadeColumns = wide ? 5 : 2;
-        const int fadeRows = (5 + fadeColumns - 1) / fadeColumns;
-        const int fadeHeight = page == Page::mapping ? gap + fadeRows * propertyHeight : 0;
-        body.setSize (width, jmax (viewport.getHeight(), toolsHeight + graphHeight + line * 2 + fadeHeight + (wide ? 0 : propertyRows * propertyHeight)));
+        const int topHeight = (toolRows + 1 + (groupsPage ? 1 : 0)) * (button + gap);
+        const int statusHeight = line * 2;
+        const int groupRow = line + button + m.px(4);
+        const int compactButton = m.control(24, 9);
+        const int inspectorRow = line + compactButton + m.px(2);
+        // Four pairs of zone properties, then three rows for the five fade tools.
+        const int inspectorHeight = 7 * inspectorRow + line + gap;
+        const int groupPropsHeight = groupsPage && !wide ? 8 * groupRow : 0;
+        const int graphHeight = jmax(groupsPage ? m.px(265) : inspectorHeight,
+                                    viewport.getHeight() - topHeight - statusHeight - groupPropsHeight);
+        body.setSize(width, jmax(viewport.getHeight(), topHeight + graphHeight + groupPropsHeight + statusHeight));
         auto content = body.getLocalBounds();
-        samples.setBounds (content.removeFromTop (button)); content.removeFromTop (gap);
-        std::array<Component*, 6> tools { &load, &locate, &duplicate, &undo, &redo, &remove };
+        if (groupsPage) { samples.setBounds(content.removeFromTop(button)); content.removeFromTop(gap); }
+        const std::array<Component*, 6> tools { &load, &locate, &duplicate, &undo, &redo, &remove };
         for (int rowIndex = 0; rowIndex < toolRows; ++rowIndex)
         {
-            auto row = content.removeFromTop (button);
-            for (int col = 0; col < toolColumns; ++col) put (row, *tools[static_cast<std::size_t> (rowIndex * toolColumns + col)], (width - (toolColumns - 1) * gap) / toolColumns);
-            content.removeFromTop (gap);
+            auto row = content.removeFromTop(button);
+            for (int col = 0; col < toolColumns; ++col)
+                put(row, *tools[static_cast<std::size_t>(rowIndex * toolColumns + col)], (width - (toolColumns - 1) * gap) / toolColumns);
+            content.removeFromTop(gap);
         }
-        auto zoomRow = content.removeFromTop (button); content.removeFromTop (gap);
-        for (auto* c : { &mapZoom, &mapPosition })
-        { auto cell = zoomRow.removeFromLeft (width / 2); c->label.setBounds (cell.removeFromLeft (m.span (95))); c->slider.setBounds (cell.reduced (gap, 0)); }
-        auto graph = content.removeFromTop (graphHeight);
-        if (page == Page::groups)
-        {
-            auto left = graph.removeFromLeft (jmin (m.span (160), width / 3)); graph.removeFromLeft (gap);
-            groupList.setVisible (false);
-            groupName.setBounds (left.removeFromTop (button)); left.removeFromTop (gap);
-            for (auto* action : { &moveGroup, &deleteGroup, &copyGroup, &addGroup })
-            { action->setBounds (left.removeFromBottom (button)); left.removeFromBottom (gap); }
-            groupRows.setBounds (left);
-        }
-        auto properties = wide ? graph.removeFromRight (m.span (220)) : content.removeFromTop (propertyRows * propertyHeight);
-        if (wide) graph.removeFromRight (gap);
-        display.setBounds (graph);
-        if (page == Page::groups)
-        {
-            auto row = properties.removeFromTop (button); groupMute.setBounds (row.removeFromLeft (row.getWidth() / 2)); groupSolo.setBounds (row);
-            triggerLabel.setBounds (properties.removeFromTop (line)); triggerMode.setBounds (properties.removeFromTop (button)); properties.removeFromTop (gap);
-            channelLabel.setBounds (properties.removeFromTop (line)); triggerChannel.setBounds (properties.removeFromTop (button)); properties.removeFromTop (gap);
-            for (auto* c : { &keySwitch, &ccNumber, &ccLow, &ccHigh }) if (c->slider.isVisible())
-            { auto cell = properties.removeFromTop (propertyHeight); c->label.setBounds (cell.removeFromTop (line)); c->slider.setBounds (cell.removeFromTop (button)); }
-            releaseTrigger.setBounds (properties.removeFromTop (button));
-            status.setVisible (true); status.setBounds (content.removeFromTop (line * 2));
-            return;
-        }
-        std::array<Control*, 8> controls { &root, &low, &high, &soft, &hard, &zoneGain, &fadeIn, &fadeOut };
-        for (int i = 0; i < 8; ++i)
-        {
-            Rectangle<int> cell;
-            if (wide) cell = properties.removeFromTop (propertyHeight);
-            else
-            {
-                const int column = i % 2, row = i / 2;
-                cell = Rectangle<int> (properties.getX() + column * (properties.getWidth() + gap) / 2,
-                    properties.getY() + row * propertyHeight, (properties.getWidth() - gap) / 2, propertyHeight);
-            }
-            controls[static_cast<std::size_t> (i)]->label.setBounds (cell.removeFromTop (line));
-            controls[static_cast<std::size_t> (i)]->slider.setBounds (cell.removeFromTop (button));
-        }
+        auto zoomRow = content.removeFromTop(button);
         content.removeFromTop(gap);
-        const std::array<Control*, 3> fades { &crossfadeDirection, &crossfadeLow, &crossfadeHigh };
-        for (int i = 0; i < 5; ++i)
+        for (auto* c : { &mapZoom, &mapPosition })
         {
-            const int col = i % fadeColumns, row = i / fadeColumns, span = content.getWidth() / fadeColumns;
-            auto cell = Rectangle<int>(content.getX() + col * span, content.getY() + row * propertyHeight, span - gap, propertyHeight);
-            if (i == 0)
-            {
-                crossfadeSlotLabel.setBounds(cell.removeFromTop(line));
-                crossfadeSlot.setBounds(cell.removeFromTop(button));
-            }
-            else if (i == 1)
-            {
-                crossfadeCCLabel.setBounds(cell.removeFromTop(line));
-                crossfadeCC.setBounds(cell.removeFromTop(button));
-            }
-            else
-            {
-                auto& control = *fades[static_cast<std::size_t>(i - 2)];
-                control.label.setBounds(cell.removeFromTop(line));
-                control.slider.setBounds(cell.removeFromTop(button));
-            }
+            auto cell = zoomRow.removeFromLeft(width / 2);
+            c->label.setBounds(cell.removeFromLeft(m.span(95)));
+            c->slider.setBounds(cell.reduced(gap, 0));
         }
-        content.removeFromTop(fadeRows * propertyHeight);
-        status.setVisible (status.getText().isNotEmpty()); status.setBounds (content.removeFromTop (line * 2));
+        auto graph = content.removeFromTop(graphHeight);
+        if (groupsPage)
+        {
+            auto left = graph.removeFromLeft(jmin(m.span(160), width / 3));
+            graph.removeFromLeft(gap);
+            groupList.setVisible(false);
+            groupName.setBounds(left.removeFromTop(button)); left.removeFromTop(gap);
+            for (auto* action : { &moveGroup, &deleteGroup, &copyGroup, &addGroup })
+            { action->setBounds(left.removeFromBottom(button)); left.removeFromBottom(gap); }
+            groupRows.setBounds(left);
+            auto properties = wide ? graph.removeFromRight(m.span(220)) : content.removeFromTop(groupPropsHeight);
+            if (wide) graph.removeFromRight(gap);
+            display.setBounds(graph);
+            auto row = properties.removeFromTop(button);
+            groupMute.setBounds(row.removeFromLeft(row.getWidth() / 2)); groupSolo.setBounds(row);
+            triggerLabel.setBounds(properties.removeFromTop(line)); triggerMode.setBounds(properties.removeFromTop(button)); properties.removeFromTop(gap);
+            channelLabel.setBounds(properties.removeFromTop(line)); triggerChannel.setBounds(properties.removeFromTop(button)); properties.removeFromTop(gap);
+            for (auto* c : { &keySwitch, &ccNumber, &ccLow, &ccHigh }) if (c->slider.isVisible())
+            { auto cell = properties.removeFromTop(groupRow); c->label.setBounds(cell.removeFromTop(line)); c->slider.setBounds(cell.removeFromTop(button)); }
+            releaseTrigger.setBounds(properties.removeFromTop(button));
+        }
+        else
+        {
+            // Independent list scroll, with the mapping and inspector both kept visible.
+            auto left = graph.removeFromLeft(jmin(m.span(235), width / 4));
+            graph.removeFromLeft(gap);
+            const int rightWidth = jmin(m.span(350), width * (wide ? 39 : 53) / 100);
+            auto right = graph.removeFromRight(rightWidth);
+            graph.removeFromRight(gap);
+            display.setBounds(graph);
+            sampleListTitle.setBounds(left.removeFromTop(line));
+            sampleFilter.setBounds(left.removeFromTop(compactButton));
+            left.removeFromTop(m.px(3));
+            selectMatches.setBounds(left.removeFromTop(compactButton));
+            sampleListCount.setBounds(left.removeFromTop(line));
+            sampleRows.setBounds(left);
+
+            const auto place = [line, compactButton] (Rectangle<int> cell, Label& label, Component& control)
+            {
+                label.setBounds(cell.removeFromTop(line));
+                control.setBounds(cell.removeFromTop(compactButton));
+            };
+            const auto pair = [&right, gap, inspectorRow] (const auto& fn)
+            {
+                auto row = right.removeFromTop(inspectorRow);
+                auto leftCell = row.removeFromLeft(jmax(0, (row.getWidth() - gap) / 2));
+                row.removeFromLeft(gap);
+                fn(leftCell, row);
+            };
+            const std::array<Control*, 8> controls { &root, &low, &high, &soft, &hard, &zoneGain, &fadeIn, &fadeOut };
+            for (std::size_t i = 0; i < controls.size(); i += 2)
+                pair([&](auto a, auto b) {
+                    place(a, controls[i]->label, controls[i]->slider);
+                    place(b, controls[i + 1]->label, controls[i + 1]->slider);
+                });
+            right.removeFromTop(gap);
+            controllerToolsTitle.setBounds(right.removeFromTop(line));
+            pair([&](auto a, auto b) { place(a, crossfadeSlotLabel, crossfadeSlot); place(b, crossfadeCCLabel, crossfadeCC); });
+            pair([&](auto a, auto b) { place(a, crossfadeDirection.label, crossfadeDirection.slider); place(b, crossfadeLow.label, crossfadeLow.slider); });
+            pair([&](auto a, auto) { place(a, crossfadeHigh.label, crossfadeHigh.slider); });
+        }
+        status.setVisible(groupsPage || status.getText().isNotEmpty());
+        status.setBounds(content.removeFromTop(statusHeight));
         return;
     }
     const int waveform = m.px (page == Page::basic ? 125 : 230);
@@ -2277,7 +2402,7 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     if (plugin.noteActive (60) || audition.getButtonText() != "Audition") return reviewFailure (__LINE__);
 
     mapping.onClick();
-    if (page != Page::mapping || ! samples.isVisible()) return reviewFailure (__LINE__);
+    if (page != Page::mapping || !sampleRows.isVisible() || samples.isVisible()) return reviewFailure (__LINE__);
     import (second, -1);
     if (samples.getNumItems() != 2 || selection != 1 || ! zone() || ! zone()->mapping.sample) return reviewFailure (__LINE__);
     root.slider.setValue (67, sendNotificationSync);
@@ -2342,6 +2467,40 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     if (crossfadeCC.getSelectedId() != 74 + 2 || crossfadeHigh.slider.getValue() != 100)
         return reviewFailure (__LINE__);
     plugin.commitImport (crossfaded);
+
+    // Mirror the real-world case: opaque filenames carry PP/FF while
+    // every recording still belongs to the same articulation group.
+    auto namedLayers = crossfaded;
+    namedLayers.zones[0].file = first.getSiblingFile("VI LGPP C6.wav");
+    namedLayers.zones[1].file = first.getSiblingFile("VI LGPP G3.wav");
+    namedLayers.zones[2].file = first.getSiblingFile("VI LGFF C6.wav");
+    namedLayers.zones[3].file = first.getSiblingFile("VI LGFF#C3.wav");
+    plugin.commitImport(namedLayers); selectZone(0); setSize(1050, 720); mapping.onClick();
+    const auto beforeSelect = plugin.changeCount();
+    sampleFilter.setText("lgff", false); refreshSampleRows();
+    if (shownSampleZones != std::vector<int> { 2, 3 } || selectedZones != std::set<int> { 0 })
+        return reviewFailure (__LINE__);
+    selectMatches.onClick();
+    if (selectedZones != std::set<int> { 2, 3 } || sampleRows.getNumSelectedRows() != 2
+        || plugin.changeCount() != beforeSelect) return reviewFailure (__LINE__);
+    crossfadeCC.setSelectedId(1 + 2, sendNotificationSync);
+    crossfadeLow.slider.setValue(80, sendNotificationSync);
+    const auto& filteredEdit = plugin.instrument().zones;
+    if (filteredEdit[0].mapping.controllerFades[0].number != -1 || filteredEdit[1].mapping.controllerFades[0].number != -1
+        || filteredEdit[2].mapping.controllerFades[0] != ControllerCrossfade { 1, 80, 127, false }
+        || filteredEdit[3].mapping.controllerFades[0] != ControllerCrossfade { 1, 80, 127, false })
+        return reviewFailure (__LINE__);
+    if (sampleRows.getRight() > display.getX() || crossfadeSlot.getX() < display.getRight()
+        || crossfadeCC.getX() < display.getRight() || !viewport.getViewArea().contains(crossfadeHigh.slider.getBounds())
+        || !capture("sampler-mapping-filtered-ff.png")) return reviewFailure (__LINE__);
+    sampleFilter.setText("no matches here", false); refreshSampleRows();
+    if (selectMatches.isEnabled() || selectedZones != std::set<int> { 2, 3 }) return reviewFailure (__LINE__);
+    sampleFilter.clear(); refreshSampleRows();
+    SparseSet<int> multi;
+    multi.addRange(Range<int>(0, 1)); multi.addRange(Range<int>(3, 4));
+    sampleRows.setSelectedRows(multi, sendNotificationSync);
+    if (selectedZones != std::set<int> { 0, 3 }) return reviewFailure (__LINE__);
+    plugin.commitImport(crossfaded); selectZone(0); setSize(960, 700);
 
     auto boxFixture = crossfaded;
     if (boxFixture.zones.size() != 4) return reviewFailure (__LINE__);

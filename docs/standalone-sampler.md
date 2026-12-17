@@ -4,7 +4,13 @@ This app opens directly into the shared sampler editor. It does not start a
 Studio project, record audio input, or require Studio to be running.
 
 1. Import WAV or AIFF files into Mapping, preview the automatic assignment, and
-   accept it. Use the mapping selection box to adjust multiple zones together.
+   accept it. In **Mapping**, the sample list on the left supports Shift-click
+   for ranges and Command-click (Mac) or Ctrl-click (Windows/Linux) to add
+   individual zones. To edit every fortissimo sample, type its filename marker
+   (for example `LGFF`) and click **Select matches**. Filtering alone leaves the
+   current edit selection unchanged. The right inspector's velocity, gain and
+   Controller Fades edits apply to the selected zones. The map lasso remains
+   available, and articulation Groups are separate.
 2. Audition from the on-screen keyboard or select a hardware MIDI input at the
    top. Notes, velocity, sustain and other incoming MIDI use the native sampler.
 3. Choose **Save to Studio**. The suggested location is Studio's **Imported

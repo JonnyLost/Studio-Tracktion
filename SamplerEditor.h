@@ -149,6 +149,27 @@ private:
     void finishImport();
     void editGroup (const std::function<void(Group&)>&);
     void batchEdit (const std::function<void(Zone&, double)>&, double);
+    class SampleListModel final : public juce::ListBoxModel
+    {
+    public:
+        explicit SampleListModel (Editor& e) : owner(e) {}
+        int getNumRows() override;
+        juce::String getNameForRow (int) override;
+        void paintListBoxItem (int, juce::Graphics&, int, int, bool) override;
+        void selectedRowsChanged (int) override;
+    private:
+        Editor& owner;
+    };
+    void refreshSampleRows();
+    void selectMatchingSamples();
+    bool syncingSampleRows = false;
+    std::vector<int> shownSampleZones;
+    juce::StringArray shownSampleNames;
+    juce::Label sampleListTitle, sampleListCount, controllerToolsTitle;
+    juce::TextEditor sampleFilter;
+    juce::TextButton selectMatches { "Select matches" };
+    SampleListModel sampleListModel { *this };
+    juce::ListBox sampleRows { "Sample zones", &sampleListModel };
     juce::ListBox groupRows { "Instrument groups", this };
     int getNumRows() override;
     void paintListBoxItem (int, juce::Graphics&, int, int, bool) override;
