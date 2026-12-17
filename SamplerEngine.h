@@ -291,6 +291,7 @@ private:
     Settings settings;
     std::array<const Group*,maxGroups> groupLookup {};
     bool anySolo = false;
+    bool cc1UsedForFade = false;
 
     const Group* groupFor (int id) const noexcept;
     bool audible (int id) const noexcept;

@@ -42,7 +42,11 @@ recordings. Assigning CC7, CC11, CC64 or a MIDI channel-mode number (120–127)
 gives the crossfade precedence over that controller's normal sampler function;
 other instruments or MIDI devices may still treat those numbers specially.
 The Studio transport panic remains available. CC1 or an unused assignable
-knob is a good starting point.
+knob is a good starting point. If any sample zone uses CC1 for a controller
+fade, the whole instrument uses the wheel for its authored fade without
+adding Studio's default vibrato. Channel pressure remains independent; the
+natural vibrato in a recording or modulation authored by an imported
+instrument is not removed.
 
 ### Stack fades on the same recording
 

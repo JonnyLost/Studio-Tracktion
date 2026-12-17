@@ -617,10 +617,49 @@ void stackedControllerFades()
     }
 }
 
+// Matched recordings at equal gain cancel the gain envelopes in the
+// comparison, so any sample-phase difference exposes synth vibrato.
+void controllerFadeOwnsModWheel()
+{
+    const auto render = [] (int fadeCC, int wheel, int pressure, bool indexed)
+    {
+        Harness h;
+        auto& z = h.bank.zones[0];
+        z.sample = tone(.4f, 48000, true);
+        if (fadeCC >= 0)
+        {
+            z.controllerFades[0] = { fadeCC, 0, 127, true };
+            auto rising = z;
+            rising.controllerFades[0].falling = false;
+            h.bank.zones.push_back(rising);
+        }
+        if (indexed) h.use();
+        else h.engine.use(h.bank);
+        h.on();
+        h.render(600);
+        h.cc(1, wheel);
+        h.engine.midi(0xd0, pressure, 0);
+        return h.render(9600);
+    };
+    const auto difference = [](const std::vector<float>& x, const std::vector<float>& y)
+    {
+        float peak = 0;
+        for (std::size_t i = 0; i < x.size(); ++i) peak = std::max(peak, std::abs(x[i] - y[i]));
+        return peak;
+    };
+    const auto plain = render(-1, 0, 0, true);
+    require(difference(plain, render(1, 127, 0, true)) < 1e-5f, "CC1 crossfade uses no pitch modulation on held notes");
+    require(difference(plain, render(1, 127, 0, false)) < 1e-5f, "Unindexed banks also reserve CC1 for fades");
+    require(difference(plain, render(-1, 127, 0, true)) > .05f, "An ordinary instrument retains default wheel vibrato");
+    require(difference(plain, render(74, 127, 0, true)) > .05f, "A different crossfade CC does not steal wheel vibrato");
+    require(difference(plain, render(1, 0, 127, true)) > .05f, "Channel pressure still drives vibrato independently");
+}
+
 int main()
 {
     controllerCrossfade();
     stackedControllerFades();
+    controllerFadeOwnsModWheel();
     authoredPianoEnvelope();
     authoredPianoControls();
     notesAndExpression();

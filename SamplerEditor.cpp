@@ -1644,7 +1644,7 @@ void Editor::timerCallback()
     if (page == Page::advanced)
         meter.setText (String (stats.activeVoices.value_or (0)) + " active voices  |  "
             + String (static_cast<double> (stats.memoryBytes.value_or (0)) / (1024 * 1024), 2) + " MiB samples + cache"
-            + "\nCC1 and channel pressure control vibrato. MIDI channels respond independently.", dontSendNotification);
+            + "\nCC1 controls vibrato unless it is assigned to a controller fade. Channel pressure still controls vibrato.", dontSendNotification);
     if (auditionNote >= 0 && clearAudition && stats.activeVoices.value_or (0) == 0)
     {
         auditionNote = -1;

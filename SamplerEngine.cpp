@@ -387,6 +387,13 @@ void Engine::use (const Bank& next) noexcept
     settings.pianoCrossfade = knob (settings.pianoCrossfade, 63.5f);
     settings.pianoDynamicRange = knob (settings.pianoDynamicRange, 63.5f);
     anySolo = next.hasSoloGroup;
+    // Native CC fades own an assigned wheel at instrument scope, so the
+    // legacy vibrato cannot wobble any of the layers in the same blend.
+    cc1UsedForFade = next.indexed ? next.crossfadeControllers.test(1)
+        : std::ranges::any_of(next.zones, [](const Zone& z) {
+            return z.sample && z.sample->frameCount() >= 2 && validMapping(z)
+                && std::ranges::any_of(z.controllerFades, [](const ControllerCrossfade& f) { return f.number == 1; });
+        });
     if (!next.indexed)
     {
         groupLookup.fill(nullptr);anySolo=false;
@@ -994,7 +1001,8 @@ void Engine::render (float* left, float* right, int frames, bool offline) noexce
         const auto& channel = v.source == 0 ? channels[static_cast<std::size_t> (v.channel)] : previewChannel;
         const double bendRange=v.sfz.enabled&&v.sfz.sourceBend?(channel.bend>=0?v.sfz.bendUpCents:-v.sfz.bendDownCents)*.01:settings.bendRange;
         const double step = v.baseStep * pitchRatio (settings.semitones + channel.bend * bendRange);
-        const float vibrato = v.sfz.enabled ? 0.0f : 0.5f * std::max (channel.modulation, channel.pressure);
+        const float wheelVibrato = cc1UsedForFade ? 0.f : channel.modulation;
+        const float vibrato = v.sfz.enabled ? 0.0f : 0.5f * std::max (wheelVibrato, channel.pressure);
         const float sustainLevel = v.sfz.enabled ? v.sfz.sustain : settings.sustain;
         const auto authoredAttackFrames = std::max (1.0, v.sfz.attack * outputRate);
         const auto voiceAttack = v.sfz.enabled ? static_cast<float> (1 / authoredAttackFrames) : attackStep;
