@@ -15,7 +15,8 @@ int runSamplerIntegrationTest (const juce::File& screenshots);
 class Editor final : public NativeInstrumentEditor,
                      private juce::Timer,
                      private juce::MidiKeyboardState::Listener,
-                     private juce::ListBoxModel
+                     private juce::ListBoxModel,
+                     private juce::Label::Listener
 {
 public:
     explicit Editor (Plugin&, juce::File authoringLibrary = {});
@@ -41,6 +42,8 @@ private:
     {
         juce::Label label;
         juce::Slider slider;
+        bool mixed = false;
+        double mixedValue = 0;
     };
 
     class Display final : public juce::Component, public juce::FileDragAndDropTarget,
@@ -181,7 +184,14 @@ private:
     void selectedRowsChanged (int) override;
 
     juce::Viewport viewport;
-    juce::Component body;
+    class PanelBody final : public juce::Component
+    {
+    public:
+        explicit PanelBody(Editor& e) : owner(e) {}
+        void paint(juce::Graphics&) override;
+    private: Editor& owner;
+    };
+    PanelBody body { *this };
     Display display { *this }, splitMap { *this, true };
     class WaveDivider final : public juce::Component
     {
@@ -218,9 +228,19 @@ private:
     StateGraph fadeGraph { *this };
     juce::Label keyTitle, velocityTitle;
     juce::ComboBox fadeDirection;
+    class EqGraph final : public juce::Component
+    {
+    public:
+        explicit EqGraph(Editor& e) : owner(e) {}
+        void paint(juce::Graphics&) override;
+    private: Editor& owner;
+    };
+    EqGraph eqGraph { *this };
+    juce::Label envelopeTitle, eqTitle, outputTitle;
     juce::Component envelope;
     juce::MidiKeyboardState keys;
     Keyboard keyboard { *this, keys };
+    std::array<bool,128> playableKeys {}, selectedKeys {};
     struct AuditionFader { juce::ComboBox cc; juce::Slider value; };
     std::array<AuditionFader, 4> auditionFaders;
     juce::Label name, preset, filename, status, meter;
@@ -266,6 +286,7 @@ private:
     void handleNoteOn (juce::MidiKeyboardState*, int, int, float) override;
     void handleNoteOff (juce::MidiKeyboardState*, int, int, float) override;
     void timerCallback() override;
+    void labelTextChanged(juce::Label*) override;
     void setup (Control&, juce::String, double, double, double, juce::String,
                 std::function<void(double)>, bool dial = false);
 };

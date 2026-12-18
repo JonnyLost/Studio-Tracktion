@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <complex>
 
 namespace studio::sampler
 {
@@ -491,7 +492,7 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     setLookAndFeel (&look);
     setName ("Studio Sampler");
     setTitle ("Studio Sampler instrument");
-    limits.setSizeLimits (460, 320, 1600, 1000);
+    limits.setSizeLimits (460, 320, 3840, 2160);
     limits.setMinimumOnscreenAmounts (0x10000, 30, 28, 30);
     for (Component* c : std::initializer_list<Component*> { &name, &preset, &loadPreset, &savePreset, &audition,
              &play, &basic, &build, &mapping, &groups, &loops, &advanced, &keyboard, &viewport, &cancelImport, &helpButton })
@@ -699,13 +700,18 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     sampleListTitle.setText("Samples", dontSendNotification);
     for (Component* c : std::initializer_list<Component*> { &keyTitle, &velocityTitle, &fadeDirection, &fadeGraph, &listDivider }) body.addAndMakeVisible(*c);
     for (Component* c : std::initializer_list<Component*> { &splitMap, &waveDivider, &trimTitle, &loopTitle, &pitchTitle }) body.addAndMakeVisible(*c);
+    for (Component* c : std::initializer_list<Component*> { &eqGraph, &envelopeTitle, &eqTitle, &outputTitle }) body.addAndMakeVisible(*c);
+    envelopeTitle.setText("Envelope", dontSendNotification); eqTitle.setText("EQ · one instrument band", dontSendNotification); outputTitle.setText("Output", dontSendNotification);
     trimTitle.setText("Trim · frames", dontSendNotification);
     loopTitle.setText("Loop · frames", dontSendNotification);
     pitchTitle.setText("Pitch", dontSendNotification);
     keyTitle.setText("Key Range", dontSendNotification);
     velocityTitle.setText("Velocity / Gain · note-on", dontSendNotification);
     fadeDirection.addItem("Fade in", 1); fadeDirection.addItem("Fade out", 2);
-    fadeDirection.onChange = [this] { if (!updating && fadeDirection.getSelectedId() > 0) crossfadeDirection.slider.setValue(fadeDirection.getSelectedId() - 1, sendNotificationSync); };
+    fadeDirection.onChange = [this] { if (!updating && fadeDirection.getSelectedId() > 0) {
+        crossfadeDirection.slider.setValue(fadeDirection.getSelectedId() - 1, dontSendNotification);
+        if (crossfadeDirection.slider.onValueChange) crossfadeDirection.slider.onValueChange();
+    } };
     controllerToolsTitle.setText("Controller fades", dontSendNotification);
     splitSilence.setTitle("Split selected recording by silence");
     splitSilence.setTooltip("Scan one selected WAV or AIFF and preview playable zones without changing the recording.");
@@ -966,6 +972,8 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
             if (cc >= 0) plugin.previewController (1, cc, roundToInt (f.value.getValue()));
         };
     }
+    for (auto* c : { &root, &low, &high, &soft, &hard, &fadeIn, &fadeOut, &zoneGain, &crossfadeLow, &crossfadeHigh })
+        for (auto* child : c->slider.getChildren()) if (auto* label=dynamic_cast<Label*>(child)) label->addListener(this);
     keys.addListener (this);
     selection = initialZone();
     appearanceChanged();
@@ -1563,8 +1571,9 @@ void Editor::refresh()
     };
     const auto mark = [&](Control& c, const auto& get)
     {
+        c.mixed=mixed(get); c.mixedValue=c.slider.getValue();
         for (auto* child : c.slider.getChildren()) if (auto* label = dynamic_cast<Label*>(child))
-            label->setText(mixed(get) ? String("Mixed") : c.slider.getTextFromValue(c.slider.getValue()), dontSendNotification);
+            label->setText(c.mixed ? String("Mixed") : c.slider.getTextFromValue(c.slider.getValue()), dontSendNotification);
     };
     mark(root, [](const Zone& a) { return a.root; }); mark(low, [](const Zone& a) { return a.low; }); mark(high, [](const Zone& a) { return a.high; });
     mark(soft, [](const Zone& a) { return a.soft; }); mark(hard, [](const Zone& a) { return a.hard; });
@@ -1575,7 +1584,19 @@ void Editor::refresh()
     crossfadeCC.setTextWhenNothingSelected("Mixed"); fadeDirection.setTextWhenNothingSelected("Mixed");
     if (mixed([slot](const Zone& a) { return a.controllerFades[slot].number; })) crossfadeCC.setSelectedId(0, dontSendNotification);
     if (mixed([slot](const Zone& a) { return a.controllerFades[slot].falling; })) fadeDirection.setSelectedId(0, dontSendNotification);
-    resized();
+    playableKeys.fill(false); selectedKeys.fill(false);
+    for (size_t i=0;i<plugin.instrument().zones.size();++i)
+    {
+        const auto& e=plugin.instrument().zones[i];
+        if (!e.mapping.sample || e.problem.isNotEmpty()) continue;
+        for (int n=jmax(0,e.mapping.low);n<=jmin(127,e.mapping.high);++n)
+        {
+            playableKeys[size_t(n)]=true;
+            if (selectedZones.count(int(i)) || (selectedZones.empty() && int(i)==selection)) selectedKeys[size_t(n)]=true;
+        }
+    }
+    display.setVisible(display.isVisible() || (page==Page::perform && plugin.instrument().zones.empty()));
+    resized(); body.repaint();
     fadeGraph.repaint();
     display.repaint(); splitMap.repaint();
     keyboard.repaint();
@@ -1592,6 +1613,7 @@ void Editor::refreshPerformance()
     for (auto* c : std::initializer_list<Component*> { &playSummary, &playHelp, &articulationLabel, &articulationChoice, &applyArticulation })
         c->setVisible (performing);
     soundScope.setVisible (sound);
+    for (Component* c : std::initializer_list<Component*> { &eqGraph, &envelopeTitle, &eqTitle, &outputTitle }) c->setVisible(sound);
     for (auto* c : { &eqFrequency, &eqGain, &eqWidth })
     {
         c->label.setVisible(sound);
@@ -1633,7 +1655,7 @@ void Editor::refreshPerformance()
     const bool canRepair=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& z){return !z.mapping.sample;});
     findMissing.setVisible(canRepair);
     findMissing.setEnabled(!importTask&&!importReview&&!guidedWindow);
-    playHelp.setText(model.zones.empty()?"Open an instrument or create one.":
+    playHelp.setText(model.zones.empty()?"Open an instrument, choose New Instrument, or drop samples here.":
                      missing?"Some recordings need attention.":"Play your keyboard. Use Sound to shape the instrument.",dontSendNotification);
     const auto previous = articulationChoice.getSelectedId();
     auto next = plugin.articulations();
@@ -1683,6 +1705,8 @@ void Editor::appearanceChanged()
         c->label.setFont (FontOptions (12));
         c->slider.setTextBoxStyle (Slider::TextBoxBelow, false, appearance.span (78), appearance.control (23, 10));
     }
+    for (auto* label : { &keyTitle, &velocityTitle, &controllerToolsTitle, &trimTitle, &loopTitle, &pitchTitle, &envelopeTitle, &eqTitle, &outputTitle })
+    { label->setFont(FontOptions(appearance.fontSize(13.f),Font::bold)); label->setColour(Label::textColourId,Colour(0xffe4d8c8)); }
     sampleRows.setRowHeight(appearance.control(23, 8));
     viewport.setScrollBarThickness (appearance.scrollbar());
     keyboard.setKeyWidth (static_cast<float> (appearance.px (16)));
@@ -1772,7 +1796,7 @@ void Editor::resized()
             [] (const auto* c) { return c->slider.isVisible(); }));
         const int pianoColumns = width >= m.span (720) ? 4 : 2;
         const int pianoRows = (visibleControls + pianoColumns - 1) / pianoColumns;
-        const int height = line * 3 + button * 3 + gap * 5 + pedalHeight + pianoRows * (line + button + gap);
+        const int height = line * 3 + button * 3 + gap * 5 + (plugin.instrument().zones.empty() ? m.px(90) : 0) + pedalHeight + pianoRows * (line + button + gap);
         body.setSize (width, jmax (viewport.getHeight(), height));
         auto content = body.getLocalBounds();
         content = content.withSizeKeepingCentre (jmin (width, m.span (680)), content.getHeight());
@@ -1822,6 +1846,7 @@ void Editor::resized()
         }
         status.setVisible (status.getText().isNotEmpty());
         status.setBounds (content.removeFromTop (line));
+        if (plugin.instrument().zones.empty()) display.setBounds(content.removeFromTop(m.px(80)));
         return;
     }
     if (page == Page::mapping || page == Page::groups)
@@ -1971,6 +1996,43 @@ void Editor::resized()
         waveDivider.setBounds(content.removeFromBottom(gap)); splitMap.setBounds(content);
         return;
     }
+    if (page == Page::basic)
+    {
+        const int dial = m.px(80) + line;
+        const int wave = m.px(70);
+        const int graph = jmax(m.px(105), viewport.getHeight()-dial-wave-line*6-gap*5-button);
+        const int minimum = graph+dial+wave+line*6+gap*5+button;
+        body.setSize(width,jmax(viewport.getHeight(),minimum));
+        auto content=body.getLocalBounds();
+        soundScope.setBounds(content.removeFromTop(line*2));
+        auto actions=content.removeFromTop(button);
+        for (auto* action : { &load, &locate, &editMapping }) if (action->isVisible()) put(actions,*action,jmin(m.span(160),width/3));
+        if (samples.isVisible()) samples.setBounds(actions);
+        content.removeFromTop(gap);
+        auto sections=content.removeFromTop(graph+dial+line);
+        auto env=sections.removeFromLeft((sections.getWidth()-2*gap)*43/100); sections.removeFromLeft(gap);
+        auto eq=sections.removeFromLeft((sections.getWidth()-gap)*64/100); sections.removeFromLeft(gap);
+        auto output=sections;
+        envelopeTitle.setBounds(env.removeFromTop(line)); eqTitle.setBounds(eq.removeFromTop(line)); outputTitle.setBounds(output.removeFromTop(line));
+        envelope.setBounds(env.removeFromTop(graph)); owned[0]->setBounds(envelope.getLocalBounds());
+        eqGraph.setBounds(eq.removeFromTop(graph));
+        const auto dials=[&](Rectangle<int> row, std::initializer_list<Control*> controls)
+        {
+            const int cellWidth=row.getWidth()/int(controls.size());
+            for (auto* c:controls)
+            {
+                auto cell=row.removeFromLeft(cellWidth).reduced(m.px(3),0);
+                c->label.setBounds(cell.removeFromTop(line)); c->slider.setBounds(cell);
+                c->slider.setTextBoxStyle(Slider::TextBoxBelow,false,jmin(m.span(92),cell.getWidth()),m.control(23,10));
+            }
+        };
+        dials(env,{&attack,&decay,&sustain,&release}); dials(eq,{&eqFrequency,&eqGain,&eqWidth});
+        gain.label.setBounds(output.removeFromTop(line)); gain.slider.setBounds(output.removeFromTop(m.px(100)));
+        output.removeFromTop(gap); tune.label.setBounds(output.removeFromTop(line)); tune.slider.setBounds(output.removeFromTop(button));
+        content.removeFromTop(gap); filename.setBounds(content.removeFromTop(line)); display.setBounds(content.removeFromTop(wave));
+        status.setVisible(status.getText().isNotEmpty()); status.setBounds(content.removeFromTop(line));
+        return;
+    }
     const int waveform = page == Page::basic ? jlimit (m.px (125), m.px (380), viewport.getHeight() * 2 / 5)
                                              : jlimit (m.px (230), m.px (720), viewport.getHeight() - m.px (225));
     const int dialHeight = m.px (74) + line;
@@ -2107,6 +2169,73 @@ void Editor::resized()
         content.removeFromTop (gap);
         meter.setBounds (content.removeFromTop (line * 3));
     }
+}
+
+void Editor::labelTextChanged(Label* label)
+{
+    // JUCE first commits the textbox to its slider. A value equal to the lead
+    // zone normally produces no value event, but explicitly typing it into a
+    // mixed field must still apply it to the other selected zones.
+    for (auto* c : { &root, &low, &high, &soft, &hard, &fadeIn, &fadeOut, &zoneGain, &crossfadeLow, &crossfadeHigh })
+        if (!updating && c->mixed && c->slider.isParentOf(label) && label->getText() != "Mixed"
+            && c->slider.getValue() == c->mixedValue)
+        {
+            c->mixed=false;
+            if (c->slider.onValueChange) c->slider.onValueChange();
+        }
+}
+
+void Editor::PanelBody::paint(Graphics& g)
+{
+    const auto panel=[&](Rectangle<int> bounds)
+    {
+        auto r=bounds.toFloat().expanded(4);
+        g.setColour(Colour(0xff20272d)); g.fillRoundedRectangle(r,5);
+        g.setColour(Colour(0xffb68c60).withAlpha(.25f)); g.drawRoundedRectangle(r,5,1);
+    };
+    if (owner.page==Page::basic)
+    {
+        panel(owner.envelopeTitle.getBounds().getUnion(owner.release.slider.getBounds()).getUnion(owner.envelope.getBounds()));
+        panel(owner.eqTitle.getBounds().getUnion(owner.eqWidth.slider.getBounds()).getUnion(owner.eqGraph.getBounds()));
+        panel(owner.outputTitle.getBounds().getUnion(owner.tune.slider.getBounds()));
+    }
+    if (owner.page==Page::mapping)
+    {
+        panel(owner.keyTitle.getBounds().getUnion(owner.high.slider.getBounds()));
+        panel(owner.velocityTitle.getBounds().getUnion(owner.zoneGain.slider.getBounds()));
+        panel(owner.controllerToolsTitle.getBounds().getUnion(owner.fadeGraph.getBounds()));
+    }
+}
+
+void Editor::EqGraph::paint(Graphics& g)
+{
+    g.fillAll(Colour(0xff171e22));
+    auto plot=getLocalBounds().reduced(10,8).toFloat();
+    g.setColour(colours::secondary); g.setFont(12.f);
+    g.drawText("+18 dB",plot.removeFromTop(16),Justification::centredLeft);
+    auto caption=plot.removeFromBottom(18);
+    g.drawText("20 Hz              1k              20k",caption,Justification::centred);
+    if (plot.getHeight()<8) return;
+    const auto& s=owner.plugin.instrument().settings;
+    const double rate=std::clamp(owner.plugin.meterSampleRate(),8000.,384000.);
+    const auto c=studio::fx::Biquad::make(s.eqDb == 0 ? 0 : 1,s.eqHz,s.eqDb,s.eqQ,rate);
+    for (int db : {-18,0,18})
+    {
+        g.setColour(colours::control); const float y=plot.getCentreY()-plot.getHeight()*db/36.f;
+        g.drawHorizontalLine(roundToInt(y),plot.getX(),plot.getRight());
+    }
+    Path response;
+    for(int i=0;i<=240;++i)
+    {
+        const double hz=20*std::pow(jmin(20000.,rate*.49)/20.,i/240.);
+        const auto z=std::polar(1.,-2*std::numbers::pi*hz/rate);
+        const auto h=(c.b0+c.b1*z+c.b2*z*z)/(1.+c.a1*z+c.a2*z*z);
+        const double db=20*std::log10(jmax(1e-9,std::abs(h)));
+        const float x=plot.getX()+plot.getWidth()*i/240.f,y=plot.getCentreY()-plot.getHeight()*float(db)/36.f;
+        if (!i) response.startNewSubPath(x,y); else response.lineTo(x,y);
+    }
+    g.setColour(Colour(0xffc6a47a)); g.strokePath(response,PathStrokeType(2.f));
+    g.setColour(colours::secondary); g.drawText("−18 dB",plot.toNearestInt().removeFromBottom(16),Justification::centredLeft);
 }
 
 void Editor::StateGraph::paint(Graphics& g)
@@ -2447,7 +2576,7 @@ void Editor::handleNoteOff (MidiKeyboardState*, int channel, int note, float)
 void Editor::timerCallback()
 {
     finishImport();
-    fadeGraph.repaint();
+    fadeGraph.repaint(); eqGraph.repaint();
     for (auto& f : auditionFaders)
         if (!f.value.isMouseButtonDown() && !f.value.hasKeyboardFocus(true) && f.cc.getSelectedId() >= 2)
             f.value.setValue(plugin.controllerValue(f.cc.getSelectedId()-2), dontSendNotification);
@@ -2484,11 +2613,17 @@ Editor::Keyboard::Keyboard (Editor& editor, MidiKeyboardState& state)
 
 void Editor::Keyboard::drawRange (int note, Graphics& g, Rectangle<float> area)
 {
-    const auto* selected = owner.zone();
-    if (owner.page != Page::perform && selected && note >= selected->mapping.low && note <= selected->mapping.high)
+    if (owner.playableKeys[size_t(note)])
     {
-        g.setColour (colours::action);
-        g.fillRect (area.removeFromTop (3));
+        g.setColour(Colour(0xff63b7aa).withAlpha(.30f)); g.fillRect(area);
+    }
+    if (owner.plugin.authoredSwitchForInput(1,note)>=0)
+    {
+        g.setColour(Colour(0xffcf9d56)); g.fillRect(area.removeFromBottom(jmin(14.f,area.getHeight()/3)));
+    }
+    if (owner.page != Page::perform && owner.selectedKeys[size_t(note)])
+    {
+        g.setColour(Colour(0xffc6a47a)); g.fillRect(area.removeFromTop(3));
     }
 }
 void Editor::Keyboard::drawWhiteNote (int note, Graphics& g, Rectangle<float> area, bool down, bool over,
@@ -2606,7 +2741,7 @@ void Editor::Display::paint (Graphics& g)
         g.setColour (colours::text);
         g.setFont (uiFont (16));
         const auto empty = isMap() ? "Drop a sample here or choose Add Sample."
-            : owner.page == Page::loops ? "Load a sample in Basic to edit its loop."
+            : owner.page == Page::loops ? "Select or drop one sample to trim, loop, or analyze it."
             : "Drop WAV/AIFF files or a sample folder here. Or choose Load Sample.";
         g.drawFittedText (entry ? "Sample unavailable" : empty,
                           area, Justification::centred, 2, 1.0f);

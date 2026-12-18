@@ -357,6 +357,7 @@ bool validLoop (const Zone& z, int frames) noexcept
 void Engine::prepare (double rate) noexcept
 {
     outputRate = rate > 0 ? rate : 44100;
+    publishedRate.store(outputRate, std::memory_order_relaxed);
     revision = 0;
     eqHz = eqDb = eqQ = 0;
     instrumentEqEnabled = false;

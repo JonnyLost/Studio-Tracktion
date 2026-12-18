@@ -223,6 +223,7 @@ public:
     std::uint64_t voiceSteals() const noexcept { return stolenVoices.load (std::memory_order_relaxed); }
     void resetPeakVoices() noexcept { resetPeak.store (true, std::memory_order_relaxed); }
     bool noteActive (int note) const noexcept;
+    double meterSampleRate() const noexcept { return publishedRate.load(std::memory_order_relaxed); }
     int controllerValue(int cc) const noexcept { return cc >= 0 && cc < 128 ? controllerMeters[size_t(cc)].load(std::memory_order_relaxed) : 0; }
     int activeKeyswitch (int channel) const noexcept { return channel >= 1 && channel <= 16 ? keyMeters[static_cast<std::size_t> (channel - 1)].load (std::memory_order_relaxed) : -1; }
 
@@ -284,6 +285,7 @@ private:
     std::array<std::atomic<std::uint64_t>, 2> notes {};
     std::array<std::atomic<int>, 16> keyMeters {};
     std::array<std::atomic<int>, 128> controllerMeters {};
+    std::atomic<double> publishedRate { 44100 };
     std::atomic<unsigned> active { 0 }, peak { 0 };
     std::atomic<bool> resetPeak { false };
     std::atomic<std::uint64_t> liveMisses { 0 }, stolenVoices { 0 };
