@@ -972,8 +972,6 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
             if (cc >= 0) plugin.previewController (1, cc, roundToInt (f.value.getValue()));
         };
     }
-    for (auto* c : { &root, &low, &high, &soft, &hard, &fadeIn, &fadeOut, &zoneGain, &crossfadeLow, &crossfadeHigh })
-        for (auto* child : c->slider.getChildren()) if (auto* label=dynamic_cast<Label*>(child)) label->addListener(this);
     keys.addListener (this);
     selection = initialZone();
     appearanceChanged();
@@ -1579,7 +1577,11 @@ void Editor::refresh()
     {
         c.mixed=mixed(get); c.mixedValue=c.slider.getValue();
         for (auto* child : c.slider.getChildren()) if (auto* label = dynamic_cast<Label*>(child))
+        {
+            // Slider recreates this Label when textbox size/style changes.
+            label->addListener(this);
             label->setText(c.mixed ? String("Mixed") : c.slider.getTextFromValue(c.slider.getValue()), dontSendNotification);
+        }
     };
     mark(root, [](const Zone& a) { return a.root; }); mark(low, [](const Zone& a) { return a.low; }); mark(high, [](const Zone& a) { return a.high; });
     mark(soft, [](const Zone& a) { return a.soft; }); mark(hard, [](const Zone& a) { return a.hard; });
@@ -1718,7 +1720,7 @@ void Editor::appearanceChanged()
     sampleRows.setRowHeight(appearance.control(23, 8));
     viewport.setScrollBarThickness (appearance.scrollbar());
     keyboard.setKeyWidth (static_cast<float> (appearance.px (16)));
-    resized();
+    refresh();
 }
 
 int Editor::minimumDockHeight() const
