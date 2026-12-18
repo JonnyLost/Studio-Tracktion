@@ -885,6 +885,10 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
         c->slider.setIncDecButtonsMode (Slider::incDecButtonsNotDraggable);
         c->slider.setTextBoxStyle (Slider::TextBoxLeft, false, 92, 22);
     }
+    low.label.setText("Low", dontSendNotification); high.label.setText("High", dontSendNotification);
+    soft.label.setText("Low", dontSendNotification); hard.label.setText("High", dontSendNotification);
+    fadeIn.label.setText("Fade in", dontSendNotification); fadeOut.label.setText("Fade out", dontSendNotification);
+    crossfadeLow.label.setText("Start", dontSendNotification); crossfadeHigh.label.setText("End", dontSendNotification);
     root.slider.setTooltip ("The key that plays this sample at its original pitch. Type a note name, such as C4, or MIDI number 60.");
     soft.slider.setTooltip ("Quietest MIDI velocity that triggers this sample zone.");
     hard.slider.setTooltip ("Loudest MIDI velocity that triggers this sample zone.");
@@ -3092,6 +3096,30 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     if (sampleRows.getRight() > display.getX() || crossfadeSlot.getX() < display.getRight()
         || crossfadeCC.getX() < display.getRight() || !viewport.getViewArea().contains(crossfadeHigh.slider.getBounds())
         || !capture("sampler-mapping-filtered-ff.png")) return reviewFailure (__LINE__);
+    // Mixed selections keep every unedited value, including the other fade endpoint.
+    auto mixedLayers = plugin.instrument();
+    mixedLayers.zones[2].mapping.controllerFades[0].high = 100;
+    mixedLayers.zones[3].mapping.controllerFades[0].high = 120;
+    mixedLayers.zones[3].mapping.gainDb = -9;
+    plugin.commitImport(mixedLayers); refresh();
+    crossfadeLow.slider.setValue(81, sendNotificationSync);
+    for (int i : {2, 3})
+    {
+        const auto& actual = plugin.instrument().zones[size_t(i)].mapping;
+        const auto& before = mixedLayers.zones[size_t(i)].mapping;
+        if (actual.controllerFades[0].low != 81 || actual.controllerFades[0].high != before.controllerFades[0].high
+            || actual.root != before.root || actual.low != before.low || actual.high != before.high
+            || actual.soft != before.soft || actual.hard != before.hard || actual.gainDb != before.gainDb)
+            return reviewFailure(__LINE__);
+    }
+    const auto viewRevision = plugin.changeCount();
+    for (const auto size : {Point<int>(1366,768), Point<int>(1920,1080)})
+    {
+        setSize(size.x,size.y);
+        if (!viewport.getViewArea().contains(crossfadeHigh.slider.getBounds())
+            || fadeGraph.getHeight() < 45 || selectedZones != std::set<int>{2,3}
+            || plugin.changeCount() != viewRevision) return reviewFailure(__LINE__);
+    }
     sampleFilter.setText("no matches here", false); refreshSampleRows();
     if (selectMatches.isEnabled() || selectedZones != std::set<int> { 2, 3 }) return reviewFailure (__LINE__);
     sampleFilter.setText({}, false); refreshSampleRows();
