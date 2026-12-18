@@ -639,7 +639,10 @@ void controllerFadeOwnsModWheel()
         h.render(600);
         h.cc(1, wheel);
         h.engine.midi(0xd0, pressure, 0);
-        return h.render(9600);
+        auto rendered = h.render(9600);
+        require(h.engine.controllerValue(1) == wheel, "UI controller meter reports rendered channel-one CC1");
+        require(h.engine.controllerValue(-1) == 0 && h.engine.controllerValue(128) == 0, "UI controller meter bounds are safe");
+        return rendered;
     };
     const auto difference = [](const std::vector<float>& x, const std::vector<float>& y)
     {
