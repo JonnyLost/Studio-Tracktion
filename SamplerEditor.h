@@ -143,6 +143,8 @@ private:
     void chooseExsRoot (const juce::File&);
     void openGuidedBuilder();
     void openSilenceSplit();
+    void analyzeSelectedPitch();
+    bool pitchAnalysisPending = false;
     juce::Component::SafePointer<juce::DialogWindow> guidedWindow, helpWindow, silenceWindow;
     void showContextHelp();
     void showBankCatalog (const ImportTask&);
@@ -194,7 +196,7 @@ private:
     Control pianoVolume, pianoDecay, pianoCrossfade, pianoRange;
     juce::Label triggerLabel, channelLabel;
     juce::ToggleButton groupMute { "Mute" }, groupSolo { "Solo" }, releaseTrigger { "On note release" };
-    juce::TextButton editMapping { "Edit Mapping" }, cancelImport { "Cancel import" }, playView { "Play view" };
+    juce::TextButton editMapping { "Edit Mapping" }, cancelImport { "Cancel import" }, playView { "Play view" }, analyzePitch { "Analyze Pitch" };
     juce::Label groupName;
     juce::TextButton groups { "Groups" }, addGroup { "New group" }, copyGroup { "Copy group" }, deleteGroup { "Delete group" }, moveGroup { "Move zone here" }, duplicate { "Duplicate zone" }, undo { "Undo" }, redo { "Redo" };
     juce::ToggleButton loopEnabled { "Enable loop" };
