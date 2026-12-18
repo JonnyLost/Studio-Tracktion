@@ -800,10 +800,10 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     pianoRange.slider.setTooltip ("Scales the original velocity-to-volume curve while retaining the recorded velocity layers.");
     setup (gain, "Volume", -60, 12, 0.1, " dB", setSetting (&Settings::gainDb));
     setup (tune, "Tune", -24, 24, 0.1, " st", setSetting (&Settings::semitones));
-    setup (eqFrequency, "EQ frequency", 20, 18000, 1, " Hz", setSetting (&Settings::eqHz), true);
+    setup (eqFrequency, "Frequency", 20, 18000, 1, " Hz", setSetting (&Settings::eqHz), true);
     eqFrequency.slider.setSkewFactorFromMidPoint(1000);
-    setup (eqGain, "EQ gain (0 = bypass)", -18, 18, .1, " dB", setSetting (&Settings::eqDb), true);
-    setup (eqWidth, "EQ Q (bandwidth)", .2, 10, .01, {}, setSetting (&Settings::eqQ), true);
+    setup (eqGain, "Gain", -18, 18, .1, " dB", setSetting (&Settings::eqDb), true);
+    setup (eqWidth, "Q", .2, 10, .01, {}, setSetting (&Settings::eqQ), true);
     setup (voices, "Maximum voices", 1, maxVoices, 1, {}, setSetting (&Settings::polyphony));
     setup (bend, "Pitch-bend range", 0, 24, 1, " st", setSetting (&Settings::bendRange));
     setup (sourceOffset, "Source Offset", -1, 127, 1, {}, setSetting (&Settings::sourceOffsetOverride));
@@ -1355,7 +1355,7 @@ void Editor::refresh()
     }
     samples.setSelectedItemIndex (zone() ? selection : -1, dontSendNotification);
     std::erase_if(selectedZones, [&zones = model.zones](int i) { return !isPositiveAndBelow(i, static_cast<int>(zones.size())); });
-    if (page == Page::mapping) refreshSampleRows();
+    if (page == Page::mapping || page == Page::loops) refreshSampleRows();
     const auto* entry = zone();
     const Zone z = entry ? entry->mapping : Zone();
     const auto& s = model.settings;
@@ -1436,13 +1436,17 @@ void Editor::refresh()
     const bool hasSourceOffset=std::any_of(plugin.instrument().zones.begin(),plugin.instrument().zones.end(),[](const auto& e){return e.mapping.sourceOffsetDepth!=0;});
     sourceOffset.slider.setEnabled(hasSourceOffset);
     value (fadeIn, z.fadeIn); value (fadeOut, z.fadeOut); value (loopFade, z.loopCrossfade);
+    const auto activeFadeSlot = selectedCrossfadeSlot();
     for (int slot = 0; slot < maxControllerFades; ++slot)
     {
         const auto& fade = z.controllerFades[static_cast<std::size_t>(slot)];
         const auto detail = fade.number < 0 ? String("Off") : "CC " + String(fade.number) + (fade.falling ? " Out" : " In");
         crossfadeSlot.changeItemText(slot + 1, "Fade " + String(slot + 1) + ": " + detail);
     }
-    const auto& fade = z.controllerFades[selectedCrossfadeSlot()];
+    // JUCE's reported selection depends on its label matching the item text.
+    // Refresh the selected label after renaming items, before querying the slot.
+    crossfadeSlot.setSelectedId(int(activeFadeSlot)+1, dontSendNotification);
+    const auto& fade = z.controllerFades[activeFadeSlot];
     crossfadeCC.setSelectedId(fade.number + 2, dontSendNotification);
     value (crossfadeDirection, fade.falling ? 1 : 0);
     value (crossfadeLow, fade.low); value (crossfadeHigh, fade.high);
@@ -1559,6 +1563,8 @@ void Editor::refresh()
     for (Component* c : std::initializer_list<Component*> { &keyTitle, &velocityTitle, &fadeDirection, &fadeGraph, &listDivider }) c->setVisible(page == Page::mapping);
     listDivider.setVisible(page == Page::mapping || page == Page::loops);
     controllerToolsTitle.setVisible(page == Page::mapping);
+    crossfadeDirection.slider.setVisible(false); crossfadeDirection.label.setVisible(false);
+    crossfadeSlotLabel.setVisible(false); crossfadeCCLabel.setVisible(false);
     for (Component* c : std::initializer_list<Component*> { &splitMap, &waveDivider, &trimTitle, &loopTitle, &pitchTitle }) c->setVisible(page == Page::loops);
     fadeDirection.setEnabled(entry && fade.number >= 0);
     fadeDirection.setSelectedId(fade.falling ? 2 : 1, dontSendNotification);
@@ -1612,6 +1618,8 @@ void Editor::refreshPerformance()
     for (auto* tab : { &mapping, &groups, &loops, &advanced }) tab->setVisible (building);
     for (auto* c : std::initializer_list<Component*> { &playSummary, &playHelp, &articulationLabel, &articulationChoice, &applyArticulation })
         c->setVisible (performing);
+    gain.slider.setSliderStyle(sound ? Slider::RotaryHorizontalVerticalDrag : Slider::LinearHorizontal);
+    gain.slider.setTextBoxStyle(sound ? Slider::TextBoxBelow : Slider::TextBoxRight, false, appearance.span(78), appearance.control(23,10));
     soundScope.setVisible (sound);
     for (Component* c : std::initializer_list<Component*> { &eqGraph, &envelopeTitle, &eqTitle, &outputTitle }) c->setVisible(sound);
     for (auto* c : { &eqFrequency, &eqGain, &eqWidth })
@@ -2214,11 +2222,21 @@ void Editor::EqGraph::paint(Graphics& g)
     g.setColour(colours::secondary); g.setFont(12.f);
     g.drawText("+18 dB",plot.removeFromTop(16),Justification::centredLeft);
     auto caption=plot.removeFromBottom(18);
-    g.drawText("20 Hz              1k              20k",caption,Justification::centred);
+
     if (plot.getHeight()<8) return;
     const auto& s=owner.plugin.instrument().settings;
     const double rate=std::clamp(owner.plugin.meterSampleRate(),8000.,384000.);
     const auto c=studio::fx::Biquad::make(s.eqDb == 0 ? 0 : 1,s.eqHz,s.eqDb,s.eqQ,rate);
+    const double maxHz=jmin(20000.,rate*.49);
+    for (int hz : {20,100,1000,10000,20000}) if (hz<=maxHz)
+    {
+        const float x=plot.getX()+plot.getWidth()*float(std::log(hz/20.)/std::log(maxHz/20.));
+        g.setColour(colours::control); g.drawVerticalLine(roundToInt(x),plot.getY(),plot.getBottom());
+        g.setColour(colours::secondary);
+        auto label=Rectangle<float>(x-22,caption.getY(),44,caption.getHeight());
+        if (hz==20) label.setX(plot.getX()); else if (hz==20000) label.setRight(plot.getRight());
+        g.drawText(hz<1000 ? String(hz) : String(hz/1000)+"k",label,Justification::centred);
+    }
     for (int db : {-18,0,18})
     {
         g.setColour(colours::control); const float y=plot.getCentreY()-plot.getHeight()*db/36.f;
@@ -2227,7 +2245,7 @@ void Editor::EqGraph::paint(Graphics& g)
     Path response;
     for(int i=0;i<=240;++i)
     {
-        const double hz=20*std::pow(jmin(20000.,rate*.49)/20.,i/240.);
+        const double hz=20*std::pow(maxHz/20.,i/240.);
         const auto z=std::polar(1.,-2*std::numbers::pi*hz/rate);
         const auto h=(c.b0+c.b1*z+c.b2*z*z)/(1.+c.a1*z+c.a2*z*z);
         const double db=20*std::log10(jmax(1e-9,std::abs(h)));
@@ -3247,7 +3265,7 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     crossfadeCC.setSelectedId(1 + 2, sendNotificationSync);
     crossfadeLow.slider.setValue(100, sendNotificationSync);
     const auto& programmed = plugin.instrument().zones[0].mapping.controllerFades;
-    if (programmed.front() != mapped || programmed[1] != ControllerCrossfade { 1, 100, 127, false })
+    if (crossfadeSlot.getSelectedId()!=2 || programmed.front() != mapped || programmed[1] != ControllerCrossfade { 1, 100, 127, false })
         return reviewFailure (__LINE__);
     if (! capture ("sampler-controller-crossfade.png")) return reviewFailure (__LINE__);
     crossfadeSlot.setSelectedId(1, sendNotificationSync);
