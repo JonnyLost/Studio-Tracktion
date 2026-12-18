@@ -3451,6 +3451,12 @@ bool Plugin::sendArticulation (const studio::ArticulationMapping& mapping)
     return true;
 }
 
+void Plugin::previewController (int channel, int cc, int value)
+{
+    if (channel >= 1 && channel <= 16 && cc >= 0 && cc <= 127)
+        preview (controllerPreviewSource, channel, cc, jlimit (0, 127, value));
+}
+
 void Plugin::preview (int source, int channel, int note, int velocity, int zone, int first, int end)
 {
     const auto write = writeIndex.load (std::memory_order_relaxed);
@@ -3512,6 +3518,8 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
             {
                 if (event.bindingRevision == bank->switchRevision) renderer.midi (event.status, event.note, event.velocity);
             }
+            else if (event.source == controllerPreviewSource)
+                renderer.midi (0xb0 | event.channel, event.note, event.velocity);
             else if (event.zone < 0 || event.revision == bank->sampleRevision)
                 renderer.preview (event.source, event.channel, event.note, event.velocity, event.zone, event.first, event.end);
         }

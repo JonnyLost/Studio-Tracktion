@@ -912,6 +912,38 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     keyboard.setColour (MidiKeyboardComponent::keyDownOverlayColourId, colours::action.withAlpha (0.82f));
     keyboard.setColour (MidiKeyboardComponent::mouseOverKeyOverlayColourId, colours::focus.withAlpha (0.30f));
     keyboard.setWantsKeyboardFocus (true);
+    const std::array<int, 4> defaultCC { 1, 11, 74, -1 };
+    for (std::size_t i = 0; i < auditionFaders.size(); ++i)
+    {
+        auto& fader = auditionFaders[i];
+        addAndMakeVisible (fader.cc);
+        addAndMakeVisible (fader.value);
+        const auto title = "Audition fader " + String (static_cast<int> (i) + 1);
+        fader.cc.setTitle (title + " MIDI controller");
+        fader.value.setTitle (title + " value");
+        fader.cc.setTooltip ("Assign a MIDI CC for live sampler audition on channel 1.");
+        fader.cc.addItem ("Off", 1);
+        for (int cc = 0; cc < 128; ++cc)
+            fader.cc.addItem (crossfadeControllerLabel (cc), cc + 2);
+        fader.cc.setSelectedId (defaultCC[i] + 2, dontSendNotification);
+        fader.value.setSliderStyle (Slider::LinearVertical);
+        fader.value.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+        fader.value.setRange (0, 127, 1);
+        fader.value.setValue (i == 1 ? 127 : 0, dontSendNotification);
+        fader.value.setEnabled (defaultCC[i] >= 0);
+        fader.value.setPopupDisplayEnabled (true, true, this);
+        fader.cc.onChange = [this, i]
+        {
+            auto& f = auditionFaders[i];
+            f.value.setEnabled (f.cc.getSelectedId() >= 2);
+        };
+        fader.value.onValueChange = [this, i]
+        {
+            const auto& f = auditionFaders[i];
+            const auto cc = f.cc.getSelectedId() - 2;
+            if (cc >= 0) plugin.previewController (1, cc, roundToInt (f.value.getValue()));
+        };
+    }
     keys.addListener (this);
     selection = initialZone();
     appearanceChanged();
@@ -1653,7 +1685,26 @@ void Editor::resized()
         for (auto* tab : { &mapping, &groups, &loops, &advanced }) put (tools, *tab, w);
     }
     area.removeFromTop (gap);
-    keyboard.setBounds (area.removeFromBottom (m.px (61)));
+    auto footer = area.removeFromBottom (m.px (61));
+    const int faderGap = m.px (3);
+    const int bankWidth = jmin (m.span (236), footer.getWidth() * 3 / 10);
+    const int keyboardSpace = jmax (0, footer.getWidth() - 2 * (bankWidth + gap));
+    constexpr int whiteKeys = 75;
+    const auto keyWidth = jlimit (static_cast<float> (m.px (10)), static_cast<float> (m.px (16)),
+                                  static_cast<float> (keyboardSpace) / whiteKeys);
+    keyboard.setKeyWidth (keyWidth);
+    const int keyArea = jmin (keyboardSpace, roundToInt (whiteKeys * keyWidth));
+    keyboard.setBounds (footer.withSizeKeepingCentre (keyArea, footer.getHeight()));
+    auto bank = footer.removeFromLeft (bankWidth);
+    const int faderWidth = jmax (0, (bankWidth - 3 * faderGap) / 4);
+    for (auto& fader : auditionFaders)
+    {
+        auto lane = bank.removeFromLeft (faderWidth);
+        fader.cc.setBounds (lane.removeFromTop (jmin (lane.getHeight(), m.control (22, 7))));
+        lane.removeFromTop (faderGap);
+        fader.value.setBounds (lane);
+        bank.removeFromLeft (faderGap);
+    }
     area.removeFromBottom (gap);
     viewport.setBounds (area);
 
@@ -3104,6 +3155,14 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
                 if(play.getBounds().intersects(basic.getBounds())||basic.getBounds().intersects(build.getBounds())
                    ||build.getBounds().intersects(helpButton.getBounds())||viewport.getHeight()<=0
                    ||viewport.getBounds().intersects(keyboard.getBounds())||!getLocalBounds().contains(keyboard.getBounds()))
+                    return reviewFailure(__LINE__);
+                for (const auto& fader : auditionFaders)
+                    if (! fader.cc.isVisible() || fader.cc.getBounds().isEmpty() || fader.value.getBounds().isEmpty()
+                        || ! getLocalBounds().contains(fader.cc.getBounds()) || ! getLocalBounds().contains(fader.value.getBounds())
+                        || fader.value.getRight() > keyboard.getX() || fader.cc.getRight() > keyboard.getX()
+                        || fader.cc.getBounds().intersects(fader.value.getBounds()))
+                        return reviewFailure(__LINE__);
+                if (std::abs (keyboard.getBounds().getCentreX() - getLocalBounds().getCentreX()) > 1)
                     return reviewFailure(__LINE__);
                 if(view==Page::perform&&(!body.getLocalBounds().contains(createInstrument.getBounds())||
                     !body.getLocalBounds().contains(gain.slider.getBounds())||mapping.isVisible()))

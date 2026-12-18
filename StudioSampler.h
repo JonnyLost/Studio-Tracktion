@@ -163,6 +163,7 @@ public:
     void clearNoteArticulationChase() noexcept;
     void queueNoteArticulationChase(int channel,int note);
     bool noteActive (int note) const { return renderer.noteActive (note); }
+    void previewController (int channel, int cc, int value);
     void preview (int source, int channel, int note, int velocity, int zone = -1, int first = -1, int end = -1);
     void previewRange (int zone, int first, int end);
     juce::Result loadSample (const juce::File&, int replace = -1);
@@ -252,6 +253,7 @@ private:
     std::atomic<const Bank*> published { nullptr }, borrowed { nullptr };
 
     struct Preview { int source, channel, note, velocity, zone; std::uint64_t revision; int first = -1, end = -1, status = 0; std::uint64_t bindingRevision = 0; };
+    static constexpr int controllerPreviewSource = 4;
     static constexpr unsigned queueSize = 128;
     std::array<Preview, queueSize> queue {};
     std::atomic<unsigned> writeIndex { 0 }, readIndex { 0 };

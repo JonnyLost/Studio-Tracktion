@@ -184,6 +184,8 @@ private:
     juce::Component envelope;
     juce::MidiKeyboardState keys;
     Keyboard keyboard { *this, keys };
+    struct AuditionFader { juce::ComboBox cc; juce::Slider value; };
+    std::array<AuditionFader, 4> auditionFaders;
     juce::Label name, preset, filename, status, meter;
     juce::ComboBox samples, mode, groupList, triggerMode, triggerChannel, pedalBehavior;
     juce::ComboBox crossfadeSlot, crossfadeCC;
