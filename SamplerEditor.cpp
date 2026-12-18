@@ -944,6 +944,7 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     for (std::size_t i = 0; i < auditionFaders.size(); ++i)
     {
         auto& fader = auditionFaders[i];
+        fader.cc.setLookAndFeel(&ccLook);
         addAndMakeVisible (fader.cc);
         addAndMakeVisible (fader.value);
         const auto title = "Audition fader " + String (static_cast<int> (i) + 1);
@@ -990,6 +991,9 @@ Editor::~Editor()
     if (helpWindow) helpWindow->exitModalState (0);
     if (silenceWindow) silenceWindow->exitModalState (0);
     keys.removeListener (this);
+    for (auto* c : { &root, &low, &high, &soft, &hard, &fadeIn, &fadeOut, &zoneGain, &crossfadeLow, &crossfadeHigh })
+        for (auto* child : c->slider.getChildren()) if (auto* label=dynamic_cast<Label*>(child)) label->removeListener(this);
+    for (auto& fader : auditionFaders) fader.cc.setLookAndFeel(nullptr);
     setLookAndFeel (nullptr);
     plugin.preview (1, 1, -1, 0);
     plugin.preview (3, 1, -1, 0);
@@ -1717,6 +1721,11 @@ void Editor::appearanceChanged()
     }
     for (auto* label : { &keyTitle, &velocityTitle, &controllerToolsTitle, &trimTitle, &loopTitle, &pitchTitle, &envelopeTitle, &eqTitle, &outputTitle })
     { label->setFont(FontOptions(appearance.fontSize(13.f),Font::bold)); label->setColour(Label::textColourId,Colour(0xffe4d8c8)); }
+    ccLook.setColour(ComboBox::textColourId,colours::text);
+    ccLook.setColour(PopupMenu::backgroundColourId,colours::panel);
+    ccLook.setColour(PopupMenu::textColourId,colours::text);
+    ccLook.setColour(PopupMenu::highlightedBackgroundColourId,colours::selected);
+    ccLook.setColour(PopupMenu::highlightedTextColourId,colours::text);
     sampleRows.setRowHeight(appearance.control(23, 8));
     viewport.setScrollBarThickness (appearance.scrollbar());
     keyboard.setKeyWidth (static_cast<float> (appearance.px (16)));
@@ -2179,6 +2188,23 @@ void Editor::resized()
         content.removeFromTop (gap);
         meter.setBounds (content.removeFromTop (line * 3));
     }
+}
+
+Font Editor::CompactCCLook::getLabelFont(Label&) { return uiFont(12.f); }
+Font Editor::CompactCCLook::getPopupMenuFont() { return uiFont(14.f); }
+void Editor::CompactCCLook::positionComboBoxText(ComboBox& box, Label& label)
+{
+    label.setBounds(2,1,jmax(0,box.getWidth()-appearance.px(13)),jmax(0,box.getHeight()-2));
+    label.setJustificationType(Justification::centred);
+}
+void Editor::CompactCCLook::drawComboBox(Graphics& g, int w, int h, bool, int, int, int, int, ComboBox& box)
+{
+    const auto bounds=Rectangle<float>(0,0,float(w),float(h)).reduced(.5f);
+    g.setColour(colours::control); g.fillRoundedRectangle(bounds,3);
+    g.setColour(box.hasKeyboardFocus(true) ? colours::focus : colours::divider); g.drawRoundedRectangle(bounds,3,1);
+    const float x=float(w-appearance.px(7)), y=h*.5f;
+    Path arrow; arrow.addTriangle(x-3,y-1,x+3,y-1,x,y+2);
+    g.setColour(colours::text); g.fillPath(arrow);
 }
 
 void Editor::labelTextChanged(Label* label)
@@ -2761,7 +2787,8 @@ void Editor::Display::paint (Graphics& g)
         if (streamThumbnail) clearThumbnail();
         g.setColour (colours::text);
         g.setFont (uiFont (16));
-        const auto empty = isMap() ? "Drop a sample here or choose Add Sample."
+        const auto empty = owner.page == Page::perform ? "Drop WAV/AIFF files or a sample folder here."
+            : isMap() ? (owner.page == Page::loops ? "Drop a sample here." : "Drop a sample here or choose Add Sample.")
             : owner.page == Page::loops ? "Select or drop one sample to trim, loop, or analyze it."
             : "Drop WAV/AIFF files or a sample folder here. Or choose Load Sample.";
         g.drawFittedText (entry ? "Sample unavailable" : empty,

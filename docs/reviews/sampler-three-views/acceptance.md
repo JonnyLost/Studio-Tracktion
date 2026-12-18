@@ -18,7 +18,7 @@ These are automated synthetic-audio results, not physical-device listening resul
 Baseline capture artifact (verified base commit):
 https://github.com/JonnyLost/Studio-Tracktion/actions/runs/50320641905/artifacts/17239385985
 
-## Hands-on acceptance remaining
+## Acceptance checklist
 
 Use synthetic violin filenames with PP/MF/FF markers and at least two different fade endpoints.
 
@@ -32,3 +32,31 @@ Use synthetic violin filenames with PP/MF/FF markers and at least two different 
 Oxygen 25 listening test: OPEN. This cloud machine has no physical Oxygen 25 connection.
 Check held-note fade continuity and confirm no added synthetic vibrato on CC1.
 Do not confuse a successful offline rendered-audio comparison with hardware listening acceptance.
+
+## Complete three-view functional checkpoint
+
+`f680ad3c1887f90fb14a1fc97031322fb0ae458f`: Linux built successfully and all
+65 tests passed, including loaded and empty views, 1366×768 first in the
+layout sweep, 1920×1080, and 1024×640 with 130% text. The regression suite
+checks layout switches without model revision/selection changes, editable
+trim/loop/pitch controls beside the waveform, mixed values (including typing
+the lead zone's existing value), CC fade-slot identity after caption updates,
+and standalone/Studio preset readers.
+
+https://github.com/JonnyLost/Studio-Tracktion/actions/runs/50375883594/artifacts/17264040073
+
+Native UI checks on the preceding combined build used six generated violin
+fixtures. Filtering FF and Select matches selected three FF zones; editing
+fade start to 80 preserved PP fades, endpoints, root notes and gains in the
+saved XML. In Split, one sample was trimmed to 120–118000 frames and looped
+at 16000–90000 with a 768-frame crossfade. All six WAV SHA-256 checksums were
+unchanged. Analyze Pitch measured the synthetic C4 as MIDI 60, 0.4 cents sharp.
+The scratch preset reopened in a real Studio sampler track with all six
+recordings and exact trim/loop values intact; the scratch project was saved.
+These are hands-on UI observations, not hardware MIDI/audio listening results.
+
+The final readability follow-up gives the four CC assignment boxes compact
+arrows and full readable numeric labels in Studio's smaller floating editor.
+Empty Play/Split drop captions refer only to actions available in those views.
+Oxygen 25 listening remains OPEN. Very small docked panels retain scrolling;
+use Studio's Expanded or Float action for the complete editor surface.

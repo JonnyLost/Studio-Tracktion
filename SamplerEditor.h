@@ -241,6 +241,15 @@ private:
     juce::MidiKeyboardState keys;
     Keyboard keyboard { *this, keys };
     std::array<bool,128> playableKeys {}, selectedKeys {};
+    class CompactCCLook final : public juce::LookAndFeel_V4
+    {
+    public:
+        juce::Font getLabelFont(juce::Label&) override;
+        juce::Font getPopupMenuFont() override;
+        void positionComboBoxText(juce::ComboBox&, juce::Label&) override;
+        void drawComboBox(juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
+    };
+    CompactCCLook ccLook;
     struct AuditionFader { juce::ComboBox cc; juce::Slider value; };
     std::array<AuditionFader, 4> auditionFaders;
     juce::Label name, preset, filename, status, meter;
