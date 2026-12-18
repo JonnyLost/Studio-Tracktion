@@ -698,6 +698,10 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
         body.addAndMakeVisible(*c);
     sampleListTitle.setText("Samples", dontSendNotification);
     for (Component* c : std::initializer_list<Component*> { &keyTitle, &velocityTitle, &fadeDirection, &fadeGraph, &listDivider }) body.addAndMakeVisible(*c);
+    for (Component* c : std::initializer_list<Component*> { &splitMap, &waveDivider, &trimTitle, &loopTitle, &pitchTitle }) body.addAndMakeVisible(*c);
+    trimTitle.setText("Trim · frames", dontSendNotification);
+    loopTitle.setText("Loop · frames", dontSendNotification);
+    pitchTitle.setText("Pitch", dontSendNotification);
     keyTitle.setText("Key Range", dontSendNotification);
     velocityTitle.setText("Velocity / Gain · note-on", dontSendNotification);
     fadeDirection.addItem("Fade in", 1); fadeDirection.addItem("Fade out", 2);
@@ -1057,7 +1061,7 @@ void Editor::SampleListModel::paintListBoxItem (int row, Graphics& g, int w, int
 
 void Editor::SampleListModel::selectedRowsChanged (int row)
 {
-    if (owner.syncingSampleRows || owner.updating || owner.page != Page::mapping) return;
+    if (owner.syncingSampleRows || owner.updating || (owner.page != Page::mapping && owner.page != Page::loops)) return;
     const auto rows = owner.sampleRows.getSelectedRows();
     std::set<int> zones;
     for (int i = 0; i < rows.size(); ++i)
@@ -1505,10 +1509,10 @@ void Editor::refresh()
     audition.setVisible (true);
     audition.setEnabled (playable);
     display.setVisible (main || map || loop);
-    samples.setVisible (! main && page != Page::mapping);
+    samples.setVisible (! main && page != Page::mapping && page != Page::loops);
     for (Component* c : std::initializer_list<Component*> { &sampleListTitle, &sampleListCount, &controllerToolsTitle,
              &sampleFilter, &selectMatches, &sampleRows, &splitSilence })
-        c->setVisible(page == Page::mapping);
+        c->setVisible(page == Page::mapping || page == Page::loops);
     splitSilence.setEnabled(playable && selectedZones.size() <= 1 && !entry->soundFont && !z.sfz.enabled
         && entry->file.hasFileExtension("wav;wave;aif;aiff;aifc"));
     filename.setVisible (main || loop);
@@ -1523,7 +1527,7 @@ void Editor::refresh()
     {
         const bool show = main ? c == &attack || c == &decay || c == &sustain || c == &release || c == &gain || c == &root
             : map ? (grouping ? (c == &keySwitch && triggerMode.getSelectedId() == 2) || ((c == &ccNumber || c == &ccLow || c == &ccHigh) && triggerMode.getSelectedId() == 3) : c == &root || c == &low || c == &high || c == &soft || c == &hard || c == &zoneGain || c == &fadeIn || c == &fadeOut || c == &crossfadeDirection || c == &crossfadeLow || c == &crossfadeHigh) || c == &mapZoom || c == &mapPosition
-            : loop ? c == &loopFade || c == &zoom || c == &position || c == &sampleStart || c == &sampleEnd || c == &loopStart || c == &loopEnd : c == &voices || c == &bend || c == &tune || c == &group || c == &cents || (c == &sourceOffset && hasSourceOffset);
+            : loop ? c == &root || c == &cents || c == &loopFade || c == &zoom || c == &position || c == &sampleStart || c == &sampleEnd || c == &loopStart || c == &loopEnd : c == &voices || c == &bend || c == &tune || c == &group || c == &cents || (c == &sourceOffset && hasSourceOffset);
         c->label.setVisible (show);
         c->slider.setVisible (show);
     }
@@ -1545,11 +1549,15 @@ void Editor::refresh()
     loopFade.slider.setEnabled (entry != nullptr);
     refreshPerformance();
     for (Component* c : std::initializer_list<Component*> { &keyTitle, &velocityTitle, &fadeDirection, &fadeGraph, &listDivider }) c->setVisible(page == Page::mapping);
+    listDivider.setVisible(page == Page::mapping || page == Page::loops);
+    controllerToolsTitle.setVisible(page == Page::mapping);
+    for (Component* c : std::initializer_list<Component*> { &splitMap, &waveDivider, &trimTitle, &loopTitle, &pitchTitle }) c->setVisible(page == Page::loops);
     fadeDirection.setEnabled(entry && fade.number >= 0);
     fadeDirection.setSelectedId(fade.falling ? 2 : 1, dontSendNotification);
     // A mixed field is only committed by its own edit callback.
     const auto mixed = [&](const auto& get)
     {
+        if (page != Page::mapping) return false;
         for (int i : selectedZones) if (isPositiveAndBelow(i, int(plugin.instrument().zones.size())) && get(plugin.instrument().zones[size_t(i)].mapping) != get(z)) return true;
         return false;
     };
@@ -1569,7 +1577,7 @@ void Editor::refresh()
     if (mixed([slot](const Zone& a) { return a.controllerFades[slot].falling; })) fadeDirection.setSelectedId(0, dontSendNotification);
     resized();
     fadeGraph.repaint();
-    display.repaint();
+    display.repaint(); splitMap.repaint();
     keyboard.repaint();
 }
 
@@ -1928,6 +1936,39 @@ void Editor::resized()
         }
         status.setVisible(groupsPage || status.getText().isNotEmpty());
         status.setBounds(content.removeFromTop(statusHeight));
+        return;
+    }
+    if (page == Page::loops)
+    {
+        const int rowHeight = jmax(line, m.control(24,9)) + m.px(4);
+        const int controlHeight = 10*rowHeight + 3*line + button*2 + gap*3;
+        body.setSize(width, jmax(viewport.getHeight(), controlHeight + line));
+        auto content=body.getLocalBounds();
+        status.setVisible(status.getText().isNotEmpty()); status.setBounds(content.removeFromBottom(line));
+        auto left=content.removeFromLeft(roundToInt(width*listWidth));
+        listDivider.setBounds(content.removeFromLeft(gap));
+        sampleListTitle.setBounds(left.removeFromTop(line)); sampleFilter.setBounds(left.removeFromTop(button));
+        selectMatches.setBounds(left.removeFromTop(button)); sampleListCount.setBounds(left.removeFromTop(line)); sampleRows.setBounds(left);
+        auto right=content.removeFromRight(jmin(m.span(340), width*37/100)); content.removeFromRight(gap);
+        const auto place=[&](Control& c)
+        {
+            auto row=right.removeFromTop(rowHeight);
+            c.label.setBounds(row.removeFromLeft(jmin(m.span(145),row.getWidth()/2)));
+            c.slider.setBounds(row);
+        };
+        trimTitle.setBounds(right.removeFromTop(line)); place(sampleStart); place(sampleEnd);
+        right.removeFromTop(gap); loopTitle.setBounds(right.removeFromTop(line));
+        auto options=right.removeFromTop(button); loopEnabled.setBounds(options.removeFromLeft(options.getWidth()/2)); mode.setBounds(options);
+        place(loopStart); place(loopEnd); place(loopFade);
+        right.removeFromTop(gap); pitchTitle.setBounds(right.removeFromTop(line));
+        analyzePitch.setBounds(right.removeFromTop(button)); place(root); place(cents);
+        right.removeFromTop(gap); place(zoom); place(position);
+        auto actions=right.removeFromTop(button); playView.setBounds(actions.removeFromLeft(actions.getWidth()/2)); splitSilence.setBounds(actions);
+        filename.setBounds(content.removeFromTop(line));
+        const bool loaded=zone() && zone()->mapping.sample;
+        const int waveHeight=loaded ? roundToInt((content.getHeight()-gap)*(1-splitRatio)) : jmin(m.px(65),content.getHeight()/4);
+        display.setBounds(content.removeFromBottom(waveHeight));
+        waveDivider.setBounds(content.removeFromBottom(gap)); splitMap.setBounds(content);
         return;
     }
     const int waveform = page == Page::basic ? jlimit (m.px (125), m.px (380), viewport.getHeight() * 2 / 5)
@@ -2462,7 +2503,7 @@ void Editor::Keyboard::drawBlackNote (int note, Graphics& g, Rectangle<float> ar
     drawRange (note, g, area);
 }
 
-Editor::Display::Display (Editor& editor) : owner (editor) { setTitle ("Sample waveform or keyboard mapping"); }
+Editor::Display::Display (Editor& editor, bool mapping) : owner (editor), mapOnly(mapping) { setTitle ("Sample waveform or keyboard mapping"); }
 Editor::Display::~Display() { clearThumbnail(); }
 void Editor::Display::clearThumbnail()
 {
@@ -2478,7 +2519,7 @@ void Editor::Display::clearThumbnail()
 Rectangle<int> Editor::Display::plot() const
 {
     auto area = getLocalBounds().reduced (appearance.px (12), appearance.px (8));
-    if ((owner.page == Page::mapping || owner.page == Page::groups)) area.removeFromLeft (appearance.span (24));
+    if (isMap()) area.removeFromLeft (appearance.span (24));
     return area;
 }
 Rectangle<float> Editor::Display::mappingArea() const
@@ -2506,7 +2547,7 @@ void Editor::Display::paint (Graphics& g)
     g.fillRoundedRectangle (getLocalBounds().toFloat(), 7);
     auto area = plot();
     const auto* entry = owner.zone();
-    if ((owner.page == Page::mapping || owner.page == Page::groups) && entry)
+    if (isMap() && entry)
     {
         if (streamThumbnail) clearThumbnail();
         const auto keys = area.removeFromBottom (appearance.line (10, 4));
@@ -2564,7 +2605,7 @@ void Editor::Display::paint (Graphics& g)
         if (streamThumbnail) clearThumbnail();
         g.setColour (colours::text);
         g.setFont (uiFont (16));
-        const auto empty = (owner.page == Page::mapping || owner.page == Page::groups) ? "Drop a sample here or choose Add Sample."
+        const auto empty = isMap() ? "Drop a sample here or choose Add Sample."
             : owner.page == Page::loops ? "Load a sample in Basic to edit its loop."
             : "Drop WAV/AIFF files or a sample folder here. Or choose Load Sample.";
         g.drawFittedText (entry ? "Sample unavailable" : empty,
@@ -2582,7 +2623,7 @@ void Editor::Display::paint (Graphics& g)
     {
         return area.getX() + static_cast<float> (area.getWidth()) * (frame - origin) / visible;
     };
-    if (owner.page == Page::loops)
+    if (!isMap() && owner.page == Page::loops)
     {
         const auto start = position (jlimit (0, length, z.loopStart));
         const auto end = position (jlimit (0, length, z.loopEnd));
@@ -2651,7 +2692,7 @@ void Editor::Display::paint (Graphics& g)
             wave (sample.right, stereo);
         }
     }
-    if (owner.page == Page::loops)
+    if (!isMap() && owner.page == Page::loops)
     {
         g.setFont (uiFont (11));
         g.setColour (colours::text);
@@ -2673,7 +2714,7 @@ void Editor::Display::mouseDown (const MouseEvent& event)
     selectingMarquee = false;
     marquee = {};
     marker = 0;
-    if ((owner.page == Page::mapping || owner.page == Page::groups))
+    if (isMap())
     {
         if (! event.mods.isLeftButtonDown()) return;
         const auto& zones = owner.plugin.instrument().zones;
@@ -2716,7 +2757,7 @@ void Editor::Display::mouseDown (const MouseEvent& event)
             else marker = event.mods.isShiftDown() ? 4 : 3;
         }
     }
-    else if (owner.page == Page::loops)
+    else if (!isMap() && owner.page == Page::loops)
         if (const auto* entry = owner.zone(); entry && entry->mapping.sample)
         {
             dragSelection = owner.selection;
@@ -2741,7 +2782,7 @@ void Editor::Display::mouseDrag (const MouseEvent& event)
     if (marker == 0 || dragRevision != owner.plugin.changeCount()) return;
     const auto area = plot();
     const auto ratio = jlimit (0.0f, 1.0f, (event.position.x - area.getX()) / jmax (1, area.getWidth()));
-    if ((owner.page == Page::mapping || owner.page == Page::groups))
+    if (isMap())
     {
         const int note = jlimit (0, 127, roundToInt (ratio * owner.mapSpan()) + owner.mapFirst() - (marker == 2 ? 1 : 0));
         if (marker == 1) dragZone.low = jmin (note, dragZone.high);
@@ -2781,7 +2822,7 @@ void Editor::Display::mouseUp (const MouseEvent& event)
         marquee = {};
         if (event.mouseWasDraggedSinceMouseDown() && ! box.isEmpty()
             && dragRevision == owner.plugin.changeCount()
-            && (owner.page == Page::mapping || owner.page == Page::groups))
+            && isMap())
         {
             const auto& zones = owner.plugin.instrument().zones;
             const auto inScope = [&] (int i)
@@ -2813,7 +2854,7 @@ void Editor::Display::mouseUp (const MouseEvent& event)
     }
     if (marker != 0 && event.mouseWasDraggedSinceMouseDown() && dragRevision == owner.plugin.changeCount())
     {
-        if (marker == 3 && (owner.page == Page::mapping || owner.page == Page::groups) && owner.selectedZones.size() > 1)
+        if (marker == 3 && isMap() && owner.selectedZones.size() > 1)
         {
             auto next = owner.plugin.instrument();
             const int delta = dragZone.low - next.zones[static_cast<std::size_t> (dragSelection)].mapping.low;
@@ -3113,6 +3154,10 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
             return reviewFailure(__LINE__);
     }
     const auto viewRevision = plugin.changeCount();
+    loops.onClick();
+    if (selectedZones != std::set<int>{2,3} || plugin.changeCount() != viewRevision || !splitMap.isVisible()) return reviewFailure(__LINE__);
+    mapping.onClick();
+    if (selectedZones != std::set<int>{2,3} || plugin.changeCount() != viewRevision) return reviewFailure(__LINE__);
     for (const auto size : {Point<int>(1366,768), Point<int>(1920,1080)})
     {
         setSize(size.x,size.y);
@@ -3284,7 +3329,7 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
         for(const auto size:{Point<int>(1024,640),Point<int>(1366,768),Point<int>(1920,1080)})
         {
             appearance.set(100,text);appearanceChanged();setSize(size.x,size.y);
-            for(const auto view:{Page::perform,Page::basic,Page::mapping})
+            for(const auto view:{Page::perform,Page::basic,Page::mapping,Page::loops})
             {
                 setPage(view);
                 for(auto* c:{&play,&basic,&build,&helpButton,&loadPreset,&savePreset})
@@ -3310,7 +3355,10 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
                     return reviewFailure(__LINE__);
                 if(view==Page::mapping&&(!mapping.isVisible()||!body.getLocalBounds().contains(root.slider.getBounds())))
                     return reviewFailure(__LINE__);
-                const auto mode=view==Page::perform?"play":view==Page::basic?"sound":"build";
+                if (view==Page::loops && size.x==1366 && text==100 &&
+                    (!viewport.getViewArea().contains(loopFade.slider.getBounds()) || !viewport.getViewArea().contains(analyzePitch.getBounds())
+                     || !viewport.getViewArea().contains(sampleEnd.slider.getBounds()) || splitMap.getBounds().intersects(display.getBounds()))) return reviewFailure(__LINE__);
+                const auto mode=view==Page::perform?"play":view==Page::basic?"sound":view==Page::loops?"split":"build";
                 const auto file="m32-sampler-"+String(mode)+"-"+String(size.x)+"x"+String(size.y)+"-text"+String(text)+".png";
                 if(output!=File())
                 {

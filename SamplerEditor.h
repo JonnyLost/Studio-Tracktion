@@ -47,7 +47,7 @@ private:
                           public juce::SettableTooltipClient, private juce::ChangeListener
     {
     public:
-        explicit Display (Editor&);
+        explicit Display (Editor&, bool mapOnly = false);
         ~Display() override;
         void paint (juce::Graphics&) override;
         void mouseDown (const juce::MouseEvent&) override;
@@ -77,7 +77,9 @@ private:
         };
         void changeListenerCallback (juce::ChangeBroadcaster*) override { repaint(); }
         void clearThumbnail();
+        bool isMap() const { return mapOnly || owner.page == Page::mapping || owner.page == Page::groups; }
         Editor& owner;
+        bool mapOnly = false;
         std::unique_ptr<StreamThumbnail> streamThumbnail;
         juce::File thumbnailFile;
         std::int64_t thumbnailTime = 0, thumbnailSize = -1;
@@ -180,7 +182,22 @@ private:
 
     juce::Viewport viewport;
     juce::Component body;
-    Display display { *this };
+    Display display { *this }, splitMap { *this, true };
+    class WaveDivider final : public juce::Component
+    {
+    public:
+        explicit WaveDivider(Editor& e) : owner(e) { setMouseCursor(juce::MouseCursor::UpDownResizeCursor); }
+        void mouseDrag(const juce::MouseEvent& e) override
+        {
+            const auto point=e.getEventRelativeTo(&owner.body).position;
+            owner.splitRatio=juce::jlimit(.2, .7, double(point.y-owner.splitMap.getY()) / juce::jmax(1,owner.display.getBottom()-owner.splitMap.getY()));
+            owner.resized();
+        }
+    private: Editor& owner;
+    };
+    double splitRatio = .42;
+    WaveDivider waveDivider { *this };
+    juce::Label trimTitle, loopTitle, pitchTitle;
     class StateGraph final : public juce::Component
     {
     public:
@@ -223,7 +240,7 @@ private:
     juce::TextButton groups { "Groups" }, addGroup { "New group" }, copyGroup { "Copy group" }, deleteGroup { "Delete group" }, moveGroup { "Move zone here" }, duplicate { "Duplicate zone" }, undo { "Undo" }, redo { "Redo" };
     juce::ToggleButton loopEnabled { "Enable loop" };
     juce::TextButton loadPreset { "Load" }, savePreset { "Save" };
-    juce::TextButton play { "Play" }, basic { "Sound" }, build { "Build" }, mapping { "Mapping Desk" }, loops { "Waveform" }, advanced { "Advanced" };
+    juce::TextButton play { "Play" }, basic { "Sound" }, build { "Build" }, mapping { "Mapping Desk" }, loops { "Split Workbench" }, advanced { "Advanced" };
     juce::Label playSummary, playHelp, articulationLabel, soundScope;
     juce::ComboBox articulationChoice;
     juce::TextButton applyArticulation { "Select articulation" }, createInstrument { "New Instrument" }, findMissing { "Find missing sample" }, helpButton { "Help" };
