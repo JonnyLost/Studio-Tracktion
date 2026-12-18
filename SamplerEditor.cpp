@@ -701,12 +701,12 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     for (Component* c : std::initializer_list<Component*> { &keyTitle, &velocityTitle, &fadeDirection, &fadeGraph, &listDivider }) body.addAndMakeVisible(*c);
     for (Component* c : std::initializer_list<Component*> { &splitMap, &waveDivider, &trimTitle, &loopTitle, &pitchTitle }) body.addAndMakeVisible(*c);
     for (Component* c : std::initializer_list<Component*> { &eqGraph, &envelopeTitle, &eqTitle, &outputTitle }) body.addAndMakeVisible(*c);
-    envelopeTitle.setText("Envelope", dontSendNotification); eqTitle.setText("EQ · one instrument band", dontSendNotification); outputTitle.setText("Output", dontSendNotification);
-    trimTitle.setText("Trim · frames", dontSendNotification);
-    loopTitle.setText("Loop · frames", dontSendNotification);
+    envelopeTitle.setText("Envelope", dontSendNotification); eqTitle.setText("EQ - one instrument band", dontSendNotification); outputTitle.setText("Output", dontSendNotification);
+    trimTitle.setText("Trim - frames", dontSendNotification);
+    loopTitle.setText("Loop - frames", dontSendNotification);
     pitchTitle.setText("Pitch", dontSendNotification);
     keyTitle.setText("Key Range", dontSendNotification);
-    velocityTitle.setText("Velocity / Gain · note-on", dontSendNotification);
+    velocityTitle.setText("Velocity / Gain - note-on", dontSendNotification);
     fadeDirection.addItem("Fade in", 1); fadeDirection.addItem("Fade out", 2);
     fadeDirection.onChange = [this] { if (!updating && fadeDirection.getSelectedId() > 0) {
         crossfadeDirection.slider.setValue(fadeDirection.getSelectedId() - 1, dontSendNotification);
@@ -2235,7 +2235,7 @@ void Editor::EqGraph::paint(Graphics& g)
         if (!i) response.startNewSubPath(x,y); else response.lineTo(x,y);
     }
     g.setColour(Colour(0xffc6a47a)); g.strokePath(response,PathStrokeType(2.f));
-    g.setColour(colours::secondary); g.drawText("−18 dB",plot.toNearestInt().removeFromBottom(16),Justification::centredLeft);
+    g.setColour(colours::secondary); g.drawText("-18 dB",plot.toNearestInt().removeFromBottom(16),Justification::centredLeft);
 }
 
 void Editor::StateGraph::paint(Graphics& g)
@@ -2243,7 +2243,7 @@ void Editor::StateGraph::paint(Graphics& g)
     g.fillAll(Colour(0xff171e22));
     auto area = getLocalBounds().reduced(8).toFloat();
     g.setColour(colours::secondary); g.setFont(12.f);
-    g.drawText("Held-note controller fades · channel 1", area.removeFromTop(18), Justification::centredLeft);
+    g.drawText("Held-note controller fades - channel 1", area.removeFromTop(18), Justification::centredLeft);
     area.removeFromBottom(14);
     if (area.getHeight() < 12) return;
     g.setColour(colours::control); g.drawRect(area);
@@ -2533,7 +2533,8 @@ void Editor::batchEdit (const std::function<void(Zone&, double)>& apply, double 
     for (int i : chosen) if (isPositiveAndBelow (i, static_cast<int> (plugin.instrument().zones.size())))
     { auto z = plugin.instrument().zones[static_cast<std::size_t> (i)].mapping; apply (z, value); changes.emplace_back (i, std::move (z)); }
     const auto result = plugin.editZones (changes);
-    if (result.failed()) { refresh(); setStatus (result.getErrorMessage()); }
+    refresh();
+    if (result.failed()) setStatus (result.getErrorMessage());
 }
 
 void Editor::import (const File& file, int replace)
