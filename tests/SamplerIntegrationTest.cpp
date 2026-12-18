@@ -858,10 +858,18 @@ Result run (const File& screenshots)
         return Result::fail ("version one preset migration");
     if (sampler->instrument().zones.size() != 2)
         return Result::fail ("preset fixture must contain two original zones after editor review");
+    auto instrumentEq = sampler->instrument().settings;
+    instrumentEq.eqHz = 730;
+    instrumentEq.eqDb = -5;
+    instrumentEq.eqQ = 2.5f;
+    sampler->editSettings(instrumentEq);
     if (auto result = sampler->savePreset (preset); result.failed())
         return Result::fail ("save instrument preset: " + result.getErrorMessage());
     if (auto result = other->loadPreset (preset); result.failed())
         return Result::fail ("load instrument preset: " + result.getErrorMessage());
+    const auto& eq = other->instrument().settings;
+    if (eq.eqHz != 730 || eq.eqDb != -5 || eq.eqQ != 2.5f)
+        return Result::fail("preserve instrument-wide EQ through preset");
     if (other->instrument().zones.size() != 2)
         return Result::fail ("preset lost sample zones");
     const auto& beforeSettings = sampler->instrument().settings;

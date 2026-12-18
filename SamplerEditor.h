@@ -206,6 +206,7 @@ private:
     std::vector<studio::ArticulationMapping> playableArticulations;
     void refreshPerformance();
     juce::TextButton load { "Load Sample" }, locate { "Locate Sample" }, remove { "Remove Zone" }, audition { "Audition" };
+    Control eqFrequency, eqGain, eqWidth;
     Control attack, decay, sustain, release, gain, tune, root, low, high, soft, hard, zoneGain, cents,
             mapZoom, mapPosition, keySwitch, ccNumber, ccLow, ccHigh, fadeIn, fadeOut, crossfadeDirection, crossfadeLow, crossfadeHigh, loopFade, zoom, position, sampleStart, sampleEnd, loopStart, loopEnd, voices, bend, group, sourceOffset;
     juce::OwnedArray<juce::Component> owned;

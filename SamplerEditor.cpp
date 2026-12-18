@@ -781,6 +781,10 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     pianoRange.slider.setTooltip ("Scales the original velocity-to-volume curve while retaining the recorded velocity layers.");
     setup (gain, "Volume", -60, 12, 0.1, " dB", setSetting (&Settings::gainDb));
     setup (tune, "Tune", -24, 24, 0.1, " st", setSetting (&Settings::semitones));
+    setup (eqFrequency, "EQ frequency", 20, 18000, 1, " Hz", setSetting (&Settings::eqHz));
+    eqFrequency.slider.setSkewFactorFromMidPoint(1000);
+    setup (eqGain, "EQ gain (0 = bypass)", -18, 18, .1, " dB", setSetting (&Settings::eqDb));
+    setup (eqWidth, "EQ Q (bandwidth)", .2, 10, .01, {}, setSetting (&Settings::eqQ));
     setup (voices, "Maximum voices", 1, maxVoices, 1, {}, setSetting (&Settings::polyphony));
     setup (bend, "Pitch-bend range", 0, 24, 1, " st", setSetting (&Settings::bendRange));
     setup (sourceOffset, "Source Offset", -1, 127, 1, {}, setSetting (&Settings::sourceOffsetOverride));
@@ -1268,6 +1272,9 @@ void Editor::refresh()
     value (sustain, (sfzEnvelope ? z.sfz.sustain : s.sustain) * 100);
     value (release, (sfzEnvelope ? z.sfz.release : s.release) * 1000);
     value (gain, s.gainDb);
+    value (eqFrequency, s.eqHz);
+    value (eqGain, s.eqDb);
+    value (eqWidth, s.eqQ);
     value (pianoVolume, s.pianoReleaseVolume / 1.27);
     value (pianoDecay, s.pianoReleaseDecay / 1.27);
     value (pianoCrossfade, (s.pianoCrossfade - 63.5) / .635);
@@ -1414,6 +1421,11 @@ void Editor::refreshPerformance()
     for (auto* c : std::initializer_list<Component*> { &playSummary, &playHelp, &articulationLabel, &articulationChoice, &applyArticulation })
         c->setVisible (performing);
     soundScope.setVisible (sound);
+    for (auto* c : { &eqFrequency, &eqGain, &eqWidth })
+    {
+        c->label.setVisible(sound);
+        c->slider.setVisible(sound);
+    }
     createInstrument.setVisible(performing);
     findMissing.setVisible(false);
     createInstrument.setEnabled(!importTask&&!importReview);
@@ -1740,7 +1752,7 @@ void Editor::resized()
     const int builderRows = (page == Page::mapping ? 1 : page == Page::groups ? 3 : 0);
     const int height = builderRows * (button + gap) + (actionRows + (sampleList ? 1 : 0)) * (button + gap)
         + (sampleName ? line : 0) + (hasWaveform ? waveform + gap : 0) + (hasStatus ? line + gap : 0)
-        + (page == Page::basic ? dialHeight + gap + line * 2 : 0)
+        + (page == Page::basic ? dialHeight + gap + line * 2 + (width >= m.span(590) ? 1 : 2) * (line + button + gap) : 0)
         + (page == Page::loops ? button + gap : 0)
         + rows * (line + button + gap) + (page == Page::advanced ? line * 4 + button + gap : 0);
     body.setSize (width, jmax (viewport.getHeight(), height));
@@ -1824,6 +1836,7 @@ void Editor::resized()
         owned[0]->setBounds (envelope.getLocalBounds());
         content.removeFromTop (gap);
         placeGrid ({ &tune, &gain }, 2);
+        placeGrid ({ &eqFrequency, &eqGain, &eqWidth }, width >= m.span(590) ? 3 : 2);
     }
     else if (page == Page::mapping || page == Page::groups)
         placeGrid ({ &root, &low, &high, &soft, &hard, &zoneGain, &cents, &group }, gridColumns);
