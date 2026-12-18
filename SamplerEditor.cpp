@@ -1725,9 +1725,9 @@ void Editor::resized()
         const int statusHeight = line * 2;
         const int groupRow = line + button + m.px(4);
         const int compactButton = m.control(24, 9);
-        const int inspectorRow = line + compactButton + m.px(2);
-        // Four pairs of zone properties, then three rows for the five fade tools.
-        const int inspectorHeight = 7 * inspectorRow + line + gap;
+        const int inspectorRow = jmax(line, compactButton) + m.px(3);
+        // Eight zone settings, five controller settings, and two section breaks.
+        const int inspectorHeight = 13 * inspectorRow + line + 2 * gap;
         const int groupPropsHeight = groupsPage && !wide ? 8 * groupRow : 0;
         const int graphHeight = jmax(groupsPage ? m.px(265) : inspectorHeight,
                                     viewport.getHeight() - topHeight - statusHeight - groupPropsHeight);
@@ -1793,29 +1793,25 @@ void Editor::resized()
             sampleListCount.setBounds(left.removeFromTop(line));
             sampleRows.setBounds(left);
 
-            const auto place = [line, compactButton] (Rectangle<int> cell, Label& label, Component& control)
+            const int labelWidth = jmin(m.span(130), right.getWidth() * 43 / 100);
+            const auto place = [&right, labelWidth, gap, inspectorRow, compactButton] (Label& label, Component& control)
             {
-                label.setBounds(cell.removeFromTop(line));
-                control.setBounds(cell.removeFromTop(compactButton));
-            };
-            const auto pair = [&right, gap, inspectorRow] (const auto& fn)
-            {
-                auto row = right.removeFromTop(inspectorRow);
-                auto leftCell = row.removeFromLeft(jmax(0, (row.getWidth() - gap) / 2));
+                auto row = right.removeFromTop(inspectorRow).withTrimmedBottom(inspectorRow - compactButton);
+                label.setBounds(row.removeFromLeft(labelWidth));
                 row.removeFromLeft(gap);
-                fn(leftCell, row);
+                control.setBounds(row);
             };
-            const std::array<Control*, 8> controls { &root, &low, &high, &soft, &hard, &zoneGain, &fadeIn, &fadeOut };
-            for (std::size_t i = 0; i < controls.size(); i += 2)
-                pair([&](auto a, auto b) {
-                    place(a, controls[i]->label, controls[i]->slider);
-                    place(b, controls[i + 1]->label, controls[i + 1]->slider);
-                });
+            for (auto* c : { &root, &low, &high })
+                place(c->label, c->slider);
+            right.removeFromTop(gap);
+            for (auto* c : { &soft, &hard, &fadeIn, &fadeOut, &zoneGain })
+                place(c->label, c->slider);
             right.removeFromTop(gap);
             controllerToolsTitle.setBounds(right.removeFromTop(line));
-            pair([&](auto a, auto b) { place(a, crossfadeSlotLabel, crossfadeSlot); place(b, crossfadeCCLabel, crossfadeCC); });
-            pair([&](auto a, auto b) { place(a, crossfadeDirection.label, crossfadeDirection.slider); place(b, crossfadeLow.label, crossfadeLow.slider); });
-            pair([&](auto a, auto) { place(a, crossfadeHigh.label, crossfadeHigh.slider); });
+            place(crossfadeSlotLabel, crossfadeSlot);
+            place(crossfadeCCLabel, crossfadeCC);
+            for (auto* c : { &crossfadeDirection, &crossfadeLow, &crossfadeHigh })
+                place(c->label, c->slider);
         }
         status.setVisible(groupsPage || status.getText().isNotEmpty());
         status.setBounds(content.removeFromTop(statusHeight));
