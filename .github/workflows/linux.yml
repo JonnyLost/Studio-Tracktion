@@ -29,6 +29,7 @@ on:
       - feature/studio-sampler-zone-lasso
       - feature/studio-standalone-sampler
       - feature/studio-sampler-controller-crossfade
+      - feature/studio-sampler-three-views
       - feature/studio-native-audio-editor
       - feature/studio-native-library-gpo5-nl73
       - feature/studio-native-library-gpo5-nl731

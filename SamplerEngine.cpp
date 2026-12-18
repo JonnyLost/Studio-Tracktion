@@ -1290,6 +1290,7 @@ void Engine::renderDry (float* left, float* right, int frames, bool offline) noe
 
 void Engine::publishMeters() noexcept
 {
+    for (size_t cc = 0; cc < 128; ++cc) controllerMeters[cc].store(channels[0].cc[cc], std::memory_order_relaxed);
     std::array<std::uint64_t, 2> keys {};
     unsigned count = 0;
     for (const auto& v : voices)

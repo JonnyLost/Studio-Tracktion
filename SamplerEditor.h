@@ -35,7 +35,7 @@ public:
 #endif
 
 private:
-    // Preserve saved numeric view IDs 0–4; new instruments open in Play.
+    // Preserve saved numeric view IDs 0–4; Build defaults to Mapping Desk.
     enum class Page { basic, mapping, loops, advanced, groups, perform };
     struct Control
     {
@@ -181,6 +181,26 @@ private:
     juce::Viewport viewport;
     juce::Component body;
     Display display { *this };
+    class StateGraph final : public juce::Component
+    {
+    public:
+        explicit StateGraph(Editor& e) : owner(e) {}
+        void paint(juce::Graphics&) override;
+    private: Editor& owner;
+    };
+    class ListDivider final : public juce::Component
+    {
+    public:
+        explicit ListDivider(Editor& e) : owner(e) { setMouseCursor(juce::MouseCursor::LeftRightResizeCursor); }
+        void mouseDrag(const juce::MouseEvent& e) override
+        { owner.listWidth = juce::jlimit(.12, .33, double(e.getEventRelativeTo(&owner.body).x) / owner.body.getWidth()); owner.resized(); }
+    private: Editor& owner;
+    };
+    double listWidth = .21;
+    ListDivider listDivider { *this };
+    StateGraph fadeGraph { *this };
+    juce::Label keyTitle, velocityTitle;
+    juce::ComboBox fadeDirection;
     juce::Component envelope;
     juce::MidiKeyboardState keys;
     Keyboard keyboard { *this, keys };
@@ -203,7 +223,7 @@ private:
     juce::TextButton groups { "Groups" }, addGroup { "New group" }, copyGroup { "Copy group" }, deleteGroup { "Delete group" }, moveGroup { "Move zone here" }, duplicate { "Duplicate zone" }, undo { "Undo" }, redo { "Redo" };
     juce::ToggleButton loopEnabled { "Enable loop" };
     juce::TextButton loadPreset { "Load" }, savePreset { "Save" };
-    juce::TextButton play { "Play" }, basic { "Sound" }, build { "Build" }, mapping { "Mapping" }, loops { "Waveform" }, advanced { "Advanced" };
+    juce::TextButton play { "Play" }, basic { "Sound" }, build { "Build" }, mapping { "Mapping Desk" }, loops { "Waveform" }, advanced { "Advanced" };
     juce::Label playSummary, playHelp, articulationLabel, soundScope;
     juce::ComboBox articulationChoice;
     juce::TextButton applyArticulation { "Select articulation" }, createInstrument { "New Instrument" }, findMissing { "Find missing sample" }, helpButton { "Help" };

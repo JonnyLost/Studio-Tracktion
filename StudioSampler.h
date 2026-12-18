@@ -163,6 +163,7 @@ public:
     void clearNoteArticulationChase() noexcept;
     void queueNoteArticulationChase(int channel,int note);
     bool noteActive (int note) const { return renderer.noteActive (note); }
+    int controllerValue(int cc) const noexcept { return renderer.controllerValue(cc); }
     void previewController (int channel, int cc, int value);
     void preview (int source, int channel, int note, int velocity, int zone = -1, int first = -1, int end = -1);
     void previewRange (int zone, int first, int end);

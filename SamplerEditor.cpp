@@ -697,6 +697,11 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
              &sampleFilter, &selectMatches, &sampleRows, &splitSilence })
         body.addAndMakeVisible(*c);
     sampleListTitle.setText("Samples", dontSendNotification);
+    for (Component* c : std::initializer_list<Component*> { &keyTitle, &velocityTitle, &fadeDirection, &fadeGraph, &listDivider }) body.addAndMakeVisible(*c);
+    keyTitle.setText("Key Range", dontSendNotification);
+    velocityTitle.setText("Velocity / Gain · note-on", dontSendNotification);
+    fadeDirection.addItem("Fade in", 1); fadeDirection.addItem("Fade out", 2);
+    fadeDirection.onChange = [this] { if (!updating && fadeDirection.getSelectedId() > 0) crossfadeDirection.slider.setValue(fadeDirection.getSelectedId() - 1, sendNotificationSync); };
     controllerToolsTitle.setText("Controller fades", dontSendNotification);
     splitSilence.setTitle("Split selected recording by silence");
     splitSilence.setTooltip("Scan one selected WAV or AIFF and preview playable zones without changing the recording.");
@@ -936,7 +941,7 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
             fader.cc.addItem (crossfadeControllerLabel (cc), cc + 2);
         fader.cc.setSelectedId (defaultCC[i] + 2, dontSendNotification);
         fader.value.setSliderStyle (Slider::LinearVertical);
-        fader.value.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+        fader.value.setTextBoxStyle (Slider::TextBoxBelow, false, 48, 19);
         fader.value.setRange (0, 127, 1);
         fader.value.setValue (i == 1 ? 127 : 0, dontSendNotification);
         fader.value.setEnabled (defaultCC[i] >= 0);
@@ -1535,7 +1540,31 @@ void Editor::refresh()
         c->slider.setEnabled(entry != nullptr && fade.number >= 0);
     loopFade.slider.setEnabled (entry != nullptr);
     refreshPerformance();
+    for (Component* c : std::initializer_list<Component*> { &keyTitle, &velocityTitle, &fadeDirection, &fadeGraph, &listDivider }) c->setVisible(page == Page::mapping);
+    fadeDirection.setEnabled(entry && fade.number >= 0);
+    fadeDirection.setSelectedId(fade.falling ? 2 : 1, dontSendNotification);
+    // A mixed field is only committed by its own edit callback.
+    const auto mixed = [&](const auto& get)
+    {
+        for (int i : selectedZones) if (isPositiveAndBelow(i, int(plugin.instrument().zones.size())) && get(plugin.instrument().zones[size_t(i)].mapping) != get(z)) return true;
+        return false;
+    };
+    const auto mark = [&](Control& c, const auto& get)
+    {
+        for (auto* child : c.slider.getChildren()) if (auto* label = dynamic_cast<Label*>(child))
+            label->setText(mixed(get) ? String("Mixed") : c.slider.getTextFromValue(c.slider.getValue()), dontSendNotification);
+    };
+    mark(root, [](const Zone& a) { return a.root; }); mark(low, [](const Zone& a) { return a.low; }); mark(high, [](const Zone& a) { return a.high; });
+    mark(soft, [](const Zone& a) { return a.soft; }); mark(hard, [](const Zone& a) { return a.hard; });
+    mark(fadeIn, [](const Zone& a) { return a.fadeIn; }); mark(fadeOut, [](const Zone& a) { return a.fadeOut; }); mark(zoneGain, [](const Zone& a) { return a.gainDb; });
+    const auto slot = selectedCrossfadeSlot();
+    mark(crossfadeLow, [slot](const Zone& a) { return a.controllerFades[slot].low; });
+    mark(crossfadeHigh, [slot](const Zone& a) { return a.controllerFades[slot].high; });
+    crossfadeCC.setTextWhenNothingSelected("Mixed"); fadeDirection.setTextWhenNothingSelected("Mixed");
+    if (mixed([slot](const Zone& a) { return a.controllerFades[slot].number; })) crossfadeCC.setSelectedId(0, dontSendNotification);
+    if (mixed([slot](const Zone& a) { return a.controllerFades[slot].falling; })) fadeDirection.setSelectedId(0, dontSendNotification);
     resized();
+    fadeGraph.repaint();
     display.repaint();
     keyboard.repaint();
 }
@@ -1699,9 +1728,9 @@ void Editor::resized()
         for (auto* tab : { &mapping, &groups, &loops, &advanced }) put (tools, *tab, w);
     }
     area.removeFromTop (gap);
-    auto footer = area.removeFromBottom (m.px (61));
+    auto footer = area.removeFromBottom (m.px (98));
     const int faderGap = m.px (3);
-    const int bankWidth = jmin (m.span (236), footer.getWidth() * 3 / 10);
+    const int bankWidth = jmin (m.span (280), footer.getWidth() * 3 / 10);
     const int keyboardSpace = jmax (0, footer.getWidth() - 2 * (bankWidth + gap));
     constexpr int whiteKeys = 75;
     const auto keyWidth = jlimit (static_cast<float> (m.px (10)), static_cast<float> (m.px (16)),
@@ -1795,7 +1824,7 @@ void Editor::resized()
         const int compactButton = m.control(24, 9);
         const int inspectorRow = jmax(line, compactButton) + m.px(3);
         // Eight zone settings, five controller settings, and two section breaks.
-        const int inspectorHeight = 13 * inspectorRow + line + 2 * gap;
+        const int inspectorHeight = 8 * inspectorRow + 3 * line + m.px(65) + 2 * gap;
         const int groupPropsHeight = groupsPage && !wide ? 8 * groupRow : 0;
         const int graphHeight = jmax(groupsPage ? m.px(265) : inspectorHeight,
                                     viewport.getHeight() - topHeight - statusHeight - groupPropsHeight);
@@ -1848,9 +1877,9 @@ void Editor::resized()
         else
         {
             // Independent list scroll, with the mapping and inspector both kept visible.
-            auto left = graph.removeFromLeft(jmin(m.span(235), width / 4));
-            graph.removeFromLeft(gap);
-            const int rightWidth = jmin(m.span(350), width * (wide ? 39 : 53) / 100);
+            auto left = graph.removeFromLeft(roundToInt(width * listWidth));
+            listDivider.setBounds(graph.removeFromLeft(gap));
+            const int rightWidth = jmin(m.span(410), width * (wide ? 39 : 53) / 100);
             auto right = graph.removeFromRight(rightWidth);
             graph.removeFromRight(gap);
             display.setBounds(graph);
@@ -1861,25 +1890,37 @@ void Editor::resized()
             sampleListCount.setBounds(left.removeFromTop(line));
             sampleRows.setBounds(left);
 
-            const int labelWidth = jmin(m.span(130), right.getWidth() * 43 / 100);
-            const auto place = [&right, &m, labelWidth, gap, inspectorRow, compactButton] (Label& label, Component& control)
+            const auto field = [=](Rectangle<int> cell, Control& c)
             {
-                auto row = right.removeFromTop(inspectorRow).withTrimmedBottom(inspectorRow - compactButton);
-                label.setBounds(row.removeFromLeft(labelWidth));
-                row.removeFromLeft(gap);
-                control.setBounds(row.removeFromLeft(jmin(row.getWidth(), m.span(180))));
+                c.label.setBounds(cell.removeFromLeft(jmin(m.span(105), cell.getWidth()/2)));
+                c.slider.setBounds(cell);
             };
-            for (auto* c : { &root, &low, &high })
-                place(c->label, c->slider);
+            const auto pair = [&](Control& a, Control& b)
+            {
+                auto row = right.removeFromTop(inspectorRow);
+                auto first = row.removeFromLeft((row.getWidth()-gap)/2);
+                row.removeFromLeft(gap); field(first, a); field(row, b);
+            };
+            keyTitle.setBounds(right.removeFromTop(line));
+            field(right.removeFromTop(inspectorRow), root); pair(low, high);
             right.removeFromTop(gap);
-            for (auto* c : { &soft, &hard, &fadeIn, &fadeOut, &zoneGain })
-                place(c->label, c->slider);
+            velocityTitle.setBounds(right.removeFromTop(line));
+            pair(soft, hard); pair(fadeIn, fadeOut);
+            field(right.removeFromTop(inspectorRow), zoneGain);
             right.removeFromTop(gap);
             controllerToolsTitle.setBounds(right.removeFromTop(line));
-            place(crossfadeSlotLabel, crossfadeSlot);
-            place(crossfadeCCLabel, crossfadeCC);
-            for (auto* c : { &crossfadeDirection, &crossfadeLow, &crossfadeHigh })
-                place(c->label, c->slider);
+            crossfadeSlot.setBounds(right.removeFromTop(compactButton));
+            crossfadeSlotLabel.setBounds({});
+            right.removeFromTop(m.px(3));
+            crossfadeCCLabel.setBounds({});
+            auto ccRow = right.removeFromTop(compactButton);
+            fadeDirection.setBounds(ccRow.removeFromRight(ccRow.getWidth()/3));
+            ccRow.removeFromRight(m.px(3)); crossfadeCC.setBounds(ccRow);
+            crossfadeDirection.slider.setBounds({}); crossfadeDirection.label.setBounds({});
+            pair(crossfadeLow, crossfadeHigh);
+            right.removeFromTop(m.px(3));
+            fadeGraph.setBounds(right);
+
         }
         status.setVisible(groupsPage || status.getText().isNotEmpty());
         status.setBounds(content.removeFromTop(statusHeight));
@@ -2021,6 +2062,39 @@ void Editor::resized()
         content.removeFromTop (gap);
         meter.setBounds (content.removeFromTop (line * 3));
     }
+}
+
+void Editor::StateGraph::paint(Graphics& g)
+{
+    g.fillAll(Colour(0xff171e22));
+    auto area = getLocalBounds().reduced(8).toFloat();
+    g.setColour(colours::secondary); g.setFont(12.f);
+    g.drawText("Held-note controller fades · channel 1", area.removeFromTop(18), Justification::centredLeft);
+    area.removeFromBottom(14);
+    if (area.getHeight() < 12) return;
+    g.setColour(colours::control); g.drawRect(area);
+    auto chosen = owner.selectedZones; if (chosen.empty()) chosen.insert(owner.selection);
+    int count = 0;
+    for (int i : chosen)
+    {
+        if (!isPositiveAndBelow(i, int(owner.plugin.instrument().zones.size()))) continue;
+        const auto& fade = owner.plugin.instrument().zones[size_t(i)].mapping.controllerFades[owner.selectedCrossfadeSlot()];
+        if (fade.number < 0) continue;
+        Path curve;
+        for (int x=0; x<=127; ++x)
+        {
+            const float px = area.getX() + area.getWidth()*x/127.f, py=area.getBottom()-area.getHeight()*fade.gain(x);
+            if (!x) curve.startNewSubPath(px,py); else curve.lineTo(px,py);
+        }
+        g.setColour(count++ % 2 ? Colour(0xffca9471) : Colour(0xff6ab6ac));
+        g.strokePath(curve, PathStrokeType(1.5f));
+        const int current = owner.plugin.controllerValue(fade.number);
+        const float marker = area.getX()+area.getWidth()*current/127.f;
+        g.drawVerticalLine(roundToInt(marker), area.getY(), area.getBottom());
+        if (count == 1) g.drawText("CC" + String(fade.number) + ": " + String(current), area.toNearestInt().removeFromTop(16), Justification::centred);
+    }
+    g.setColour(colours::secondary);
+    g.drawText("0                 CC value                 127", getLocalBounds().withTop(roundToInt(area.getBottom())), Justification::centred);
 }
 
 void Editor::paint (Graphics& g)
@@ -2323,6 +2397,10 @@ void Editor::handleNoteOff (MidiKeyboardState*, int channel, int note, float)
 void Editor::timerCallback()
 {
     finishImport();
+    fadeGraph.repaint();
+    for (auto& f : auditionFaders)
+        if (!f.value.isMouseButtonDown() && !f.value.hasKeyboardFocus(true) && f.cc.getSelectedId() >= 2)
+            f.value.setValue(plugin.controllerValue(f.cc.getSelectedId()-2), dontSendNotification);
     if (seen != plugin.changeCount()) refresh();
     const auto stats = plugin.resourceSnapshot();
     if (page == Page::advanced)
