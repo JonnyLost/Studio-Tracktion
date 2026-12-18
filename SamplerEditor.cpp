@@ -785,10 +785,10 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     pianoRange.slider.setTooltip ("Scales the original velocity-to-volume curve while retaining the recorded velocity layers.");
     setup (gain, "Volume", -60, 12, 0.1, " dB", setSetting (&Settings::gainDb));
     setup (tune, "Tune", -24, 24, 0.1, " st", setSetting (&Settings::semitones));
-    setup (eqFrequency, "EQ frequency", 20, 18000, 1, " Hz", setSetting (&Settings::eqHz));
+    setup (eqFrequency, "EQ frequency", 20, 18000, 1, " Hz", setSetting (&Settings::eqHz), true);
     eqFrequency.slider.setSkewFactorFromMidPoint(1000);
-    setup (eqGain, "EQ gain (0 = bypass)", -18, 18, .1, " dB", setSetting (&Settings::eqDb));
-    setup (eqWidth, "EQ Q (bandwidth)", .2, 10, .01, {}, setSetting (&Settings::eqQ));
+    setup (eqGain, "EQ gain (0 = bypass)", -18, 18, .1, " dB", setSetting (&Settings::eqDb), true);
+    setup (eqWidth, "EQ Q (bandwidth)", .2, 10, .01, {}, setSetting (&Settings::eqQ), true);
     setup (voices, "Maximum voices", 1, maxVoices, 1, {}, setSetting (&Settings::polyphony));
     setup (bend, "Pitch-bend range", 0, 24, 1, " st", setSetting (&Settings::bendRange));
     setup (sourceOffset, "Source Offset", -1, 127, 1, {}, setSetting (&Settings::sourceOffsetOverride));
@@ -871,6 +871,15 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     setup (group, "Round-robin group", 0, maxSequences, 1, {}, editZone ([] (Zone& z, double n) { z.group = roundToInt (n); }));
     group.slider.setTooltip ("Zones in a nonzero group take turns when their key and velocity ranges overlap.");
     for(auto* c:{&root,&low,&high,&keySwitch})useMusicalNotes(c->slider);
+    // Keep exact mapping and trim values editable; use +/- for discrete steps.
+    for (auto* c : { &root, &low, &high, &soft, &hard, &fadeIn, &fadeOut, &crossfadeDirection,
+                     &crossfadeLow, &crossfadeHigh, &keySwitch, &ccNumber, &ccLow, &ccHigh,
+                     &sampleStart, &sampleEnd, &loopStart, &loopEnd, &loopFade, &voices, &bend, &cents, &group, &sourceOffset })
+    {
+        c->slider.setSliderStyle (Slider::IncDecButtons);
+        c->slider.setIncDecButtonsMode (Slider::incDecButtonsNotDraggable);
+        c->slider.setTextBoxStyle (Slider::TextBoxLeft, false, 92, 22);
+    }
     root.slider.setTooltip ("The key that plays this sample at its original pitch. Type a note name, such as C4, or MIDI number 60.");
     soft.slider.setTooltip ("Quietest MIDI velocity that triggers this sample zone.");
     hard.slider.setTooltip ("Loudest MIDI velocity that triggers this sample zone.");
@@ -1628,6 +1637,11 @@ void Editor::appearanceChanged()
         const bool note=c==&root||c==&low||c==&high||c==&keySwitch;
         c->slider.setTextBoxStyle (c->slider.getTextBoxPosition(), false, appearance.span (note?92:67), appearance.control (23, 10));
     }
+    for (auto* c : { &eqFrequency, &eqGain, &eqWidth })
+    {
+        c->label.setFont (FontOptions (12));
+        c->slider.setTextBoxStyle (Slider::TextBoxBelow, false, appearance.span (78), appearance.control (23, 10));
+    }
     sampleRows.setRowHeight(appearance.control(23, 8));
     viewport.setScrollBarThickness (appearance.scrollbar());
     keyboard.setKeyWidth (static_cast<float> (appearance.px (16)));
@@ -1720,6 +1734,11 @@ void Editor::resized()
         const int height = line * 3 + button * 3 + gap * 5 + pedalHeight + pianoRows * (line + button + gap);
         body.setSize (width, jmax (viewport.getHeight(), height));
         auto content = body.getLocalBounds();
+        content = content.withSizeKeepingCentre (jmin (width, m.span (680)), content.getHeight());
+        const int pianoGridWidth = content.getWidth();
+        playSummary.setBounds (content.removeFromTop (line));
+        playHelp.setBounds (content.removeFromTop (line));
+        content.removeFromTop (gap);
         if (pedalHeight != 0)
         {
             auto pedalRow = content.removeFromTop (button);
@@ -1727,8 +1746,6 @@ void Editor::resized()
             pedalBehavior.setBounds (pedalRow.removeFromLeft (jmin (pedalRow.getWidth(), m.span (260))));
             content.removeFromTop (gap);
         }
-        playSummary.setBounds (content.removeFromTop (line));
-        playHelp.setBounds (content.removeFromTop (line));
         auto newRow=content.removeFromTop(button);
         if(findMissing.isVisible())
         {
@@ -1746,7 +1763,7 @@ void Editor::resized()
         put (row, gain.label, m.span (85));
         gain.slider.setBounds (row.removeFromLeft (jmin (row.getWidth(), m.span (280))));
         content.removeFromTop (gap);
-        const int columnWidth = (width - (pianoColumns - 1) * gap) / pianoColumns;
+        const int columnWidth = (pianoGridWidth - (pianoColumns - 1) * gap) / pianoColumns;
         int column = 0;
         Rectangle<int> pianoRow;
         for (auto* c : pianoControls)
@@ -1790,7 +1807,7 @@ void Editor::resized()
         {
             auto row = content.removeFromTop(button);
             for (int col = 0; col < toolColumns; ++col)
-                put(row, *tools[static_cast<std::size_t>(rowIndex * toolColumns + col)], (width - (toolColumns - 1) * gap) / toolColumns);
+                put(row, *tools[static_cast<std::size_t>(rowIndex * toolColumns + col)], jmin(m.span(150), (width - (toolColumns - 1) * gap) / toolColumns));
             content.removeFromTop(gap);
         }
         auto zoomRow = content.removeFromTop(button);
@@ -1845,12 +1862,12 @@ void Editor::resized()
             sampleRows.setBounds(left);
 
             const int labelWidth = jmin(m.span(130), right.getWidth() * 43 / 100);
-            const auto place = [&right, labelWidth, gap, inspectorRow, compactButton] (Label& label, Component& control)
+            const auto place = [&right, &m, labelWidth, gap, inspectorRow, compactButton] (Label& label, Component& control)
             {
                 auto row = right.removeFromTop(inspectorRow).withTrimmedBottom(inspectorRow - compactButton);
                 label.setBounds(row.removeFromLeft(labelWidth));
                 row.removeFromLeft(gap);
-                control.setBounds(row);
+                control.setBounds(row.removeFromLeft(jmin(row.getWidth(), m.span(180))));
             };
             for (auto* c : { &root, &low, &high })
                 place(c->label, c->slider);
@@ -1868,7 +1885,8 @@ void Editor::resized()
         status.setBounds(content.removeFromTop(statusHeight));
         return;
     }
-    const int waveform = m.px (page == Page::basic ? 125 : 230);
+    const int waveform = page == Page::basic ? jlimit (m.px (125), m.px (380), viewport.getHeight() * 2 / 5)
+                                             : jlimit (m.px (230), m.px (720), viewport.getHeight() - m.px (225));
     const int dialHeight = m.px (74) + line;
     const int gridColumns = page == Page::mapping ? (width < m.span (495) ? 3 : 4)
         : page == Page::loops ? (width >= m.span (720) ? 3 : 2) : (width < m.span (500) ? 2 : 3);
@@ -1888,11 +1906,13 @@ void Editor::resized()
     const int builderRows = (page == Page::mapping ? 1 : page == Page::groups ? 3 : 0);
     const int height = builderRows * (button + gap) + (actionRows + (sampleList ? 1 : 0)) * (button + gap)
         + (sampleName ? line : 0) + (hasWaveform ? waveform + gap : 0) + (hasStatus ? line + gap : 0)
-        + (page == Page::basic ? dialHeight + gap + line * 2 + (width >= m.span(590) ? 1 : 2) * (line + button + gap) : 0)
+        + (page == Page::basic ? 2 * dialHeight + 2 * gap + line * 2 : 0)
         + (page == Page::loops ? button + gap : 0)
         + rows * (line + button + gap) + (page == Page::advanced ? line * 4 + button + gap : 0);
     body.setSize (width, jmax (viewport.getHeight(), height));
     auto content = body.getLocalBounds();
+    if (page == Page::advanced)
+        content = content.withSizeKeepingCentre (jmin (width, m.span (840)), content.getHeight());
     if (page == Page::mapping || page == Page::groups)
     {
         auto row = content.removeFromTop (button);
@@ -1950,7 +1970,7 @@ void Editor::resized()
             {
                 auto cell = row.removeFromLeft (cellWidth);
                 (*list)->label.setBounds (cell.removeFromTop (line));
-                (*list)->slider.setBounds (cell);
+                (*list)->slider.setBounds (cell.removeFromLeft (jmin (cell.getWidth(), m.span (310))));
                 row.removeFromLeft (gap);
             }
             content.removeFromTop (gap);
@@ -1972,7 +1992,14 @@ void Editor::resized()
         owned[0]->setBounds (envelope.getLocalBounds());
         content.removeFromTop (gap);
         placeGrid ({ &tune, &gain }, 2);
-        placeGrid ({ &eqFrequency, &eqGain, &eqWidth }, width >= m.span(590) ? 3 : 2);
+        auto eq = content.removeFromTop (dialHeight);
+        const int eqWidthEach = jmin (eq.getWidth() / 3, m.span (170));
+        for (auto* c : { &eqFrequency, &eqGain, &eqWidth })
+        {
+            auto cell = eq.removeFromLeft (eqWidthEach);
+            c->label.setBounds (cell.removeFromTop (line));
+            c->slider.setBounds (cell);
+        }
     }
     else if (page == Page::mapping || page == Page::groups)
         placeGrid ({ &root, &low, &high, &soft, &hard, &zoneGain, &cents, &group }, gridColumns);
@@ -3143,7 +3170,7 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     // usable bounds, not necessarily be visible simultaneously.
     const auto revision=plugin.changeCount();
     for(int text:{100,130})
-        for(const auto size:{Point<int>(1024,640),Point<int>(1280,800)})
+        for(const auto size:{Point<int>(1024,640),Point<int>(1366,768),Point<int>(1920,1080)})
         {
             appearance.set(100,text);appearanceChanged();setSize(size.x,size.y);
             for(const auto view:{Page::perform,Page::basic,Page::mapping})
