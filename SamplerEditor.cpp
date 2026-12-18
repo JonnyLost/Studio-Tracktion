@@ -3126,8 +3126,22 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     mapping.onClick(); if (!capture("three-views-empty-mapping.png")) return reviewFailure(__LINE__);
     loops.onClick(); if (!capture("three-views-empty-split.png") || display.getHeight()>90) return reviewFailure(__LINE__);
     basic.onClick(); if (!capture("three-views-empty-sound.png")) return reviewFailure(__LINE__);
+    for (const auto scenario : {Point<int>(1920,1080),Point<int>(1024,640)})
+    {
+        appearance.set(100,scenario.x==1024 ? 130 : 100); appearanceChanged(); setSize(scenario.x,scenario.y);
+        for (const auto emptyPage : {Page::perform,Page::mapping,Page::loops,Page::basic})
+        {
+            setPage(emptyPage);
+            const auto layout=emptyPage==Page::perform ? "play" : emptyPage==Page::mapping ? "mapping" : emptyPage==Page::loops ? "split" : "sound";
+            const auto image="three-views-empty-"+String(layout)+"-"+String(scenario.x)+"x"+String(scenario.y)+".png";
+            if (!capture(image.toRawUTF8()) || plugin.changeCount()!=emptyRevision || zone()) return reviewFailure(__LINE__);
+            if (emptyPage==Page::perform && (!createInstrument.isVisible() || !display.isVisible()
+                || !viewport.getViewArea().contains(createInstrument.getBounds()) || !viewport.getViewArea().contains(display.getBounds())))
+                return reviewFailure(__LINE__);
+        }
+    }
     if (plugin.changeCount()!=emptyRevision) return reviewFailure(__LINE__);
-    play.onClick(); setSize(800,564);
+    appearance.set(100,100); appearanceChanged(); play.onClick(); setSize(800,564);
     helpButton.onClick();
     if(!helpWindow||!helpWindow->getContentComponent())return reviewFailure(__LINE__);
     if(output!=File())
