@@ -10,6 +10,7 @@
 #include "SamplerStream.h"
 #include "SamplerModulation.h"
 #include "SamplerTimbre.h"
+#include "StudioFxCore.h"
 #include <limits>
 
 namespace studio::sampler
@@ -170,6 +171,7 @@ struct Settings
     float pianoReleaseVolume = 127, pianoReleaseDecay = 44, pianoCrossfade = 63.5f, pianoDynamicRange = 63.5f;
     bool pianoDecayAvailable = false;
     std::array<float, 128> pianoDecayTimes {};
+    float eqHz = 1000.f, eqDb = 0.f, eqQ = 1.f; // Instrument output bell; 0 dB is transparent bypass.
     int sourceOffsetOverride = -1; // -1 restores each zone's authored default, 0..127 overrides.
 };
 
@@ -288,6 +290,10 @@ private:
     std::uint32_t offsetRng = 0x9e3779b9u;
     double outputRate = 44100, vibratoPhase = 0, renderedSeconds = 0;
     float instrumentGain = 0;
+    std::array<studio::fx::Biquad, 2> instrumentEq {};
+    bool instrumentEqEnabled = false;
+    float eqHz = 0, eqDb = 0, eqQ = 0;
+    void renderDry(float*, float*, int, bool) noexcept;
     Settings settings;
     std::array<const Group*,maxGroups> groupLookup {};
     bool anySolo = false;

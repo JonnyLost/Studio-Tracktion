@@ -21,7 +21,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 23;
+constexpr int version = 24;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -74,7 +74,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         const auto& fades = e.mapping.controllerFades;
         return std::any_of(fades.begin() + 1, fades.end(), [](const auto& fade) { return fade.number >= 0; });
     });
-    xml.setAttribute ("version", stackedFades?23:controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool instrumentEq = model.settings.eqHz != 1000.f || model.settings.eqDb != 0.f || model.settings.eqQ != 1.f;
+    xml.setAttribute ("version", instrumentEq?24:stackedFades?23:controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -88,6 +89,12 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     xml.setAttribute ("sustain", s.sustain);
     xml.setAttribute ("release", s.release);
     xml.setAttribute ("gain", s.gainDb);
+    if (instrumentEq)
+    {
+        xml.setAttribute("instrumentEqHz", s.eqHz);
+        xml.setAttribute("instrumentEqDb", s.eqDb);
+        xml.setAttribute("instrumentEqQ", s.eqQ);
+    }
     xml.setAttribute ("tune", s.semitones);
     xml.setAttribute ("bend", s.bendRange);
     xml.setAttribute ("voices", s.polyphony);
@@ -265,6 +272,21 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
     s.sustain = bounded (*xml, "sustain", s.sustain, 0, 1);
     s.release = bounded (*xml, "release", s.release, 0, 15);
     s.gainDb = bounded (*xml, "gain", s.gainDb, -60, 12);
+    if (xml->hasAttribute("instrumentEqHz") || xml->hasAttribute("instrumentEqDb") || xml->hasAttribute("instrumentEqQ"))
+    {
+        const auto readEq = [&](const char* key, float& target, double lo, double hi)
+        {
+            const auto n = sfz::number(xml->getStringAttribute(key).toStdString());
+            if (!n || !std::isfinite(*n) || *n < lo || *n > hi) return false;
+            target = static_cast<float>(*n);
+            return true;
+        };
+        if (xml->getIntAttribute("version") < 24
+            || !readEq("instrumentEqHz", s.eqHz, 20, 18000)
+            || !readEq("instrumentEqDb", s.eqDb, -18, 18)
+            || !readEq("instrumentEqQ", s.eqQ, .2, 10))
+            return Result::fail("Invalid instrument EQ settings.");
+    }
     s.semitones = bounded (*xml, "tune", s.semitones, -24, 24);
     s.bendRange = bounded (*xml, "bend", s.bendRange, 0, 24);
     s.polyphony = jlimit (1, maxVoices, xml->getIntAttribute ("voices", s.polyphony));

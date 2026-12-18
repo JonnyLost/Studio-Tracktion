@@ -7,6 +7,7 @@
 #include "StudioLibraryPresentation.h"
 #include "SamplerReviewCapture.h"
 #include "SamplerSilenceSlices.h"
+#include "SamplerPitchAnalysis.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -500,7 +501,7 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     viewport.setTitle ("Sampler controls");
     viewport.setScrollBarsShown (true, false);
     for (Component* c : std::initializer_list<Component*> { &filename, &status, &meter, &samples, &mode, &pedalBehavior, &pedalBehaviorLabel,
-             &loopEnabled, &display, &load, &locate, &remove, &envelope, &groupList, &groupName, &addGroup, &copyGroup, &deleteGroup, &moveGroup, &groupRows, &duplicate, &undo, &redo, &editMapping, &groupMute, &groupSolo, &releaseTrigger, &triggerMode, &triggerChannel, &triggerLabel, &channelLabel, &playView, &playSummary, &playHelp, &articulationLabel, &soundScope, &articulationChoice, &applyArticulation, &createInstrument, &findMissing })
+             &loopEnabled, &display, &load, &locate, &remove, &envelope, &groupList, &groupName, &addGroup, &copyGroup, &deleteGroup, &moveGroup, &groupRows, &duplicate, &undo, &redo, &editMapping, &groupMute, &groupSolo, &releaseTrigger, &triggerMode, &triggerChannel, &triggerLabel, &channelLabel, &playView, &analyzePitch, &playSummary, &playHelp, &articulationLabel, &soundScope, &articulationChoice, &applyArticulation, &createInstrument, &findMissing })
         body.addAndMakeVisible (*c);
 
     auto* plot = owned.add (new EnvelopePlot (p, [this] { return zone(); }));
@@ -562,6 +563,9 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
             auditionNote = z->mapping.root; clearAudition = false; audition.setButtonText ("Stop");
         }
     };
+    analyzePitch.setTitle ("Analyze pitch of the selected sample");
+    analyzePitch.setTooltip ("Measure pitch in the visible part of the selected sample without changing the recording.");
+    analyzePitch.onClick = [this] { analyzeSelectedPitch(); };
     load.setColour (TextButton::buttonColourId, colours::action);
     load.setColour (TextButton::textColourOffId, colours::rail);
     loadPreset.onClick = [this] { choose (true, false, false); };
@@ -781,6 +785,10 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     pianoRange.slider.setTooltip ("Scales the original velocity-to-volume curve while retaining the recorded velocity layers.");
     setup (gain, "Volume", -60, 12, 0.1, " dB", setSetting (&Settings::gainDb));
     setup (tune, "Tune", -24, 24, 0.1, " st", setSetting (&Settings::semitones));
+    setup (eqFrequency, "EQ frequency", 20, 18000, 1, " Hz", setSetting (&Settings::eqHz));
+    eqFrequency.slider.setSkewFactorFromMidPoint(1000);
+    setup (eqGain, "EQ gain (0 = bypass)", -18, 18, .1, " dB", setSetting (&Settings::eqDb));
+    setup (eqWidth, "EQ Q (bandwidth)", .2, 10, .01, {}, setSetting (&Settings::eqQ));
     setup (voices, "Maximum voices", 1, maxVoices, 1, {}, setSetting (&Settings::polyphony));
     setup (bend, "Pitch-bend range", 0, 24, 1, " st", setSetting (&Settings::bendRange));
     setup (sourceOffset, "Source Offset", -1, 127, 1, {}, setSetting (&Settings::sourceOffsetOverride));
@@ -1070,6 +1078,89 @@ void Editor::refreshSampleRows()
         dontSendNotification);
 }
 
+void Editor::analyzeSelectedPitch()
+{
+    const auto* entry = zone();
+    if (!entry || !entry->mapping.sample || selectedZones.size() > 1 || pitchAnalysisPending) return;
+    const auto sample = entry->mapping.sample;
+    const auto& z = entry->mapping;
+    const int frames = sample->frameCount();
+    if (frames < 2 || !std::isfinite(sample->rate) || sample->rate < 8000 || sample->rate > 384000) return;
+    const int visible = jmax (2, roundToInt (frames / waveZoom));
+    const int viewStart = roundToInt ((frames - visible) * waveOffset);
+    const int first = jmax(z.start, viewStart);
+    const int visibleEnd = jmin(z.end > 0 ? z.end : frames, viewStart + visible);
+    if (first >= visibleEnd) { setStatus("Zoom to a region inside the sample boundaries."); return; }
+    const int last = first + jmin(visibleEnd - first, static_cast<int>(sample->rate * 1.15));
+    const auto safe = Component::SafePointer<Editor>(this);
+    const auto revision = plugin.changeCount();
+    const int index = selection;
+    pitchAnalysisPending = true;
+    analyzePitch.setEnabled(false);
+    analyzePitch.setButtonText("Analyzing...");
+    std::thread([safe, sample, first, last, revision, index]
+    {
+        std::optional<pitch::Estimate> measured;
+        try
+        {
+            const int factor = jmax(1, static_cast<int>(sample->rate / 12000.0));
+            std::vector<float> left, right;
+            StreamCache::Cursor cursor;
+            bool readable = true;
+            double energyL = 0, energyR = 0;
+            for (int frame = first; frame <= last - factor && readable; frame += factor)
+            {
+                float l = 0, r = 0;
+                for (int k = 0; k < factor; ++k)
+                {
+                    float a = 0, b = 0;
+                    if (!sample->readFrame(frame + k, cursor, a, b, true)) { readable = false; break; }
+                    l += a; r += b;
+                }
+                left.push_back(l / factor); right.push_back(r / factor);
+                energyL += l * l; energyR += r * r;
+            }
+            if (readable) measured = pitch::analyze(energyR > energyL ? right : left, sample->rate / factor);
+        }
+        catch (...) {}
+        MessageManager::callAsync([safe, measured, revision, index]
+        {
+            if (!safe) return;
+            safe->pitchAnalysisPending = false;
+            safe->analyzePitch.setButtonText("Analyze Pitch");
+            safe->refresh();
+            if (safe->selection != index || safe->plugin.changeCount() != revision) return;
+            if (!measured)
+            {
+                AlertWindow::showAsync(MessageBoxOptions().withTitle("Analyze Pitch")
+                    .withMessage("No reliable pitch found. Try zooming in on one sustained note, away from the attack or tail.")
+                    .withButton("OK", 0).withAssociatedComponent(safe.getComponent()), [](int) {});
+                return;
+            }
+            const auto p = *measured;
+            const auto amount = String(std::abs(p.cents), 1) + (p.cents < 0 ? " cents flat" : " cents sharp");
+            const auto result = noteName(p.note) + " (MIDI " + String(p.note) + "), " + amount + "\n"
+                + String(p.hz, 2) + " Hz · " + String(roundToInt(100 * p.confidence)) + "% pitch confidence\n\n"
+                + "Set Root changes the source pitch label, not the playable range. Correct Tuning replaces the zone's fine tune relative to A4 = 440 Hz. The recording stays untouched.";
+            AlertWindow::showAsync(MessageBoxOptions().withTitle("Analyze Pitch").withMessage(result)
+                .withButton("Set Root", 1).withButton("Correct Tuning", 2).withButton("Close", 0)
+                .withAssociatedComponent(safe.getComponent()), [safe, revision, index, p](int choice)
+            {
+                if (!safe || (choice != 1 && choice != 2) || safe->selection != index
+                    || safe->plugin.changeCount() != revision) return;
+                if (const auto* selected = safe->zone())
+                {
+                    auto mapping = selected->mapping;
+                    if (choice == 1) mapping.root = p.note;
+                    else mapping.cents = static_cast<float>(-p.cents);
+                    safe->plugin.editZone(index, mapping);
+                    safe->refresh();
+                }
+            });
+        });
+    }).detach();
+}
+
 void Editor::openSilenceSplit()
 {
     if (importTask || importReview || !splitSilence.isEnabled()) return;
@@ -1268,6 +1359,9 @@ void Editor::refresh()
     value (sustain, (sfzEnvelope ? z.sfz.sustain : s.sustain) * 100);
     value (release, (sfzEnvelope ? z.sfz.release : s.release) * 1000);
     value (gain, s.gainDb);
+    value (eqFrequency, s.eqHz);
+    value (eqGain, s.eqDb);
+    value (eqWidth, s.eqQ);
     value (pianoVolume, s.pianoReleaseVolume / 1.27);
     value (pianoDecay, s.pianoReleaseDecay / 1.27);
     value (pianoCrossfade, (s.pianoCrossfade - 63.5) / .635);
@@ -1343,6 +1437,8 @@ void Editor::refresh()
     for (Component* c : std::initializer_list<Component*> { &groupMute, &groupSolo, &releaseTrigger, &triggerMode, &triggerChannel, &triggerLabel, &channelLabel }) c->setVisible (grouping);
     editMapping.setVisible (page == Page::basic);
     playView.setVisible (page == Page::loops); playView.setEnabled (playable);
+    analyzePitch.setVisible (page == Page::loops);
+    analyzePitch.setEnabled (playable && selectedZones.size() <= 1 && !pitchAnalysisPending);
     loops.setToggleState (page == Page::loops, dontSendNotification);
     advanced.setToggleState (page == Page::advanced, dontSendNotification);
     const bool main = page == Page::basic, map = page == Page::mapping || page == Page::groups, loop = page == Page::loops;
@@ -1414,6 +1510,11 @@ void Editor::refreshPerformance()
     for (auto* c : std::initializer_list<Component*> { &playSummary, &playHelp, &articulationLabel, &articulationChoice, &applyArticulation })
         c->setVisible (performing);
     soundScope.setVisible (sound);
+    for (auto* c : { &eqFrequency, &eqGain, &eqWidth })
+    {
+        c->label.setVisible(sound);
+        c->slider.setVisible(sound);
+    }
     createInstrument.setVisible(performing);
     findMissing.setVisible(false);
     createInstrument.setEnabled(!importTask&&!importReview);
@@ -1740,7 +1841,7 @@ void Editor::resized()
     const int builderRows = (page == Page::mapping ? 1 : page == Page::groups ? 3 : 0);
     const int height = builderRows * (button + gap) + (actionRows + (sampleList ? 1 : 0)) * (button + gap)
         + (sampleName ? line : 0) + (hasWaveform ? waveform + gap : 0) + (hasStatus ? line + gap : 0)
-        + (page == Page::basic ? dialHeight + gap + line * 2 : 0)
+        + (page == Page::basic ? dialHeight + gap + line * 2 + (width >= m.span(590) ? 1 : 2) * (line + button + gap) : 0)
         + (page == Page::loops ? button + gap : 0)
         + rows * (line + button + gap) + (page == Page::advanced ? line * 4 + button + gap : 0);
     body.setSize (width, jmax (viewport.getHeight(), height));
@@ -1824,15 +1925,16 @@ void Editor::resized()
         owned[0]->setBounds (envelope.getLocalBounds());
         content.removeFromTop (gap);
         placeGrid ({ &tune, &gain }, 2);
+        placeGrid ({ &eqFrequency, &eqGain, &eqWidth }, width >= m.span(590) ? 3 : 2);
     }
     else if (page == Page::mapping || page == Page::groups)
         placeGrid ({ &root, &low, &high, &soft, &hard, &zoneGain, &cents, &group }, gridColumns);
     else if (page == Page::loops)
     {
         auto options = content.removeFromTop (button);
-        put (options, mode, m.span (130));
-        put (options, loopEnabled, m.span (150));
-        put (options, playView, m.span (100));
+        const int cell = (options.getWidth() - 3 * gap) / 4;
+        for (Component* c : std::initializer_list<Component*>{ &mode, &loopEnabled, &playView, &analyzePitch })
+            put (options, *c, jmax (1, cell));
         content.removeFromTop (gap);
         placeGrid ({ &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd }, 2);
     }
@@ -2585,6 +2687,37 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
                         const std::function<bool()>& auditionCheck)
 {
     const auto reviewFailure = [] (int line) { std::fprintf (stderr, "Sampler editor review failed at line %d\n", line); return false; };
+    // Run the same estimator as the Waveform command. Equal-tempered
+    // detuning must retain its sign; noise and DC have no usable pitch.
+    {
+        constexpr double rate = 12000;
+        constexpr double tau = 6.283185307179586;
+        std::vector<float> signal(12000);
+        const auto synth = [&](double hz)
+        {
+            for (std::size_t i = 0; i < signal.size(); ++i)
+            {
+                const auto a = tau * hz * static_cast<double>(i) / rate;
+                signal[i] = static_cast<float>(.3 * std::sin(a) + .16 * std::sin(2 * a) + .08 * std::sin(3 * a));
+            }
+        };
+        synth(440 * std::exp2(.12 / 12));
+        const auto sharp = pitch::analyze(signal, rate);
+        if (!sharp || sharp->note != 69 || std::abs(sharp->cents - 12) > 3)
+            return reviewFailure(__LINE__);
+        synth(27.5);
+        const auto low = pitch::analyze(signal, rate);
+        if (!low || low->note != 21 || std::abs(low->cents) > 3) return reviewFailure(__LINE__);
+        std::fill(signal.begin(), signal.end(), .3f);
+        if (pitch::analyze(signal, rate)) return reviewFailure(__LINE__);
+        unsigned rng = 12345;
+        for (auto& x : signal)
+        {
+            rng = rng * 1664525u + 1013904223u;
+            x = static_cast<float>(rng >> 16) / 32768.f - 1;
+        }
+        if (pitch::analyze(signal, rate)) return reviewFailure(__LINE__);
+    }
     const auto awaitDismissal = [] (const auto& window)
     {
         const auto deadline = Time::getMillisecondCounter() + 5000;
@@ -2736,7 +2869,9 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     if (! capture ("sampler-velocity-layers.png")) return reviewFailure (__LINE__);
     groups.onClick();
     if (! capture ("sampler-groups.png")) return reviewFailure (__LINE__);
-    loops.onClick(); sampleStart.slider.setValue (100, sendNotificationSync); sampleEnd.slider.setValue (60000, sendNotificationSync);
+    loops.onClick();
+    if (!analyzePitch.isVisible() || !analyzePitch.isEnabled() || analyzePitch.getBounds().isEmpty()) return reviewFailure(__LINE__);
+    sampleStart.slider.setValue (100, sendNotificationSync); sampleEnd.slider.setValue (60000, sendNotificationSync);
     if (zone()->mapping.start != 100 || zone()->mapping.end != 60000 || ! capture ("sampler-waveform.png")) return reviewFailure (__LINE__);
     basic.onClick(); if (! capture ("sampler-builder-basic.png")) return reviewFailure (__LINE__);
     const auto reopened = output == File() ? first.getSiblingFile ("Builder.studiosampler") : output.getChildFile ("Builder.studiosampler");

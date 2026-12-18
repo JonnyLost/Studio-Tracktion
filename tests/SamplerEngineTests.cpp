@@ -655,8 +655,43 @@ void controllerFadeOwnsModWheel()
     require(difference(plain, render(1, 0, 127, true)) > .05f, "Channel pressure still drives vibrato independently");
 }
 
+void instrumentEqualizer()
+{
+    const auto energy = [](float gain, float centre)
+    {
+        Harness h;
+        h.bank.zones.front().sample = tone(.25f, 48000., true);
+        h.bank.settings.eqHz = centre;
+        h.bank.settings.eqDb = gain;
+        h.bank.settings.eqQ = 2;
+        h.use();
+        h.on();
+        std::vector<float> out(8192, .075f);
+        h.engine.render(out.data(), nullptr, static_cast<int>(out.size()));
+        double sum = 0;
+        for (std::size_t i = 4096; i < out.size(); ++i)
+        {
+            const auto signal = out[i] - .075f;
+            sum += signal * signal;
+        }
+        return sum;
+    };
+    const auto flat = energy(0.f, 440.f);
+    require(energy(-12.f, 440.f) < .08 * flat, "Instrument EQ cuts its centre frequency");
+    require(energy(6.f, 440.f) > 3.8 * flat, "Instrument EQ boosts its centre frequency");
+    require(std::abs(energy(-12.f, 6000.f) / flat - 1) < .02, "Instrument EQ leaves distant pitch intact");
+    Harness empty;
+    empty.bank.settings.eqDb = 12;
+    empty.use();
+    float dry[4] { .4f, -.2f, .1f, .3f };
+    empty.engine.render(dry, nullptr, 4);
+    require(dry[0] == .4f && dry[1] == -.2f && dry[2] == .1f && dry[3] == .3f,
+            "Instrument EQ never filters existing host input");
+}
+
 int main()
 {
+    instrumentEqualizer();
     controllerCrossfade();
     stackedControllerFades();
     controllerFadeOwnsModWheel();

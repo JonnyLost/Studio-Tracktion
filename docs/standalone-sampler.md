@@ -93,3 +93,20 @@ split. The optional expected count prevents applying a mismatched scan.
 which point at ranges in the same audio file. Other zones stay untouched. Undo
 restores the source zone. The resulting ranges can be fine-tuned and looped in
 **Waveform**. The feature is shared by the standalone sampler and Studio.
+
+## Check a sample's tuning or shape an instrument
+
+In **Build → Waveform**, select one zone and choose **Analyze Pitch**. Zoom
+and position the waveform over a steady note if the recording has a noisy
+attack, long silence, or more than one pitch. The detector analyzes the first
+1.15 seconds at most of the visible, playable sample range. It reports a MIDI
+note and cents relative to A4 = 440 Hz, or says the pitch is unreliable.
+**Set Root** updates the zone's recorded root without moving its playable
+range. **Correct Tuning** sets the zone's fine tune to cancel the measured
+deviation. Both actions are optional, undoable, and leave the WAV unchanged.
+Analyze one zone at a time.
+
+Use **Sound → EQ** (frequency, gain, and Q) to shape the instrument's own output.
+Zero gain bypasses the EQ. Save with a new preset name for comparisons.
+Presets with non-default EQ settings require a build with instrument EQ;
+untouched presets keep writing their prior format.

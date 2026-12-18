@@ -358,6 +358,8 @@ void Engine::prepare (double rate) noexcept
 {
     outputRate = rate > 0 ? rate : 44100;
     revision = 0;
+    eqHz = eqDb = eqQ = 0;
+    instrumentEqEnabled = false;
     offsetRng = 0x9e3779b9u;
     panic();
     publishMeters();
@@ -401,6 +403,23 @@ void Engine::use (const Bank& next) noexcept
         {groupLookup[static_cast<std::size_t>(g.id)]=&g;anySolo|=g.solo;}
     }
     instrumentGain = amplitude (settings.gainDb);
+    const auto boundedEq = [](float x, float fallback, float lo, float hi)
+    { return std::isfinite(x) ? std::clamp(x, lo, hi) : fallback; };
+    const auto f = boundedEq(settings.eqHz, 1000.f, 20.f, 18000.f);
+    const auto g = boundedEq(settings.eqDb, 0.f, -18.f, 18.f);
+    const auto q = boundedEq(settings.eqQ, 1.f, .2f, 10.f);
+    if (f != eqHz || g != eqDb || q != eqQ)
+    {
+        eqHz = f; eqDb = g; eqQ = q;
+        instrumentEqEnabled = g != 0.f;
+        const auto c = studio::fx::Biquad::make(g != 0.f ? 1 : 0, f, g, q,
+                                               std::clamp(outputRate, 8000., 384000.));
+        for (auto& band : instrumentEq)
+        {
+            band.c = c;
+            if (!instrumentEqEnabled) band.z1 = band.z2 = 0.;
+        }
+    }
     for (auto& voice : voices) if (voice.sample && controlNote (voice.channel, voice.note, false))
     { voice.down = false; release (voice); (*held)[static_cast<std::size_t> (voice.source)][static_cast<std::size_t> (voice.channel)][static_cast<std::size_t> (voice.note)] = {}; }
     for (auto& voice : voices) if (voice.sample && ! voice.muted && ! audible (voice.folder)) { voice.muted = true; release (voice); voice.shapedReleaseFrames = 0; voice.releaseStep = voice.level / 32; }
@@ -415,6 +434,7 @@ void Engine::panic() noexcept
 {
     for (auto& source : *held) for (auto& channel : source) channel.fill ({});
     voices.fill ({});
+    for (auto& band : instrumentEq) band.z1 = band.z2 = 0.;
     channels.fill ({});
     roundRobin.fill (0);
     vibratoPhase = 0;
@@ -956,6 +976,32 @@ void Engine::midi (int status, int data1, int data2, bool sharedLive) noexcept
 }
 
 void Engine::render (float* left, float* right, int frames, bool offline) noexcept
+{
+    if (!instrumentEqEnabled)
+    {
+        renderDry(left, right, frames, offline);
+        return;
+    }
+    // Process only the sampler's own mix, not audio already in the host buffer.
+    // Fixed scratch storage avoids allocation in the audio callback.
+    constexpr int chunk = 256;
+    std::array<float, chunk> dryL, dryR;
+    for (int offset = 0; offset < frames;)
+    {
+        const int n = std::min(chunk, frames - offset);
+        std::fill_n(dryL.data(), n, 0.f);
+        if (right) std::fill_n(dryR.data(), n, 0.f);
+        renderDry(dryL.data(), right ? dryR.data() : nullptr, n, offline);
+        for (int i = 0; i < n; ++i)
+        {
+            left[offset + i] += instrumentEq[0].tick(dryL[static_cast<std::size_t>(i)]);
+            if (right) right[offset + i] += instrumentEq[1].tick(dryR[static_cast<std::size_t>(i)]);
+        }
+        offset += n;
+    }
+}
+
+void Engine::renderDry (float* left, float* right, int frames, bool offline) noexcept
 {
     const auto attackStep = static_cast<float> (1 / std::max (1.0, settings.attack * outputRate));
     const auto decayStep = static_cast<float> ((1 - settings.sustain) / std::max (1.0, settings.decay * outputRate));
