@@ -3073,6 +3073,13 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     };
     if (page != Page::perform || zone() || audition.isVisible() || mapping.isVisible() || ! capture ("sampler-empty.png")) return reviewFailure (__LINE__);
     if(!createInstrument.isVisible()||createInstrument.getBounds().isEmpty()||findMissing.isVisible()||helpButton.getBounds().isEmpty())return reviewFailure(__LINE__);
+    const auto emptyRevision=plugin.changeCount();
+    setSize(1366,768);
+    mapping.onClick(); if (!capture("three-views-empty-mapping.png")) return reviewFailure(__LINE__);
+    loops.onClick(); if (!capture("three-views-empty-split.png") || display.getHeight()>90) return reviewFailure(__LINE__);
+    basic.onClick(); if (!capture("three-views-empty-sound.png")) return reviewFailure(__LINE__);
+    if (plugin.changeCount()!=emptyRevision) return reviewFailure(__LINE__);
+    play.onClick(); setSize(800,564);
     helpButton.onClick();
     if(!helpWindow||!helpWindow->getContentComponent())return reviewFailure(__LINE__);
     if(output!=File())
@@ -3288,6 +3295,11 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
             || actual.soft != before.soft || actual.hard != before.hard || actual.gainDb != before.gainDb)
             return reviewFailure(__LINE__);
     }
+    // Re-entering the lead zone's current value still resolves a mixed field.
+    for (auto* child : crossfadeHigh.slider.getChildren())
+        if (auto* label=dynamic_cast<Label*>(child)) label->setText("100",sendNotificationSync);
+    if (plugin.instrument().zones[2].mapping.controllerFades[0].high!=100
+        || plugin.instrument().zones[3].mapping.controllerFades[0].high!=100) return reviewFailure(__LINE__);
     const auto viewRevision = plugin.changeCount();
     loops.onClick();
     if (selectedZones != std::set<int>{2,3} || plugin.changeCount() != viewRevision || !splitMap.isVisible()) return reviewFailure(__LINE__);
@@ -3461,7 +3473,7 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     // usable bounds, not necessarily be visible simultaneously.
     const auto revision=plugin.changeCount();
     for(int text:{100,130})
-        for(const auto size:{Point<int>(1024,640),Point<int>(1366,768),Point<int>(1920,1080)})
+        for(const auto size:{Point<int>(1366,768),Point<int>(1920,1080),Point<int>(1024,640)})
         {
             appearance.set(100,text);appearanceChanged();setSize(size.x,size.y);
             for(const auto view:{Page::perform,Page::basic,Page::mapping,Page::loops})
@@ -3488,6 +3500,9 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
                 if(view==Page::basic&&(!body.getLocalBounds().contains(attack.slider.getBounds())||
                     !body.getLocalBounds().contains(tune.slider.getBounds())))
                     return reviewFailure(__LINE__);
+                if(view==Page::basic && size.x==1366 && text==100 &&
+                    (!viewport.getViewArea().contains(eqWidth.slider.getBounds()) || !viewport.getViewArea().contains(release.slider.getBounds())
+                     || !viewport.getViewArea().contains(tune.slider.getBounds()))) return reviewFailure(__LINE__);
                 if(view==Page::mapping&&(!mapping.isVisible()||!body.getLocalBounds().contains(root.slider.getBounds())))
                     return reviewFailure(__LINE__);
                 if (view==Page::loops && size.x==1366 && text==100 &&

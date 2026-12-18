@@ -96,7 +96,7 @@ restores the source zone. The resulting ranges can be fine-tuned and looped in
 
 ## Check a sample's tuning or shape an instrument
 
-In **Build → Waveform**, select one zone and choose **Analyze Pitch**. Zoom
+In **Build → Split Workbench**, select one zone and choose **Analyze Pitch**. Zoom
 and position the waveform over a steady note if the recording has a noisy
 attack, long silence, or more than one pitch. The detector analyzes the first
 1.15 seconds at most of the visible, playable sample range. It reports a MIDI
@@ -110,3 +110,26 @@ Use **Sound → EQ** (frequency, gain, and Q) to shape the instrument's own outp
 Zero gain bypasses the EQ. Save with a new preset name for comparisons.
 Presets with non-default EQ settings require a build with instrument EQ;
 untouched presets keep writing their prior format.
+
+## Coordinated editor layouts
+
+**Build → Mapping Desk** is the default Build layout. Drag the divider after the
+sample list to resize it. The inspector separates key range, note-on velocity
+and gain, and held-note controller fades. Mixed values stay mixed until that
+field is edited. The graph sweeps the selected slot's CC through 0–127 while
+holding the other controllers at their current channel-one values; stacked
+slots using the same CC contribute to the plotted product. Lines mark the
+actual rendered controller value, not note-on velocity.
+
+**Build → Split Workbench** preserves the same filtered list and selection,
+with a draggable map/waveform divider. Trim, loop, crossfade, pitch analysis
+and fine tuning stay beside the waveform. Sample edits apply to the inspected
+recording; select one row before trimming or analyzing. An empty waveform
+uses only a shallow placeholder.
+
+**Sound** groups Envelope, the instrument's one parametric EQ band, and Output.
+The EQ graph uses the playback sample rate and the same coefficients as the
+engine. Zero gain draws a flat response. The shallow waveform provides context.
+Keyboard color shows loaded playable ranges (teal), selected ranges (bronze
+edge), and mapped keyswitches (gold). The four CC faders show MIDI values
+0–127 and are addressed to channel one.
