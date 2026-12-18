@@ -938,7 +938,7 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
         fader.cc.setTooltip ("Assign a MIDI CC for live sampler audition on channel 1.");
         fader.cc.addItem ("Off", 1);
         for (int cc = 0; cc < 128; ++cc)
-            fader.cc.addItem (crossfadeControllerLabel (cc), cc + 2);
+            fader.cc.addItem ("CC" + String(cc), cc + 2);
         fader.cc.setSelectedId (defaultCC[i] + 2, dontSendNotification);
         fader.value.setSliderStyle (Slider::LinearVertical);
         fader.value.setTextBoxStyle (Slider::TextBoxBelow, false, 48, 19);
@@ -1892,7 +1892,7 @@ void Editor::resized()
 
             const auto field = [=](Rectangle<int> cell, Control& c)
             {
-                c.label.setBounds(cell.removeFromLeft(jmin(m.span(105), cell.getWidth()/2)));
+                c.label.setBounds(cell.removeFromLeft(jmin(m.span(65), cell.getWidth()/3)));
                 c.slider.setBounds(cell);
             };
             const auto pair = [&](Control& a, Control& b)
@@ -2083,7 +2083,12 @@ void Editor::StateGraph::paint(Graphics& g)
         Path curve;
         for (int x=0; x<=127; ++x)
         {
-            const float px = area.getX() + area.getWidth()*x/127.f, py=area.getBottom()-area.getHeight()*fade.gain(x);
+            const float px = area.getX() + area.getWidth()*x/127.f, py=area.getBottom()-area.getHeight()*[&] {
+                float value = 1;
+                for (const auto& f : owner.plugin.instrument().zones[size_t(i)].mapping.controllerFades)
+                    if (f.number >= 0) value *= f.gain(f.number == fade.number ? x : owner.plugin.controllerValue(f.number));
+                return value;
+            }();
             if (!x) curve.startNewSubPath(px,py); else curve.lineTo(px,py);
         }
         g.setColour(count++ % 2 ? Colour(0xffca9471) : Colour(0xff6ab6ac));
