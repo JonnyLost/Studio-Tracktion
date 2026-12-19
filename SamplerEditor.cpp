@@ -1727,17 +1727,17 @@ void Editor::appearanceChanged()
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
                      &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset })
     {
-        c->label.setFont (FontOptions (12));
+        c->label.setFont (FontOptions (13));
         const bool note=c==&root||c==&low||c==&high||c==&keySwitch;
         c->slider.setTextBoxStyle (c->slider.getTextBoxPosition(), false, appearance.span (note?67:64), appearance.control (23, 10));
     }
     for (auto* c : { &eqFrequency, &eqGain, &eqWidth })
     {
-        c->label.setFont (FontOptions (12));
+        c->label.setFont (FontOptions (13));
         c->slider.setTextBoxStyle (Slider::TextBoxBelow, false, appearance.span (78), appearance.control (23, 10));
     }
     for (auto* label : { &keyTitle, &velocityTitle, &controllerToolsTitle, &trimTitle, &loopTitle, &pitchTitle, &envelopeTitle, &eqTitle, &outputTitle, &articulationTitle })
-    { label->setFont(FontOptions(13.f,Font::bold)); label->setColour(Label::textColourId,Colour(0xffe4d8c8)); }
+    { label->setFont(FontOptions(14.f,Font::bold)); label->setColour(Label::textColourId,Colour(0xffe4d8c8)); }
     ccLook.setColour(ComboBox::textColourId,colours::text);
     ccLook.setColour(PopupMenu::backgroundColourId,colours::panel);
     ccLook.setColour(PopupMenu::textColourId,colours::text);
@@ -2250,7 +2250,7 @@ Editor::SamplerLook::SamplerLook()
 }
 Font Editor::SamplerLook::getLabelFont(Label& l) { return l.getFont().withHeight(appearance.fontSize(l.getFont().getHeight())); }
 Font Editor::SamplerLook::getComboBoxFont(ComboBox&) { return FontOptions(12.f); }
-Font Editor::SamplerLook::getTextButtonFont(TextButton&,int h) { return FontOptions(jmin(appearance.fontSize(12.f),h*.65f)); }
+Font Editor::SamplerLook::getTextButtonFont(TextButton&,int h) { return FontOptions(jmin(appearance.fontSize(13.f),h*.65f)); }
 Font Editor::SamplerLook::getPopupMenuFont() { return uiFont(14.f); }
 void Editor::SamplerLook::drawButtonBackground(Graphics& g,Button& b,const Colour&,bool over,bool down)
 {
@@ -2677,6 +2677,7 @@ void Editor::finishImport()
         const int replaced = task->replace;
         plugin.commitImport (std::move (task->proposal), ! task->preset);
         selection = replaced >= 0 ? replaced : initialZone();
+        selectedZones = { selection };
         if (task->preset) setPage (Page::perform); else refresh();
         return;
     }
@@ -2694,7 +2695,7 @@ void Editor::finishImport()
         if (! safe) return;
         if (safe->plugin.changeCount() != revision) { safe->setStatus ("Instrument changed. Import again to make a fresh proposal."); return; }
         if (media) media->keep = true;
-        safe->plugin.commitImport (std::move (*proposal)); safe->selection = safe->initialZone(); safe->setPage (convertedInstrument ? Page::perform : Page::mapping); safe->setStatus (convertedInstrument ? "Instrument loaded. Compatibility report reviewed." : summary);
+        safe->plugin.commitImport (std::move (*proposal)); safe->selection = safe->initialZone(); safe->selectedZones = { safe->selection }; safe->setPage (convertedInstrument ? Page::perform : Page::mapping); safe->setStatus (convertedInstrument ? "Instrument loaded. Compatibility report reviewed." : summary);
     }, task->sfz || task->soundBank || task->exs || task->xmlInstrument));
     refresh(); importReview = dialog.launchAsync();
 }
@@ -3836,6 +3837,20 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     if(plugin.instrument().zones.size()!=2 || !plugin.instrument().zones[0].mapping.loop
        || std::abs(plugin.instrument().settings.attack-.023f)>=.0001f)
         return reviewFailure(__LINE__);
+    // Exercise the real async Open path with a filtered selection from the
+    // previous instrument. Its row highlight must not outlive the inspected zone.
+    TemporaryFile reloadFixture(".studiosampler");
+    if(plugin.savePreset(reloadFixture.getFile()).failed()) return reviewFailure(__LINE__);
+    setPage(Page::mapping); sampleFilter.setText(second.getFileName(),false); selectZone(1);
+    startImport({reloadFixture.getFile()},false,-1,true);
+    const auto reloadDeadline=Time::getMillisecondCounter()+5000;
+    while(importTask && Time::getMillisecondCounter()<reloadDeadline)
+        MessageManager::getInstance()->runDispatchLoopUntil(10);
+    if(importTask || selection!=initialZone() || selectedZones!=std::set<int>{selection}) return reviewFailure(__LINE__);
+    setPage(Page::mapping);
+    if(first!=second && sampleRows.getNumSelectedRows()!=0) return reviewFailure(__LINE__);
+    sampleFilter.setText({},false);
+    plugin.commitImport(beforeGuidedReview,beforeGuidedReview.dirty);selectZone(0);setPage(Page::perform);
     return true;
 }
 #endif
