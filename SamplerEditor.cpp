@@ -2414,14 +2414,25 @@ void Editor::EqGraph::paint(Graphics& g)
     const double rate=std::clamp(owner.plugin.meterSampleRate(),8000.,384000.);
     const auto c=studio::fx::Biquad::make(s.eqDb == 0 ? 0 : 1,s.eqHz,s.eqDb,s.eqQ,rate);
     const double maxHz=jmin(20000.,rate*.49);
+    const auto tickText=[](int hz) { return hz<1000 ? String(hz) : String(hz/1000)+"k"; };
+    const auto tickBounds=[&](int hz)
+    {
+        const float x=plot.getX()+plot.getWidth()*float(std::log(hz/20.)/std::log(maxHz/20.));
+        const float width=GlyphArrangement::getStringWidth(g.getCurrentFont(),tickText(hz))+4;
+        return Rectangle<float>(jlimit(plot.getX(),jmax(plot.getX(),plot.getRight()-width),x-width/2),caption.getY(),width,caption.getHeight());
+    };
+    int finalTick=20;
+    for(int hz:{20,100,1000,10000,20000}) if(hz<=maxHz) finalTick=hz;
+    const auto lastTickBounds=tickBounds(finalTick);
+    float previousRight=plot.getX()-4;
     for (int hz : {20,100,1000,10000,20000}) if (hz<=maxHz)
     {
         const float x=plot.getX()+plot.getWidth()*float(std::log(hz/20.)/std::log(maxHz/20.));
         g.setColour(colours::control); g.drawVerticalLine(roundToInt(x),plot.getY(),plot.getBottom());
-        g.setColour(colours::secondary);
-        auto label=Rectangle<float>(x-22,caption.getY(),44,caption.getHeight());
-        if (hz==20) label.setX(plot.getX()); else if (hz==20000) label.setRight(plot.getRight());
-        g.drawText(hz<1000 ? String(hz) : String(hz/1000)+"k",label,Justification::centred);
+        const auto label=tickBounds(hz);
+        if(label.getX()<previousRight+3 || (hz!=finalTick && label.getRight()+3>lastTickBounds.getX())) continue;
+        g.setColour(colours::secondary);g.drawText(tickText(hz),label,Justification::centred);
+        previousRight=label.getRight();
     }
     for (int db : {-18,0,18})
     {
