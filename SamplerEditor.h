@@ -308,7 +308,8 @@ private:
     Control eqFrequency, eqGain, eqWidth;
     juce::Label synthLayerTitle;
     juce::ComboBox synthSound;
-    Control synthLevel, synthLow, synthHigh, synthCC, synthSwitch;
+    Control synthLow, synthHigh, synthCC, synthSwitch;
+    Control samplesLevel, samplesPan, synthLevel, synthPan, masterPan;
     Control attack, decay, sustain, release, gain, tune, root, low, high, soft, hard, zoneGain, cents,
             mapZoom, mapPosition, keySwitch, ccNumber, ccLow, ccHigh, fadeIn, fadeOut, crossfadeDirection, crossfadeLow, crossfadeHigh, loopFade, zoom, position, sampleStart, sampleEnd, loopStart, loopEnd, voices, bend, group, sourceOffset, velocityVolume;
     juce::OwnedArray<juce::Component> owned;

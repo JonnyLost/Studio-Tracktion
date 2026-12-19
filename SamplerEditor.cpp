@@ -842,7 +842,26 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
             if (result.failed()) setStatus(result.getErrorMessage());
         };
     };
-    setup(synthLevel,"Synth level",-60,0,.1," dB",editSynth([](HybridLayer& h,double x){h.levelDb=float(x);}));
+    const auto editMix=[this](float LayerMix::*field, double scale)
+    {
+        return [this,field,scale](double value)
+        {
+            auto mix = plugin.instrument().mix;
+            mix.*field = static_cast<float>(value * scale);
+            const auto result = plugin.editLayerMix(mix);
+            if (result.failed()) setStatus(result.getErrorMessage());
+        };
+    };
+    setup(samplesLevel,"Samples level",-60,12,.1," dB",editMix(&LayerMix::samplesLevelDb,1.0));
+    setup(samplesPan,"Samples pan",-100,100,1,"%",editMix(&LayerMix::samplesPan,.01));
+    setup(synthLevel,"Obsidian level",-60,0,.1," dB",editSynth([](HybridLayer& h,double x){h.levelDb=float(x);}));
+    setup(synthPan,"Obsidian pan",-100,100,1,"%",editMix(&LayerMix::synthPan,.01));
+    setup(masterPan,"Output pan",-100,100,1,"%",editMix(&LayerMix::masterPan,.01));
+    for (auto* pan : { &samplesPan, &synthPan, &masterPan })
+    {
+        pan->slider.setDoubleClickReturnValue(true,0);
+        pan->slider.setTooltip("Stereo balance: negative is left, zero is centre, positive is right.");
+    }
     setup(synthLow,"Lowest MIDI note",0,127,1,{},editSynth([](HybridLayer& h,double x){h.low=jmin(h.high,int(x));}));
     setup(synthHigh,"Highest MIDI note",0,127,1,{},editSynth([](HybridLayer& h,double x){h.high=jmax(h.low,int(x));}));
     setup(synthCC,"Fade-in CC (-1 = off)",-1,127,1,{},editSynth([](HybridLayer& h,double x){h.cc=int(x);}));
@@ -1485,11 +1504,14 @@ void Editor::refresh()
     value (velocityVolume, s.velocityVolumeAmount);
     const auto& hybrid=plugin.instrument().hybrid;
     synthSound.setSelectedId(obsidian::factoryPresetIndex(hybrid.factoryId)+2,dontSendNotification);
-    value(synthLevel,hybrid.levelDb); value(synthLow,hybrid.low); value(synthHigh,hybrid.high);
+    const auto& mix = model.mix;
+    value(samplesLevel,mix.samplesLevelDb); value(samplesPan,mix.samplesPan*100);
+    value(synthLevel,hybrid.levelDb); value(synthPan,mix.synthPan*100); value(masterPan,mix.masterPan*100);
+    value(synthLow,hybrid.low); value(synthHigh,hybrid.high);
     value(synthCC,hybrid.cc); value(synthSwitch,hybrid.keyswitch);
     const bool synthPage=page==Page::advanced;
     synthLayerTitle.setVisible(synthPage); synthSound.setVisible(synthPage);
-    for (auto* control : { &synthLevel, &synthLow, &synthHigh, &synthCC, &synthSwitch })
+    for (auto* control : { &synthLow, &synthHigh, &synthCC, &synthSwitch })
     {
         control->label.setVisible(synthPage);
         control->slider.setVisible(synthPage);
@@ -1685,11 +1707,15 @@ void Editor::refresh()
 
 void Editor::refreshPerformance()
 {
-    synthLayerTitle.setVisible(false); synthSound.setVisible(false);
-    for (auto* control : { &synthLevel, &synthLow, &synthHigh, &synthCC, &synthSwitch })
-    { control->label.setVisible(false); control->slider.setVisible(false); }
     const bool performing = page == Page::perform;
     const bool sound = page == Page::basic;
+    const bool hasSynth = plugin.instrument().hybrid.factoryId.isNotEmpty();
+    for (auto* c : { &samplesLevel, &samplesPan, &synthLevel, &synthPan, &masterPan })
+    {
+        c->label.setVisible(sound);
+        c->slider.setVisible(sound);
+        c->slider.setEnabled((c!=&synthLevel && c!=&synthPan) || hasSynth);
+    }
     const bool building = ! performing && ! sound;
     play.setToggleState (performing, dontSendNotification);
     build.setToggleState (building, dontSendNotification);
@@ -1786,6 +1812,11 @@ void Editor::appearanceChanged()
         c->label.setFont (FontOptions (13));
         const bool note=c==&root||c==&low||c==&high||c==&keySwitch;
         c->slider.setTextBoxStyle (c->slider.getTextBoxPosition(), false, appearance.span (note?67:64), appearance.control (23, 10));
+    }
+    for (auto* c : { &samplesLevel, &samplesPan, &synthLevel, &synthPan, &masterPan })
+    {
+        c->label.setFont (FontOptions (12));
+        c->slider.setTextBoxStyle (Slider::TextBoxRight, false, appearance.span (52), appearance.control (23, 10));
     }
     for (auto* c : { &eqFrequency, &eqGain, &eqWidth })
     {
@@ -2121,7 +2152,10 @@ void Editor::resized()
     if(page==Page::basic)
     {
         const int dial=m.px(94)+line, wave=m.px(76), heading=m.line(13,13);
-        const int minimum=heading+dial+m.px(115)+wave+line*3+gap*3;
+        const int outputKnob=m.control(78,20);
+        const int mixHeight=heading + line + outputKnob + 6*(line+button) + gap*2;
+        const int minimum=jmax(heading+dial+m.px(115)+wave+line*3+gap*3,
+                               mixHeight+wave+line*2+button+gap*2);
         body.setSize(width,jmax(viewport.getHeight(),minimum));
         auto content=body.getLocalBounds();
         auto actions=content.removeFromTop(button);
@@ -2140,8 +2174,13 @@ void Editor::resized()
         envelope.setBounds(env.reduced(m.px(5))); owned[0]->setBounds(envelope.getLocalBounds()); eqGraph.setBounds(eq.reduced(m.px(5)));
         const auto dials=[&](Rectangle<int> row,std::initializer_list<Control*> controls){ const int w=row.getWidth()/int(controls.size()); for(auto* c:controls){auto r=row.removeFromLeft(w).reduced(m.px(3),0); c->label.setBounds(r.removeFromTop(line)); c->slider.setBounds(r);} };
         dials(envDials,{&attack,&decay,&sustain,&release}); dials(eqDials,{&eqFrequency,&eqGain,&eqWidth});
-        gain.label.setBounds(output.removeFromTop(line)); gain.slider.setBounds(output.removeFromTop(jmin(output.getHeight()*2/3,m.px(180))));
-        output.removeFromTop(gap); tune.label.setBounds(output.removeFromTop(line)); tune.slider.setBounds(output.removeFromTop(button));
+        gain.label.setBounds(output.removeFromTop(line)); gain.slider.setBounds(output.removeFromTop(outputKnob));
+        output.removeFromTop(gap);
+        for (auto* c : { &masterPan, &samplesLevel, &samplesPan, &synthLevel, &synthPan, &tune })
+        {
+            c->label.setBounds(output.removeFromTop(line));
+            c->slider.setBounds(output.removeFromTop(button));
+        }
         return;
     }
     const int waveform = page == Page::basic ? jlimit (m.px (125), m.px (380), viewport.getHeight() * 2 / 5)
@@ -2168,7 +2207,7 @@ void Editor::resized()
         + (page == Page::basic ? 2 * dialHeight + 2 * gap + line * 2 : 0)
         + (page == Page::loops ? button + gap : 0)
         + rows * (line + button + gap) + (page == Page::advanced
-            ? line * 5 + button * 2 + gap * 3 + ((5 + gridColumns - 1)/gridColumns)*(line+button+gap) : 0);
+            ? line * 5 + button * 2 + gap * 3 + ((4 + gridColumns - 1)/gridColumns)*(line+button+gap) : 0);
     body.setSize (width, jmax (viewport.getHeight(), height));
     auto content = body.getLocalBounds();
     if (page == Page::advanced)
@@ -2284,7 +2323,7 @@ void Editor::resized()
         synthLayerTitle.setBounds(content.removeFromTop(line));
         synthSound.setBounds(content.removeFromTop(button));
         content.removeFromTop(gap);
-        placeGrid({ &synthLevel, &synthLow, &synthHigh, &synthCC, &synthSwitch },gridColumns);
+        placeGrid({ &synthLow, &synthHigh, &synthCC, &synthSwitch },gridColumns);
     }
 }
 
@@ -3955,6 +3994,14 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     synthSound.setSelectedId(1,sendNotificationSync);
     if (plugin.instrument().hybrid.factoryId.isNotEmpty()) return reviewFailure(__LINE__);
     synthCC.slider.setValue(-1,dontSendNotification);
+    setPage(Page::basic);
+    if (!samplesPan.slider.isVisible() || !masterPan.slider.isVisible()
+        || samplesPan.slider.getBounds().isEmpty() || synthPan.slider.isEnabled()) return reviewFailure(__LINE__);
+    samplesLevel.slider.setValue(-6,sendNotificationSync);
+    samplesPan.slider.setValue(-50,sendNotificationSync);
+    masterPan.slider.setValue(25,sendNotificationSync);
+    if (plugin.instrument().mix != LayerMix{-6.f,-.5f,0.f,.25f}) return reviewFailure(__LINE__);
+    if (plugin.editLayerMix({}).failed()) return reviewFailure(__LINE__);
     const ScopedValueSetter<AppearanceMetrics> appearanceScope (appearance, appearance);
     appearance.set (175, 130);
     appearanceChanged();

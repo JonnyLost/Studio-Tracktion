@@ -60,6 +60,13 @@ struct HybridLayer
     int low = 0, high = 127, cc = -1, keyswitch = -1;
 };
 
+struct LayerMix
+{
+    float samplesLevelDb = 0.f;
+    float samplesPan = 0.f, synthPan = 0.f, masterPan = 0.f;
+    bool operator== (const LayerMix&) const = default;
+};
+
 struct Instrument
 {
     juce::String name { "Studio Sampler" }, preset;
@@ -69,6 +76,7 @@ struct Instrument
     std::optional<std::array<float,2>> sourceStageHint; // normalized native x/depth; user opt-in placement
     Settings settings;
     HybridLayer hybrid;
+    LayerMix mix;
     std::vector<SampleZone> zones;
     std::vector<InstrumentGroup> groups { {} };
 };
@@ -234,6 +242,7 @@ public:
         int sourceKey, int targetKey, Instrument&, juce::String& summary,
         std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr);
     juce::Result editHybrid(HybridLayer);
+    juce::Result editLayerMix(LayerMix);
     void undoMapping (bool redo);
     void editZone (int, const Zone&);
     juce::Result editZones (const std::vector<std::pair<int, Zone>>&);

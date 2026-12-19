@@ -940,6 +940,13 @@ Result run (const File& screenshots)
         if (difference(dry,hybrid,0,90*256)>1e-6f || difference(dry,hybrid,100*256,hybrid.size())<1e-4f
             || difference(dryOutside,hybridOutside,0,dryOutside.size())>1e-6f)
             return Result::fail("held-note CC synth fade and layer key-range isolation");
+        const LayerMix mix{-6.f,-.5f,.75f,.25f};
+        if (other->editLayerMix(mix).failed() || other->savePreset(hybridFile).failed()
+            || other->loadPreset(hybridFile).failed() || other->instrument().mix != mix
+            || other->instrument().hybrid.factoryId != layer.factoryId)
+            return Result::fail("persist the layer trims and stereo balances alongside the synth");
+        if (other->editLayerMix({0,0,0,1.1f}).wasOk() || other->instrument().mix != mix)
+            return Result::fail("reject out-of-range stereo balance without changing the instrument");
         other->deinitialise();
         other->commitImport(original,original.dirty);
     }

@@ -173,3 +173,9 @@ Save a new sampler preset. The Obsidian factory sound is referenced by ID,
 not rendered into a WAV, and Studio and Standalone use the same preset.
 This first version hosts one factory synth layer; it does not edit the
 Obsidian graph or import user-made Obsidian patches.
+
+In **Sound → Output**, balance **Samples** and **Obsidian** with independent
+level and stereo pan controls, then use the instrument **Volume** and
+**Output pan** for the combined signal. Pan at **0%** keeps the original stereo
+balance; double-click to centre it. Per-zone gain still works in Mapping Desk.
+The mixer settings are saved with the instrument, not the WAV files.

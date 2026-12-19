@@ -22,7 +22,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 26;
+constexpr int version = 27;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -76,7 +76,15 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         return std::any_of(fades.begin() + 1, fades.end(), [](const auto& fade) { return fade.number >= 0; });
     });
     const bool instrumentEq = model.settings.eqHz != 1000.f || model.settings.eqDb != 0.f || model.settings.eqQ != 1.f;
-    xml.setAttribute ("version", model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool hasLayerMix = model.mix != LayerMix{};
+    xml.setAttribute ("version", hasLayerMix?27:model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    if (hasLayerMix)
+    {
+        xml.setAttribute("mixSamplesLevelDb", model.mix.samplesLevelDb);
+        xml.setAttribute("mixSamplesPan", model.mix.samplesPan);
+        xml.setAttribute("mixSynthPan", model.mix.synthPan);
+        xml.setAttribute("mixMasterPan", model.mix.masterPan);
+    }
     if (model.hybrid.factoryId.isNotEmpty())
     {
         xml.setAttribute("hybridFactory", model.hybrid.factoryId);
@@ -278,6 +286,21 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
         if(xml->getIntAttribute("version")<11||!x||!depth||*x< -1||*x>1||*depth<0||*depth>1)return Result::fail("Invalid source Stage position.");
         model.sourceStageHint=std::array<float,2>{float(*x),float(*depth)};
     }
+    if (xml->hasAttribute("mixSamplesLevelDb") || xml->hasAttribute("mixSamplesPan")
+        || xml->hasAttribute("mixSynthPan") || xml->hasAttribute("mixMasterPan"))
+    {
+        const auto readMix = [&](const char* attr, double lo, double hi) -> std::optional<double>
+        {
+            const auto value = sfz::number(xml->getStringAttribute(attr).toStdString());
+            if (!value || !std::isfinite(*value) || *value<lo || *value>hi) return {};
+            return value;
+        };
+        const auto level=readMix("mixSamplesLevelDb", -60, 12), samples=readMix("mixSamplesPan", -1, 1),
+                   synth=readMix("mixSynthPan", -1, 1), master=readMix("mixMasterPan", -1, 1);
+        if (xml->getIntAttribute("version") < 27 || !level || !samples || !synth || !master)
+            return Result::fail("Invalid sampler layer mix settings.");
+        model.mix = { float(*level), float(*samples), float(*synth), float(*master) };
+    }
     if (xml->hasAttribute("hybridFactory"))
     {
         auto& h = model.hybrid;
@@ -291,7 +314,7 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
         const auto level=readHybrid("hybridLevel",-60,0,false), low=readHybrid("hybridLow",0,127,true),
                    high=readHybrid("hybridHigh",0,127,true), cc=readHybrid("hybridCC",-1,127,true),
                    key=readHybrid("hybridSwitch",-1,127,true);
-        if (xml->getIntAttribute("version") != 26 || obsidian::factoryPresetIndex(h.factoryId)<0
+        if (xml->getIntAttribute("version") < 26 || obsidian::factoryPresetIndex(h.factoryId)<0
             || !level || !low || !high || !cc || !key || *low>*high)
             return Result::fail("Invalid or unavailable Obsidian synth layer.");
         h.levelDb=float(*level); h.low=int(*low); h.high=int(*high); h.cc=int(*cc); h.keyswitch=int(*key);
@@ -1195,6 +1218,21 @@ Result Plugin::editHybrid(HybridLayer layer)
     next.hybrid = std::move(layer);
     change(std::move(next),true);
     return Result::ok();
+}
+
+Result Plugin::editLayerMix(LayerMix mix)
+{
+    const auto inside=[](float value, float lo, float hi)
+    { return std::isfinite(value) && value>=lo && value<=hi; };
+    if (!inside(mix.samplesLevelDb,-60.f,12.f) || !inside(mix.samplesPan,-1.f,1.f)
+        || !inside(mix.synthPan,-1.f,1.f) || !inside(mix.masterPan,-1.f,1.f))
+        return Result::fail("Invalid layer level or pan.");
+    if (mix == model.mix) return Result::ok();
+    auto next = model;
+    next.mix = mix;
+    const auto before = changeCount();
+    change(std::move(next), true);
+    return changeCount()==before ? Result::fail("Couldn't save layer mix to the instrument.") : Result::ok();
 }
 
 Result Plugin::loadSample (const File& file, int replace)
