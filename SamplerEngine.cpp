@@ -389,6 +389,8 @@ void Engine::use (const Bank& next) noexcept
     settings.pianoReleaseDecay = knob (settings.pianoReleaseDecay, 44.f);
     settings.pianoCrossfade = knob (settings.pianoCrossfade, 63.5f);
     settings.pianoDynamicRange = knob (settings.pianoDynamicRange, 63.5f);
+    settings.velocityVolumeAmount = std::isfinite(settings.velocityVolumeAmount)
+        ? std::clamp(settings.velocityVolumeAmount, 0.f, 100.f) : 100.f;
     anySolo = next.hasSoloGroup;
     // Native CC fades own an assigned wheel at instrument scope, so the
     // legacy vibrato cannot wobble any of the layers in the same blend.
@@ -451,8 +453,12 @@ float Engine::modulationValue(const ModRoute& r,const Voice& v,const Channel& c)
     else if(r.source==130)value=c.polyPressure[static_cast<std::size_t>(v.note)];
     else if(c.received.test(static_cast<std::size_t>(r.source)))value=c.cc[static_cast<std::size_t>(r.source)];
     const auto result = modCurve (r, value);
-    if (v.sfz.pianoControls && r.source == 131 && r.target == modVolume)
-        return result * std::lerp (.67f, 1.33f, settings.pianoDynamicRange / 127.f);
+    if (r.source == 131 && (r.target == modVolume || r.target == modAmplitude))
+    {
+        const auto authored = v.sfz.pianoControls && r.target == modVolume
+            ? result * std::lerp (.67f, 1.33f, settings.pianoDynamicRange / 127.f) : result;
+        return authored * (settings.velocityVolumeAmount * .01f);
+    }
     return result;
 }
 
@@ -631,6 +637,9 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
         const float scaled = track < 0 ? 1.0f - velocityGain : velocityGain;
         velocityGain = 1.0f - std::abs (track) + std::abs (track) * scaled * scaled;
     }
+    // Only the strike gain changes. Velocity range/fade weights stay independent.
+    if (settings.velocityVolumeAmount != 100.f)
+        velocityGain = std::lerp(1.f, velocityGain, settings.velocityVolumeAmount * .01f);
     voice->velocityGain = amplitude (zone.gainDb + (zone.sfz.enabled?zone.sfz.sourceGainDb:0.f)) * velocityGain * (direct ? 1.0f : velocityWeight (zone, velocity));
     // SFZ rt_decayN: cumulative dB attenuation for elapsed time since
     // this note's attack, not the last note played on the channel.

@@ -30,6 +30,16 @@ loads the file after the surface closes and checks recordings, velocity,
 loop points and gain with Studio's native preset reader. Physical audio/MIDI
 device acceptance remains a Mac test.
 
+## Set how hard a key strike changes the volume
+
+In **Build → Advanced**, set **Velocity → Volume Amount** for the whole
+instrument. **100%** keeps the original velocity-to-volume response, including
+imported instruments. **0%** removes velocity-driven volume changes but does
+not turn off velocity ranges, velocity crossfades, or MIDI controller fades.
+Try holding a note while moving the mod wheel, then replay the same note softly
+and firmly at a fixed wheel position. The amount is saved in the instrument;
+100% also reads and saves with the original preset format.
+
 ## Blend two recordings with a MIDI controller
 
 Map the non-vibrato and vibrato recordings over the same keys and velocity
@@ -133,3 +143,19 @@ engine. Zero gain draws a flat response. The shallow waveform provides context.
 Keyboard color shows loaded playable ranges (teal), selected ranges (bronze
 edge), and mapped keyswitches (gold). The four CC faders show MIDI values
 0–127 and are addressed to channel one.
+
+## Combine converted articulations
+
+Open the destination instrument, then choose **Build → Groups → Import Articulation**.
+Choose another local `.studiosampler` file (for example a Garritan preset already
+converted to Studio), then choose one source articulation and an unused MIDI
+keyswitch. The review includes all source groups that can play on the selected
+switch, including controller- and release-triggered companions. With no source
+keyswitches, it takes the whole source instrument.
+
+If the destination has no switches yet, its original sound gets a separate
+default switch. Confirm the review, audition both sounds, and save under a new
+name. Source recordings stay where they are. The destination's instrument-wide
+settings remain in effect; incompatible pedal, tuning, or group-dependency
+rules are rejected instead of silently discarded. This does not add a general
+instrument merger or copy proprietary library files.

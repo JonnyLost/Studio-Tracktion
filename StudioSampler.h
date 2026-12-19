@@ -212,6 +212,17 @@ public:
     void commitImport (Instrument next, bool dirty = true) { change (std::move (next), dirty); }
     static juce::Result prepareSample (Instrument initial, const juce::File&, int replace, Instrument&, std::atomic<bool>* cancelled = nullptr);
     static juce::Result preparePreset (const juce::File&, const Instrument& cache, Instrument&, std::atomic<bool>* cancelled = nullptr);
+    struct ArticulationChoice
+    {
+        int key = -1; // -1: a preset with no authored keyswitches
+        juce::String name;
+    };
+    static std::vector<ArticulationChoice> articulationChoices (const Instrument&);
+    static std::vector<int> articulationNotes (const Instrument& destination, const Instrument& source);
+    static juce::Result readArticulationSource (const juce::File&, Instrument&);
+    static juce::Result prepareArticulationImport (const Instrument& destination, const Instrument& source,
+        int sourceKey, int targetKey, Instrument&, juce::String& summary,
+        std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr);
     void undoMapping (bool redo);
     void editZone (int, const Zone&);
     juce::Result editZones (const std::vector<std::pair<int, Zone>>&);

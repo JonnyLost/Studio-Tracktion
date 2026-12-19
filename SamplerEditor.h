@@ -146,6 +146,7 @@ private:
         std::atomic<bool> cancelled { false }, done { false };
         std::atomic<int> progress { 0 };
         Instrument proposal; juce::String summary, error; unsigned revision = 0; int first = 0;
+        int articulationPhase = 0; // 1: read source metadata, 2: prepare the combined preset.
         int replace = -1, bankProgram = -1; bool preset = false, sfz = false, soundBank = false, exs = false, xmlInstrument = false;
         juce::File bankFile;
         juce::int64 bankSize = -1, bankTime = 0;
@@ -158,6 +159,11 @@ private:
     void startImport (juce::Array<juce::File>, bool, int replace = -1, bool preset = false,
                       int bankProgram = -1, juce::int64 expectedSize = -1, juce::int64 expectedTime = 0,
                       juce::File exsRoot = {}, bool exsRootChosen = false);
+    void chooseArticulationSource();
+    void chooseArticulation (Instrument, unsigned revision);
+    void chooseArticulationSwitch (std::shared_ptr<const Instrument>, int sourceKey, unsigned revision);
+    void startArticulationCombination (std::shared_ptr<const Instrument>, int sourceKey, int targetKey, unsigned revision);
+    bool saveCompositeAsNew = false;
     void chooseExsRoot (const juce::File&);
     void openGuidedBuilder();
     void openSilenceSplit();
@@ -289,7 +295,7 @@ private:
     juce::ToggleButton groupMute { "Mute" }, groupSolo { "Solo" }, releaseTrigger { "On note release" };
     juce::TextButton editMapping { "Edit Mapping" }, cancelImport { "Cancel import" }, playView { "Play view" }, analyzePitch { "Analyze Pitch" };
     juce::Label groupName;
-    juce::TextButton groups { "Groups" }, addGroup { "New group" }, copyGroup { "Copy group" }, deleteGroup { "Delete group" }, moveGroup { "Move zone here" }, duplicate { "Duplicate zone" }, undo { "Undo" }, redo { "Redo" };
+    juce::TextButton groups { "Groups" }, addGroup { "New group" }, copyGroup { "Copy group" }, importArticulation { "Import Articulation" }, deleteGroup { "Delete group" }, moveGroup { "Move zone here" }, duplicate { "Duplicate zone" }, undo { "Undo" }, redo { "Redo" };
     juce::ToggleButton loopEnabled { "Enable loop" };
     juce::TextButton loadPreset { "Load" }, savePreset { "Save" };
     juce::TextButton play { "Play" }, basic { "Sound" }, build { "Build" }, mapping { "Mapping Desk" }, loops { "Split Workbench" }, advanced { "Advanced" };
@@ -301,7 +307,7 @@ private:
     juce::TextButton load { "Load Sample" }, locate { "Locate Sample" }, remove { "Remove Zone" }, audition { "Audition" };
     Control eqFrequency, eqGain, eqWidth;
     Control attack, decay, sustain, release, gain, tune, root, low, high, soft, hard, zoneGain, cents,
-            mapZoom, mapPosition, keySwitch, ccNumber, ccLow, ccHigh, fadeIn, fadeOut, crossfadeDirection, crossfadeLow, crossfadeHigh, loopFade, zoom, position, sampleStart, sampleEnd, loopStart, loopEnd, voices, bend, group, sourceOffset;
+            mapZoom, mapPosition, keySwitch, ccNumber, ccLow, ccHigh, fadeIn, fadeOut, crossfadeDirection, crossfadeLow, crossfadeHigh, loopFade, zoom, position, sampleStart, sampleEnd, loopStart, loopEnd, voices, bend, group, sourceOffset, velocityVolume;
     juce::OwnedArray<juce::Component> owned;
     std::unique_ptr<juce::FileChooser> chooser;
 

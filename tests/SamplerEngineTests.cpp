@@ -692,8 +692,59 @@ void instrumentEqualizer()
             "Instrument EQ never filters existing host input");
 }
 
+void velocityVolumeAmount()
+{
+    const auto read = [](float amount, int velocity, bool authored, bool gated, int wheel, bool linear = false)
+    {
+        Harness h;
+        h.bank.settings.velocityVolumeAmount = amount;
+        auto& zone = h.bank.zones.front();
+        zone.sample = tone(.5f);
+        if (gated) zone.soft = 64;
+        if (wheel >= 0) zone.controllerFades[0] = { .number = 1, .low = 0, .high = 127 };
+        if (authored)
+        {
+            zone.sfz.enabled = true;
+            zone.sfz.attack = zone.sfz.decay = 0;
+            zone.sfz.sustain = 1;
+            zone.sfz.velocityTrack = 100;
+            auto& route = zone.sfz.mod.routes[0];
+            route.source = 131;
+            route.target = linear ? modAmplitude : modVolume;
+            route.depth = linear ? -50 : -6;
+            route.curve.fill (32767);
+            zone.sfz.mod.count = 1;
+            zone.sfz.mod.active = true;
+        }
+        h.use();
+        if (wheel >= 0) h.cc(1, wheel);
+        h.on(60, velocity);
+        return h.render(256).back();
+    };
+    require(std::abs(read(100, 32, false, false, -1) - .5f * 32.f / 127.f) < .0001f,
+            "100% preserves raw sample strike gain");
+    require(std::abs(read(100, 64, true, false, -1) - .5f * std::pow(64.f / 127.f, 2.f) * std::pow(10.f, -6.f / 20.f)) < .0001f,
+            "100% preserves SFZ tracking and its authored velocity volume route");
+    require(std::abs(read(100, 127, true, false, -1, true) - .25f) < .0001f
+            && std::abs(read(0, 32, true, false, -1, true) - .5f) < .0001f,
+            "Velocity amount also scales authored linear amplitude routes");
+    for (const auto authored : { false, true })
+    {
+        const auto weak = read(0, 32, authored, false, -1);
+        require(std::abs(weak - .5f) < .0001f && read(0, 127, authored, false, -1) == weak,
+                "0% removes note-on volume response for native and authored zones");
+        const auto mid = read(50, 32, authored, false, -1);
+        require(mid > read(100, 32, authored, false, -1) && mid < weak, "Intermediate amount reduces sensitivity");
+    }
+    require(read(0, 32, false, true, 127) == 0.f && read(0, 100, false, true, 127) > .49f,
+            "0% preserves note-on velocity range gating");
+    require(read(0, 32, false, false, 0) == 0.f && read(0, 32, false, false, 127) > .49f,
+            "0% preserves the mod-wheel fade");
+}
+
 int main()
 {
+    velocityVolumeAmount();
     instrumentEqualizer();
     controllerCrossfade();
     stackedControllerFades();
