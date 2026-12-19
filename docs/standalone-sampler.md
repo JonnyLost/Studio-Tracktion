@@ -30,6 +30,16 @@ loads the file after the surface closes and checks recordings, velocity,
 loop points and gain with Studio's native preset reader. Physical audio/MIDI
 device acceptance remains a Mac test.
 
+## Set how hard a key strike changes the volume
+
+In **Build → Advanced**, set **Velocity → Volume Amount** for the whole
+instrument. **100%** keeps the original velocity-to-volume response, including
+imported instruments. **0%** removes velocity-driven volume changes but does
+not turn off velocity ranges, velocity crossfades, or MIDI controller fades.
+Try holding a note while moving the mod wheel, then replay the same note softly
+and firmly at a fixed wheel position. The amount is saved in the instrument;
+100% also reads and saves with the original preset format.
+
 ## Blend two recordings with a MIDI controller
 
 Map the non-vibrato and vibrato recordings over the same keys and velocity

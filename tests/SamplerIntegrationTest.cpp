@@ -854,14 +854,16 @@ Result run (const File& screenshots)
     for (auto* child : legacy->getChildIterator()) { child->removeAttribute ("start"); child->removeAttribute ("end"); child->removeAttribute ("folder"); }
     const auto legacyFile = directory.getChildFile ("Legacy.studiosampler");
     if (! legacy->writeTo (legacyFile) || other->loadPreset (legacyFile).failed()
-        || other->instrument().groups.size() != 1 || other->instrument().zones[0].mapping.start != 0)
-        return Result::fail ("version one preset migration");
+        || other->instrument().groups.size() != 1 || other->instrument().zones[0].mapping.start != 0
+        || other->instrument().settings.velocityVolumeAmount != 100.f)
+        return Result::fail ("version one preset migration with original velocity response");
     if (sampler->instrument().zones.size() != 2)
         return Result::fail ("preset fixture must contain two original zones after editor review");
     auto instrumentEq = sampler->instrument().settings;
     instrumentEq.eqHz = 730;
     instrumentEq.eqDb = -5;
     instrumentEq.eqQ = 2.5f;
+    instrumentEq.velocityVolumeAmount = 37.f;
     sampler->editSettings(instrumentEq);
     if (auto result = sampler->savePreset (preset); result.failed())
         return Result::fail ("save instrument preset: " + result.getErrorMessage());
@@ -870,6 +872,8 @@ Result run (const File& screenshots)
     const auto& eq = other->instrument().settings;
     if (eq.eqHz != 730 || eq.eqDb != -5 || eq.eqQ != 2.5f)
         return Result::fail("preserve instrument-wide EQ through preset");
+    if (eq.velocityVolumeAmount != 37.f)
+        return Result::fail("preserve instrument-wide velocity amount through preset");
     if (other->instrument().zones.size() != 2)
         return Result::fail ("preset lost sample zones");
     const auto& beforeSettings = sampler->instrument().settings;

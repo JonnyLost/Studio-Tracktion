@@ -172,6 +172,7 @@ struct Settings
     bool pianoDecayAvailable = false;
     std::array<float, 128> pianoDecayTimes {};
     float eqHz = 1000.f, eqDb = 0.f, eqQ = 1.f; // Instrument output bell; 0 dB is transparent bypass.
+    float velocityVolumeAmount = 100.f; // Percent of the original strike-velocity gain response.
     int sourceOffsetOverride = -1; // -1 restores each zone's authored default, 0..127 overrides.
 };
 

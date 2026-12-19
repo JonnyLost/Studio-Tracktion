@@ -809,6 +809,8 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     eqFrequency.slider.setSkewFactorFromMidPoint(1000);
     setup (eqGain, "Gain", -18, 18, .1, " dB", setSetting (&Settings::eqDb), true);
     setup (eqWidth, "Q", .2, 10, .01, {}, setSetting (&Settings::eqQ), true);
+    setup (velocityVolume, "Velocity → Volume Amount", 0, 100, 1, "%", setSetting (&Settings::velocityVolumeAmount));
+    velocityVolume.slider.setTooltip ("0% removes strike-velocity gain. Note-on ranges, layer fades and MIDI CC modulation still work.");
     setup (voices, "Maximum voices", 1, maxVoices, 1, {}, setSetting (&Settings::polyphony));
     setup (bend, "Pitch-bend range", 0, 24, 1, " st", setSetting (&Settings::bendRange));
     setup (sourceOffset, "Source Offset", -1, 127, 1, {}, setSetting (&Settings::sourceOffsetOverride));
@@ -1442,6 +1444,7 @@ void Editor::refresh()
     value (eqFrequency, s.eqHz);
     value (eqGain, s.eqDb);
     value (eqWidth, s.eqQ);
+    value (velocityVolume, s.velocityVolumeAmount);
     value (pianoVolume, s.pianoReleaseVolume / 1.27);
     value (pianoDecay, s.pianoReleaseDecay / 1.27);
     value (pianoCrossfade, (s.pianoCrossfade - 63.5) / .635);
@@ -1553,11 +1556,11 @@ void Editor::refresh()
     pedalBehavior.setVisible (page == Page::advanced);
     pedalBehaviorLabel.setVisible (page == Page::advanced);
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
-                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset })
+                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset, &velocityVolume })
     {
         const bool show = main ? c == &attack || c == &decay || c == &sustain || c == &release || c == &gain || c == &root
             : map ? (grouping ? (c == &keySwitch && triggerMode.getSelectedId() == 2) || ((c == &ccNumber || c == &ccLow || c == &ccHigh) && triggerMode.getSelectedId() == 3) : c == &root || c == &low || c == &high || c == &soft || c == &hard || c == &zoneGain || c == &fadeIn || c == &fadeOut || c == &crossfadeDirection || c == &crossfadeLow || c == &crossfadeHigh) || c == &mapZoom || c == &mapPosition
-            : loop ? c == &root || c == &cents || c == &loopFade || c == &zoom || c == &position || c == &sampleStart || c == &sampleEnd || c == &loopStart || c == &loopEnd : c == &voices || c == &bend || c == &tune || c == &group || c == &cents || (c == &sourceOffset && hasSourceOffset);
+            : loop ? c == &root || c == &cents || c == &loopFade || c == &zoom || c == &position || c == &sampleStart || c == &sampleEnd || c == &loopStart || c == &loopEnd : c == &voices || c == &bend || c == &tune || c == &velocityVolume || c == &group || c == &cents || (c == &sourceOffset && hasSourceOffset);
         c->label.setVisible (show);
         c->slider.setVisible (show);
     }
@@ -1714,7 +1717,7 @@ void Editor::refreshPerformance()
         &sampleListTitle, &sampleListCount, &controllerToolsTitle, &sampleFilter, &selectMatches, &sampleRows, &splitSilence })
         c->setVisible (false);
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
-                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset })
+                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset, &velocityVolume })
     { c->label.setVisible (c == &gain); c->slider.setVisible (c == &gain); }
 }
 
@@ -1725,7 +1728,7 @@ void Editor::appearanceChanged()
     for (auto* label : { &preset, &filename, &status, &meter, &playSummary, &playHelp, &articulationLabel, &soundScope, &pedalBehaviorLabel, &crossfadeSlotLabel, &crossfadeCCLabel, &sampleListTitle, &sampleListCount, &controllerToolsTitle })
         label->setFont (FontOptions (12));
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
-                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset })
+                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset, &velocityVolume })
     {
         c->label.setFont (FontOptions (13));
         const bool note=c==&root||c==&low||c==&high||c==&keySwitch;
@@ -2093,7 +2096,7 @@ void Editor::resized()
     const int dialHeight = m.px (74) + line;
     const int gridColumns = page == Page::mapping ? (width < m.span (495) ? 3 : 4)
         : page == Page::loops ? (width >= m.span (720) ? 3 : 2) : (width < m.span (500) ? 2 : 3);
-    const int cells = page == Page::mapping || page == Page::groups ? 8 : page == Page::loops ? 7 : page == Page::basic ? 2 : (sourceOffset.slider.isVisible()?6:5);
+    const int cells = page == Page::mapping || page == Page::groups ? 8 : page == Page::loops ? 7 : page == Page::basic ? 2 : (sourceOffset.slider.isVisible()?7:6);
     const int rows = (cells + gridColumns - 1) / gridColumns;
     const int actionMinimum = m.span (132);
     const int actionColumns = jlimit (1, 4, (width + gap) / (actionMinimum + gap));
@@ -2217,8 +2220,8 @@ void Editor::resized()
     }
     else
     {
-        if(sourceOffset.slider.isVisible())placeGrid ({ &voices, &bend, &tune, &group, &cents, &sourceOffset }, gridColumns);
-        else placeGrid ({ &voices, &bend, &tune, &group, &cents }, gridColumns);
+        if(sourceOffset.slider.isVisible())placeGrid ({ &voices, &bend, &tune, &group, &cents, &velocityVolume, &sourceOffset }, gridColumns);
+        else placeGrid ({ &voices, &bend, &tune, &group, &cents, &velocityVolume }, gridColumns);
         pedalBehaviorLabel.setBounds (content.removeFromTop (line));
         pedalBehavior.setBounds (content.removeFromTop (button));
         content.removeFromTop (gap);
@@ -3758,6 +3761,11 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     if (page != Page::advanced || ! voices.slider.isVisible()) return reviewFailure (__LINE__);
     voices.slider.setValue (16, sendNotificationSync);
     if (plugin.instrument().settings.polyphony != 16) return reviewFailure (__LINE__);
+    if (! velocityVolume.slider.isVisible() || velocityVolume.slider.getValue() != 100)
+        return reviewFailure (__LINE__);
+    velocityVolume.slider.setValue (0, sendNotificationSync);
+    if (plugin.instrument().settings.velocityVolumeAmount != 0) return reviewFailure (__LINE__);
+    velocityVolume.slider.setValue (100, sendNotificationSync);
     const ScopedValueSetter<AppearanceMetrics> appearanceScope (appearance, appearance);
     appearance.set (175, 130);
     appearanceChanged();
