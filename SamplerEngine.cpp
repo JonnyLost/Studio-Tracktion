@@ -185,6 +185,16 @@ bool Engine::groupMatches (const Group& g, int channel, bool deferPianoPedals) c
         || (c.cc[static_cast<std::size_t> (g.controller)] >= g.ccLow && c.cc[static_cast<std::size_t> (g.controller)] <= g.ccHigh);
 }
 
+bool Engine::hybridSwitchMatches(int note, int channel) const noexcept
+{
+    if (note < 0) return true;
+    if (!bank || channel < 0 || channel >= 16) return false;
+    for (const auto& g : bank->groups)
+        if (g.trigger == GroupTrigger::keyswitch && !g.releaseTrigger && audible(g.id)
+            && note >= g.key && note <= std::max(g.key, g.keyHigh)
+            && groupMatches(g, channel)) return true;
+    return false;
+}
 bool Engine::pianoReleasePedalsMatch (const Group& g, int channel) const noexcept
 {
     const auto& c=channels[static_cast<std::size_t>(channel)];

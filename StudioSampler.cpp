@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StudioSampler.h"
+#include "StudioObsidian.h"
 #include <set>
 #include "StudioLibraryLocation.h"
 #include "SamplerMapping.h"
@@ -21,7 +22,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 25;
+constexpr int version = 26;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -75,7 +76,16 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         return std::any_of(fades.begin() + 1, fades.end(), [](const auto& fade) { return fade.number >= 0; });
     });
     const bool instrumentEq = model.settings.eqHz != 1000.f || model.settings.eqDb != 0.f || model.settings.eqQ != 1.f;
-    xml.setAttribute ("version", model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    xml.setAttribute ("version", model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    if (model.hybrid.factoryId.isNotEmpty())
+    {
+        xml.setAttribute("hybridFactory", model.hybrid.factoryId);
+        xml.setAttribute("hybridLevel", model.hybrid.levelDb);
+        xml.setAttribute("hybridLow", model.hybrid.low);
+        xml.setAttribute("hybridHigh", model.hybrid.high);
+        xml.setAttribute("hybridCC", model.hybrid.cc);
+        xml.setAttribute("hybridSwitch", model.hybrid.keyswitch);
+    }
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -268,6 +278,26 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
         if(xml->getIntAttribute("version")<11||!x||!depth||*x< -1||*x>1||*depth<0||*depth>1)return Result::fail("Invalid source Stage position.");
         model.sourceStageHint=std::array<float,2>{float(*x),float(*depth)};
     }
+    if (xml->hasAttribute("hybridFactory"))
+    {
+        auto& h = model.hybrid;
+        h.factoryId = xml->getStringAttribute("hybridFactory");
+        const auto readHybrid = [&](const char* field, double min, double max, bool integer) -> std::optional<double>
+        {
+            const auto n = sfz::number(xml->getStringAttribute(field).toStdString());
+            if (!n || !std::isfinite(*n) || *n < min || *n > max || (integer && std::floor(*n) != *n)) return {};
+            return *n;
+        };
+        const auto level=readHybrid("hybridLevel",-60,0,false), low=readHybrid("hybridLow",0,127,true),
+                   high=readHybrid("hybridHigh",0,127,true), cc=readHybrid("hybridCC",-1,127,true),
+                   key=readHybrid("hybridSwitch",-1,127,true);
+        if (xml->getIntAttribute("version") != 26 || obsidian::factoryPresetIndex(h.factoryId)<0
+            || !level || !low || !high || !cc || !key || *low>*high)
+            return Result::fail("Invalid or unavailable Obsidian synth layer.");
+        h.levelDb=float(*level); h.low=int(*low); h.high=int(*high); h.cc=int(*cc); h.keyswitch=int(*key);
+    }
+    else if (xml->getIntAttribute("version") == 26)
+        return Result::fail("Hybrid preset is missing its Obsidian sound.");
     auto& s = model.settings;
     s.attack = bounded (*xml, "attack", s.attack, 0, 10);
     s.decay = bounded (*xml, "decay", s.decay, 0, 10);
@@ -1090,6 +1120,7 @@ void Plugin::change (Instrument next, bool markDirty)
 
 void Plugin::timerCallback()
 {
+    const std::lock_guard lock(bankWriter);
     if (retired && borrowed.load() != retired.get()) retired.reset();
 }
 
@@ -1111,22 +1142,59 @@ void Plugin::publish (Instrument next)
              && x.releaseKey==y.releaseKey && x.extraCcCount==y.extraCcCount && x.extraCc==y.extraCc;
     });
     if (! sameSwitches) ++switchRevision;
-    auto bank = std::make_unique<Bank>();
+    auto bank = std::make_unique<RenderBank>();
     bank->settings = next.settings;
+    bank->hybrid = next.hybrid;
     bank->sampleRevision = sampleRevision; bank->switchRevision = switchRevision;
     for (const auto& group : next.groups) { auto g = group.playback; g.id = group.id; bank->groups.push_back (g); }
     for (const auto& entry : next.zones) { auto z = entry.mapping; z.folder = entry.folder; bank->zones.push_back (std::move (z)); }
 
     bank->buildIndex();
+    {
+        const std::lock_guard lock(bankWriter);
+        if (current && current->hybrid.factoryId == bank->hybrid.factoryId)
+            bank->synth = current->synth;
+        else
+            bank->synth = makeHybridRuntime(bank->hybrid, hybridRate);
+        publishRenderBank(std::move(bank));
+    }
+    model = std::move (next);
+    loadedBytes = sampleBytes (model, &loadedSamples);
+    ++modelRevision;
+}
+
+void Plugin::publishRenderBank(std::unique_ptr<RenderBank> bank)
+{
     published.store (bank.get());
     auto previous = std::move (current);
     current = std::move (bank);
     const auto* reading = borrowed.load();
     if (retired.get() != reading) retired.reset();
     if (previous && previous.get() == reading) retired = std::move (previous);
-    model = std::move (next);
-    loadedBytes = sampleBytes (model, &loadedSamples);
-    ++modelRevision;
+}
+
+std::shared_ptr<obsidian::Runtime> Plugin::makeHybridRuntime(const HybridLayer& h, double sampleRate)
+{
+    if (h.factoryId.isEmpty()) return {};
+    const auto patch = obsidian::factoryPreset(obsidian::factoryPresetIndex(h.factoryId));
+    obsidian::Plan plan;
+    String warning;
+    if (obsidian::parsePatch(patch["preset"]["patch"],plan,warning).failed()) return {};
+    auto runtime = std::make_shared<obsidian::Runtime>(plan,sampleRate);
+    return runtime->valid() ? runtime : nullptr;
+}
+
+Result Plugin::editHybrid(HybridLayer layer)
+{
+    if ((!layer.factoryId.isEmpty() && obsidian::factoryPresetIndex(layer.factoryId) < 0)
+        || !std::isfinite(layer.levelDb) || layer.levelDb < -60 || layer.levelDb > 0
+        || layer.low < 0 || layer.high > 127 || layer.low > layer.high
+        || layer.cc < -1 || layer.cc > 127 || layer.keyswitch < -1 || layer.keyswitch > 127)
+        return Result::fail("Invalid synth layer setting.");
+    auto next = model;
+    next.hybrid = std::move(layer);
+    change(std::move(next),true);
+    return Result::ok();
 }
 
 Result Plugin::loadSample (const File& file, int replace)
@@ -3670,6 +3738,21 @@ InstrumentDiagnosticSnapshot Plugin::resourceTotals() const
 void Plugin::initialise (const te::PluginInitialisationInfo& info)
 {
     rate = info.sampleRate;
+    {
+        const std::lock_guard lock(bankWriter);
+        if (hybridRate != info.sampleRate)
+        {
+            hybridRate = info.sampleRate;
+            if (current && current->hybrid.factoryId.isNotEmpty())
+            {
+                auto next = std::make_unique<RenderBank>(*current);
+                next->synth = makeHybridRuntime(next->hybrid, hybridRate);
+                publishRenderBank(std::move(next));
+            }
+        }
+    }
+    hybridControllers.fill(0);
+    needsReset.store(true,std::memory_order_relaxed);
     renderer.prepare (rate);
     wasPlaying = false;
 }
@@ -3748,14 +3831,36 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
     auto write = writeIndex.load (std::memory_order_acquire);
     auto read = readIndex.load (std::memory_order_relaxed);
     renderer.use (*bank);
+    auto* synth = bank->synth.get();
+    const auto synthPanic = [&]
+    {
+        if (synth) synth->clear();
+        hybridControllers.fill(0);
+    };
+    const auto synthMidi = [&](int status, int a, int b)
+    {
+        const int type=status & 0xf0, ch=status & 15;
+        if (type==0xb0) hybridControllers[static_cast<std::size_t>(a)] = b;
+        if (!synth) return;
+        if (type==0x90 && b>0)
+        {
+            const auto note=static_cast<std::size_t>(a);
+            if (a<bank->hybrid.low || a>bank->hybrid.high
+                || (bank->switchChannels[note] & (1u<<ch))
+                || (a<12 && bank->switchAliases[static_cast<std::size_t>(ch)][note]>=0)
+                || !renderer.hybridSwitchMatches(bank->hybrid.keyswitch,ch)) return;
+        }
+        synth->midi(status,a,b);
+    };
     const bool stopped = wasPlaying && ! context.isPlaying;
     if (needsReset.exchange (false, std::memory_order_relaxed) || (midi && midi->isAllNotesOff) || stopped)
-        renderer.panic();
+    { renderer.panic(); synthPanic(); }
     wasPlaying = context.isPlaying;
 
     const bool overflow = previewOverflow.exchange (false, std::memory_order_acquire);
     if (overflow || stopped)
     {
+        if (overflow) synthPanic();
         renderer.preview (1, 0, -1, 0);
         renderer.preview (2, 0, -1, 0);
         renderer.preview (3, 0, -1, 0);
@@ -3779,9 +3884,19 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
                 if (event.bindingRevision == bank->switchRevision) renderer.midi (event.status, event.note, event.velocity);
             }
             else if (event.source == controllerPreviewSource)
+            {
                 renderer.midi (0xb0 | event.channel, event.note, event.velocity);
+                synthMidi(0xb0 | event.channel,event.note,event.velocity);
+            }
             else if (event.zone < 0 || event.revision == bank->sampleRevision)
+            {
                 renderer.preview (event.source, event.channel, event.note, event.velocity, event.zone, event.first, event.end);
+                if (event.source==1 && event.zone<0)
+                {
+                    if (event.note<0) { if (synth) synth->clear(); }
+                    else synthMidi((event.velocity>0 ? 0x90 : 0x80) | event.channel,event.note,event.velocity);
+                }
+            }
         }
     readIndex.store (read, std::memory_order_release);
     if(context.isPlaying&&!context.isRendering)
@@ -3800,6 +3915,17 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
     const auto size = context.bufferNumSamples;
     auto* left = audio->getWritePointer (0, start);
     auto* right = audio->getNumChannels() > 1 ? audio->getWritePointer (1, start) : nullptr;
+    const auto render = [&](int at, int frames)
+    {
+        renderer.render(left+at,right?right+at:nullptr,frames,context.isRendering);
+        if (synth)
+        {
+            const auto cc = bank->hybrid.cc<0 ? 1.f
+                : hybridControllers[static_cast<std::size_t>(bank->hybrid.cc)] / 127.f;
+            const auto level = std::pow(10.f,(bank->hybrid.levelDb+bank->settings.gainDb) / 20.f) * cc;
+            synth->render(left+at,right?right+at:nullptr,frames,level);
+        }
+    };
     int offset = 0;
     if (midi)
     {
@@ -3825,7 +3951,15 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
         const auto deliver=[&](const auto& message){
             if(!valid(message))return;
             const auto bytes=message.getRawData();
-            renderer.midi(bytes[0],bytes[1]&127,message.getRawDataSize()==3?bytes[2]&127:0,sharedLive);
+            const int a=bytes[1]&127, b=message.getRawDataSize()==3?bytes[2]&127:0;
+            const int ch=bytes[0]&15;
+            // Shared-live keyswitch MIDI can originate on a different channel.
+            // Keep it out of the synth even when the sampler shares that switch.
+            const bool consumedLiveSwitch = sharedLive && bank->shareOmniLiveSwitches && (bytes[0]&0xf0)==0x90
+                && b>0 && ((bank->switchChannels[static_cast<std::size_t>(a)] & (1u<<ch))
+                    || (a<12 && bank->switchAliases[static_cast<std::size_t>(ch)][static_cast<std::size_t>(a)]>=0));
+            renderer.midi(bytes[0],a,b,sharedLive);
+            if (!consumedLiveSwitch) synthMidi(bytes[0],a,b);
         };
         // Bounded two-pass processing within each audio frame. Apply
         // ordinary note-offs/controllers in original order where possible,
@@ -3833,13 +3967,13 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
         // No allocations, locks, I/O or changes to host MIDI storage.
         for(auto* first=midi->begin();first!=midi->end();){
             const int frame=frameFor(*first);
-            if(frame<0){++first;if(++events>maxEventsPerBlock){renderer.panic();break;}continue;}
+            if(frame<0){++first;if(++events>maxEventsPerBlock){renderer.panic();synthPanic();break;}continue;}
             auto* last=first+1;
             while(last!=midi->end()&&frameFor(*last)==frame&&events+(last-first)<maxEventsPerBlock)++last;
             events+=int(last-first);
-            if(events>maxEventsPerBlock||(events==maxEventsPerBlock&&last!=midi->end())){renderer.panic();break;}
+            if(events>maxEventsPerBlock||(events==maxEventsPerBlock&&last!=midi->end())){renderer.panic();synthPanic();break;}
             if(frame>offset){
-                renderer.render(left+offset,right?right+offset:nullptr,frame-offset,context.isRendering);
+                render(offset,frame-offset);
                 offset=frame;
             }
             bool hasSwitch=false;
@@ -3857,7 +3991,7 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
         }
     }
 
-    renderer.render (left + offset, right ? right + offset : nullptr, size - offset, context.isRendering);
+    render(offset,size-offset);
     renderer.publishMeters();
     borrowed.store (nullptr);
 }

@@ -891,6 +891,58 @@ Result run (const File& screenshots)
             || x.root!=y.root || x.low!=y.low || x.high!=y.high || x.start!=y.start || x.end!=y.end)
             return Result::fail ("preserve preset zone mapping and loop boundaries");
     }
+    {
+        const auto original = other->instrument();
+        HybridLayer layer;
+        layer.factoryId="obsidian:z1:1"; layer.levelDb=-12.f; layer.low=60; layer.high=60; layer.cc=1;
+        const auto measureHybrid = [&](int note, int wheel, bool sweep)
+        {
+            other->reset();
+            AudioBuffer<float> buffer(2,256);
+            std::vector<float> trace;
+            for(int block=0;block<180;++block)
+            {
+                te::MidiMessageArray events;
+                if (block == 0)
+                {
+                    events.addMidiMessage(MidiMessage::controllerEvent(1,1,wheel),0,{});
+                    events.addMidiMessage(MidiMessage::noteOn(1,note,static_cast<uint8>(100)),0,{});
+                }
+                if (block==90 && sweep) events.addMidiMessage(MidiMessage::controllerEvent(1,1,127),0,{});
+                te::PluginRenderContext context(&buffer,0,256,&events,0,{},true,false,false,false);
+                buffer.clear();
+                other->applyToBuffer(context);
+                const auto* audio=buffer.getReadPointer(0);
+                trace.insert(trace.end(),audio,audio+256);
+            }
+            return trace;
+        };
+        other->initialise({.sampleRate=48000,.blockSizeSamples=256});
+        const auto dry=measureHybrid(60,0,true);
+        const auto dryOutside=measureHybrid(67,127,false);
+        if (other->editHybrid(layer).failed()) return Result::fail("set Obsidian synth layer");
+        const auto hybridFile=directory.getChildFile("Violin plus Obsidian.studiosampler");
+        if (other->savePreset(hybridFile).failed() || other->loadPreset(hybridFile).failed())
+            return Result::fail("save and reopen hybrid sampler preset");
+        const auto& restored=other->instrument().hybrid;
+        if (restored.factoryId!=layer.factoryId || restored.levelDb!=layer.levelDb
+            || restored.low!=60 || restored.high!=60 || restored.cc!=1 || restored.keyswitch!=-1
+            || other->instrument().zones.size()!=original.zones.size())
+            return Result::fail("preserve hybrid synth layer and sampled instrument");
+        const auto hybrid=measureHybrid(60,0,true);
+        const auto hybridOutside=measureHybrid(67,127,false);
+        const auto difference = [](const auto& x,const auto& y,std::size_t lo,std::size_t hi)
+        {
+            float peak=0;
+            for (auto i=lo;i<hi;++i) peak=jmax(peak,std::abs(x[i]-y[i]));
+            return peak;
+        };
+        if (difference(dry,hybrid,0,90*256)>1e-6f || difference(dry,hybrid,100*256,hybrid.size())<1e-4f
+            || difference(dryOutside,hybridOutside,0,dryOutside.size())>1e-6f)
+            return Result::fail("held-note CC synth fade and layer key-range isolation");
+        other->deinitialise();
+        other->commitImport(original,original.dirty);
+    }
     other->removeZone (1);
     if (sampler->instrument().zones.size() != 2 || other->instrument().zones.size() != 1)
         return Result::fail ("instances must be editable independently");

@@ -3,6 +3,8 @@
 
 #include <JuceHeader.h>
 #include "SamplerEngine.h"
+#include "ObsidianEngine.h"
+#include <mutex>
 #include "SampleSources.h"
 #include "StudioResources.h"
 #include "ArticulationMappings.h"
@@ -51,6 +53,13 @@ struct BankProgram
     bool drums = false;
 };
 
+struct HybridLayer
+{
+    juce::String factoryId; // Empty disables the synth layer.
+    float levelDb = -18.f;
+    int low = 0, high = 127, cc = -1, keyswitch = -1;
+};
+
 struct Instrument
 {
     juce::String name { "Studio Sampler" }, preset;
@@ -59,6 +68,7 @@ struct Instrument
     juce::String sourceLibrary, sourceInstrument;
     std::optional<std::array<float,2>> sourceStageHint; // normalized native x/depth; user opt-in placement
     Settings settings;
+    HybridLayer hybrid;
     std::vector<SampleZone> zones;
     std::vector<InstrumentGroup> groups { {} };
 };
@@ -223,6 +233,7 @@ public:
     static juce::Result prepareArticulationImport (const Instrument& destination, const Instrument& source,
         int sourceKey, int targetKey, Instrument&, juce::String& summary,
         std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr);
+    juce::Result editHybrid(HybridLayer);
     void undoMapping (bool redo);
     void editZone (int, const Zone&);
     juce::Result editZones (const std::vector<std::pair<int, Zone>>&);
@@ -254,6 +265,16 @@ private:
     std::size_t loadedBytes = 0;
     unsigned loadedSamples = 0;
 
+    struct RenderBank : Bank
+    {
+        HybridLayer hybrid;
+        std::shared_ptr<obsidian::Runtime> synth;
+    };
+    void publishRenderBank(std::unique_ptr<RenderBank>);
+    static std::shared_ptr<obsidian::Runtime> makeHybridRuntime(const HybridLayer&, double);
+    std::mutex bankWriter;
+    double hybridRate = 44100.0;
+    std::array<int,128> hybridControllers {}; // Render thread only.
     Engine renderer;
     double rate = 44100;
     bool wasPlaying = false;
@@ -261,9 +282,9 @@ private:
 
     // One render reader, one message-thread writer. Retired banks are freed
     // only by the writer, after the reader has stopped borrowing them.
-    std::unique_ptr<const Bank> current;
-    std::unique_ptr<const Bank> retired;
-    std::atomic<const Bank*> published { nullptr }, borrowed { nullptr };
+    std::unique_ptr<const RenderBank> current;
+    std::unique_ptr<const RenderBank> retired;
+    std::atomic<const RenderBank*> published { nullptr }, borrowed { nullptr };
 
     struct Preview { int source, channel, note, velocity, zone; std::uint64_t revision; int first = -1, end = -1, status = 0; std::uint64_t bindingRevision = 0; };
     static constexpr int controllerPreviewSource = 4;

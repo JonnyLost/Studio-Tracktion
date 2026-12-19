@@ -218,6 +218,7 @@ public:
     void preview (int source, int channel, int note, int velocity, int zone = -1, int first = -1, int end = -1) noexcept;
     void render (float* left, float* right, int frames, bool offline = false) noexcept;
     void publishMeters() noexcept;
+    bool hybridSwitchMatches(int note, int channel) const noexcept;
     unsigned activeVoices() const noexcept { return active.load (std::memory_order_relaxed); }
     unsigned peakVoices() const noexcept { return peak.load (std::memory_order_relaxed); }
     std::uint64_t streamingMisses() const noexcept { return liveMisses.load (std::memory_order_relaxed); }

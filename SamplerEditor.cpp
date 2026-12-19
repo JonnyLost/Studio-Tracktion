@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SamplerEditor.h"
+#include "StudioObsidian.h"
 #include "SamplerGuidedBuilder.h"
 #include "StudioInstrumentHelp.h"
 #include "StudioLibraryManager.h"
@@ -813,6 +814,41 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     setup (eqWidth, "Q", .2, 10, .01, {}, setSetting (&Settings::eqQ), true);
     setup (velocityVolume, "Velocity → Volume Amount", 0, 100, 1, "%", setSetting (&Settings::velocityVolumeAmount));
     velocityVolume.slider.setTooltip ("0% removes strike-velocity gain. Note-on ranges, layer fades and MIDI CC modulation still work.");
+    body.addAndMakeVisible(synthLayerTitle);
+    body.addAndMakeVisible(synthSound);
+    synthLayerTitle.setText("Obsidian synth layer", dontSendNotification);
+    synthLayerTitle.setColour(Label::textColourId,colours::text);
+    synthSound.setTitle("Obsidian synth layer");
+    synthSound.addItem("Off • samples only", 1);
+    for (int i=0;i<obsidian::factoryPresetCount();++i)
+        synthSound.addItem(obsidian::factoryPreset(i)["preset"]["name"].toString(),i+2);
+    synthSound.onChange=[this]
+    {
+        if (updating || synthSound.getSelectedId()<1) return;
+        auto h=plugin.instrument().hybrid;
+        h.factoryId=synthSound.getSelectedId()==1 ? String()
+            : obsidian::factoryPreset(synthSound.getSelectedId()-2)["factoryID"].toString();
+        const auto result=plugin.editHybrid(h);
+        refresh();
+        if (result.failed()) setStatus(result.getErrorMessage());
+    };
+    const auto editSynth=[this](auto edit)
+    {
+        return [this,edit](double x)
+        {
+            auto h=plugin.instrument().hybrid;
+            edit(h,x);
+            const auto result=plugin.editHybrid(h);
+            if (result.failed()) setStatus(result.getErrorMessage());
+        };
+    };
+    setup(synthLevel,"Synth level",-60,0,.1," dB",editSynth([](HybridLayer& h,double x){h.levelDb=float(x);}));
+    setup(synthLow,"Lowest MIDI note",0,127,1,{},editSynth([](HybridLayer& h,double x){h.low=jmin(h.high,int(x));}));
+    setup(synthHigh,"Highest MIDI note",0,127,1,{},editSynth([](HybridLayer& h,double x){h.high=jmax(h.low,int(x));}));
+    setup(synthCC,"Fade-in CC (-1 = off)",-1,127,1,{},editSynth([](HybridLayer& h,double x){h.cc=int(x);}));
+    setup(synthSwitch,"Keyswitch (-1 = all)",-1,127,1,{},editSynth([](HybridLayer& h,double x){h.keyswitch=int(x);}));
+    synthCC.slider.setTooltip("MIDI CC for held-note synth gain; 1 is the mod wheel. -1 disables the fade.");
+    synthSwitch.slider.setTooltip("Authored MIDI keyswitch note. -1 keeps the synth available across articulations.");
     setup (voices, "Maximum voices", 1, maxVoices, 1, {}, setSetting (&Settings::polyphony));
     setup (bend, "Pitch-bend range", 0, 24, 1, " st", setSetting (&Settings::bendRange));
     setup (sourceOffset, "Source Offset", -1, 127, 1, {}, setSetting (&Settings::sourceOffsetOverride));
@@ -1447,6 +1483,18 @@ void Editor::refresh()
     value (eqGain, s.eqDb);
     value (eqWidth, s.eqQ);
     value (velocityVolume, s.velocityVolumeAmount);
+    const auto& hybrid=plugin.instrument().hybrid;
+    synthSound.setSelectedId(obsidian::factoryPresetIndex(hybrid.factoryId)+2,dontSendNotification);
+    value(synthLevel,hybrid.levelDb); value(synthLow,hybrid.low); value(synthHigh,hybrid.high);
+    value(synthCC,hybrid.cc); value(synthSwitch,hybrid.keyswitch);
+    const bool synthPage=page==Page::advanced;
+    synthLayerTitle.setVisible(synthPage); synthSound.setVisible(synthPage);
+    for (auto* control : { &synthLevel, &synthLow, &synthHigh, &synthCC, &synthSwitch })
+    {
+        control->label.setVisible(synthPage);
+        control->slider.setVisible(synthPage);
+        control->slider.setEnabled(hybrid.factoryId.isNotEmpty());
+    }
     value (pianoVolume, s.pianoReleaseVolume / 1.27);
     value (pianoDecay, s.pianoReleaseDecay / 1.27);
     value (pianoCrossfade, (s.pianoCrossfade - 63.5) / .635);
@@ -1637,6 +1685,9 @@ void Editor::refresh()
 
 void Editor::refreshPerformance()
 {
+    synthLayerTitle.setVisible(false); synthSound.setVisible(false);
+    for (auto* control : { &synthLevel, &synthLow, &synthHigh, &synthCC, &synthSwitch })
+    { control->label.setVisible(false); control->slider.setVisible(false); }
     const bool performing = page == Page::perform;
     const bool sound = page == Page::basic;
     const bool building = ! performing && ! sound;
@@ -2116,7 +2167,8 @@ void Editor::resized()
         + (sampleName ? line : 0) + (hasWaveform ? waveform + gap : 0) + (hasStatus ? line + gap : 0)
         + (page == Page::basic ? 2 * dialHeight + 2 * gap + line * 2 : 0)
         + (page == Page::loops ? button + gap : 0)
-        + rows * (line + button + gap) + (page == Page::advanced ? line * 4 + button + gap : 0);
+        + rows * (line + button + gap) + (page == Page::advanced
+            ? line * 5 + button * 2 + gap * 3 + ((5 + gridColumns - 1)/gridColumns)*(line+button+gap) : 0);
     body.setSize (width, jmax (viewport.getHeight(), height));
     auto content = body.getLocalBounds();
     if (page == Page::advanced)
@@ -2228,6 +2280,11 @@ void Editor::resized()
         pedalBehavior.setBounds (content.removeFromTop (button));
         content.removeFromTop (gap);
         meter.setBounds (content.removeFromTop (line * 3));
+        content.removeFromTop(gap);
+        synthLayerTitle.setBounds(content.removeFromTop(line));
+        synthSound.setBounds(content.removeFromTop(button));
+        content.removeFromTop(gap);
+        placeGrid({ &synthLevel, &synthLow, &synthHigh, &synthCC, &synthSwitch },gridColumns);
     }
 }
 
@@ -3888,6 +3945,16 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     velocityVolume.slider.setValue (0, sendNotificationSync);
     if (plugin.instrument().settings.velocityVolumeAmount != 0) return reviewFailure (__LINE__);
     velocityVolume.slider.setValue (100, sendNotificationSync);
+    if (!synthSound.isVisible() || synthSound.getBounds().isEmpty() || synthSound.getSelectedId()!=1)
+        return reviewFailure(__LINE__);
+    synthSound.setSelectedId(2,sendNotificationSync);
+    if (plugin.instrument().hybrid.factoryId!="obsidian:z1:1" || !synthCC.slider.isEnabled())
+        return reviewFailure(__LINE__);
+    synthCC.slider.setValue(1,sendNotificationSync);
+    if (plugin.instrument().hybrid.cc!=1) return reviewFailure(__LINE__);
+    synthSound.setSelectedId(1,sendNotificationSync);
+    if (plugin.instrument().hybrid.factoryId.isNotEmpty()) return reviewFailure(__LINE__);
+    synthCC.slider.setValue(-1,dontSendNotification);
     const ScopedValueSetter<AppearanceMetrics> appearanceScope (appearance, appearance);
     appearance.set (175, 130);
     appearanceChanged();

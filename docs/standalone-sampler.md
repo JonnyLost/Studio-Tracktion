@@ -159,3 +159,17 @@ name. Source recordings stay where they are. The destination's instrument-wide
 settings remain in effect; incompatible pedal, tuning, or group-dependency
 rules are rejected instead of silently discarded. This does not add a general
 instrument merger or copy proprietary library files.
+
+## Layer an Obsidian sound with your samples
+
+Open a sample preset and go to **Build → Advanced → Obsidian synth layer**.
+Select a factory Obsidian sound. The layer starts at −18 dB; use its level and
+MIDI key range to balance it against your samples. Choose **Fade-in CC 1** for
+the mod wheel, or **−1** for no controller fade. Set **Keyswitch** to the
+articulation's authored MIDI note to arm the synth for that articulation on
+new strikes, or **−1** to leave it available across all articulations.
+
+Save a new sampler preset. The Obsidian factory sound is referenced by ID,
+not rendered into a WAV, and Studio and Standalone use the same preset.
+This first version hosts one factory synth layer; it does not edit the
+Obsidian graph or import user-made Obsidian patches.
