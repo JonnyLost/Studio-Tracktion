@@ -170,6 +170,9 @@ private:
     void analyzeSelectedPitch();
     bool pitchAnalysisPending = false;
     juce::Component::SafePointer<juce::DialogWindow> guidedWindow, helpWindow, silenceWindow;
+    juce::Component::SafePointer<juce::DialogWindow> fxRackWindow;
+    void showFxRack();
+    juce::TextButton fxRackButton { "Effects" };
     void showContextHelp();
     void showBankCatalog (const ImportTask&);
     juce::Component::SafePointer<juce::DialogWindow> importReview;

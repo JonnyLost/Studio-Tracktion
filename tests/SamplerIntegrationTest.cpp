@@ -859,6 +859,37 @@ Result run (const File& screenshots)
         return Result::fail ("version one preset migration with original velocity response");
     if (sampler->instrument().zones.size() != 2)
         return Result::fail ("preset fixture must contain two original zones after editor review");
+    {
+        const auto original=other->instrument();
+        FxRack rack;
+        for (auto kind:fxKinds)
+        {
+            FxRack single;
+            single[0].push_back(makeFxSlot(kind));
+            if (!validFxRack(single)) return Result::fail("native effect defaults must fit the sampler rack schema");
+        }
+        rack[0]={makeFxSlot(FxKind::filter),makeFxSlot(FxKind::saturation)};
+        rack[1]={makeFxSlot(FxKind::modulation),makeFxSlot(FxKind::delay)};
+        rack[2]={makeFxSlot(FxKind::reverb),makeFxSlot(FxKind::limiter)};
+        rack[0][0].values[1]=2000;
+        rack[1][1].bypassed=true;
+        rack[2][0].values[0]=35;
+        if (other->editFxRack(rack).failed()) return Result::fail("edit preset-owned sampler effects rack");
+        const auto rackFile=directory.getChildFile("Sound Lab rack.studiosampler");
+        if (other->savePreset(rackFile).failed() || other->loadPreset(rackFile).failed()
+            || other->instrument().fxRack!=rack)
+            return Result::fail("round-trip sampler rack order, routing, bypass and values");
+        auto invalid=rack; invalid[0][0].values[1]=0;
+        if (other->editFxRack(invalid).wasOk() || other->instrument().fxRack!=rack)
+            return Result::fail("reject invalid sampler effects without changing the current preset");
+        auto bad=XmlDocument::parse(rackFile);
+        if (!bad) return Result::fail("read sampler effects test preset");
+        bad->setAttribute("version",27);
+        const auto old=directory.getChildFile("Invalid Sound Lab rack.studiosampler");
+        if (!bad->writeTo(old) || other->loadPreset(old).wasOk() || other->instrument().fxRack!=rack)
+            return Result::fail("reject effects data in an older sampler schema");
+        other->commitImport(original,original.dirty);
+    }
     auto instrumentEq = sampler->instrument().settings;
     instrumentEq.eqHz = 730;
     instrumentEq.eqDb = -5;

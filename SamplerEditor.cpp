@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SamplerEditor.h"
+#include "SamplerFxRackPanel.h"
 #include "StudioObsidian.h"
 #include "SamplerGuidedBuilder.h"
 #include "StudioInstrumentHelp.h"
@@ -509,6 +510,9 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
              &loopEnabled, &display, &load, &locate, &remove, &envelope, &groupList, &groupName, &addGroup, &copyGroup, &deleteGroup, &moveGroup, &groupRows, &duplicate, &undo, &redo, &editMapping, &groupMute, &groupSolo, &releaseTrigger, &triggerMode, &triggerChannel, &triggerLabel, &channelLabel, &playView, &analyzePitch, &playSummary, &playHelp, &articulationLabel, &soundScope, &articulationChoice, &applyArticulation, &createInstrument, &findMissing })
         body.addAndMakeVisible (*c);
 
+    body.addAndMakeVisible(fxRackButton);
+    fxRackButton.setTooltip("Open the instrument’s Samples, Obsidian and Output effects lanes.");
+    fxRackButton.onClick=[this]{ showFxRack(); };
     auto* plot = owned.add (new EnvelopePlot (p, [this] { return zone(); }));
     envelope.addAndMakeVisible (*plot);
     envelope.setInterceptsMouseClicks (false, false);
@@ -1037,6 +1041,7 @@ Editor::~Editor()
     if (importReview) importReview->exitModalState (0);
     if (guidedWindow) guidedWindow->exitModalState (0);
     if (helpWindow) helpWindow->exitModalState (0);
+    if (fxRackWindow) fxRackWindow->exitModalState (0);
     if (silenceWindow) silenceWindow->exitModalState (0);
     keys.removeListener (this);
     for (auto* c : { &root, &low, &high, &soft, &hard, &fadeIn, &fadeOut, &zoneGain, &crossfadeLow, &crossfadeHigh })
@@ -1332,6 +1337,29 @@ void Editor::openSilenceSplit()
     silenceWindow = options.launchAsync();
 }
 
+void Editor::showFxRack()
+{
+    if (fxRackWindow) { fxRackWindow->toFront(true); return; }
+    const auto safe=Component::SafePointer<Editor>(this);
+    DialogWindow::LaunchOptions options;
+    options.dialogTitle = "Studio Sound Lab • Effects";
+    options.dialogBackgroundColour = colours::panel;
+    options.useNativeTitleBar = true;
+    options.resizable = true;
+    options.componentToCentreAround = this;
+    options.content.setOwned(new FxRackPanel(plugin.instrument().fxRack,
+        [safe,revision=plugin.changeCount()](FxRack next) mutable -> Result
+        {
+            if (!safe) return Result::fail("Sampler editor closed.");
+            if (safe->plugin.changeCount()!=revision)
+                return Result::fail("Instrument changed. Reopen Effects to avoid replacing newer edits.");
+            const auto result=safe->plugin.editFxRack(std::move(next));
+            if (result.wasOk()) { revision=safe->plugin.changeCount(); safe->refresh(); }
+            return result;
+        }));
+    fxRackWindow=options.launchAsync();
+}
+
 void Editor::showContextHelp()
 {
     if(helpWindow){helpWindow->exitModalState(0);helpWindow=nullptr;}
@@ -1393,6 +1421,8 @@ void Editor::refresh()
     const ScopedValueSetter<bool> quiet (updating, true);
     seen = plugin.changeCount();
     const auto& model = plugin.instrument();
+    const auto effectCount=fxRackSize(model.fxRack);
+    fxRackButton.setButtonText(effectCount>0 ? "Effects ("+String(static_cast<int>(effectCount))+")" : "Effects");
     if (! name.isBeingEdited()) name.setText (model.name, dontSendNotification);
     preset.setText ((model.preset.isEmpty() ? String ("New Instrument") : model.preset)
                         + (model.dirty ? "  |  Unsaved changes" : ""), dontSendNotification);
@@ -1699,6 +1729,7 @@ void Editor::refreshPerformance()
     gain.slider.setSliderStyle(sound ? Slider::RotaryHorizontalVerticalDrag : Slider::LinearHorizontal);
     gain.slider.setTextBoxStyle(sound ? Slider::TextBoxBelow : Slider::TextBoxRight, false, appearance.span(78), appearance.control(23,10));
     soundScope.setVisible (sound);
+    fxRackButton.setVisible(sound);
     for (Component* c : std::initializer_list<Component*> { &eqGraph, &envelopeTitle, &eqTitle, &outputTitle, &articulationTitle, &soundArticulations }) c->setVisible(sound);
     for (auto* c : { &eqFrequency, &eqGain, &eqWidth })
     {
@@ -2125,6 +2156,8 @@ void Editor::resized()
         body.setSize(width,jmax(viewport.getHeight(),minimum));
         auto content=body.getLocalBounds();
         auto actions=content.removeFromTop(button);
+        fxRackButton.setBounds(actions.removeFromRight(jmin(m.span(126),actions.getWidth()/4)));
+        actions.removeFromRight(gap);
         for(auto* action:{&load,&locate,&editMapping}) if(action->isVisible()) put(actions,*action,jmin(m.span(130),width/4));
         soundScope.setBounds(actions); if(samples.isVisible()) samples.setBounds(actions.removeFromRight(actions.getWidth()/2));
         content.removeFromTop(gap);
@@ -3993,6 +4026,10 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
                     return reviewFailure(__LINE__);
                 if(view==Page::perform&&(!body.getLocalBounds().contains(createInstrument.getBounds())||
                     !body.getLocalBounds().contains(gain.slider.getBounds())||mapping.isVisible()))
+                    return reviewFailure(__LINE__);
+                if(fxRackButton.isVisible()!=(view==Page::basic)) return reviewFailure(__LINE__);
+                if(view==Page::basic&&(!body.getLocalBounds().contains(fxRackButton.getBounds())
+                    || fxRackButton.getBounds().isEmpty() || fxRackButton.getBounds().intersects(soundScope.getBounds())))
                     return reviewFailure(__LINE__);
                 if(view==Page::basic&&(!body.getLocalBounds().contains(attack.slider.getBounds())||
                     !body.getLocalBounds().contains(tune.slider.getBounds())))

@@ -22,7 +22,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 26;
+constexpr int version = 28;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -76,7 +76,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         return std::any_of(fades.begin() + 1, fades.end(), [](const auto& fade) { return fade.number >= 0; });
     });
     const bool instrumentEq = model.settings.eqHz != 1000.f || model.settings.eqDb != 0.f || model.settings.eqQ != 1.f;
-    xml.setAttribute ("version", model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    xml.setAttribute ("version", fxRackSize(model.fxRack)>0?28:model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     if (model.hybrid.factoryId.isNotEmpty())
     {
         xml.setAttribute("hybridFactory", model.hybrid.factoryId);
@@ -85,6 +85,20 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         xml.setAttribute("hybridHigh", model.hybrid.high);
         xml.setAttribute("hybridCC", model.hybrid.cc);
         xml.setAttribute("hybridSwitch", model.hybrid.keyswitch);
+    }
+    if (fxRackSize(model.fxRack)>0)
+    {
+        StringArray slots;
+        for (std::size_t lane=0; lane<model.fxRack.size(); ++lane)
+            for (const auto& slot : model.fxRack[lane])
+            {
+                StringArray fields { String(static_cast<int>(lane)), fxSlotId(slot.kind), slot.bypassed?"1":"0" };
+                const auto spec=fxSlotParameters(slot.kind);
+                for (std::size_t i=0;i<spec.size();++i)
+                    fields.add(String(static_cast<double>(slot.values[i]),9));
+                slots.add(fields.joinIntoString(":"));
+            }
+        xml.setAttribute("fxRack",slots.joinIntoString(";"));
     }
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
@@ -291,13 +305,52 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
         const auto level=readHybrid("hybridLevel",-60,0,false), low=readHybrid("hybridLow",0,127,true),
                    high=readHybrid("hybridHigh",0,127,true), cc=readHybrid("hybridCC",-1,127,true),
                    key=readHybrid("hybridSwitch",-1,127,true);
-        if (xml->getIntAttribute("version") != 26 || obsidian::factoryPresetIndex(h.factoryId)<0
+        if (xml->getIntAttribute("version") < 26 || obsidian::factoryPresetIndex(h.factoryId)<0
             || !level || !low || !high || !cc || !key || *low>*high)
             return Result::fail("Invalid or unavailable Obsidian synth layer.");
         h.levelDb=float(*level); h.low=int(*low); h.high=int(*high); h.cc=int(*cc); h.keyswitch=int(*key);
     }
     else if (xml->getIntAttribute("version") == 26)
         return Result::fail("Hybrid preset is missing its Obsidian sound.");
+    if (xml->hasAttribute("fxRack"))
+    {
+        const auto raw=xml->getStringAttribute("fxRack");
+        if (xml->getIntAttribute("version")!=28 || raw.isEmpty() || raw.length()>20000)
+            return Result::fail("Invalid sampler effects rack.");
+        FxRack rack;
+        const auto slots=StringArray::fromTokens(raw,";",{});
+        if (slots.size()>static_cast<int>(rack.size()*maxFxSlotsPerLane))
+            return Result::fail("Too many sampler effects.");
+        for (const auto& row : slots)
+        {
+            const auto fields=StringArray::fromTokens(row,":",{});
+            if (fields.size()<3) return Result::fail("Invalid sampler effect slot.");
+            const auto lane=sfz::integer(fields[0].toStdString());
+            const auto kind=fxKindForId(fields[1].toStdString());
+            if (!lane || *lane<0 || *lane>=static_cast<int>(rack.size()) || !kind
+                || (fields[2]!="0" && fields[2]!="1"))
+                return Result::fail("Unknown sampler effect or lane.");
+            auto& chain=rack[static_cast<std::size_t>(*lane)];
+            if (chain.size()>=maxFxSlotsPerLane) return Result::fail("Too many effects in this sampler lane.");
+            auto slot=makeFxSlot(*kind);
+            slot.bypassed=fields[2]=="1";
+            const auto spec=fxSlotParameters(*kind);
+            if (fields.size()!=3+static_cast<int>(spec.size()))
+                return Result::fail("Invalid sampler effect parameter count.");
+            for (std::size_t i=0;i<spec.size();++i)
+            {
+                const auto value=sfz::number(fields[static_cast<int>(i)+3].toStdString());
+                if (!value || !std::isfinite(*value) || *value<spec[i].low-1e-6 || *value>spec[i].high+1e-6)
+                    return Result::fail("Invalid sampler effect parameter.");
+                slot.values[i]=jlimit(spec[i].low,spec[i].high,static_cast<float>(*value));
+            }
+            chain.push_back(slot);
+        }
+        if (!validFxRack(rack)) return Result::fail("Invalid sampler effects rack settings.");
+        model.fxRack=std::move(rack);
+    }
+    else if (xml->getIntAttribute("version")==28)
+        return Result::fail("Missing sampler effects rack.");
     auto& s = model.settings;
     s.attack = bounded (*xml, "attack", s.attack, 0, 10);
     s.decay = bounded (*xml, "decay", s.decay, 0, 10);
@@ -1182,6 +1235,17 @@ std::shared_ptr<obsidian::Runtime> Plugin::makeHybridRuntime(const HybridLayer& 
     if (obsidian::parsePatch(patch["preset"]["patch"],plan,warning).failed()) return {};
     auto runtime = std::make_shared<obsidian::Runtime>(plan,sampleRate);
     return runtime->valid() ? runtime : nullptr;
+}
+
+Result Plugin::editFxRack(FxRack rack)
+{
+    if (!validFxRack(rack)) return Result::fail("Invalid sampler effects rack.");
+    if (rack==model.fxRack) return Result::ok();
+    auto next=model;
+    next.fxRack=std::move(rack);
+    const auto previous=modelRevision;
+    change(std::move(next),true);
+    return modelRevision!=previous ? Result::ok() : Result::fail("Effects rack exceeds the native preset size limit.");
 }
 
 Result Plugin::editHybrid(HybridLayer layer)

@@ -173,3 +173,16 @@ Save a new sampler preset. The Obsidian factory sound is referenced by ID,
 not rendered into a WAV, and Studio and Standalone use the same preset.
 This first version hosts one factory synth layer; it does not edit the
 Obsidian graph or import user-made Obsidian patches.
+
+## Add effects inside an instrument
+
+Open **Sound → Effects**. Choose the Samples, Obsidian, or Instrument Output
+lane. Effects run in slot order; select a slot for parameters, then use its
+bypass and move buttons to compare different combinations. Apply changes to
+hear them and save the instrument to retain the three racks in the preset.
+
+For a violin hybrid, try **Resonant Filter → Studio Modulation (Chorus)**
+in Obsidian, leave Samples dry, then add a touch of **Studio Reverb** at
+Instrument Output. Each lane holds up to six serial effects. The rack does
+not render to or alter source recordings. Group-specific processing and
+parallel sends are separate from this first shared rack.

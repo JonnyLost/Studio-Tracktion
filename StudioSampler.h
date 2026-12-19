@@ -4,6 +4,7 @@
 #include <JuceHeader.h>
 #include "SamplerEngine.h"
 #include "ObsidianEngine.h"
+#include "SamplerFxRack.h"
 #include <mutex>
 #include "SampleSources.h"
 #include "StudioResources.h"
@@ -69,6 +70,7 @@ struct Instrument
     std::optional<std::array<float,2>> sourceStageHint; // normalized native x/depth; user opt-in placement
     Settings settings;
     HybridLayer hybrid;
+    FxRack fxRack;
     std::vector<SampleZone> zones;
     std::vector<InstrumentGroup> groups { {} };
 };
@@ -234,6 +236,7 @@ public:
         int sourceKey, int targetKey, Instrument&, juce::String& summary,
         std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr);
     juce::Result editHybrid(HybridLayer);
+    juce::Result editFxRack(FxRack);
     void undoMapping (bool redo);
     void editZone (int, const Zone&);
     juce::Result editZones (const std::vector<std::pair<int, Zone>>&);
