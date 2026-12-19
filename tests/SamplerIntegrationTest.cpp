@@ -859,6 +859,37 @@ Result run (const File& screenshots)
         return Result::fail ("version one preset migration with original velocity response");
     if (sampler->instrument().zones.size() != 2)
         return Result::fail ("preset fixture must contain two original zones after editor review");
+    {
+        const auto original=other->instrument();
+        FxRack rack;
+        for (auto kind:fxKinds)
+        {
+            FxRack single;
+            single[0].push_back(makeFxSlot(kind));
+            if (!validFxRack(single)) return Result::fail("native effect defaults must fit the sampler rack schema");
+        }
+        rack[0]={makeFxSlot(FxKind::filter),makeFxSlot(FxKind::saturation)};
+        rack[1]={makeFxSlot(FxKind::modulation),makeFxSlot(FxKind::delay)};
+        rack[2]={makeFxSlot(FxKind::reverb),makeFxSlot(FxKind::limiter)};
+        rack[0][0].values[1]=2000;
+        rack[1][1].bypassed=true;
+        rack[2][0].values[0]=35;
+        if (other->editFxRack(rack).failed()) return Result::fail("edit preset-owned sampler effects rack");
+        const auto rackFile=directory.getChildFile("Sound Lab rack.studiosampler");
+        if (other->savePreset(rackFile).failed() || other->loadPreset(rackFile).failed()
+            || other->instrument().fxRack!=rack)
+            return Result::fail("round-trip sampler rack order, routing, bypass and values");
+        auto invalid=rack; invalid[0][0].values[1]=0;
+        if (other->editFxRack(invalid).wasOk() || other->instrument().fxRack!=rack)
+            return Result::fail("reject invalid sampler effects without changing the current preset");
+        auto bad=XmlDocument::parse(rackFile);
+        if (!bad) return Result::fail("read sampler effects test preset");
+        bad->setAttribute("version",27);
+        const auto old=directory.getChildFile("Invalid Sound Lab rack.studiosampler");
+        if (!bad->writeTo(old) || other->loadPreset(old).wasOk() || other->instrument().fxRack!=rack)
+            return Result::fail("reject effects data in an older sampler schema");
+        other->commitImport(original,original.dirty);
+    }
     auto instrumentEq = sampler->instrument().settings;
     instrumentEq.eqHz = 730;
     instrumentEq.eqDb = -5;
@@ -940,6 +971,42 @@ Result run (const File& screenshots)
         if (difference(dry,hybrid,0,90*256)>1e-6f || difference(dry,hybrid,100*256,hybrid.size())<1e-4f
             || difference(dryOutside,hybridOutside,0,dryOutside.size())>1e-6f)
             return Result::fail("held-note CC synth fade and layer key-range isolation");
+        const LayerMix mix{-6.f,-.5f,.75f,.25f};
+        if (other->editLayerMix(mix).failed() || other->savePreset(hybridFile).failed()
+            || other->loadPreset(hybridFile).failed() || other->instrument().mix != mix
+            || other->instrument().hybrid.factoryId != layer.factoryId)
+            return Result::fail("persist the layer trims and stereo balances alongside the synth");
+        if (other->editLayerMix({0,0,0,1.1f}).wasOk() || other->instrument().mix != mix)
+            return Result::fail("reject out-of-range stereo balance without changing the instrument");
+        auto mix=other->instrument().mix;
+        mix.masterPan=1.f; mix.synthPan=.4f;
+        if(other->editLayerMix(mix).failed())return Result::fail("set hybrid output balance");
+        auto rack=other->instrument().fxRack;
+        rack[0].push_back(makeFxSlot(FxKind::filter));
+        rack[1].push_back(makeFxSlot(FxKind::equalizer));
+        rack[2].push_back(makeFxSlot(FxKind::compressor));
+        if(other->editFxRack(rack).failed())return Result::fail("set three hybrid effects lanes");
+        other->reset();
+        bool heardRight=false;
+        for(int block=0;block<180;++block)
+        {
+            AudioBuffer<float> audio(2,256);
+            for(int ch=0;ch<2;++ch)std::fill_n(audio.getWritePointer(ch),256,.25f);
+            te::MidiMessageArray events;
+            if(block==0)
+            {
+                events.addMidiMessage(MidiMessage::controllerEvent(1,1,127),0,{});
+                events.addMidiMessage(MidiMessage::noteOn(1,60,static_cast<uint8>(100)),0,{});
+            }
+            te::PluginRenderContext context(&audio,0,256,&events,0,{},true,false,false,false);
+            other->applyToBuffer(context);
+            for(int i=0;i<256;++i)
+            {
+                if(audio.getSample(0,i)!=.25f)return Result::fail("sampler rack processed unrelated host audio");
+                heardRight |= std::abs(audio.getSample(1,i)-.25f)>1.e-4f;
+            }
+        }
+        if(!heardRight)return Result::fail("hybrid rack and output pan muted both sides");
         other->deinitialise();
         other->commitImport(original,original.dirty);
     }

@@ -22,7 +22,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 26;
+constexpr int version = 28;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -76,7 +76,15 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         return std::any_of(fades.begin() + 1, fades.end(), [](const auto& fade) { return fade.number >= 0; });
     });
     const bool instrumentEq = model.settings.eqHz != 1000.f || model.settings.eqDb != 0.f || model.settings.eqQ != 1.f;
-    xml.setAttribute ("version", model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool hasLayerMix = model.mix != LayerMix{};
+    xml.setAttribute ("version", fxRackSize(model.fxRack)>0?28:hasLayerMix?27:model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    if (hasLayerMix)
+    {
+        xml.setAttribute("mixSamplesLevelDb", model.mix.samplesLevelDb);
+        xml.setAttribute("mixSamplesPan", model.mix.samplesPan);
+        xml.setAttribute("mixSynthPan", model.mix.synthPan);
+        xml.setAttribute("mixMasterPan", model.mix.masterPan);
+    }
     if (model.hybrid.factoryId.isNotEmpty())
     {
         xml.setAttribute("hybridFactory", model.hybrid.factoryId);
@@ -85,6 +93,20 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         xml.setAttribute("hybridHigh", model.hybrid.high);
         xml.setAttribute("hybridCC", model.hybrid.cc);
         xml.setAttribute("hybridSwitch", model.hybrid.keyswitch);
+    }
+    if (fxRackSize(model.fxRack)>0)
+    {
+        StringArray slots;
+        for (std::size_t lane=0; lane<model.fxRack.size(); ++lane)
+            for (const auto& slot : model.fxRack[lane])
+            {
+                StringArray fields { String(static_cast<int>(lane)), fxSlotId(slot.kind), slot.bypassed?"1":"0" };
+                const auto spec=fxSlotParameters(slot.kind);
+                for (std::size_t i=0;i<spec.size();++i)
+                    fields.add(String(static_cast<double>(slot.values[i]),9));
+                slots.add(fields.joinIntoString(":"));
+            }
+        xml.setAttribute("fxRack",slots.joinIntoString(";"));
     }
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
@@ -278,6 +300,21 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
         if(xml->getIntAttribute("version")<11||!x||!depth||*x< -1||*x>1||*depth<0||*depth>1)return Result::fail("Invalid source Stage position.");
         model.sourceStageHint=std::array<float,2>{float(*x),float(*depth)};
     }
+    if (xml->hasAttribute("mixSamplesLevelDb") || xml->hasAttribute("mixSamplesPan")
+        || xml->hasAttribute("mixSynthPan") || xml->hasAttribute("mixMasterPan"))
+    {
+        const auto readMix = [&](const char* attr, double lo, double hi) -> std::optional<double>
+        {
+            const auto value = sfz::number(xml->getStringAttribute(attr).toStdString());
+            if (!value || !std::isfinite(*value) || *value<lo || *value>hi) return {};
+            return value;
+        };
+        const auto level=readMix("mixSamplesLevelDb", -60, 12), samples=readMix("mixSamplesPan", -1, 1),
+                   synth=readMix("mixSynthPan", -1, 1), master=readMix("mixMasterPan", -1, 1);
+        if (xml->getIntAttribute("version") < 27 || !level || !samples || !synth || !master)
+            return Result::fail("Invalid sampler layer mix settings.");
+        model.mix = { float(*level), float(*samples), float(*synth), float(*master) };
+    }
     if (xml->hasAttribute("hybridFactory"))
     {
         auto& h = model.hybrid;
@@ -291,13 +328,52 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
         const auto level=readHybrid("hybridLevel",-60,0,false), low=readHybrid("hybridLow",0,127,true),
                    high=readHybrid("hybridHigh",0,127,true), cc=readHybrid("hybridCC",-1,127,true),
                    key=readHybrid("hybridSwitch",-1,127,true);
-        if (xml->getIntAttribute("version") != 26 || obsidian::factoryPresetIndex(h.factoryId)<0
+        if (xml->getIntAttribute("version") < 26 || obsidian::factoryPresetIndex(h.factoryId)<0
             || !level || !low || !high || !cc || !key || *low>*high)
             return Result::fail("Invalid or unavailable Obsidian synth layer.");
         h.levelDb=float(*level); h.low=int(*low); h.high=int(*high); h.cc=int(*cc); h.keyswitch=int(*key);
     }
     else if (xml->getIntAttribute("version") == 26)
         return Result::fail("Hybrid preset is missing its Obsidian sound.");
+    if (xml->hasAttribute("fxRack"))
+    {
+        const auto raw=xml->getStringAttribute("fxRack");
+        if (xml->getIntAttribute("version")!=28 || raw.isEmpty() || raw.length()>20000)
+            return Result::fail("Invalid sampler effects rack.");
+        FxRack rack;
+        const auto slots=StringArray::fromTokens(raw,";",{});
+        if (slots.size()>static_cast<int>(rack.size()*maxFxSlotsPerLane))
+            return Result::fail("Too many sampler effects.");
+        for (const auto& row : slots)
+        {
+            const auto fields=StringArray::fromTokens(row,":",{});
+            if (fields.size()<3) return Result::fail("Invalid sampler effect slot.");
+            const auto lane=sfz::integer(fields[0].toStdString());
+            const auto kind=fxKindForId(fields[1].toStdString());
+            if (!lane || *lane<0 || *lane>=static_cast<int>(rack.size()) || !kind
+                || (fields[2]!="0" && fields[2]!="1"))
+                return Result::fail("Unknown sampler effect or lane.");
+            auto& chain=rack[static_cast<std::size_t>(*lane)];
+            if (chain.size()>=maxFxSlotsPerLane) return Result::fail("Too many effects in this sampler lane.");
+            auto slot=makeFxSlot(*kind);
+            slot.bypassed=fields[2]=="1";
+            const auto spec=fxSlotParameters(*kind);
+            if (fields.size()!=3+static_cast<int>(spec.size()))
+                return Result::fail("Invalid sampler effect parameter count.");
+            for (std::size_t i=0;i<spec.size();++i)
+            {
+                const auto value=sfz::number(fields[static_cast<int>(i)+3].toStdString());
+                if (!value || !std::isfinite(*value) || *value<spec[i].low-1e-6 || *value>spec[i].high+1e-6)
+                    return Result::fail("Invalid sampler effect parameter.");
+                slot.values[i]=jlimit(spec[i].low,spec[i].high,static_cast<float>(*value));
+            }
+            chain.push_back(slot);
+        }
+        if (!validFxRack(rack)) return Result::fail("Invalid sampler effects rack settings.");
+        model.fxRack=std::move(rack);
+    }
+    else if (xml->getIntAttribute("version")==28)
+        return Result::fail("Missing sampler effects rack.");
     auto& s = model.settings;
     s.attack = bounded (*xml, "attack", s.attack, 0, 10);
     s.decay = bounded (*xml, "decay", s.decay, 0, 10);
@@ -1145,6 +1221,14 @@ void Plugin::publish (Instrument next)
     auto bank = std::make_unique<RenderBank>();
     bank->settings = next.settings;
     bank->hybrid = next.hybrid;
+    bank->mix = next.mix;
+    bank->rack = next.fxRack;
+    bank->rooms = prepareRackRoomPlans(bank->rack);
+    bank->outputDb = next.settings.gainDb;
+    const bool effectsEnabled = std::ranges::any_of(bank->rack,[](const auto& lane){return !lane.empty();});
+    bank->useMixer = effectsEnabled || bank->mix.samplesLevelDb!=0 || bank->mix.samplesPan!=0
+        || bank->mix.synthPan!=0 || bank->mix.masterPan!=0;
+    if (bank->useMixer) bank->settings.gainDb=0; // Shared master trim is after all three lanes.
     bank->sampleRevision = sampleRevision; bank->switchRevision = switchRevision;
     for (const auto& group : next.groups) { auto g = group.playback; g.id = group.id; bank->groups.push_back (g); }
     for (const auto& entry : next.zones) { auto z = entry.mapping; z.folder = entry.folder; bank->zones.push_back (std::move (z)); }
@@ -1156,6 +1240,13 @@ void Plugin::publish (Instrument next)
             bank->synth = current->synth;
         else
             bank->synth = makeHybridRuntime(bank->hybrid, hybridRate);
+        if (effectsEnabled)
+        {
+            if (current && current->effects && FxRackRuntime::compatible(current->rack,bank->rack))
+                bank->effects=current->effects;
+            else
+                bank->effects=std::make_shared<FxRackRuntime>(bank->rack,bank->rooms,hybridRate);
+        }
         publishRenderBank(std::move(bank));
     }
     model = std::move (next);
@@ -1165,6 +1256,22 @@ void Plugin::publish (Instrument next)
 
 void Plugin::publishRenderBank(std::unique_ptr<RenderBank> bank)
 {
+    rackLatency.store(bank->effects ? bank->effects->latencySamples()/hybridRate : 0.0,std::memory_order_relaxed);
+    std::array<double,3> tails {};
+    for(std::size_t lane=0;lane<bank->rack.size();++lane)
+        for(const auto& slot:bank->rack[lane])
+        {
+            if(slot.bypassed)continue;
+            if(slot.kind==FxKind::reverb && slot.values[0]>0) tails[lane]+=10.;
+            if(slot.kind==FxKind::delay)
+            {
+                const auto& v=slot.values;
+                const auto feedback=std::clamp(double(v[5])*.01,0.,.95);
+                const double seconds=v[9]>.5f?6.:std::max(v[3],v[4])*.001;
+                tails[lane]+=v[15]>.5f ? 120. : seconds*(feedback>.001?std::ceil(std::log(.001)/std::log(feedback))+1:1);
+            }
+        }
+    rackTail.store(std::min(120.,std::max(tails[0],tails[1])+tails[2]),std::memory_order_relaxed);
     published.store (bank.get());
     auto previous = std::move (current);
     current = std::move (bank);
@@ -1184,6 +1291,20 @@ std::shared_ptr<obsidian::Runtime> Plugin::makeHybridRuntime(const HybridLayer& 
     return runtime->valid() ? runtime : nullptr;
 }
 
+Result Plugin::editFxRack(FxRack rack)
+{
+    if (!validFxRack(rack)) return Result::fail("Invalid sampler effects rack.");
+    if (rack==model.fxRack) return Result::ok();
+    auto next=model;
+    next.fxRack=std::move(rack);
+    const auto previous=modelRevision;
+    const auto previousLatency=getLatencySeconds();
+    change(std::move(next),true);
+    if (previousLatency!=getLatencySeconds() && (edit.getTransport().isPlaying() || edit.getTransport().isRecording()))
+        edit.restartPlayback();
+    return modelRevision!=previous ? Result::ok() : Result::fail("Effects rack exceeds the native preset size limit.");
+}
+
 Result Plugin::editHybrid(HybridLayer layer)
 {
     if ((!layer.factoryId.isEmpty() && obsidian::factoryPresetIndex(layer.factoryId) < 0)
@@ -1195,6 +1316,21 @@ Result Plugin::editHybrid(HybridLayer layer)
     next.hybrid = std::move(layer);
     change(std::move(next),true);
     return Result::ok();
+}
+
+Result Plugin::editLayerMix(LayerMix mix)
+{
+    const auto inside=[](float value, float lo, float hi)
+    { return std::isfinite(value) && value>=lo && value<=hi; };
+    if (!inside(mix.samplesLevelDb,-60.f,12.f) || !inside(mix.samplesPan,-1.f,1.f)
+        || !inside(mix.synthPan,-1.f,1.f) || !inside(mix.masterPan,-1.f,1.f))
+        return Result::fail("Invalid layer level or pan.");
+    if (mix == model.mix) return Result::ok();
+    auto next = model;
+    next.mix = mix;
+    const auto before = changeCount();
+    change(std::move(next), true);
+    return changeCount()==before ? Result::fail("Couldn't save layer mix to the instrument.") : Result::ok();
 }
 
 Result Plugin::loadSample (const File& file, int replace)
@@ -3743,14 +3879,16 @@ void Plugin::initialise (const te::PluginInitialisationInfo& info)
         if (hybridRate != info.sampleRate)
         {
             hybridRate = info.sampleRate;
-            if (current && current->hybrid.factoryId.isNotEmpty())
+            if (current && (current->hybrid.factoryId.isNotEmpty() || current->effects))
             {
                 auto next = std::make_unique<RenderBank>(*current);
                 next->synth = makeHybridRuntime(next->hybrid, hybridRate);
+                if (next->effects) next->effects=std::make_shared<FxRackRuntime>(next->rack,next->rooms,hybridRate);
                 publishRenderBank(std::move(next));
             }
         }
     }
+    rackTempo=std::make_unique<te::tempo::Sequence>(edit.tempoSequence.getInternalSequence());
     hybridControllers.fill(0);
     needsReset.store(true,std::memory_order_relaxed);
     renderer.prepare (rate);
@@ -3759,6 +3897,7 @@ void Plugin::initialise (const te::PluginInitialisationInfo& info)
 
 void Plugin::deinitialise()
 {
+    rackTempo.reset();
     renderer.panic();
     renderer.publishMeters();
     readIndex.store (writeIndex.load());
@@ -3835,6 +3974,7 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
     const auto synthPanic = [&]
     {
         if (synth) synth->clear();
+        if (bank->effects) bank->effects->reset();
         hybridControllers.fill(0);
     };
     const auto synthMidi = [&](int status, int a, int b)
@@ -3915,15 +4055,51 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
     const auto size = context.bufferNumSamples;
     auto* left = audio->getWritePointer (0, start);
     auto* right = audio->getNumChannels() > 1 ? audio->getWritePointer (1, start) : nullptr;
+    const auto bpm = bank->effects && rackTempo ? rackTempo->getBpmAt(context.editTime.getStart()) : 120.0;
     const auto render = [&](int at, int frames)
     {
-        renderer.render(left+at,right?right+at:nullptr,frames,context.isRendering);
-        if (synth)
+        if (frames<=0) return;
+        const auto cc = bank->hybrid.cc<0 ? 1.f
+            : hybridControllers[static_cast<std::size_t>(bank->hybrid.cc)] / 127.f;
+        if (!bank->useMixer)
         {
-            const auto cc = bank->hybrid.cc<0 ? 1.f
-                : hybridControllers[static_cast<std::size_t>(bank->hybrid.cc)] / 127.f;
-            const auto level = std::pow(10.f,(bank->hybrid.levelDb+bank->settings.gainDb) / 20.f) * cc;
-            synth->render(left+at,right?right+at:nullptr,frames,level);
+            // Unmodified presets retain the original audio path, including mono choice.
+            renderer.render(left+at,right?right+at:nullptr,frames,context.isRendering);
+            if (synth) synth->render(left+at,right?right+at:nullptr,frames,
+                fx::dbGain(bank->hybrid.levelDb+bank->outputDb)*cc);
+            return;
+        }
+
+        // Rack effects never see pre-existing host audio. Fixed-size scratch also
+        // preserves the same event timing when the host changes block sizes.
+        constexpr int chunk=256;
+        std::array<float,chunk> sl,sr,ol,orr;
+        const float sampleLevel=fx::dbGain(bank->mix.samplesLevelDb);
+        const float synthLevel=fx::dbGain(bank->hybrid.levelDb)*cc;
+        const float masterLevel=fx::dbGain(bank->outputDb);
+        for(int offset=0;offset<frames;)
+        {
+            const int n=std::min(chunk,frames-offset);
+            std::fill_n(sl.data(),n,0.f);std::fill_n(sr.data(),n,0.f);
+            std::fill_n(ol.data(),n,0.f);std::fill_n(orr.data(),n,0.f);
+            renderer.render(sl.data(),sr.data(),n,context.isRendering);
+            if(synth)synth->render(ol.data(),orr.data(),n,synthLevel);
+            balanceStereo(sl.data(),sr.data(),n,sampleLevel,bank->mix.samplesPan);
+            balanceStereo(ol.data(),orr.data(),n,1.f,bank->mix.synthPan);
+            if(bank->effects)
+            {
+                bank->effects->process(bank->rack,bank->rooms,0,sl.data(),sr.data(),n,bpm);
+                bank->effects->process(bank->rack,bank->rooms,1,ol.data(),orr.data(),n,bpm);
+            }
+            for(int i=0;i<n;++i){sl[i]+=ol[i];sr[i]+=orr[i];}
+            if(bank->effects)bank->effects->process(bank->rack,bank->rooms,2,sl.data(),sr.data(),n,bpm);
+            balanceStereo(sl.data(),sr.data(),n,masterLevel,bank->mix.masterPan);
+            for(int i=0;i<n;++i)
+            {
+                if(right){left[at+offset+i]+=sl[i];right[at+offset+i]+=sr[i];}
+                else left[at+offset+i]+=.5f*(sl[i]+sr[i]);
+            }
+            offset+=n;
         }
     };
     int offset = 0;

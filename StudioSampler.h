@@ -4,6 +4,7 @@
 #include <JuceHeader.h>
 #include "SamplerEngine.h"
 #include "ObsidianEngine.h"
+#include "SamplerEffectsDsp.h"
 #include <mutex>
 #include "SampleSources.h"
 #include "StudioResources.h"
@@ -60,6 +61,13 @@ struct HybridLayer
     int low = 0, high = 127, cc = -1, keyswitch = -1;
 };
 
+struct LayerMix
+{
+    float samplesLevelDb = 0.f;
+    float samplesPan = 0.f, synthPan = 0.f, masterPan = 0.f;
+    bool operator== (const LayerMix&) const = default;
+};
+
 struct Instrument
 {
     juce::String name { "Studio Sampler" }, preset;
@@ -69,6 +77,8 @@ struct Instrument
     std::optional<std::array<float,2>> sourceStageHint; // normalized native x/depth; user opt-in placement
     Settings settings;
     HybridLayer hybrid;
+    LayerMix mix;
+    FxRack fxRack;
     std::vector<SampleZone> zones;
     std::vector<InstrumentGroup> groups { {} };
 };
@@ -151,6 +161,8 @@ public:
     bool takesMidiInput() override { return true; }
     bool producesAudioWhenNoAudioInput() override { return true; }
     bool noTail() override { return false; }
+    double getTailLength() const override { return rackTail.load(std::memory_order_relaxed); }
+    double getLatencySeconds() override { return rackLatency.load(std::memory_order_relaxed); }
     bool canBeAddedToClip() override { return false; }
     bool canBeAddedToRack() override { return false; }
     int getNumOutputChannelsGivenInputs (int n) override { return juce::jmax (2, n); }
@@ -234,6 +246,8 @@ public:
         int sourceKey, int targetKey, Instrument&, juce::String& summary,
         std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr);
     juce::Result editHybrid(HybridLayer);
+    juce::Result editLayerMix(LayerMix);
+    juce::Result editFxRack(FxRack);
     void undoMapping (bool redo);
     void editZone (int, const Zone&);
     juce::Result editZones (const std::vector<std::pair<int, Zone>>&);
@@ -268,12 +282,20 @@ private:
     struct RenderBank : Bank
     {
         HybridLayer hybrid;
+        LayerMix mix;
+        FxRack rack;
+        FxRoomPlans rooms;
         std::shared_ptr<obsidian::Runtime> synth;
+        std::shared_ptr<FxRackRuntime> effects;
+        float outputDb=-9.f;
+        bool useMixer=false;
     };
     void publishRenderBank(std::unique_ptr<RenderBank>);
     static std::shared_ptr<obsidian::Runtime> makeHybridRuntime(const HybridLayer&, double);
     std::mutex bankWriter;
     double hybridRate = 44100.0;
+    std::atomic<double> rackLatency {0.0}, rackTail {0.0};
+    std::unique_ptr<tracktion::tempo::Sequence> rackTempo;
     std::array<int,128> hybridControllers {}; // Render thread only.
     Engine renderer;
     double rate = 44100;
