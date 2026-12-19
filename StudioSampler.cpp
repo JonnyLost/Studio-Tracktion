@@ -3280,6 +3280,236 @@ Result Plugin::loadPreset (const File& file)
     if (result.wasOk()) change (std::move (next), false);
     return result;
 }
+std::vector<Plugin::ArticulationChoice> Plugin::articulationChoices (const Instrument& source)
+{
+    std::vector<ArticulationChoice> result;
+    GroupMask nonempty;
+    for (const auto& z : source.zones)
+        if (isPositiveAndBelow(z.folder, maxGroups)) nonempty.set(static_cast<std::size_t>(z.folder));
+    for (int note = 0; note < 128; ++note)
+    {
+        StringArray names;
+        for (const auto& group : source.groups)
+        {
+            const auto& p = group.playback;
+            if (p.trigger == GroupTrigger::keyswitch && note >= p.key && note <= jmax(p.key, p.keyHigh)
+                && isPositiveAndBelow(group.id, maxGroups) && nonempty.test(static_cast<std::size_t>(group.id)))
+                names.addIfNotAlreadyThere(group.name);
+        }
+        if (!names.isEmpty()) result.push_back({ note, names.joinIntoString(" / ") });
+    }
+    if (result.empty() && !source.zones.empty()) result.push_back({ -1, source.name + " (all groups)" });
+    return result;
+}
+
+std::vector<int> Plugin::articulationNotes (const Instrument& destination, const Instrument& source)
+{
+    std::bitset<128> unavailable;
+    for (auto instrument : { &destination, &source })
+        for (const auto& z : instrument->zones)
+            for (int i = jmax(0, z.mapping.low); i <= jmin(127, z.mapping.high); ++i)
+                unavailable.set(static_cast<std::size_t>(i));
+    for (const auto& g : destination.groups)
+    {
+        const auto& p = g.playback;
+        if (p.trigger != GroupTrigger::keyswitch) continue;
+        const int lo = p.switchLow < 0 ? p.key : p.switchLow;
+        const int hi = p.switchHigh < 0 ? jmax(p.key, p.keyHigh) : p.switchHigh;
+        for (int i = jmax(0, lo); i <= jmin(127, hi); ++i) unavailable.set(static_cast<std::size_t>(i));
+    }
+    std::vector<int> result;
+    for (int i = 0; i < 128; ++i)
+        if (!unavailable.test(static_cast<std::size_t>(i))) result.push_back(i);
+    return result;
+}
+
+Result Plugin::readArticulationSource (const File& file, Instrument& source)
+{
+    if (!file.hasFileExtension("studiosampler") || !file.existsAsFile())
+        return Result::fail("Choose a converted Studio instrument (.studiosampler).");
+    if (file.getSize() > maxPresetBytes) return Result::fail("Studio Sampler preset exceeds the size limit.");
+    return readInstrumentDocument(file.loadFileAsString(), file.getParentDirectory(), source);
+}
+
+Result Plugin::prepareArticulationImport (const Instrument& destination, const Instrument& source,
+    int sourceKey, int targetKey, Instrument& result, String& summary, std::atomic<bool>* cancelled,
+    std::atomic<int>* progress)
+{
+    const auto choices = articulationChoices(source);
+    const auto choice = std::ranges::find_if(choices, [=](const auto& c) { return c.key == sourceKey; });
+    if (choice == choices.end()) return Result::fail("Choose a playable source articulation.");
+    const auto notes = articulationNotes(destination, source);
+    if (std::find(notes.begin(), notes.end(), targetKey) == notes.end())
+        return Result::fail("That keyswitch conflicts with an existing switch or a playable note.");
+    if (!destination.zones.empty() && destination.settings.pedalMode != source.settings.pedalMode)
+        return Result::fail("The presets use different pedal modes. Match their pedal behavior before combining them.");
+    if (!destination.zones.empty() && (source.settings.pedalMode == PedalMode::piano ||
+        source.settings.pedalMode == PedalMode::liveLayers))
+        return Result::fail("Piano and live-layer pedal instruments cannot safely share one articulation preset yet.");
+
+    const auto withSwitch = [] (Group& group, int note, int defaultNote)
+    {
+        if (group.trigger == GroupTrigger::controller)
+        {
+            const CcCondition cc { group.controller, group.ccLow, group.ccHigh };
+            const auto count = static_cast<std::size_t>(group.extraCcCount);
+            if (std::find(group.extraCc.begin(), group.extraCc.begin() + count, cc) == group.extraCc.begin() + count)
+            {
+                if (group.extraCcCount >= maxAdditionalConditions) return false;
+                group.extraCc[count] = cc;
+                ++group.extraCcCount;
+            }
+        }
+        group.trigger = GroupTrigger::keyswitch;
+        group.key = note; group.keyHigh = -1;
+        group.switchLow = -1; group.switchHigh = -1;
+        group.switchDefault = defaultNote;
+        return validGroup(group);
+    };
+    if (source.settings.pedalMode == PedalMode::liveLayers || source.settings.pedalMode == PedalMode::piano)
+        return Result::fail("This specialized pedal mode cannot become a keyswitch without changing its playback behavior.");
+
+    Instrument next = destination;
+    if (destination.zones.empty())
+    {
+        next.name = source.name;
+        next.settings = source.settings;
+    }
+    // Put an existing non-keyswitch instrument on a separate switch so the
+    // incoming articulation replaces it instead of silently layering on top.
+    int baseKey = -1;
+    const bool destinationKeyed = std::ranges::any_of(destination.groups, [] (const auto& g)
+        { return g.playback.trigger == GroupTrigger::keyswitch; });
+    if (!destination.zones.empty() && !destinationKeyed)
+    {
+        for (int note : notes) if (note != targetKey) { baseKey = note; break; }
+        if (baseKey < 0) return Result::fail("There is no free keyswitch for the original sound.");
+        for (auto& g : next.groups)
+            if (!withSwitch(g.playback, baseKey, baseKey))
+                return Result::fail("An original group has too many CC conditions to add a keyswitch.");
+    }
+    const auto isIncluded = [=] (const InstrumentGroup& g)
+    {
+        const auto& p = g.playback;
+        return p.trigger != GroupTrigger::keyswitch
+            || (sourceKey >= p.key && sourceKey <= jmax(p.key, p.keyHigh));
+    };
+    std::map<int,int> folders;
+    std::set<int> usedFolders, sequences, chokes, polyphony;
+    for (const auto& g : next.groups) usedFolders.insert(g.id);
+    for (const auto& z : next.zones)
+    {
+        sequences.insert(z.mapping.group);
+        chokes.insert(z.mapping.chokeGroup); chokes.insert(z.mapping.offBy);
+        polyphony.insert(z.mapping.sfz.sourcePolyGroup);
+    }
+    StringArray importedNames;
+    for (auto g : source.groups)
+    {
+        if (!isIncluded(g) || !std::ranges::any_of(source.zones, [&] (const auto& z) { return z.folder == g.id; }))
+            continue;
+        if (g.playback.solo || std::ranges::any_of(destination.groups, [] (const auto& x) { return x.playback.solo; }))
+            return Result::fail("Turn off solo in both instruments before combining them.");
+        int id = 0;
+        while (id < maxGroups && usedFolders.contains(id)) ++id;
+        if (id == maxGroups) return Result::fail("Not enough free articulation groups.");
+        folders.emplace(g.id, id); usedFolders.insert(id);
+        g.id = g.playback.id = id;
+        if (!withSwitch(g.playback, targetKey, destination.zones.empty() ? targetKey : -1))
+            return Result::fail("A source group has too many CC conditions to add a keyswitch.");
+        importedNames.addIfNotAlreadyThere(g.name);
+        next.groups.push_back(std::move(g));
+    }
+    if (folders.empty()) return Result::fail("No source sample zones belong to that articulation.");
+
+    std::set<int> externalSeq, externalChoke, externalPoly;
+    for (const auto& entry : source.zones)
+        if (!folders.contains(entry.folder))
+        {
+            const auto& z = entry.mapping;
+            externalSeq.insert(z.group); externalChoke.insert(z.chokeGroup); externalChoke.insert(z.offBy);
+            externalPoly.insert(z.sfz.sourcePolyGroup);
+        }
+
+    const auto remap = [] (int old, std::set<int>& used, std::map<int,int>& moved, int limit)
+    {
+        if (old <= 0) return old;
+        if (auto found = moved.find(old); found != moved.end()) return found->second;
+        int fresh = 1;
+        while (fresh < limit && used.contains(fresh)) ++fresh;
+        if (used.contains(fresh)) return -1;
+        used.insert(fresh); moved.emplace(old, fresh); return fresh;
+    };
+    std::map<int,int> newSequences, newChokes, newPolyphony;
+    for (auto entry : source.zones)
+    {
+        if (cancelled && cancelled->load()) return Result::fail("Import cancelled.");
+        auto where = folders.find(entry.folder);
+        if (where == folders.end()) continue;
+        if (next.zones.size() == maxZones) return Result::fail("Not enough free sample zones.");
+        auto& z = entry.mapping;
+        if ((z.group && externalSeq.contains(z.group)) ||
+            (z.chokeGroup && externalChoke.contains(z.chokeGroup)) || (z.offBy && externalChoke.contains(z.offBy)) ||
+            (z.sfz.sourcePolyGroup && externalPoly.contains(z.sfz.sourcePolyGroup)))
+            return Result::fail("This articulation shares sequence, choke or voice-limit rules with unselected groups.");
+        if (!destination.zones.empty() && (z.sfz.pianoControls ||
+             (z.sourceOffsetDepth && destination.settings.sourceOffsetOverride != source.settings.sourceOffsetOverride)))
+            return Result::fail("Some source zones depend on instrument-wide controls that differ from the destination.");
+        if (destinationKeyed)
+            for (const auto& prior : destination.zones)
+                if (prior.mapping.low <= z.high && z.low <= prior.mapping.high)
+                {
+                    auto original = std::ranges::find_if(destination.groups, [&](const auto& g) { return g.id == prior.folder; });
+                    if (original != destination.groups.end() && original->playback.trigger != GroupTrigger::keyswitch)
+                        return Result::fail("An overlapping destination group has no keyswitch. Assign it one before importing.");
+                }
+        if (!destination.zones.empty())
+        {
+            const auto& a = destination.settings;
+            const auto& b = source.settings;
+            if (a.semitones != b.semitones || (!z.sfz.sourceBend && a.bendRange != b.bendRange))
+                return Result::fail("The source relies on a different instrument-wide tuning or bend range.");
+            if (!z.sfz.enabled && (a.attack != b.attack || a.decay != b.decay || a.sustain != b.sustain || a.release != b.release))
+                return Result::fail("A source zone relies on a different instrument-wide amp envelope.");
+        }
+        z.group = remap(z.group, sequences, newSequences, maxSequences);
+        z.chokeGroup = remap(z.chokeGroup, chokes, newChokes, std::numeric_limits<int>::max());
+        z.offBy = remap(z.offBy, chokes, newChokes, std::numeric_limits<int>::max());
+        z.sfz.sourcePolyGroup = remap(z.sfz.sourcePolyGroup, polyphony, newPolyphony, std::numeric_limits<int>::max());
+        if (z.group < 0 || z.chokeGroup < 0 || z.offBy < 0 || z.sfz.sourcePolyGroup < 0)
+            return Result::fail("Not enough free sequence or voice-rule IDs.");
+        z.folder = entry.folder = where->second;
+        next.zones.push_back(std::move(entry));
+    }
+    next.compactStreaming = next.compactStreaming || source.compactStreaming;
+    const auto first = destination.zones.size();
+    prepareSamples(next, destination, cancelled);
+    if (progress) progress->store(100);
+    if (cancelled && cancelled->load()) return Result::fail("Import cancelled.");
+    for (std::size_t i = first; i < next.zones.size(); ++i)
+    {
+        const auto& entry = next.zones[i];
+        if (!entry.mapping.sample || entry.problem.isNotEmpty() || !entry.file.existsAsFile())
+            return Result::fail("Could not load source recording: " + entry.file.getFileName() +
+                (entry.problem.isNotEmpty() ? "\n" + entry.problem : String()));
+    }
+    next.preset.clear(); next.dirty = true;
+    next.sourceLibrary.clear(); next.sourceInstrument.clear(); // A new composite, not a registered original.
+    next.name = (next.name + " + " + choice->name).substring(0, 120);
+    const auto encoded = encode(next, File(), true);
+    if (encoded.toString(XmlElement::TextFormat().singleLine()).getNumBytesAsUTF8() > presetByteLimit(encoded))
+        return Result::fail("The combined instrument exceeds the preset size limit.");
+    summary = "Import " + String(static_cast<int>(next.zones.size() - first)) + " sample zones in "
+        + String(static_cast<int>(folders.size())) + " groups from " + source.name
+        + " on MIDI keyswitch " + String(targetKey) + ".\n\n"
+        + importedNames.joinIntoString(", ") + "\n\n";
+    if (baseKey >= 0) summary += "The original sound stays the default on MIDI keyswitch " + String(baseKey) + ".\n\n";
+    summary += "Existing WAVs stay in place. The destination's instrument-wide sound and output settings stay in effect. "
+        "Use Save as a new preset to leave both originals untouched.";
+    result = std::move(next);
+    return Result::ok();
+}
+
 Result Plugin::preparePreset (const File& file, const Instrument& cache, Instrument& next, std::atomic<bool>* cancelled)
 {
     if (file.getSize() > maxPresetBytes) return Result::fail ("Studio Sampler preset exceeds the size limit.");

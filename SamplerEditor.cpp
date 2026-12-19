@@ -141,7 +141,7 @@ private:
 class ImportProposal final : public Component
 {
 public:
-    ImportProposal (std::shared_ptr<Instrument> model, String summary, int firstZone, std::function<void()> commit, bool sfzImport = false)
+    ImportProposal (std::shared_ptr<Instrument> model, String summary, int firstZone, std::function<void()> commit, bool sfzImport = false, bool appendArticulation = false)
         : proposal (std::move (model)), readOnlyMapping (sfzImport)
     {
         setLookAndFeel (&look);
@@ -172,7 +172,7 @@ public:
         {
             zones.setVisible (false);
             for (int i = 0; i < 5; ++i) { labels[i].setVisible (false); values[i].setVisible (false); }
-            accept.setButtonText ("Replace instrument");
+            accept.setButtonText (appendArticulation ? "Add articulation" : "Replace instrument");
         }
         addAndMakeVisible (accept); addAndMakeVisible (cancel);
         accept.onClick = [this, commit] { commit(); close(); };
@@ -497,7 +497,7 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     addAndMakeVisible(viewBadge); viewBadge.setColour(Label::textColourId,Colour(0xffc6a47a));
     limits.setSizeLimits (460, 320, 3840, 2160);
     limits.setMinimumOnscreenAmounts (0x10000, 30, 28, 30);
-    for (Component* c : std::initializer_list<Component*> { &name, &preset, &loadPreset, &savePreset, &audition,
+    for (Component* c : std::initializer_list<Component*> { &importArticulation, &name, &preset, &loadPreset, &savePreset, &audition,
              &play, &basic, &build, &mapping, &groups, &loops, &advanced, &keyboard, &viewport, &cancelImport, &helpButton })
         addAndMakeVisible (*c);
 
@@ -530,10 +530,12 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
         button->setColour (TextButton::buttonOnColourId, colours::selected);
         button->setWantsKeyboardFocus (true);
     }
-    for (auto* b : { &groups, &duplicate, &undo, &redo, &addGroup, &copyGroup, &deleteGroup, &moveGroup })
+    for (auto* b : { &groups, &duplicate, &undo, &redo, &addGroup, &copyGroup, &importArticulation, &deleteGroup, &moveGroup })
     { b->setTitle (b->getButtonText()); b->setTooltip (b->getButtonText()); }
     moveGroup.setTooltip ("Move the selected zone(s) into the group selected in the list. Group membership does not mute layers.");
     deleteGroup.setTooltip ("Delete this organizational group and move its zones into a remaining group.");
+    importArticulation.setTooltip("Add a programmed articulation from another .studiosampler preset.");
+    importArticulation.onClick = [this] { chooseArticulationSource(); };
     copyGroup.setTooltip ("Duplicate this group's zones, sharing decoded samples without editing recordings.");
     undo.setTooltip ("Undo the last project edit, including sampler mapping changes.");
     redo.setTooltip ("Redo the last undone project edit.");
@@ -1501,7 +1503,7 @@ void Editor::refresh()
     mapping.setToggleState (page == Page::mapping, dontSendNotification);
     groups.setToggleState (page == Page::groups, dontSendNotification);
     const bool grouping = page == Page::groups;
-    for (Component* c : std::initializer_list<Component*> { &groupList, &groupName, &addGroup, &copyGroup, &deleteGroup, &moveGroup, &groupRows }) c->setVisible (grouping);
+    for (Component* c : std::initializer_list<Component*> { &groupList, &groupName, &addGroup, &copyGroup, &importArticulation, &deleteGroup, &moveGroup, &groupRows }) c->setVisible (grouping);
     for (Component* c : std::initializer_list<Component*> { &duplicate, &undo, &redo }) c->setVisible (page == Page::mapping || grouping);
     groupRows.updateContent();
     const int gid = groupList.getSelectedId();
@@ -1963,7 +1965,7 @@ void Editor::resized()
             graph.removeFromLeft(gap);
             groupList.setVisible(false);
             groupName.setBounds(left.removeFromTop(button)); left.removeFromTop(gap);
-            for (auto* action : { &moveGroup, &deleteGroup, &copyGroup, &addGroup })
+            for (auto* action : { &moveGroup, &deleteGroup, &copyGroup, &importArticulation, &addGroup })
             { action->setBounds(left.removeFromBottom(button)); left.removeFromBottom(gap); }
             groupRows.setBounds(left);
             auto properties = wide ? graph.removeFromRight(m.span(220)) : content.removeFromTop(groupPropsHeight);
@@ -2127,7 +2129,7 @@ void Editor::resized()
         auto row = content.removeFromTop (button);
         put (row, groupList, width / 2 - gap); put (row, groupName, width / 2 - gap);
         content.removeFromTop (gap); row = content.removeFromTop (button);
-        put (row, addGroup, width / 4 - gap); put (row, copyGroup, width / 4 - gap); put (row, deleteGroup, width / 4 - gap); put (row, moveGroup, width / 4 - gap);
+        put (row, addGroup, width / 5 - gap); put (row, copyGroup, width / 5 - gap); put (row, importArticulation, width / 5 - gap); put (row, deleteGroup, width / 5 - gap); put (row, moveGroup, width / 5 - gap);
         content.removeFromTop (gap);
     }
     if (sampleList)
@@ -2581,6 +2583,11 @@ void Editor::choose (bool presetFile, bool save, bool replace)
                     safe->setStatus ("An existing preset has that name. Select the .studiosampler file to replace it.");
                     return;
                 }
+                if (save && safe->saveCompositeAsNew && destination.existsAsFile())
+                {
+                    safe->setStatus ("Choose a new preset filename for the combined instrument.");
+                    return;
+                }
                 if (! save) { safe->startImport ({ file }, false, -1, true); return; }
                 if (safe->authoringLibrary != File())
                 {
@@ -2592,6 +2599,7 @@ void Editor::choose (bool presetFile, bool save, bool replace)
                         }
                 }
                 const auto result = safe->plugin.savePreset (destination);
+                if (result.wasOk()) safe->saveCompositeAsNew = false;
                 if (result.wasOk() && ! save) safe->selection = safe->initialZone();
                 safe->refresh();
                 if (result.failed()) safe->setStatus (result.getErrorMessage());
@@ -2665,19 +2673,24 @@ void Editor::startImport (Array<File> files, bool automatic, int replace, bool p
 void Editor::finishImport()
 {
     if (! importTask) return;
-    preset.setText (importTask->soundBank && importTask->bankProgram < 0 ? "Reading bank catalog..." : "Preparing recordings: " + String (importTask->progress.load()) + "%", dontSendNotification);
+    preset.setText (importTask->articulationPhase == 1 ? "Reading source articulations..." :
+        importTask->articulationPhase == 2 ? "Preparing the combined instrument..." : importTask->soundBank && importTask->bankProgram < 0 ? "Reading bank catalog..." : "Preparing recordings: " + String (importTask->progress.load()) + "%", dontSendNotification);
     if (! importTask->done.load (std::memory_order_acquire)) return;
     auto task = std::move (importTask);
     cancelImport.setVisible (false);
     if (task->cancelled.load() || task->error.isNotEmpty())
     {
         refresh(); setStatus (task->cancelled.load() ? "Import cancelled; instrument unchanged." : task->error);
-        if ((task->sfz || task->soundBank || task->exs || task->xmlInstrument) && ! task->cancelled.load() && task->error.isNotEmpty())
+        if ((task->sfz || task->soundBank || task->exs || task->xmlInstrument || task->articulationPhase) && ! task->cancelled.load() && task->error.isNotEmpty())
             AlertWindow::showAsync (MessageBoxOptions().withTitle ("Instrument import could not complete")
                 .withMessage (task->error.substring (0, 5000)).withButton ("OK", 1), nullptr);
         return;
     }
     if (task->revision != plugin.changeCount()) { refresh(); setStatus ("Instrument changed during import. Import again to make a fresh proposal."); return; }
+    if (task->articulationPhase == 1)
+    {
+        refresh(); chooseArticulation(std::move(task->proposal), task->revision); return;
+    }
     if (task->soundBank && (task->bankFile.getSize() != task->bankSize
         || task->bankFile.getLastModificationTime().toMilliseconds() != task->bankTime))
     { refresh(); setStatus ("Bank changed during import. Reopen the catalog."); return; }
@@ -2689,27 +2702,136 @@ void Editor::finishImport()
         plugin.commitImport (std::move (task->proposal), ! task->preset);
         selection = replaced >= 0 ? replaced : initialZone();
         selectedZones = { selection };
-        if (task->preset) setPage (Page::perform); else refresh();
+        if (task->preset) { saveCompositeAsNew = false; setPage (Page::perform); } else refresh();
         return;
     }
     auto proposal = std::make_shared<Instrument> (std::move (task->proposal));
     const auto summary = task->summary; const auto revision = task->revision;
     const auto safe = Component::SafePointer<Editor> (this);
     DialogWindow::LaunchOptions dialog;
-    dialog.dialogTitle = task->xmlInstrument ? "Review sample instrument conversion - confirm replacement" : task->exs ? "Review EXS24 conversion - confirm replacement" : task->soundBank ? "Review sound bank conversion - confirm replacement" : task->sfz ? "Review SFZ conversion - confirm replacement" : "Review and revise mapping - C4 = MIDI 60";
+    dialog.dialogTitle = task->articulationPhase ? "Review articulation import" : task->xmlInstrument ? "Review sample instrument conversion - confirm replacement" : task->exs ? "Review EXS24 conversion - confirm replacement" : task->soundBank ? "Review sound bank conversion - confirm replacement" : task->sfz ? "Review SFZ conversion - confirm replacement" : "Review and revise mapping - C4 = MIDI 60";
     dialog.dialogBackgroundColour = colours::panel;
     dialog.useNativeTitleBar = true; dialog.resizable = true; dialog.componentToCentreAround = this;
     const auto media = task->bankMedia;
     const bool convertedInstrument = task->sfz || task->soundBank || task->exs || task->xmlInstrument;
-    dialog.content.setOwned (new ImportProposal (proposal, summary, task->first, [safe, proposal, revision, summary, media, convertedInstrument]
+    const bool appendArticulation = task->articulationPhase == 2;
+    dialog.content.setOwned (new ImportProposal (proposal, summary, task->first, [safe, proposal, revision, summary, media, convertedInstrument, appendArticulation]
     {
         if (! safe) return;
         if (safe->plugin.changeCount() != revision) { safe->setStatus ("Instrument changed. Import again to make a fresh proposal."); return; }
         if (media) media->keep = true;
+        if (appendArticulation)
+        {
+            const int appended = static_cast<int>(safe->plugin.instrument().zones.size());
+            safe->plugin.commitImport(std::move(*proposal));
+            safe->saveCompositeAsNew = true;
+            safe->selection = appended; safe->selectedZones = { appended };
+            safe->setPage(Page::groups);
+            safe->setStatus("Articulation added. Save with a new preset name.");
+            return;
+        }
+        if (convertedInstrument) safe->saveCompositeAsNew = false;
         safe->plugin.commitImport (std::move (*proposal)); safe->selection = safe->initialZone(); safe->selectedZones = { safe->selection }; safe->setPage (convertedInstrument ? Page::perform : Page::mapping); safe->setStatus (convertedInstrument ? "Instrument loaded. Compatibility report reviewed." : summary);
-    }, task->sfz || task->soundBank || task->exs || task->xmlInstrument));
+    }, convertedInstrument || appendArticulation, appendArticulation));
     refresh(); importReview = dialog.launchAsync();
 }
+void Editor::chooseArticulationSource()
+{
+    if (chooser || importTask || importReview) return;
+    const auto safe = Component::SafePointer<Editor>(this);
+    const auto revision = plugin.changeCount();
+    chooser = std::make_unique<FileChooser>("Choose the source Studio instrument", File(),
+                                           "*.studiosampler", true, false, this);
+    chooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
+        [safe, revision](const FileChooser& dialog)
+    {
+        const auto file = dialog.getResult();
+        MessageManager::callAsync([safe, revision, file]
+        {
+            if (!safe) return;
+            safe->chooser.reset();
+            if (file == File() || safe->importTask || safe->importReview) return;
+            if (revision != safe->plugin.changeCount())
+            { safe->setStatus("Destination changed; reopen the source preset."); return; }
+            safe->importTask = std::make_unique<ImportTask>();
+            auto* task = safe->importTask.get();
+            task->articulationPhase = 1; task->revision = revision;
+            task->worker = std::thread([task, file]
+            {
+                const auto result = Plugin::readArticulationSource(file, task->proposal);
+                if (result.failed()) task->error = result.getErrorMessage();
+                task->done.store(true, std::memory_order_release);
+            });
+            safe->cancelImport.setVisible(true); safe->resized();
+        });
+    });
+}
+
+void Editor::chooseArticulation (Instrument source, unsigned revision)
+{
+    auto choices = Plugin::articulationChoices(source);
+    if (choices.empty()) { setStatus("The source preset has no playable zones."); return; }
+    auto shared = std::make_shared<const Instrument>(std::move(source));
+    if (choices.size() == 1)
+    { chooseArticulationSwitch(std::move(shared), choices.front().key, revision); return; }
+    PopupMenu menu;
+    menu.addSectionHeader("Source articulation");
+    for (const auto& choice : choices)
+        menu.addItem(choice.key + 2, choice.name + "  [MIDI " + String(choice.key) + "]");
+    const auto safe = Component::SafePointer<Editor>(this);
+    menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&importArticulation),
+        [safe, shared, revision](int id)
+        {
+            if (safe && id > 0) safe->chooseArticulationSwitch(shared, id - 2, revision);
+        });
+}
+
+void Editor::chooseArticulationSwitch (std::shared_ptr<const Instrument> source, int sourceKey, unsigned revision)
+{
+    if (revision != plugin.changeCount() || importTask || importReview) return;
+    const auto notes = Plugin::articulationNotes(plugin.instrument(), *source);
+    if (notes.empty()) { setStatus("No unused keyswitch note is outside the playable ranges."); return; }
+    PopupMenu menu;
+    menu.addSectionHeader("Destination keyswitch (MIDI note)");
+    for (int octave = 0; octave <= 10; ++octave)
+    {
+        PopupMenu bucket;
+        for (int note : notes)
+            if (note / 12 == octave)
+            {
+                auto label = MidiMessage::getMidiNoteName(note, true, true, 4) + " (" + String(note) + ")";
+                if (note == sourceKey) label += " - source note";
+                bucket.addItem(note + 1, label);
+            }
+        if (bucket.getNumItems() > 0)
+            menu.addSubMenu("Octave " + String(octave - 1), bucket);
+    }
+    const auto safe = Component::SafePointer<Editor>(this);
+    menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&importArticulation),
+        [safe, source, sourceKey, revision](int id)
+        {
+            if (safe && id > 0) safe->startArticulationCombination(source, sourceKey, id - 1, revision);
+        });
+}
+
+void Editor::startArticulationCombination (std::shared_ptr<const Instrument> source, int sourceKey, int targetKey, unsigned revision)
+{
+    if (revision != plugin.changeCount() || importTask || importReview) return;
+    auto original = plugin.instrument();
+    importTask = std::make_unique<ImportTask>();
+    auto* task = importTask.get();
+    task->articulationPhase = 2; task->revision = revision;
+    task->first = static_cast<int>(original.zones.size());
+    task->worker = std::thread([task, source, sourceKey, targetKey, original = std::move(original)]
+    {
+        const auto result = Plugin::prepareArticulationImport(original, *source, sourceKey, targetKey,
+            task->proposal, task->summary, &task->cancelled);
+        if (result.failed()) task->error = result.getErrorMessage();
+        task->done.store(true, std::memory_order_release);
+    });
+    cancelImport.setVisible(true); resized();
+}
+
 void Editor::chooseExsRoot (const File& definition)
 {
     const auto safe = Component::SafePointer<Editor> (this);
@@ -3861,6 +3983,82 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     setPage(Page::mapping);
     if(first!=second && sampleRows.getNumSelectedRows()!=0) return reviewFailure(__LINE__);
     sampleFilter.setText({},false);
+    // Two keyed companions, a CC-triggered release, and a separate
+    // articulation. The real review button must append rather than replace.
+    {
+        Instrument base, source;
+        base.name = "Sustain"; source.name = "Garritan import fixture";
+        auto makeZone = [](File path, int folder)
+        {
+            SampleZone z; z.file = path; z.folder = folder;
+            z.mapping.folder = folder; z.mapping.root = 55; z.mapping.low = 52; z.mapping.high = 60;
+            z.mapping.soft = 11; z.mapping.hard = 106; z.mapping.start = 1;
+            return z;
+        };
+        base.zones.push_back(makeZone(first, 0));
+        base.zones[0].mapping.group = 1;
+        base.zones[0].mapping.chokeGroup = 1;
+        source.groups = { {0, "Pizzicato", {}}, {1, "Pizzicato", {}}, {2, "Release", {}}, {3, "Tremolo", {}} };
+        for (int i = 0; i < 4; ++i)
+        {
+            auto& g = source.groups[static_cast<std::size_t>(i)].playback;
+            g.id = i; g.trigger = GroupTrigger::keyswitch; g.key = i == 3 ? 27 : 26;
+            source.zones.push_back(makeZone(second, i));
+        }
+        auto& loud = source.zones[1].mapping;
+        loud.group = 1; loud.chokeGroup = 1;
+        loud.controllerFades[0] = { 1, 70, 127, false };
+        source.groups[1].playback.extraCc[0] = { 19, 65, 127 }; source.groups[1].playback.extraCcCount = 1;
+        auto& release = source.groups[2].playback;
+        release.trigger = GroupTrigger::controller; release.controller = 64;
+        release.ccLow = 65; release.releaseTrigger = true;
+        source.zones[2].mapping.offBy = 1;
+        const auto noteChoices = Plugin::articulationChoices(source);
+        if (noteChoices.size()!=2 || noteChoices[0].key!=26 || noteChoices[1].key!=27) return reviewFailure(__LINE__);
+        TemporaryFile authored(".studiosampler");
+        if (!authored.getFile().replaceWithText(instrumentDocument(source, authored.getFile().getParentDirectory())))
+            return reviewFailure(__LINE__);
+        Instrument read;
+        if (Plugin::readArticulationSource(authored.getFile(), read).failed()) return reviewFailure(__LINE__);
+        String summary; Instrument rejected;
+        if (Plugin::prepareArticulationImport(base, read, 26, 55, rejected, summary).wasOk()) return reviewFailure(__LINE__);
+        auto incompatible = base; incompatible.settings.pedalMode = PedalMode::legato;
+        if (Plugin::prepareArticulationImport(incompatible, read, 26, 1, rejected, summary).wasOk()) return reviewFailure(__LINE__);
+        auto missing = read; missing.zones[0].file = authored.getFile().getSiblingFile("missing-articulation-review.wav");
+        if (Plugin::prepareArticulationImport(base, missing, 26, 1, rejected, summary).wasOk()) return reviewFailure(__LINE__);
+        plugin.commitImport(base);
+        setPage(Page::groups);
+        if (!importArticulation.isVisible() || importArticulation.getBounds().isEmpty()) return reviewFailure(__LINE__);
+        startArticulationCombination(std::make_shared<const Instrument>(std::move(read)), 26, 1, plugin.changeCount());
+        const auto deadline = Time::getMillisecondCounter() + 5000;
+        while (importTask && Time::getMillisecondCounter()<deadline)
+            MessageManager::getInstance()->runDispatchLoopUntil(10);
+        if (importTask || !importReview || plugin.instrument().zones.size()!=1) return reviewFailure(__LINE__);
+        bool confirmed = false;
+        for (auto* child : importReview->getContentComponent()->getChildren())
+            if (auto* button=dynamic_cast<TextButton*>(child); button && button->getButtonText()=="Add articulation")
+            { button->onClick(); confirmed=true; break; }
+        if (!confirmed || !awaitDismissal(importReview) || !saveCompositeAsNew) return reviewFailure(__LINE__);
+        const auto verify = [&] (const Instrument& checked)
+        {
+            if (checked.zones.size()!=4 || checked.groups.size()!=4) return false;
+            const auto& g = checked.groups;
+            const auto& z = checked.zones;
+            return g[0].playback.switchDefault==0 && g[0].playback.key==0
+                && g[1].playback.key==1 && g[2].playback.key==1 && g[3].playback.key==1
+                && g[2].playback.extraCcCount==1 && g[2].playback.extraCc[0]==CcCondition{19,65,127}
+                && g[3].playback.extraCcCount==1 && g[3].playback.extraCc[0]==CcCondition{64,65,127}
+                && g[3].playback.releaseTrigger && z[2].mapping.controllerFades[0]==loud.controllerFades[0]
+                && z[2].mapping.group!=z[0].mapping.group && z[2].mapping.chokeGroup!=z[0].mapping.chokeGroup
+                && z[3].mapping.offBy==z[2].mapping.chokeGroup && z[2].file==second
+                && z[2].mapping.root==55 && z[2].mapping.soft==11 && z[2].mapping.start==1;
+        };
+        if (!verify(plugin.instrument())) return reviewFailure(__LINE__);
+        TemporaryFile composite(".studiosampler");
+        if (plugin.savePreset(composite.getFile()).failed() || plugin.loadPreset(composite.getFile()).failed()
+            || !verify(plugin.instrument())) return reviewFailure(__LINE__);
+        saveCompositeAsNew=false;
+    }
     plugin.commitImport(beforeGuidedReview,beforeGuidedReview.dirty);selectZone(0);setPage(Page::perform);
     return true;
 }
