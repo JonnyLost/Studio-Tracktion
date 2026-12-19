@@ -117,7 +117,20 @@ private:
 
     Plugin& plugin;
     juce::File authoringLibrary;
-    StudioLookAndFeel look;
+    class SamplerLook final : public juce::LookAndFeel_V4
+    {
+    public:
+        SamplerLook();
+        juce::Font getLabelFont(juce::Label&) override;
+        juce::Font getComboBoxFont(juce::ComboBox&) override;
+        juce::Font getTextButtonFont(juce::TextButton&, int) override;
+        juce::Font getPopupMenuFont() override;
+        void drawButtonBackground(juce::Graphics&, juce::Button&, const juce::Colour&, bool, bool) override;
+        void drawComboBox(juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
+        void drawRotarySlider(juce::Graphics&, int, int, int, int, float, float, float, juce::Slider&) override;
+        void drawLinearSlider(juce::Graphics&, int, int, int, int, float, float, float, juce::Slider::SliderStyle, juce::Slider&) override;
+    };
+    SamplerLook look;
     juce::ComponentBoundsConstrainer limits;
     Page page = Page::perform, lastBuildPage = Page::mapping;
     int selection = 0, auditionNote = -1;
@@ -205,7 +218,7 @@ private:
         }
     private: Editor& owner;
     };
-    double splitRatio = .42;
+    double splitRatio = .28;
     WaveDivider waveDivider { *this };
     juce::Label trimTitle, loopTitle, pitchTitle;
     class StateGraph final : public juce::Component
@@ -236,7 +249,17 @@ private:
     private: Editor& owner;
     };
     EqGraph eqGraph { *this };
-    juce::Label envelopeTitle, eqTitle, outputTitle;
+    juce::Label envelopeTitle, eqTitle, outputTitle, articulationTitle, viewBadge;
+    class SoundArticulations final : public juce::Component
+    {
+    public:
+        explicit SoundArticulations(Editor& e) : owner(e) { setTitle("Instrument articulations"); }
+        void paint(juce::Graphics&) override;
+        void mouseDown(const juce::MouseEvent&) override;
+    private: Editor& owner;
+    };
+    SoundArticulations soundArticulations { *this };
+    juce::Rectangle<int> headerFrame, footerFrame;
     juce::Component envelope;
     juce::MidiKeyboardState keys;
     Keyboard keyboard { *this, keys };

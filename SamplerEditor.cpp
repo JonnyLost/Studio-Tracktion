@@ -460,6 +460,8 @@ public:
         g.setColour (colours::canvas);
         g.fillRoundedRectangle (area, 6);
         area = area.reduced (12, 9);
+        for(int n=0;n<=4;++n){g.setColour(Colour(0xff314149));g.drawHorizontalLine(roundToInt(area.getY()+area.getHeight()*n/4.f),area.getX(),area.getRight());}
+        for(int n=1;n<8;++n){g.setColour(Colour(0xff24363e));g.drawVerticalLine(roundToInt(area.getX()+area.getWidth()*n/8.f),area.getY(),area.getBottom());}
         auto s = plugin.instrument().settings;
         if (const auto* entry = selection(); entry && entry->mapping.sfz.enabled)
         { const auto& f = entry->mapping.sfz; s.attack = f.attack; s.decay = f.decay; s.sustain = f.sustain; s.release = f.release; }
@@ -467,19 +469,19 @@ public:
         const auto decay = 0.11f + 0.14f * std::sqrt (std::min (s.decay / 10, 1.0f));
         const auto release = 0.12f + 0.15f * std::sqrt (std::min (s.release / 15, 1.0f));
         const auto x = [area] (float v) { return area.getX() + v * area.getWidth(); };
-        const auto y = area.getBottom() - 0.87f * s.sustain * area.getHeight();
+        const auto y = area.getBottom() - s.sustain * area.getHeight();
         Path path;
         path.startNewSubPath (area.getX(), area.getBottom());
-        path.lineTo (x (attack), area.getY() + 0.13f * area.getHeight());
+        path.lineTo (x (attack), area.getY());
         path.lineTo (x (attack + decay), y);
         path.lineTo (x (1 - release), y);
         path.lineTo (area.getRight(), area.getBottom());
         auto fill = path;
         fill.closeSubPath();
-        g.setColour (colours::action.withAlpha (0.18f));
+        g.setColour (Colour(0xffcda86f).withAlpha (0.18f));
         g.fillPath (fill);
-        g.setColour (colours::action);
-        g.strokePath (path, PathStrokeType (1.5f));
+        g.setColour (Colour(0xffdfb978));
+        g.strokePath (path, PathStrokeType (1.8f));
     }
 private:
     Plugin& plugin;
@@ -492,6 +494,7 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     setLookAndFeel (&look);
     setName ("Studio Sampler");
     setTitle ("Studio Sampler instrument");
+    addAndMakeVisible(viewBadge); viewBadge.setColour(Label::textColourId,Colour(0xffc6a47a));
     limits.setSizeLimits (460, 320, 3840, 2160);
     limits.setMinimumOnscreenAmounts (0x10000, 30, 28, 30);
     for (Component* c : std::initializer_list<Component*> { &name, &preset, &loadPreset, &savePreset, &audition,
@@ -564,6 +567,7 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
             auditionNote = z->mapping.root; clearAudition = false; audition.setButtonText ("Stop");
         }
     };
+    analyzePitch.setColour(TextButton::buttonColourId,colours::action);
     analyzePitch.setTitle ("Analyze pitch of the selected sample");
     analyzePitch.setTooltip ("Measure pitch in the visible part of the selected sample without changing the recording.");
     analyzePitch.onClick = [this] { analyzeSelectedPitch(); };
@@ -697,22 +701,23 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     for (Component* c : std::initializer_list<Component*> { &sampleListTitle, &sampleListCount, &controllerToolsTitle,
              &sampleFilter, &selectMatches, &sampleRows, &splitSilence })
         body.addAndMakeVisible(*c);
-    sampleListTitle.setText("Samples", dontSendNotification);
+    sampleListTitle.setText("SAMPLES", dontSendNotification);
     for (Component* c : std::initializer_list<Component*> { &keyTitle, &velocityTitle, &fadeDirection, &fadeGraph, &listDivider }) body.addAndMakeVisible(*c);
     for (Component* c : std::initializer_list<Component*> { &splitMap, &waveDivider, &trimTitle, &loopTitle, &pitchTitle }) body.addAndMakeVisible(*c);
-    for (Component* c : std::initializer_list<Component*> { &eqGraph, &envelopeTitle, &eqTitle, &outputTitle }) body.addAndMakeVisible(*c);
-    envelopeTitle.setText("Envelope", dontSendNotification); eqTitle.setText("EQ - one instrument band", dontSendNotification); outputTitle.setText("Output", dontSendNotification);
-    trimTitle.setText("Trim - frames", dontSendNotification);
-    loopTitle.setText("Loop - frames", dontSendNotification);
-    pitchTitle.setText("Pitch", dontSendNotification);
-    keyTitle.setText("Key Range", dontSendNotification);
-    velocityTitle.setText("Velocity / Gain - note-on", dontSendNotification);
+    for (Component* c : std::initializer_list<Component*> { &eqGraph, &envelopeTitle, &eqTitle, &outputTitle, &articulationTitle, &soundArticulations }) body.addAndMakeVisible(*c);
+    envelopeTitle.setText("AMP ENVELOPE", dontSendNotification); eqTitle.setText("EQ - ONE BAND", dontSendNotification); outputTitle.setText("OUTPUT", dontSendNotification);
+    articulationTitle.setText("ARTICULATIONS",dontSendNotification);
+    trimTitle.setText("TRIM - FRAMES", dontSendNotification);
+    loopTitle.setText("LOOP - FRAMES", dontSendNotification);
+    pitchTitle.setText("PITCH", dontSendNotification);
+    keyTitle.setText("KEY RANGE", dontSendNotification);
+    velocityTitle.setText("VELOCITY / GAIN - NOTE-ON", dontSendNotification);
     fadeDirection.addItem("Fade in", 1); fadeDirection.addItem("Fade out", 2);
     fadeDirection.onChange = [this] { if (!updating && fadeDirection.getSelectedId() > 0) {
         crossfadeDirection.slider.setValue(fadeDirection.getSelectedId() - 1, dontSendNotification);
         if (crossfadeDirection.slider.onValueChange) crossfadeDirection.slider.onValueChange();
     } };
-    controllerToolsTitle.setText("Controller fades", dontSendNotification);
+    controllerToolsTitle.setText("CONTROLLER FADES", dontSendNotification);
     splitSilence.setTitle("Split selected recording by silence");
     splitSilence.setTooltip("Scan one selected WAV or AIFF and preview playable zones without changing the recording.");
     splitSilence.onClick = [this] { openSilenceSplit(); };
@@ -895,6 +900,7 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
         c->slider.setIncDecButtonsMode (Slider::incDecButtonsNotDraggable);
         c->slider.setTextBoxStyle (Slider::TextBoxLeft, false, 92, 22);
     }
+    mapZoom.label.setText("Zoom",dontSendNotification); mapPosition.label.setText("Pan",dontSendNotification);
     low.label.setText("Low", dontSendNotification); high.label.setText("High", dontSendNotification);
     soft.label.setText("Low", dontSendNotification); hard.label.setText("High", dontSendNotification);
     fadeIn.label.setText("Fade in", dontSendNotification); fadeOut.label.setText("Fade out", dontSendNotification);
@@ -973,6 +979,8 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
             if (cc >= 0) plugin.previewController (1, cc, roundToInt (f.value.getValue()));
         };
     }
+    for (auto* c : { &sampleStart, &sampleEnd, &loopStart, &loopEnd, &loopFade })
+    { c->slider.setSliderStyle(Slider::IncDecButtons); c->slider.setIncDecButtonsMode(Slider::incDecButtonsNotDraggable); c->slider.setTextBoxStyle(Slider::TextBoxLeft,false,88,26); }
     keys.addListener (this);
     selection = initialZone();
     appearanceChanged();
@@ -1061,12 +1069,18 @@ String Editor::SampleListModel::getNameForRow (int row)
 
 void Editor::SampleListModel::paintListBoxItem (int row, Graphics& g, int w, int h, bool selected)
 {
-    if (selected) g.fillAll(colours::selected);
-    else if (row % 2) g.fillAll(colours::control.withAlpha(.35f));
-    g.setColour(colours::text);
-    g.setFont(FontOptions(appearance.fontSize(12.f)));
-    g.drawFittedText(getNameForRow(row), Rectangle<int>(0, 0, w, h).reduced(appearance.px(6), 0),
-                     Justification::centredLeft, 1);
+    if(!isPositiveAndBelow(row,int(owner.shownSampleZones.size()))) return;
+    const auto index=owner.shownSampleZones[size_t(row)]; const auto& entry=owner.plugin.instrument().zones[size_t(index)];
+    g.fillAll(selected ? Colour(0xff685239) : Colour(row%2 ? 0xff192328 : 0xff141e23));
+    if(selected) { g.setColour(Colour(0xffb38f5d));g.drawHorizontalLine(0,0,float(w)); }
+    auto cell=Rectangle<int>(0,0,w,h).reduced(6,0); auto check=cell.removeFromLeft(16).withSizeKeepingCentre(10,10);
+    g.setColour(selected ? Colour(0xffddbb85) : Colour(0xff46575c));g.drawRoundedRectangle(check.toFloat(),2,1);
+    if(selected) { Path tick;tick.startNewSubPath(float(check.getX()+2),float(check.getCentreY()));tick.lineTo(float(check.getX()+4),float(check.getBottom()-2));tick.lineTo(float(check.getRight()-1),float(check.getY()+2));g.strokePath(tick,PathStrokeType(1.5f)); }
+    auto velocity=cell.removeFromRight(jmin(54,cell.getWidth()/3)); auto key=cell.removeFromRight(jmin(42,cell.getWidth()/3));
+    g.setFont(uiFont(12));g.setColour(Colour(0xffe8e3d9));g.drawFittedText(entry.file.getFileName(),cell,Justification::centredLeft,1);
+    g.setColour(Colour(0xffb5c2c3));g.drawText(noteName(entry.mapping.root),key,Justification::centred);
+    g.drawText(String(entry.mapping.soft)+"-"+String(entry.mapping.hard),velocity,Justification::centredRight);
+
 }
 
 void Editor::SampleListModel::selectedRowsChanged (int row)
@@ -1365,6 +1379,8 @@ void Editor::refresh()
     filename.setText (entry ? entry->file.getFileName() + "  |  " + noteName (z.low) + " to " + noteName (z.high)
                             + (z.sfz.enabled ? "  |  SFZ region" : "") + (z.sample && z.sample->stream ? "  |  Disk streaming" : "")
                             : String(), dontSendNotification);
+    if(entry && z.sample && (page==Page::loops || page==Page::basic))
+        filename.setText(entry->file.getFileName()+"  |  "+String(z.sample->rate/1000.,1)+" kHz  |  "+(z.sample->stereo()?"Stereo":"Mono")+"  |  "+String(z.sample->frameCount())+" frames ("+String(z.sample->frameCount()/z.sample->rate,2)+" s)",dontSendNotification);
     filename.setTooltip (entry ? entry->file.getFullPathName() : String());
     if (plugin.stateError().isNotEmpty()) setStatus (plugin.stateError());
     else if (entry && entry->problem.isNotEmpty()) setStatus (entry->problem + " | " + entry->file.getFileName());
@@ -1627,7 +1643,7 @@ void Editor::refreshPerformance()
     gain.slider.setSliderStyle(sound ? Slider::RotaryHorizontalVerticalDrag : Slider::LinearHorizontal);
     gain.slider.setTextBoxStyle(sound ? Slider::TextBoxBelow : Slider::TextBoxRight, false, appearance.span(78), appearance.control(23,10));
     soundScope.setVisible (sound);
-    for (Component* c : std::initializer_list<Component*> { &eqGraph, &envelopeTitle, &eqTitle, &outputTitle }) c->setVisible(sound);
+    for (Component* c : std::initializer_list<Component*> { &eqGraph, &envelopeTitle, &eqTitle, &outputTitle, &articulationTitle, &soundArticulations }) c->setVisible(sound);
     for (auto* c : { &eqFrequency, &eqGain, &eqWidth })
     {
         c->label.setVisible(sound);
@@ -1705,6 +1721,7 @@ void Editor::refreshPerformance()
 void Editor::appearanceChanged()
 {
     name.setFont (FontOptions (20, Font::bold));
+    viewBadge.setFont(FontOptions(12));
     for (auto* label : { &preset, &filename, &status, &meter, &playSummary, &playHelp, &articulationLabel, &soundScope, &pedalBehaviorLabel, &crossfadeSlotLabel, &crossfadeCCLabel, &sampleListTitle, &sampleListCount, &controllerToolsTitle })
         label->setFont (FontOptions (12));
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
@@ -1712,21 +1729,21 @@ void Editor::appearanceChanged()
     {
         c->label.setFont (FontOptions (12));
         const bool note=c==&root||c==&low||c==&high||c==&keySwitch;
-        c->slider.setTextBoxStyle (c->slider.getTextBoxPosition(), false, appearance.span (note?92:67), appearance.control (23, 10));
+        c->slider.setTextBoxStyle (c->slider.getTextBoxPosition(), false, appearance.span (note?67:64), appearance.control (23, 10));
     }
     for (auto* c : { &eqFrequency, &eqGain, &eqWidth })
     {
         c->label.setFont (FontOptions (12));
         c->slider.setTextBoxStyle (Slider::TextBoxBelow, false, appearance.span (78), appearance.control (23, 10));
     }
-    for (auto* label : { &keyTitle, &velocityTitle, &controllerToolsTitle, &trimTitle, &loopTitle, &pitchTitle, &envelopeTitle, &eqTitle, &outputTitle })
-    { label->setFont(FontOptions(appearance.fontSize(13.f),Font::bold)); label->setColour(Label::textColourId,Colour(0xffe4d8c8)); }
+    for (auto* label : { &keyTitle, &velocityTitle, &controllerToolsTitle, &trimTitle, &loopTitle, &pitchTitle, &envelopeTitle, &eqTitle, &outputTitle, &articulationTitle })
+    { label->setFont(FontOptions(13.f,Font::bold)); label->setColour(Label::textColourId,Colour(0xffe4d8c8)); }
     ccLook.setColour(ComboBox::textColourId,colours::text);
     ccLook.setColour(PopupMenu::backgroundColourId,colours::panel);
     ccLook.setColour(PopupMenu::textColourId,colours::text);
     ccLook.setColour(PopupMenu::highlightedBackgroundColourId,colours::selected);
     ccLook.setColour(PopupMenu::highlightedTextColourId,colours::text);
-    sampleRows.setRowHeight(appearance.control(23, 8));
+    sampleRows.setRowHeight(appearance.control(28, 8));
     viewport.setScrollBarThickness (appearance.scrollbar());
     keyboard.setKeyWidth (static_cast<float> (appearance.px (16)));
     refresh();
@@ -1750,40 +1767,38 @@ void Editor::resized()
     const auto gap = m.px (9);
     const auto line = m.line (12, 5);
     const auto button = m.control (28, 12);
-    auto area = getLocalBounds().reduced (m.px (14), m.px (9));
-    auto header = area.removeFromTop (jmax (m.line (20, 1) + line, button));
+    auto area = getLocalBounds().reduced (m.px (10), m.px (8));
     const auto put = [gap] (Rectangle<int>& row, Component& c, int width)
+    { c.setBounds(row.removeFromLeft(jmin(width,row.getWidth()))); row.removeFromLeft(gap); };
+    const bool compactChrome=getWidth()>=m.span(700);
+    auto header=area.removeFromTop(compactChrome ? m.px(48) : m.px(84)); headerFrame=header;
+    auto row=compactChrome ? header.withSizeKeepingCentre(header.getWidth(),button) : header.removeFromBottom(button);
+    const int actionWidth=jmin(m.span(72),row.getWidth()/10);
+    helpButton.setBounds(row.removeFromRight(jmin(m.span(42),row.getWidth()/10))); row.removeFromRight(gap);
+    savePreset.setBounds(row.removeFromRight(actionWidth)); row.removeFromRight(gap);
+    loadPreset.setBounds(row.removeFromRight(actionWidth)); row.removeFromRight(gap);
+    audition.setBounds(row.removeFromRight(actionWidth)); row.removeFromRight(gap);
+    const int tabWidth=jmin(m.span(80),jmax(0,row.getWidth()/5));
+    for(auto* tab:{&build,&basic,&play}) { tab->setBounds(row.removeFromRight(tabWidth)); row.removeFromRight(m.px(3)); }
+    auto identity=compactChrome ? header.withX(row.getX()).withWidth(row.getWidth()) : header;
+    if(compactChrome && identity.getWidth()>m.span(365)) identity.removeFromLeft(m.span(230));
+    name.setBounds(identity.removeFromTop(m.line(18,2)));
+    viewBadge.setBounds(identity.removeFromTop(line));
+    viewBadge.setText(page==Page::mapping ? "01 / MAPPING DESK" : page==Page::loops ? "02 / SPLIT WORKBENCH" : page==Page::basic ? "03 / SOUND CONSOLE" : page==Page::perform ? "PLAY" : page==Page::groups ? "BUILD / GROUPS" : "BUILD / ADVANCED",dontSendNotification);
+    if(importTask) viewBadge.setText(preset.getText(),dontSendNotification);
+    else if(plugin.instrument().dirty) viewBadge.setText(viewBadge.getText()+" / UNSAVED",dontSendNotification);
+    preset.setBounds({});
+    if(importTask) cancelImport.setBounds(header.removeFromRight(m.span(110)));
+    area.removeFromTop(m.px(5));
+    if(page!=Page::perform && page!=Page::basic)
     {
-        c.setBounds (row.removeFromLeft (jmin (width, row.getWidth())));
-        row.removeFromLeft (gap);
-    };
-    auto buttons = header.removeFromRight (jmin (header.getWidth() * 3 / 5, m.span (300)));
-    auto buttonRow = buttons.withSizeKeepingCentre (buttons.getWidth(), button);
-    const int headerButtons = page == Page::perform ? 2 : 3;
-    const auto half = (buttonRow.getWidth() - (headerButtons - 1) * gap) / headerButtons;
-    put (buttonRow, loadPreset, half);
-    put (buttonRow, savePreset, half);
-    if (page != Page::perform) put (buttonRow, audition, half);
-    name.setBounds (header.removeFromTop (m.line (20, 1)));
-    auto subtitle = header.removeFromTop (line);
-    if (importTask) cancelImport.setBounds (subtitle.removeFromRight (jmin (subtitle.getWidth(), m.span (110))));
-    preset.setBounds (subtitle);
-
-    area.removeFromTop (gap);
-    auto tabs = area.removeFromTop (button);
-    helpButton.setBounds(tabs.removeFromRight(jmin(m.span(70),tabs.getWidth()/4)));
-    tabs.removeFromRight(gap);
-    const int tabWidth = jmax (0, jmin (m.span (130), (tabs.getWidth() - 2 * gap) / 3));
-    for (auto* tab : { &play, &basic, &build }) put (tabs, *tab, tabWidth);
-    if (page != Page::perform && page != Page::basic)
-    {
-        area.removeFromTop (gap);
-        auto tools = area.removeFromTop (button);
-        const int w = jmax (0, jmin (m.span (130), (tools.getWidth() - 3 * gap) / 4));
-        for (auto* tab : { &mapping, &groups, &loops, &advanced }) put (tools, *tab, w);
+        auto tools=area.removeFromTop(button);
+        const int w=jmin(m.span(142),jmax(0,(tools.getWidth()-3*gap)/4));
+        for(auto* tab:{&mapping,&loops,&groups,&advanced}) put(tools,*tab,w);
+        area.removeFromTop(m.px(6));
     }
-    area.removeFromTop (gap);
-    auto footer = area.removeFromBottom (m.px (98));
+    const int footerHeight=jlimit(m.px(100),m.px(174),jmax(m.px(100),area.getHeight()/4));
+    auto footer=area.removeFromBottom(footerHeight); footerFrame=footer;
     const int faderGap = m.px (3);
     const int bankWidth = jmin (m.span (280), footer.getWidth() * 3 / 10);
     const int keyboardSpace = jmax (0, footer.getWidth() - 2 * (bankWidth + gap));
@@ -1792,7 +1807,7 @@ void Editor::resized()
                                   static_cast<float> (keyboardSpace) / whiteKeys);
     keyboard.setKeyWidth (keyWidth);
     const int keyArea = jmin (keyboardSpace, roundToInt (whiteKeys * keyWidth));
-    keyboard.setBounds (footer.withSizeKeepingCentre (keyArea, footer.getHeight()));
+    keyboard.setBounds (footer.withSizeKeepingCentre (keyArea, jmax(1,footer.getHeight()-m.px(24))));
     auto bank = footer.removeFromLeft (bankWidth);
     const int faderWidth = jmax (0, (bankWidth - 3 * faderGap) / 4);
     for (auto& fader : auditionFaders)
@@ -1866,6 +1881,36 @@ void Editor::resized()
         status.setVisible (status.getText().isNotEmpty());
         status.setBounds (content.removeFromTop (line));
         if (plugin.instrument().zones.empty()) display.setBounds(content.removeFromTop(m.px(80)));
+        return;
+    }
+    if(page==Page::mapping)
+    {
+        const int cell=m.control(26,10), heading=m.line(13,10);
+        const int inspectorMin=heading*3+(line+cell)*2+cell*3+gap*3+m.px(95);
+        const int top=button+gap;
+        body.setSize(width,jmax(viewport.getHeight(),top+inspectorMin+line));
+        auto content=body.getLocalBounds();
+        auto actions=content.removeFromTop(button); content.removeFromTop(gap);
+        const int actionW=jmin(m.span(110),jmax(0,(actions.getWidth()-m.span(350)-8*gap)/7));
+        for(auto* c:{&load,&locate,&duplicate,&remove,&undo,&redo}) put(actions,*c,jmax(m.span(65),actionW));
+        put(actions,splitSilence,jmin(m.span(140),actions.getWidth()/3));
+        const int zoomW=jmax(0,actions.getWidth()/2);
+        for(auto* c:{&mapZoom,&mapPosition}) { auto r=actions.removeFromLeft(zoomW); c->label.setBounds(r.removeFromLeft(jmin(m.span(72),r.getWidth()/2))); c->slider.setBounds(r); }
+        status.setVisible(status.getText().isNotEmpty()); status.setBounds(content.removeFromBottom(line));
+        auto left=content.removeFromLeft(roundToInt(width*listWidth)); listDivider.setBounds(content.removeFromLeft(gap));
+        auto right=content.removeFromRight(jmin(m.span(360),width*39/100)); content.removeFromRight(gap); display.setBounds(content);
+        sampleListTitle.setBounds(left.removeFromTop(heading));
+        auto filter=left.removeFromTop(cell); selectMatches.setBounds(filter.removeFromRight(jmin(m.span(120),filter.getWidth()/2))); filter.removeFromRight(m.px(4)); sampleFilter.setBounds(filter);
+        sampleListCount.setBounds(left.removeFromTop(line)); left.removeFromTop(line); sampleRows.setBounds(left);
+        const auto field=[&](Rectangle<int> r,Control& c) { c.label.setBounds(r.removeFromLeft(jmin(m.span(62),r.getWidth()/3))); c.slider.setBounds(r); };
+        const auto pair=[&](Control& a,Control& b) { auto r=right.removeFromTop(cell); auto first=r.removeFromLeft((r.getWidth()-gap)/2); r.removeFromLeft(gap); field(first,a); field(r,b); };
+        const auto columns=[&](std::initializer_list<Control*> controls) { auto r=right.removeFromTop(line+cell); const int w=(r.getWidth()-int(controls.size()-1)*m.px(5))/int(controls.size()); for(auto* c:controls){ auto col=r.removeFromLeft(w); r.removeFromLeft(m.px(5)); c->label.setBounds(col.removeFromTop(line)); c->slider.setBounds(col); } };
+        keyTitle.setBounds(right.removeFromTop(heading)); columns({&root,&low,&high}); right.removeFromTop(gap);
+        velocityTitle.setBounds(right.removeFromTop(heading)); columns({&soft,&hard}); pair(fadeIn,fadeOut); field(right.removeFromTop(cell),zoneGain); right.removeFromTop(gap);
+        auto fadeHeading=right.removeFromTop(heading); crossfadeSlot.setBounds(fadeHeading.removeFromRight(fadeHeading.getWidth()/2)); controllerToolsTitle.setBounds(fadeHeading);
+        auto cc=right.removeFromTop(cell); fadeDirection.setBounds(cc.removeFromRight(cc.getWidth()/3)); cc.removeFromRight(m.px(5)); crossfadeCC.setBounds(cc);
+        columns({&crossfadeLow,&crossfadeHigh}); right.removeFromTop(m.px(5)); fadeGraph.setBounds(right);
+        crossfadeSlotLabel.setBounds({}); crossfadeCCLabel.setBounds({}); crossfadeDirection.label.setBounds({}); crossfadeDirection.slider.setBounds({});
         return;
     }
     if (page == Page::mapping || page == Page::groups)
@@ -1992,7 +2037,7 @@ void Editor::resized()
         auto left=content.removeFromLeft(roundToInt(width*listWidth));
         listDivider.setBounds(content.removeFromLeft(gap));
         sampleListTitle.setBounds(left.removeFromTop(line)); sampleFilter.setBounds(left.removeFromTop(button));
-        selectMatches.setBounds(left.removeFromTop(button)); sampleListCount.setBounds(left.removeFromTop(line)); sampleRows.setBounds(left);
+        selectMatches.setBounds(left.removeFromTop(button)); sampleListCount.setBounds(left.removeFromTop(line)); left.removeFromTop(line); sampleRows.setBounds(left);
         auto right=content.removeFromRight(jmin(m.span(340), width*37/100)); content.removeFromRight(gap);
         const auto place=[&](Control& c)
         {
@@ -2015,41 +2060,30 @@ void Editor::resized()
         waveDivider.setBounds(content.removeFromBottom(gap)); splitMap.setBounds(content);
         return;
     }
-    if (page == Page::basic)
+    if(page==Page::basic)
     {
-        const int dial = m.px(80) + line;
-        const int wave = m.px(70);
-        const int graph = jmax(m.px(105), viewport.getHeight()-dial-wave-line*6-gap*5-button);
-        const int minimum = graph+dial+wave+line*6+gap*5+button;
+        const int dial=m.px(94)+line, wave=m.px(76), heading=m.line(13,13);
+        const int minimum=heading+dial+m.px(115)+wave+line*3+gap*3;
         body.setSize(width,jmax(viewport.getHeight(),minimum));
         auto content=body.getLocalBounds();
-        soundScope.setBounds(content.removeFromTop(line*2));
         auto actions=content.removeFromTop(button);
-        for (auto* action : { &load, &locate, &editMapping }) if (action->isVisible()) put(actions,*action,jmin(m.span(160),width/3));
-        if (samples.isVisible()) samples.setBounds(actions);
+        for(auto* action:{&load,&locate,&editMapping}) if(action->isVisible()) put(actions,*action,jmin(m.span(130),width/4));
+        soundScope.setBounds(actions); if(samples.isVisible()) samples.setBounds(actions.removeFromRight(actions.getWidth()/2));
         content.removeFromTop(gap);
-        auto sections=content.removeFromTop(graph+dial+line);
-        auto env=sections.removeFromLeft((sections.getWidth()-2*gap)*43/100); sections.removeFromLeft(gap);
-        auto eq=sections.removeFromLeft((sections.getWidth()-gap)*64/100); sections.removeFromLeft(gap);
-        auto output=sections;
-        envelopeTitle.setBounds(env.removeFromTop(line)); eqTitle.setBounds(eq.removeFromTop(line)); outputTitle.setBounds(output.removeFromTop(line));
-        envelope.setBounds(env.removeFromTop(graph)); owned[0]->setBounds(envelope.getLocalBounds());
-        eqGraph.setBounds(eq.removeFromTop(graph));
-        const auto dials=[&](Rectangle<int> row, std::initializer_list<Control*> controls)
-        {
-            const int cellWidth=row.getWidth()/int(controls.size());
-            for (auto* c:controls)
-            {
-                auto cell=row.removeFromLeft(cellWidth).reduced(m.px(3),0);
-                c->label.setBounds(cell.removeFromTop(line)); c->slider.setBounds(cell);
-                c->slider.setTextBoxStyle(Slider::TextBoxBelow,false,jmin(m.span(92),cell.getWidth()),m.control(23,10));
-            }
-        };
-        dials(env,{&attack,&decay,&sustain,&release}); dials(eq,{&eqFrequency,&eqGain,&eqWidth});
-        gain.label.setBounds(output.removeFromTop(line)); gain.slider.setBounds(output.removeFromTop(m.px(100)));
+        status.setVisible(status.getText().isNotEmpty()); status.setBounds(content.removeFromBottom(line));
+        auto context=content.removeFromBottom(wave+line); filename.setBounds(context.removeFromTop(line)); display.setBounds(context); content.removeFromBottom(gap);
+        auto articulations=content.removeFromLeft(jmin(m.span(200),width*18/100)); content.removeFromLeft(gap);
+        articulationTitle.setBounds(articulations.removeFromTop(heading)); soundArticulations.setBounds(articulations);
+        const int outputW=jmin(m.span(245),content.getWidth()*25/100);
+        auto output=content.removeFromRight(outputW); content.removeFromRight(gap);
+        auto env=content.removeFromLeft((content.getWidth()-gap)*52/100); content.removeFromLeft(gap); auto eq=content;
+        envelopeTitle.setBounds(env.removeFromTop(heading)); eqTitle.setBounds(eq.removeFromTop(heading)); outputTitle.setBounds(output.removeFromTop(heading));
+        auto envDials=env.removeFromBottom(dial); auto eqDials=eq.removeFromBottom(dial);
+        envelope.setBounds(env.reduced(m.px(5))); owned[0]->setBounds(envelope.getLocalBounds()); eqGraph.setBounds(eq.reduced(m.px(5)));
+        const auto dials=[&](Rectangle<int> row,std::initializer_list<Control*> controls){ const int w=row.getWidth()/int(controls.size()); for(auto* c:controls){auto r=row.removeFromLeft(w).reduced(m.px(3),0); c->label.setBounds(r.removeFromTop(line)); c->slider.setBounds(r);} };
+        dials(envDials,{&attack,&decay,&sustain,&release}); dials(eqDials,{&eqFrequency,&eqGain,&eqWidth});
+        gain.label.setBounds(output.removeFromTop(line)); gain.slider.setBounds(output.removeFromTop(jmin(output.getHeight()*2/3,m.px(180))));
         output.removeFromTop(gap); tune.label.setBounds(output.removeFromTop(line)); tune.slider.setBounds(output.removeFromTop(button));
-        content.removeFromTop(gap); filename.setBounds(content.removeFromTop(line)); display.setBounds(content.removeFromTop(wave));
-        status.setVisible(status.getText().isNotEmpty()); status.setBounds(content.removeFromTop(line));
         return;
     }
     const int waveform = page == Page::basic ? jlimit (m.px (125), m.px (380), viewport.getHeight() * 2 / 5)
@@ -2190,6 +2224,107 @@ void Editor::resized()
     }
 }
 
+Editor::SamplerLook::SamplerLook()
+{
+    setColourScheme(getDarkColourScheme());
+    setColour(Label::textColourId,Colour(0xffe5e1d8));
+    setColour(ComboBox::textColourId,Colour(0xffe5e1d8));
+    setColour(ComboBox::backgroundColourId,Colour(0xff11191d));
+    setColour(ComboBox::outlineColourId,Colour(0xff4c565a));
+    setColour(PopupMenu::backgroundColourId,Colour(0xff182126));
+    setColour(PopupMenu::textColourId,Colour(0xffe5e1d8));
+    setColour(PopupMenu::highlightedBackgroundColourId,Colour(0xff6b5237));
+    setColour(PopupMenu::highlightedTextColourId,Colours::white);
+    setColour(Slider::textBoxTextColourId,Colour(0xffece7dc));
+    setColour(Slider::textBoxBackgroundColourId,Colour(0xff11181c));
+    setColour(Slider::textBoxOutlineColourId,Colour(0xff586166));
+    setColour(Slider::thumbColourId,Colour(0xffc7a675));
+    setColour(TextEditor::backgroundColourId,Colour(0xff11191d));
+    setColour(TextEditor::textColourId,Colour(0xffece7dc));
+    setColour(TextEditor::outlineColourId,Colour(0xff515b60));
+    setColour(TextEditor::focusedOutlineColourId,Colour(0xffc7a675));
+    setColour(ListBox::backgroundColourId,Colour(0xff131c20));
+    setColour(ScrollBar::thumbColourId,Colour(0xff536065));
+}
+Font Editor::SamplerLook::getLabelFont(Label& l) { return l.getFont().withHeight(appearance.fontSize(l.getFont().getHeight())); }
+Font Editor::SamplerLook::getComboBoxFont(ComboBox&) { return FontOptions(12.f); }
+Font Editor::SamplerLook::getTextButtonFont(TextButton&,int h) { return FontOptions(jmin(appearance.fontSize(12.f),h*.65f)); }
+Font Editor::SamplerLook::getPopupMenuFont() { return uiFont(14.f); }
+void Editor::SamplerLook::drawButtonBackground(Graphics& g,Button& b,const Colour&,bool over,bool down)
+{
+    auto r=b.getLocalBounds().toFloat().reduced(.7f);
+    const bool selected=b.getToggleState() || (b.isEnabled() && b.findColour(TextButton::buttonColourId)==colours::action);
+    const auto top=selected ? Colour(0xffa17b4e) : Colour(over ? 0xff35434a : 0xff2a363d);
+    const auto bottom=selected ? Colour(0xff5b422a) : Colour(down ? 0xff10181c : 0xff151e23);
+    g.setGradientFill(ColourGradient(top,r.getX(),r.getY(),bottom,r.getX(),r.getBottom(),false));
+    g.fillRoundedRectangle(r,4);
+    g.setColour(selected ? Colour(0xffd0b48a) : Colour(0xff4c5b62)); g.drawRoundedRectangle(r,4,1);
+    g.setColour(Colours::black.withAlpha(.3f)); g.drawHorizontalLine(roundToInt(r.getBottom()-1),r.getX()+4,r.getRight()-4);
+}
+void Editor::SamplerLook::drawComboBox(Graphics& g,int w,int h,bool,int,int,int,int,ComboBox& box)
+{
+    auto r=Rectangle<float>(0,0,float(w),float(h)).reduced(.7f);
+    g.setGradientFill(ColourGradient(Colour(0xff243138),0,0,Colour(0xff11191d),0,float(h),false)); g.fillRoundedRectangle(r,3);
+    g.setColour(box.hasKeyboardFocus(true) ? Colour(0xffc7a675) : Colour(0xff596268)); g.drawRoundedRectangle(r,3,1);
+    Path arrow; const float x=w-12.f,y=h*.5f; arrow.addTriangle(x-4,y-2,x+4,y-2,x,y+3);
+    g.setColour(Colour(0xffc7a675)); g.fillPath(arrow);
+}
+void Editor::SamplerLook::drawRotarySlider(Graphics& g,int x,int y,int w,int h,float value,float start,float end,Slider& slider)
+{
+    const float diameter=jmax(4.f,jmin(float(w),float(h))-10.f);
+    auto knob=Rectangle<float>(diameter,diameter).withCentre({x+w*.5f,y+h*.5f});
+    auto shadow=knob.translated(0,3).expanded(3); g.setColour(Colours::black.withAlpha(.55f)); g.fillEllipse(shadow);
+    g.setGradientFill(ColourGradient(Colour(0xffe0c59a),knob.getX(),knob.getY(),Colour(0xff59442e),knob.getRight(),knob.getBottom(),false)); g.fillEllipse(knob);
+    g.setColour(Colour(0xffa9a18f)); g.drawEllipse(knob,1.1f);
+    auto face=knob.reduced(3);
+    g.setGradientFill(ColourGradient(Colour(0xffd0ae7c),face.getX(),face.getY(),Colour(0xff694e31),face.getRight(),face.getBottom(),false)); g.fillEllipse(face);
+    g.setColour(Colour(0xfff1d6a4).withAlpha(.35f)); g.drawEllipse(face.reduced(1),.8f);
+    const auto centre=face.getCentre(); const float angle=start+value*(end-start),radius=face.getWidth()*.5f;
+    const Point<float> tip {centre.x+std::sin(angle)*radius*.82f,centre.y-std::cos(angle)*radius*.82f};
+    const Point<float> inner {centre.x+std::sin(angle)*radius*.52f,centre.y-std::cos(angle)*radius*.52f};
+    g.setColour(slider.isEnabled() ? Colour(0xffffe9c0) : Colour(0xff817765)); g.drawLine({inner,tip},2.4f);
+}
+void Editor::SamplerLook::drawLinearSlider(Graphics& g,int x,int y,int w,int h,float pos,float,float,Slider::SliderStyle style,Slider& slider)
+{
+    const bool vertical=style==Slider::LinearVertical;
+    const float cx=x+w*.5f,cy=y+h*.5f;
+    g.setColour(Colour(0xff080e11));
+    if(vertical) g.fillRoundedRectangle(cx-2,float(y),4,float(h),2); else g.fillRoundedRectangle(float(x),cy-2,float(w),4,2);
+    g.setColour(Colour(0xffc19b67).withAlpha(slider.isEnabled()? .8f:.3f));
+    if(vertical) g.fillRect(cx-1,pos,2.f,jmax(0.f,y+h-pos)); else g.fillRect(float(x),cy-1,jmax(0.f,pos-x),2.f);
+    auto thumb=vertical ? Rectangle<float>(18,9).withCentre({cx,pos}) : Rectangle<float>(10,16).withCentre({pos,cy});
+    g.setColour(Colours::black.withAlpha(.7f)); g.fillRoundedRectangle(thumb.translated(0,2).expanded(1),2);
+    g.setGradientFill(ColourGradient(Colour(0xffe4c597),thumb.getX(),thumb.getY(),Colour(0xff967044),thumb.getX(),thumb.getBottom(),false)); g.fillRoundedRectangle(thumb,2);
+    g.setColour(Colour(0xfff1d4a8)); g.drawRoundedRectangle(thumb,2,.7f);
+}
+
+void Editor::SoundArticulations::paint(Graphics& g)
+{
+    auto items=owner.plugin.articulations();
+    std::erase_if(items,[&](const auto& a) { for(const auto& group:owner.plugin.instrument().groups) if(a.id=="sampler-group-"+String(group.id)) return group.playback.mute || std::none_of(owner.plugin.instrument().zones.begin(),owner.plugin.instrument().zones.end(),[&](const auto& z){return z.folder==group.id && z.mapping.sample && z.problem.isEmpty();}); return true; });
+    auto area=getLocalBounds().reduced(6);
+    const int row=appearance.control(40,14);
+    if(items.empty()) { g.setColour(Colour(0xffa5afb2));g.setFont(uiFont(12));g.drawFittedText("No mapped articulations\n\nAssign switches in Build / Groups.",area,Justification::topLeft,4);return; }
+    for(const auto& item:items)
+    {
+        auto r=area.removeFromTop(row).reduced(0,3);
+        if(r.getBottom()>getHeight()) break;
+        const bool active=owner.plugin.articulationActive(item,1);
+        if(active) {g.setGradientFill(ColourGradient(Colour(0xff8a6b43),0,float(r.getY()),Colour(0xff483724),0,float(r.getBottom()),false));g.fillRoundedRectangle(r.toFloat(),4);g.setColour(Colour(0xffc5a06d));g.drawRoundedRectangle(r.toFloat(),4,1);}
+        g.setColour(active ? Colour(0xffe1bd80) : Colour(0xff5b696c));g.fillEllipse(float(r.getX()+5),float(r.getCentreY()-3),6,6);
+        auto label=r.withTrimmedLeft(17);auto key=label.removeFromRight(jmin(appearance.span(48),label.getWidth()/3));
+        g.setColour(Colour(0xffe6e2d8));g.setFont(uiFont(13));g.drawFittedText(item.name,label,Justification::centredLeft,1);
+        g.setColour(Colour(0xffd4ad70));g.setFont(uiFont(11));g.drawText(item.message==studio::ArticulationMessage::keyswitch ? noteName(item.number) : "CC"+String(item.number),key,Justification::centredRight);
+    }
+}
+void Editor::SoundArticulations::mouseDown(const MouseEvent& event)
+{
+    auto items=owner.plugin.articulations();
+    std::erase_if(items,[&](const auto& a) { for(const auto& group:owner.plugin.instrument().groups) if(a.id=="sampler-group-"+String(group.id)) return group.playback.mute || std::none_of(owner.plugin.instrument().zones.begin(),owner.plugin.instrument().zones.end(),[&](const auto& z){return z.folder==group.id && z.mapping.sample && z.problem.isEmpty();}); return true; });
+    const int index=(event.y-6)/appearance.control(40,14);
+    if(event.y>=6 && isPositiveAndBelow(index,int(items.size()))) { owner.plugin.sendArticulation(items[size_t(index)]); repaint(); }
+}
+
 Font Editor::CompactCCLook::getLabelFont(Label&) { return uiFont(12.f); }
 Font Editor::CompactCCLook::getPopupMenuFont() { return uiFont(14.f); }
 void Editor::CompactCCLook::positionComboBoxText(ComboBox& box, Label& label)
@@ -2223,23 +2358,44 @@ void Editor::labelTextChanged(Label* label)
 
 void Editor::PanelBody::paint(Graphics& g)
 {
-    const auto panel=[&](Rectangle<int> bounds)
+    const auto panel=[&](Rectangle<int> bounds,int header=0)
     {
-        auto r=bounds.toFloat().expanded(4);
-        g.setColour(Colour(0xff20272d)); g.fillRoundedRectangle(r,5);
-        g.setColour(Colour(0xffb68c60).withAlpha(.25f)); g.drawRoundedRectangle(r,5,1);
+        if(bounds.isEmpty()) return;
+        auto r=bounds.toFloat().expanded(5);
+        g.setGradientFill(ColourGradient(Colour(0xff25323a),r.getX(),r.getY(),Colour(0xff10191e),r.getX(),r.getBottom(),false));g.fillRoundedRectangle(r,5);
+        g.setColour(Colour(0xff52616a).withAlpha(.8f));g.drawRoundedRectangle(r,5,1);
+        g.setColour(Colour(0xff050a0d));g.drawRoundedRectangle(r.expanded(1),5,1);
+        if(header>0){const float y=float(bounds.getY()+header);g.setColour(Colour(0xff627079).withAlpha(.5f));g.drawHorizontalLine(roundToInt(y),r.getX()+8,r.getRight()-8);}
     };
-    if (owner.page==Page::basic)
+    const int heading=appearance.line(13,10);
+    if(owner.page==Page::basic)
     {
-        panel(owner.envelopeTitle.getBounds().getUnion(owner.release.slider.getBounds()).getUnion(owner.envelope.getBounds()));
-        panel(owner.eqTitle.getBounds().getUnion(owner.eqWidth.slider.getBounds()).getUnion(owner.eqGraph.getBounds()));
-        panel(owner.outputTitle.getBounds().getUnion(owner.tune.slider.getBounds()));
+        const int bottom=owner.release.slider.getBottom();
+        panel(owner.articulationTitle.getBounds().getUnion(owner.soundArticulations.getBounds()),heading);
+        panel(owner.envelopeTitle.getBounds().getUnion(owner.release.slider.getBounds()).getUnion(owner.envelope.getBounds()),heading);
+        panel(owner.eqTitle.getBounds().getUnion(owner.eqWidth.slider.getBounds()).getUnion(owner.eqGraph.getBounds()),heading);
+        panel(owner.outputTitle.getBounds().withBottom(bottom),heading);
     }
-    if (owner.page==Page::mapping)
+    if(owner.page==Page::mapping)
     {
-        panel(owner.keyTitle.getBounds().getUnion(owner.high.slider.getBounds()));
-        panel(owner.velocityTitle.getBounds().getUnion(owner.zoneGain.slider.getBounds()));
-        panel(owner.controllerToolsTitle.getBounds().getUnion(owner.fadeGraph.getBounds()));
+        panel(owner.keyTitle.getBounds().getUnion(owner.high.slider.getBounds()),heading);
+        panel(owner.velocityTitle.getBounds().getUnion(owner.zoneGain.slider.getBounds()),heading);
+        panel(owner.controllerToolsTitle.getBounds().getUnion(owner.fadeGraph.getBounds()),heading);
+    }
+    if(owner.page==Page::mapping || owner.page==Page::loops)
+    {
+        panel(owner.sampleListTitle.getBounds().getUnion(owner.sampleRows.getBounds()),heading);
+        auto columns=owner.sampleRows.getBounds().withY(owner.sampleRows.getY()-appearance.line(12,5)).withHeight(appearance.line(12,5)).reduced(6,0);
+        g.setColour(Colour(0xff26343a));g.fillRect(columns.expanded(5,0));g.setFont(uiFont(11));g.setColour(Colour(0xffb9c2c4));
+        auto vel=columns.removeFromRight(jmin(54,columns.getWidth()/3));auto key=columns.removeFromRight(jmin(42,columns.getWidth()/3));
+        g.drawText("VEL",vel,Justification::centredRight);g.drawText("KEY",key,Justification::centred);g.drawText("SAMPLE",columns.withTrimmedLeft(16),Justification::centredLeft);
+    }
+    if(owner.page==Page::loops)
+    {
+        const int right=owner.loopFade.slider.getRight();
+        panel(Rectangle<int>(owner.trimTitle.getX(),owner.trimTitle.getY(),right-owner.trimTitle.getX(),owner.sampleEnd.slider.getBottom()-owner.trimTitle.getY()),heading);
+        panel(Rectangle<int>(owner.loopTitle.getX(),owner.loopTitle.getY(),right-owner.loopTitle.getX(),owner.loopFade.slider.getBottom()-owner.loopTitle.getY()),heading);
+        panel(Rectangle<int>(owner.pitchTitle.getX(),owner.pitchTitle.getY(),right-owner.pitchTitle.getX(),owner.cents.slider.getBottom()-owner.pitchTitle.getY()),heading);
     }
 }
 
@@ -2247,7 +2403,7 @@ void Editor::EqGraph::paint(Graphics& g)
 {
     g.fillAll(Colour(0xff171e22));
     auto plot=getLocalBounds().reduced(10,8).toFloat();
-    g.setColour(colours::secondary); g.setFont(12.f);
+    g.setColour(Colour(0xffb1c0c2)); g.setFont(uiFont(11));
     g.drawText("+18 dB",plot.removeFromTop(16),Justification::centredLeft);
     auto caption=plot.removeFromBottom(18);
 
@@ -2286,45 +2442,73 @@ void Editor::EqGraph::paint(Graphics& g)
 
 void Editor::StateGraph::paint(Graphics& g)
 {
-    g.fillAll(Colour(0xff171e22));
-    auto area = getLocalBounds().reduced(8).toFloat();
-    g.setColour(colours::secondary); g.setFont(12.f);
-    g.drawText("Held-note controller fades - channel 1", area.removeFromTop(18), Justification::centredLeft);
-    area.removeFromBottom(14);
-    if (area.getHeight() < 12) return;
-    g.setColour(colours::control); g.drawRect(area);
-    auto chosen = owner.selectedZones; if (chosen.empty()) chosen.insert(owner.selection);
-    int count = 0;
-    for (int i : chosen)
+    g.fillAll(Colour(0xff111c21));
+    auto bounds=getLocalBounds().reduced(6);
+    g.setFont(uiFont(10));g.setColour(Colour(0xffadbcbe));g.drawText("HELD-NOTE CC GAIN / CHANNEL 1",bounds.removeFromTop(appearance.line(10,4)),Justification::centredLeft);
+    auto plot=bounds.withTrimmedLeft(27).withTrimmedRight(8).withTrimmedBottom(18).toFloat();
+    if(plot.getHeight()<12) return;
+    for(int n=0;n<=4;++n)
     {
-        if (!isPositiveAndBelow(i, int(owner.plugin.instrument().zones.size()))) continue;
-        const auto& fade = owner.plugin.instrument().zones[size_t(i)].mapping.controllerFades[owner.selectedCrossfadeSlot()];
-        if (fade.number < 0) continue;
-        Path curve;
-        for (int x=0; x<=127; ++x)
-        {
-            const float px = area.getX() + area.getWidth()*x/127.f, py=area.getBottom()-area.getHeight()*[&] {
-                float value = 1;
-                for (const auto& f : owner.plugin.instrument().zones[size_t(i)].mapping.controllerFades)
-                    if (f.number >= 0) value *= f.gain(f.number == fade.number ? x : owner.plugin.controllerValue(f.number));
-                return value;
-            }();
-            if (!x) curve.startNewSubPath(px,py); else curve.lineTo(px,py);
-        }
-        g.setColour(count++ % 2 ? Colour(0xffca9471) : Colour(0xff6ab6ac));
-        g.strokePath(curve, PathStrokeType(1.5f));
-        const int current = owner.plugin.controllerValue(fade.number);
-        const float marker = area.getX()+area.getWidth()*current/127.f;
-        g.drawVerticalLine(roundToInt(marker), area.getY(), area.getBottom());
-        if (count == 1) g.drawText("CC" + String(fade.number) + ": " + String(current), area.toNearestInt().removeFromTop(16), Justification::centred);
+        const float y=plot.getBottom()-plot.getHeight()*n/4.f;
+        g.setColour(Colour(0xff34454c));g.drawHorizontalLine(roundToInt(y),plot.getX(),plot.getRight());
+        g.setColour(Colour(0xffaabbbb));g.drawText(String(n*.25,2),Rectangle<float>(0,y-7,27,14),Justification::centredRight);
     }
-    g.setColour(colours::secondary);
-    g.drawText("0                 CC value                 127", getLocalBounds().withTop(roundToInt(area.getBottom())), Justification::centred);
+    for(int v:{0,32,64,96,127})
+    {
+        const float x=plot.getX()+plot.getWidth()*v/127.f;
+        g.setColour(Colour(0xff26383f));g.drawVerticalLine(roundToInt(x),plot.getY(),plot.getBottom());
+        g.setColour(Colour(0xffaabbbb));g.drawText(String(v),Rectangle<float>(x-12,plot.getBottom()+2,24,15),Justification::centred);
+    }
+    auto chosen=owner.selectedZones;if(chosen.empty())chosen.insert(owner.selection);
+    int count=0;
+    for(int index:chosen)
+    {
+        if(!isPositiveAndBelow(index,int(owner.plugin.instrument().zones.size()))) continue;
+        const auto& zone=owner.plugin.instrument().zones[size_t(index)].mapping;
+        const auto& fade=zone.controllerFades[owner.selectedCrossfadeSlot()];if(fade.number<0)continue;
+        Path path;
+        for(int cc=0;cc<=127;++cc)
+        {
+            float gain=1;
+            for(const auto& f:zone.controllerFades)if(f.number>=0)gain*=f.gain(f.number==fade.number?cc:owner.plugin.controllerValue(f.number));
+            const float x=plot.getX()+plot.getWidth()*cc/127.f,y=plot.getBottom()-plot.getHeight()*gain;
+            if(cc==0)path.startNewSubPath(x,y);else path.lineTo(x,y);
+        }
+        g.setColour(fade.falling?Colour(0xff69c2b4):Colour(0xffd4ac78));g.strokePath(path,PathStrokeType(1.8f));
+        if(count++==0)
+        {
+            const int current=owner.plugin.controllerValue(fade.number);const float x=plot.getX()+plot.getWidth()*current/127.f;
+            const float dash[]{3,3};g.setColour(Colour(0xffd4c8b4));g.drawDashedLine(Line<float>(x,plot.getY(),x,plot.getBottom()),dash,2,1);
+            auto tag=Rectangle<float>(jlimit(plot.getX(),jmax(plot.getX(),plot.getRight()-65),x-30),plot.getY()+2,65,17);
+            g.setColour(Colour(0xff18232a));g.fillRoundedRectangle(tag,3);g.setColour(Colour(0xffcdb184));g.drawRoundedRectangle(tag,3,1);
+            g.drawText("CC"+String(fade.number)+": "+String(current),tag,Justification::centred);
+        }
+    }
+    if(count==0){g.setColour(Colour(0xff8d9da1));g.drawText("No controller assigned",plot,Justification::centred);}
 }
 
 void Editor::paint (Graphics& g)
 {
-    g.fillAll (colours::panel);
+    g.fillAll(Colour(0xff0c1419));
+    auto header=headerFrame.toFloat().expanded(10,8);
+    g.setGradientFill(ColourGradient(Colour(0xff293a43),0,header.getY(),Colour(0xff142027),0,header.getBottom(),false));g.fillRect(header);
+    g.setColour(Colour(0xff697980).withAlpha(.6f));g.drawHorizontalLine(roundToInt(header.getBottom()),0,float(getWidth()));
+    if(name.getX()>headerFrame.getX()+appearance.span(220))
+    {
+        auto brand=headerFrame.withWidth(appearance.span(225));
+        g.setColour(Colour(0xffd8bb8d));
+        const int base=brand.getCentreY();
+        for(int i=0;i<7;++i){const int height=appearance.px(9+(3-std::abs(i-3))*6);g.fillRoundedRectangle(float(brand.getX()+i*4),float(base-height/2),2.f,float(height),1);}
+        g.setFont(FontOptions(appearance.fontSize(18.f),Font::bold));g.drawText("STUDIO SAMPLER",brand.withTrimmedLeft(appearance.px(38)),Justification::centredLeft);
+    }
+    auto foot=footerFrame.toFloat().expanded(4);
+    g.setGradientFill(ColourGradient(Colour(0xff24343b),0,foot.getY(),Colour(0xff0e171c),0,foot.getBottom(),false));g.fillRoundedRectangle(foot,5);
+    g.setColour(Colour(0xff53646d));g.drawRoundedRectangle(foot,5,1);
+    const int split=auditionFaders.back().cc.getRight()+appearance.px(7);g.drawVerticalLine(split,foot.getY()+8,foot.getBottom()-8);
+    auto legend=Rectangle<int>(keyboard.getRight()+appearance.px(16),footerFrame.getY()+appearance.px(22),jmax(0,footerFrame.getRight()-keyboard.getRight()-appearance.px(24)),footerFrame.getHeight()-appearance.px(30));
+    g.setFont(uiFont(11));
+    for(const auto& item:std::array<std::pair<const char*,Colour>,3>{{{"Mapped keys",Colour(0xff76c9bd)},{"Keyswitches",Colour(0xffdcb16a)},{"Selected zones",Colour(0xffd7af70)}}})
+    {auto row=legend.removeFromTop(appearance.line(11,7));g.setColour(item.second);g.fillRoundedRectangle(float(row.getX()),float(row.getCentreY()-4),8,8,1);g.setColour(Colour(0xffb5c1c4));g.drawText(item.first,row.withTrimmedLeft(14),Justification::centredLeft);}
 }
 
 void Editor::choose (bool presetFile, bool save, bool replace)
@@ -2623,7 +2807,7 @@ void Editor::handleNoteOff (MidiKeyboardState*, int channel, int note, float)
 void Editor::timerCallback()
 {
     finishImport();
-    fadeGraph.repaint(); eqGraph.repaint();
+    fadeGraph.repaint(); eqGraph.repaint(); soundArticulations.repaint();
     for (auto& f : auditionFaders)
         if (!f.value.isMouseButtonDown() && !f.value.hasKeyboardFocus(true) && f.cc.getSelectedId() >= 2)
             f.value.setValue(plugin.controllerValue(f.cc.getSelectedId()-2), dontSendNotification);
@@ -2673,16 +2857,25 @@ void Editor::Keyboard::drawRange (int note, Graphics& g, Rectangle<float> area)
         g.setColour(Colour(0xffc6a47a)); g.fillRect(area.removeFromTop(3));
     }
 }
-void Editor::Keyboard::drawWhiteNote (int note, Graphics& g, Rectangle<float> area, bool down, bool over,
-                                      Colour line, Colour text)
+void Editor::Keyboard::drawWhiteNote(int note,Graphics& g,Rectangle<float> area,bool down,bool over,Colour,Colour)
 {
-    MidiKeyboardComponent::drawWhiteNote (note, g, area, down || owner.plugin.noteActive (note), over, line, text);
-    drawRange (note, g, area);
+    const bool playable=owner.playableKeys[size_t(note)], keySwitch=owner.plugin.authoredSwitchForInput(1,note)>=0;
+    const bool active=down || owner.plugin.noteActive(note);
+    Colour colour=keySwitch ? Colour(0xffdcb16a) : playable ? Colour(0xff76c9bd) : Colour(0xffd6d6cf);
+    if(active) colour=colour.brighter(.35f); else if(over) colour=colour.brighter(.12f);
+    g.setGradientFill(ColourGradient(colour.darker(.13f),area.getX(),area.getY(),colour,area.getX(),area.getBottom(),false));g.fillRect(area);
+    g.setColour(Colour(0xff20272a));g.drawRect(area,1);
+    if(owner.selectedKeys[size_t(note)] && owner.page!=Page::perform){g.setColour(Colour(0xffe1bb7f));g.fillRect(area.withHeight(3));}
+    if(note%12==0 || keySwitch){g.setFont(uiFont(10));g.setColour(Colour(0xff16272a));g.drawText(noteName(note),area.withTop(area.getBottom()-15),Justification::centred);}
 }
-void Editor::Keyboard::drawBlackNote (int note, Graphics& g, Rectangle<float> area, bool down, bool over, Colour colour)
+void Editor::Keyboard::drawBlackNote(int note,Graphics& g,Rectangle<float> area,bool down,bool over,Colour)
 {
-    MidiKeyboardComponent::drawBlackNote (note, g, area, down || owner.plugin.noteActive (note), over, colour);
-    drawRange (note, g, area);
+    const bool keySwitch=owner.plugin.authoredSwitchForInput(1,note)>=0,active=down || owner.plugin.noteActive(note);
+    auto colour=keySwitch ? Colour(0xff916c34) : owner.playableKeys[size_t(note)] ? Colour(0xff193d39) : Colour(0xff080c0e);
+    if(active || over) colour=colour.brighter(.3f);
+    g.setGradientFill(ColourGradient(colour.brighter(.1f),area.getX(),area.getY(),colour.darker(.25f),area.getRight(),area.getBottom(),false));g.fillRoundedRectangle(area.reduced(.5f),1.5f);
+    g.setColour(Colour(0xff030608));g.drawRoundedRectangle(area.reduced(.5f),1.5f,1);
+    if(owner.selectedKeys[size_t(note)] && owner.page!=Page::perform){g.setColour(Colour(0xffd7af70));g.fillRect(area.withHeight(3));}
 }
 
 Editor::Display::Display (Editor& editor, bool mapping) : owner (editor), mapOnly(mapping) { setTitle ("Sample waveform or keyboard mapping"); }
@@ -2702,6 +2895,7 @@ Rectangle<int> Editor::Display::plot() const
 {
     auto area = getLocalBounds().reduced (appearance.px (12), appearance.px (8));
     if (isMap()) area.removeFromLeft (appearance.span (24));
+    else if(owner.page==Page::loops) area.removeFromBottom(appearance.line(10,4));
     return area;
 }
 Rectangle<float> Editor::Display::mappingArea() const
@@ -2725,7 +2919,7 @@ Rectangle<float> Editor::Display::zoneBounds (const Zone& z) const
 
 void Editor::Display::paint (Graphics& g)
 {
-    g.setColour (draggingFiles ? colours::selected : colours::canvas);
+    g.setColour (draggingFiles ? Colour(0xff334f52) : Colour(0xff101b20));
     g.fillRoundedRectangle (getLocalBounds().toFloat(), 7);
     auto area = plot();
     const auto* entry = owner.zone();
@@ -2757,10 +2951,11 @@ void Editor::Display::paint (Graphics& g)
             if (block.isEmpty()) return;
             const bool related = owner.page != Page::groups || sample.folder == owner.groupList.getSelectedId() - 1;
             selected = selected && related;
-            auto colour = Colour::fromHSV (0.54f + (z.soft / 127.0f) * 0.16f, 0.42f, selected ? 0.66f : 0.46f, related ? .85f : .20f);
+            const std::array<Colour,4> palette {Colour(0xff287b78),Colour(0xff9c7542),Colour(0xffa06450),Colour(0xff4e8079)};
+            auto colour=palette[size_t(jmax(0,sample.folder))%palette.size()].withAlpha(related ? (selected?.72f:.45f):.15f);
             g.setColour (colour);
             g.fillRect (block);
-            g.setColour (related ? (selected ? colours::focus : colours::divider) : colours::divider.withAlpha (.2f));
+            g.setColour (related ? (selected ? Colour(0xffd4b17b) : Colour(0xff65bcb0).withAlpha(.55f)) : colours::divider.withAlpha (.2f));
             g.drawRect (block, selected ? 1.5f : 1.0f);
             const auto rootX = plot().getX() + (z.root - owner.mapFirst() + 0.5f) * plot().getWidth() / owner.mapSpan();
             if (rootX >= block.getX() && rootX <= block.getRight()) { g.setColour (colours::warning.withAlpha (related ? 1.0f : .2f)); g.drawVerticalLine (roundToInt (rootX), block.getY(), block.getBottom()); }
@@ -2879,15 +3074,26 @@ void Editor::Display::paint (Graphics& g)
     {
         g.setFont (uiFont (11));
         g.setColour (colours::text);
-        g.drawText ("Top: loop markers  |  Bottom: sample boundaries (gold)", area.withHeight (18), Justification::centred);
-        for (int frame : { z.loopStart, z.loopEnd, z.start, z.end ? z.end : length })
+        const std::array<int,4> points{z.loopStart,z.loopEnd,z.start,z.end?z.end:length};
+        for(size_t i=0;i<points.size();++i)
         {
-            const auto x = roundToInt (position (jlimit (0, length, frame)));
-            g.setColour (frame == z.start || frame == (z.end ? z.end : length) ? colours::warning : colours::focus);
-            if (x < area.getX() || x > area.getRight()) continue;
-            g.drawVerticalLine (x, static_cast<float> (area.getY()), static_cast<float> (area.getBottom()));
-            g.fillEllipse (static_cast<float> (x - 4), static_cast<float> (area.getY()), 8, 8);
+            const float x=position(jlimit(0,length,points[i]));if(x<area.getX() || x>area.getRight())continue;
+            const auto colour=i<2?Colour(0xffd4ac69):Colour(0xff6acabb);g.setColour(colour);g.drawVerticalLine(roundToInt(x),float(area.getY()),float(area.getBottom()));
+            if(i<2)
+            {
+                auto tag=Rectangle<float>(jlimit(float(area.getX()),jmax(float(area.getX()),float(area.getRight()-60)),x-25),float(area.getY()+2),60,18);
+                g.fillRoundedRectangle(tag,3);g.setColour(Colour(0xff182127));g.drawText(i==0?"Loop In":"Loop Out",tag,Justification::centred);
+            }
+            else {Path triangle;triangle.addTriangle(x-5,float(area.getY()),x+5,float(area.getY()),x,float(area.getY()+8));g.fillPath(triangle);}
         }
+        g.setFont(uiFont(10));g.setColour(Colour(0xffacbbbd));
+        for(int i=0;i<=4;++i)
+        {
+            const float x=area.getX()+area.getWidth()*i/4.f;
+            const auto text=String((origin+visible*i/4.)/sample.rate,2)+" s";
+            g.drawText(text,Rectangle<float>(jlimit(float(area.getX()),jmax(float(area.getX()),float(area.getRight()-52)),x-26),float(area.getBottom()+1),52,float(appearance.line(10,4))),Justification::centred);
+        }
+
     }
 }
 
@@ -3515,6 +3721,24 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     const auto violinFile = first.getSiblingFile ("Violin.studiosampler");
     if (plugin.savePreset (violinFile).failed() || plugin.loadPreset (violinFile).failed()
         || plugin.instrument().groups[2].playback.key != 26 || plugin.articulations().size() != 3) return reviewFailure (__LINE__);
+    // Visual review uses actual synthetic recordings, mapped articulations and
+    // working CC curves. It never substitutes mockup values into the editor.
+    auto visual = violin;
+    visual.name = "Synthetic Violin / Sustain";
+    for (std::size_t i = 0; i < visual.zones.size(); ++i)
+        visual.zones[i].mapping.controllerFades[0] = { 1, 24, 110, i == 0 };
+    plugin.commitImport (visual); selectZone (0); selectedZones = { 0, 1, 2 }; refresh();
+    for (const auto size : { Point<int>(1366,768), Point<int>(1920,1080) })
+    {
+        setSize(size.x,size.y);
+        for (const auto view : { Page::mapping, Page::loops, Page::basic })
+        {
+            setPage(view);
+            const auto mode = view == Page::mapping ? "mapping" : view == Page::loops ? "split" : "sound";
+            const auto file = "visual-" + String(mode) + "-" + String(size.x) + "x" + String(size.y) + ".png";
+            if (!capture(file.toRawUTF8())) return reviewFailure(__LINE__);
+        }
+    }
     plugin.commitImport (preserved); selectZone (0);
     advanced.onClick();
     if (page != Page::advanced || ! voices.slider.isVisible()) return reviewFailure (__LINE__);
