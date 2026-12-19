@@ -978,14 +978,18 @@ Result run (const File& screenshots)
             return Result::fail("persist the layer trims and stereo balances alongside the synth");
         if (other->editLayerMix({0,0,0,1.1f}).wasOk() || other->instrument().mix != mix)
             return Result::fail("reject out-of-range stereo balance without changing the instrument");
-        auto mix=other->instrument().mix;
-        mix.masterPan=1.f; mix.synthPan=.4f;
-        if(other->editLayerMix(mix).failed())return Result::fail("set hybrid output balance");
+        auto routedMix=other->instrument().mix;
+        routedMix.masterPan=1.f; routedMix.synthPan=.4f;
+        if(other->editLayerMix(routedMix).failed())return Result::fail("set hybrid output balance");
         auto rack=other->instrument().fxRack;
         rack[0].push_back(makeFxSlot(FxKind::filter));
         rack[1].push_back(makeFxSlot(FxKind::equalizer));
         rack[2].push_back(makeFxSlot(FxKind::compressor));
         if(other->editFxRack(rack).failed())return Result::fail("set three hybrid effects lanes");
+        if(other->savePreset(hybridFile).failed() || other->loadPreset(hybridFile).failed()
+            || other->instrument().fxRack!=rack || other->instrument().mix!=routedMix
+            || other->instrument().hybrid.factoryId!=layer.factoryId)
+            return Result::fail("reopen combined sampler, synth, mix and effects preset");
         other->reset();
         bool heardRight=false;
         for(int block=0;block<180;++block)
