@@ -1801,13 +1801,15 @@ void Editor::resized()
     auto footer=area.removeFromBottom(footerHeight); footerFrame=footer;
     const int faderGap = m.px (3);
     const int bankWidth = jmin (m.span (280), footer.getWidth() * 3 / 10);
-    const int keyboardSpace = jmax (0, footer.getWidth() - 2 * (bankWidth + gap));
+    const auto keyboardRegion = footer.withTrimmedLeft(bankWidth + gap);
+    const int keyboardSpace = jmax (0, keyboardRegion.getWidth());
     constexpr int whiteKeys = 75;
     const auto keyWidth = jlimit (static_cast<float> (m.px (10)), static_cast<float> (m.px (16)),
                                   static_cast<float> (keyboardSpace) / whiteKeys);
     keyboard.setKeyWidth (keyWidth);
     const int keyArea = jmin (keyboardSpace, roundToInt (whiteKeys * keyWidth));
-    keyboard.setBounds (footer.withSizeKeepingCentre (keyArea, jmax(1,footer.getHeight()-m.px(24))));
+    const int keyboardHeight = jmax(1,footer.getHeight()-m.px(24));
+    keyboard.setBounds (keyboardRegion.withHeight(keyboardHeight).withSizeKeepingCentre(keyArea,keyboardHeight));
     auto bank = footer.removeFromLeft (bankWidth);
     const int faderWidth = jmax (0, (bankWidth - 3 * faderGap) / 4);
     for (auto& fader : auditionFaders)
@@ -2505,10 +2507,10 @@ void Editor::paint (Graphics& g)
     g.setGradientFill(ColourGradient(Colour(0xff24343b),0,foot.getY(),Colour(0xff0e171c),0,foot.getBottom(),false));g.fillRoundedRectangle(foot,5);
     g.setColour(Colour(0xff53646d));g.drawRoundedRectangle(foot,5,1);
     const int split=auditionFaders.back().cc.getRight()+appearance.px(7);g.drawVerticalLine(split,foot.getY()+8,foot.getBottom()-8);
-    auto legend=Rectangle<int>(keyboard.getRight()+appearance.px(16),footerFrame.getY()+appearance.px(22),jmax(0,footerFrame.getRight()-keyboard.getRight()-appearance.px(24)),footerFrame.getHeight()-appearance.px(30));
+    auto legend=Rectangle<int>(keyboard.getX(),keyboard.getBottom()+appearance.px(3),keyboard.getWidth(),appearance.px(20));
     g.setFont(uiFont(11));
     for(const auto& item:std::array<std::pair<const char*,Colour>,3>{{{"Mapped keys",Colour(0xff76c9bd)},{"Keyswitches",Colour(0xffdcb16a)},{"Selected zones",Colour(0xffd7af70)}}})
-    {auto row=legend.removeFromTop(appearance.line(11,7));g.setColour(item.second);g.fillRoundedRectangle(float(row.getX()),float(row.getCentreY()-4),8,8,1);g.setColour(Colour(0xffb5c1c4));g.drawText(item.first,row.withTrimmedLeft(14),Justification::centredLeft);}
+    {auto row=legend.removeFromLeft(jmin(appearance.span(160),legend.getWidth()));g.setColour(item.second);g.fillRoundedRectangle(float(row.getX()),float(row.getCentreY()-4),8,8,1);g.setColour(Colour(0xffb5c1c4));g.drawText(item.first,row.withTrimmedLeft(14),Justification::centredLeft);}
 }
 
 void Editor::choose (bool presetFile, bool save, bool replace)
@@ -3778,7 +3780,7 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
                         || fader.value.getRight() > keyboard.getX() || fader.cc.getRight() > keyboard.getX()
                         || fader.cc.getBounds().intersects(fader.value.getBounds()))
                         return reviewFailure(__LINE__);
-                if (std::abs (keyboard.getBounds().getCentreX() - getLocalBounds().getCentreX()) > 1)
+                if (std::abs (keyboard.getBounds().getCentreX() - footerFrame.withTrimmedLeft(jmin(appearance.span(280),footerFrame.getWidth()*3/10)+appearance.px(9)).getCentreX()) > 1)
                     return reviewFailure(__LINE__);
                 if(view==Page::perform&&(!body.getLocalBounds().contains(createInstrument.getBounds())||
                     !body.getLocalBounds().contains(gain.slider.getBounds())||mapping.isVisible()))
@@ -3791,6 +3793,9 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
                      || !viewport.getViewArea().contains(tune.slider.getBounds()))) return reviewFailure(__LINE__);
                 if(view==Page::mapping&&(!mapping.isVisible()||!body.getLocalBounds().contains(root.slider.getBounds())))
                     return reviewFailure(__LINE__);
+                if (view==Page::mapping && size.x==1366 && text==100 &&
+                    (!viewport.getViewArea().contains(crossfadeHigh.slider.getBounds()) || !viewport.getViewArea().contains(fadeGraph.getBounds())
+                     || !viewport.getViewArea().contains(zoneGain.slider.getBounds()))) return reviewFailure(__LINE__);
                 if (view==Page::loops && size.x==1366 && text==100 &&
                     (!viewport.getViewArea().contains(loopFade.slider.getBounds()) || !viewport.getViewArea().contains(analyzePitch.getBounds())
                      || !viewport.getViewArea().contains(sampleEnd.slider.getBounds()) || splitMap.getBounds().intersects(display.getBounds()))) return reviewFailure(__LINE__);
