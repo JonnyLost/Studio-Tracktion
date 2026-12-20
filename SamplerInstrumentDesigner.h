@@ -34,11 +34,19 @@ public:
                       &edit,&full,&dock,&transport,&apply,&close})
             addAndMakeVisible(*b);
         for (auto* b:{&snap,&guides,&pinFull,&pinDock,&pinTransport}) addAndMakeVisible(*b);
-        for (auto* c : std::initializer_list<juce::Component*>{&canvas,&label,&binding,&x,&y,&w,&h,&status,&labelCaption,&bindingCaption,&positionCaption,&pinsCaption})
+        for (auto* c : std::initializer_list<juce::Component*>{&canvas,&label,&binding,&x,&y,&w,&h,&status,&labelCaption,&bindingCaption,&positionCaption,&pinsCaption,&skinBox,&colourBox,&orientationBox,&swatch})
             addAndMakeVisible(*c);
         for (auto* f:{&binding,&x,&y,&w,&h}) f->setInputRestrictions(4,"0123456789");
         label.setInputRestrictions(64);
         label.setTitle("Control label"); binding.setTitle("MIDI binding number");
+        skinBox.setTitle("Control style"); skinBox.setTextWhenNothingSelected("Style");
+        colourBox.setTitle("Control colour"); colourBox.setTextWhenNothingSelected("Colour");
+        orientationBox.setTitle("Fader orientation"); orientationBox.setTextWhenNothingSelected("Orientation");
+        for(int i=0;i<designSkinCount;++i)skinBox.addItem(designSkinNames[static_cast<std::size_t>(i)],i+1);
+        orientationBox.addItem("Horizontal",1); orientationBox.addItem("Vertical",2);
+        skinBox.onChange=[this]{storeAppearance(skinBox);};
+        colourBox.onChange=[this]{storeAppearance(colourBox);};
+        orientationBox.onChange=[this]{storeAppearance(orientationBox);};
         x.setTitle("X position"); y.setTitle("Y position"); w.setTitle("Width"); h.setTitle("Height");
         for (auto* f:{&label,&binding,&x,&y,&w,&h})
         {
@@ -121,8 +129,14 @@ public:
         auto coordinates=prop.removeFromTop(30);
         const int cell=coordinates.getWidth()/4;
         for (auto* c:{&x,&y,&w,&h}) c->setBounds(coordinates.removeFromLeft(cell).reduced(1,0));
-        prop.removeFromTop(10);
-        for (auto* c:{&left,&top,&distribute}) c->setBounds(prop.removeFromTop(34).reduced(0,2));
+        prop.removeFromTop(6);
+        skinBox.setBounds(prop.removeFromTop(29).reduced(0,2));
+        auto colourRow=prop.removeFromTop(29).reduced(0,2);
+        swatch.setBounds(colourRow.removeFromRight(24).reduced(3,4));
+        colourBox.setBounds(colourRow);
+        orientationBox.setBounds(prop.removeFromTop(29).reduced(0,2));
+        prop.removeFromTop(4);
+        for (auto* c:{&left,&top,&distribute}) c->setBounds(prop.removeFromTop(30).reduced(0,2));
         pinsCaption.setBounds(prop.removeFromTop(32));
         for (auto* c:{&pinFull,&pinDock,&pinTransport}) c->setBounds(prop.removeFromTop(29));
         auto row=b.removeFromTop(32);
@@ -188,11 +202,23 @@ private:
             {
                 const auto& c=owner.design.controls[i]; const auto r=SamplerInstrumentView::project(c.bounds,b);
                 const bool picked=owner.picked(i);
-                g.setColour(picked?samplerColours::selected:samplerColours::control);
+                const bool skinned=c.skin!=DesignSkin::Standard;
+                if(skinned && c.type==Kind::Button)
+                    g.setColour(juce::Colour(designSwatch(c.skin,c.colour).colour).interpolatedWith(samplerColours::control,.66f));
+                else
+                    g.setColour(picked?samplerColours::selected:samplerColours::control);
                 g.fillRoundedRectangle(r.toFloat(),4);
                 g.setColour(picked?samplerColours::action:samplerColours::outline);
                 g.drawRoundedRectangle(r.toFloat(),4,picked?2.0f:1.0f);
                 g.setColour(samplerColours::text);g.setFont(juce::FontOptions(13.0f));
+                auto previewArea=r.reduced(4);
+                if(c.type!=Kind::Button && (skinned || c.vertical) && r.getHeight()>24)
+                {
+                    const auto name=previewArea.removeFromTop(16);
+                    g.drawFittedText(c.label,name,juce::Justification::centred,1);
+                    SamplerControlLook(c).paintPreview(g,previewArea.toFloat(),c.type,c.vertical);
+                    continue;
+                }
                 g.drawFittedText(c.label,r.reduced(5),juce::Justification::centred,1);
                 if (c.type!=Kind::Button && r.getHeight()>27)
                 {
@@ -362,6 +388,37 @@ private:
         }
         if(preview) preview->refresh();
     }
+    void storeAppearance(const juce::ComboBox& changed)
+    {
+        if(writing || selection.size()!=1 || changed.getSelectedId()<1)return;
+        const auto i=selection.front();
+        auto& c=design.controls[i];
+        if(&changed==&skinBox)
+        {
+            c.skin=static_cast<DesignSkin>(skinBox.getSelectedId()-1);
+            c.colour=0;
+        }
+        else if(&changed==&colourBox)c.colour=colourBox.getSelectedId()-1;
+        else if(c.type==Kind::Fader)
+        {
+            const bool old=c.vertical;
+            c.vertical=orientationBox.getSelectedId()==2;
+            if(c.vertical!=old)
+            {
+                // Fit the rotated control when the area is free; don't move its neighbours.
+                const int ww=c.bounds.getHeight(), hh=c.bounds.getWidth();
+                const Bounds turned{juce::jlimit(0,juce::jmax(0,InstrumentDesign::canvasWidth-ww),c.bounds.getX()),
+                    juce::jlimit(0,juce::jmax(0,InstrumentDesign::canvasHeight-hh),c.bounds.getY()),ww,hh};
+                bool free=ww<=InstrumentDesign::canvasWidth && hh<=InstrumentDesign::canvasHeight;
+                for(std::size_t j=0;j<design.controls.size() && free;++j)
+                    if(j!=i && turned.intersects(design.controls[j].bounds))free=false;
+                if(free)c.bounds=turned;
+            }
+        }
+        refreshInspector();
+        canvas.repaint();
+        if(preview)preview->refresh();
+    }
     void refreshInspector()
     {
         juce::ScopedValueSetter<bool> write(writing,true);
@@ -373,6 +430,16 @@ private:
         top.setEnabled(selection.size()>=2);
         distribute.setEnabled(selection.size()>=3);
         const auto n=juce::dontSendNotification;
+        skinBox.setEnabled(one);
+        colourBox.clear(n);
+        colourBox.setEnabled(one);
+        orientationBox.setEnabled(one && design.controls[selection.front()].type==Kind::Fader);
+        swatch.setVisible(one);
+        if(!one)
+        {
+            skinBox.setSelectedId(0,n);
+            orientationBox.setSelectedId(0,n);
+        }
         if (selection.empty())
         {
             for(auto* t:{&label,&binding,&x,&y,&w,&h})t->setText("",false);
@@ -381,6 +448,30 @@ private:
             return;
         }
         const auto& c=design.controls[selection.back()];
+        if(one)
+        {
+            skinBox.setSelectedId(static_cast<int>(c.skin)+1,n);
+            for(int i=0;i<designColourCount(c.skin);++i)
+            {
+                const auto entry=designSwatch(c.skin,i);
+                auto icon=std::make_unique<juce::DrawablePath>();
+                juce::Path chip;
+                chip.addRoundedRectangle(0,0,14,14,3);
+                icon->setPath(chip);
+                icon->setFill(juce::Colour(entry.colour));
+                icon->setStrokeFill(samplerColours::outline);
+                icon->setStrokeThickness(1.f);
+                juce::PopupMenu::Item row(entry.name);
+                row.setID(i+1);
+                row.setImage(std::move(icon));
+                colourBox.getRootMenu()->addItem(std::move(row));
+            }
+            colourBox.setSelectedId(c.colour+1,n);
+            colourBox.setEnabled(c.skin!=DesignSkin::Standard);
+            orientationBox.setSelectedId(c.type==Kind::Fader?(c.vertical?2:1):0,n);
+            swatch.setColour(juce::Label::backgroundColourId,juce::Colour(designSwatch(c.skin,c.colour).colour));
+            swatch.setColour(juce::Label::outlineColourId,samplerColours::outline);
+        }
         label.setText(one?c.label:String{},false);
         bindingCaption.setText(one?(c.type==Kind::Button?"Keyswitch MIDI note (0-127)":"MIDI CC number (0-127)"):"Multiple controls",n);
         binding.setText(one?String(c.number):String{},false);
@@ -447,6 +538,8 @@ private:
         apply{"Apply design"},close{"Close"};
     juce::ToggleButton snap{"Snap to 8 px"},guides{"Smart guides"},pinFull{"Full Play panel"},pinDock{"Instrument dock"},pinTransport{"Transport strip"};
     juce::TextEditor label,binding,x,y,w,h;
+    juce::ComboBox skinBox,colourBox,orientationBox;
+    juce::Label swatch;
     juce::Label status,labelCaption{"","Control label"},bindingCaption{"","MIDI binding"},
       positionCaption{"","X / Y / Width / Height"},pinsCaption{"","Show in"};
     std::unique_ptr<juce::FileChooser> chooser;

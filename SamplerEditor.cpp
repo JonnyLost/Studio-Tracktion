@@ -4301,7 +4301,25 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
                 {b->onClick();return true;}
             return false;
         };
-        if(!press("+ Fader") || !press("+ Knob") || !press("+ Button")) return reviewFailure(__LINE__);
+        const auto choose=[designer](const String& title,int id)
+        {
+            for(auto* child:designer->getChildren())
+                if(auto* b=dynamic_cast<ComboBox*>(child);b && b->getTitle()==title && b->isEnabled())
+                {b->setSelectedId(id,sendNotificationSync);return b->getSelectedId()==id;}
+            return false;
+        };
+        const auto pin=[designer](const String& title)
+        {
+            for(auto* child:designer->getChildren())
+                if(auto* b=dynamic_cast<ToggleButton*>(child);b && b->getButtonText()==title && b->isEnabled())
+                {b->setToggleState(true,dontSendNotification);b->onClick();return true;}
+            return false;
+        };
+        if(!press("+ Fader") || !choose("Control style",6) || !choose("Control colour",5) || !choose("Fader orientation",2)
+            || !pin("Instrument dock") || !pin("Transport strip")
+            || !press("+ Knob") || !choose("Control style",5) || !choose("Control colour",2) || !pin("Instrument dock")
+            || !press("+ Button") || !choose("Control style",2) || !choose("Control colour",4)
+            || !pin("Instrument dock") || !pin("Transport strip")) return reviewFailure(__LINE__);
         if(output!=File())
         {
             FileOutputStream shot(output.getChildFile("sampler-instrument-designer.png"));
@@ -4312,6 +4330,22 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
         if(!press("Apply design") || plugin.instrument().design.controls.size()!=3
             || !designedPlay || !designedPlay->isVisible() || !standardPlayButton.isVisible())
             return reviewFailure(__LINE__);
+        const auto& controls=plugin.instrument().design.controls;
+        if(!controls[0].vertical || controls[0].skin!=DesignSkin::CrayonGlass || controls[0].colour!=4
+            || !controls[0].showDock || !controls[0].showTransport || controls[1].skin!=DesignSkin::SolidCrayon
+            || controls[2].skin!=DesignSkin::IceConsole) return reviewFailure(__LINE__);
+        if(output!=File())
+        {
+            const auto captureSurface=[&](const String& name,const String& filename)
+            {
+                if(!press(name))return false;
+                FileOutputStream shot(output.getChildFile(filename));
+                return shot.openedOk() && shot.setPosition(0) && shot.truncate().wasOk()
+                    && PNGImageFormat().writeImageToStream(designer->createComponentSnapshot(designer->getLocalBounds()),shot);
+            };
+            if(!captureSurface("Dock preview","sampler-skinned-dock.png")
+                || !captureSurface("Transport","sampler-skinned-transport.png")) return reviewFailure(__LINE__);
+        }
         designWindow->exitModalState(0);
         if(!awaitDismissal(designWindow) || !capture("sampler-designed-play.png")) return reviewFailure(__LINE__);
         standardPlayButton.onClick();

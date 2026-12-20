@@ -2,6 +2,7 @@
 #pragma once
 #include "StudioSampler.h"
 #include "SamplerColourPalette.h"
+#include "SamplerControlLook.h"
 #include <algorithm>
 #include <limits>
 #include <optional>
@@ -71,7 +72,7 @@ public:
         for (const auto& spec:d.controls)
         {
             if (!shownOn(spec,surface)) continue;
-            auto* w=lamps.add(new Widget(spec));
+            auto* w=lamps.add(new Widget(spec,surface==DesignSurface::transport));
             content.addAndMakeVisible(*w);
             w->setTitle(spec.label);
             if (spec.type==DesignControlType::Button)
@@ -93,7 +94,8 @@ public:
                 w->slider.setTitle(spec.label);
                 w->slider.setRange(0.0,127.0,1.0);
                 w->slider.setSliderStyle(spec.type==DesignControlType::Knob
-                    ? juce::Slider::RotaryHorizontalVerticalDrag : juce::Slider::LinearHorizontal);
+                    ? juce::Slider::RotaryHorizontalVerticalDrag
+                    : spec.vertical ? juce::Slider::LinearVertical : juce::Slider::LinearHorizontal);
                 w->slider.setTextBoxStyle(surface==DesignSurface::transport ? juce::Slider::NoTextBox : juce::Slider::TextBoxRight,
                     false,36,18);
                 w->slider.onValueChange=[this,w] {
@@ -148,7 +150,7 @@ public:
             int y=2;
             for (auto* w:lamps)
             {
-                const int h=w->spec.type==DesignControlType::Button ? 30 : w->spec.type==DesignControlType::Knob ? 72 : 56;
+                const int h=w->spec.type==DesignControlType::Button ? 30 : w->spec.vertical ? 114 : w->spec.type==DesignControlType::Knob ? 72 : 56;
                 w->setBounds(4,y,juce::jmax(1,width-8),h);
                 y+=h+5;
             }
@@ -162,7 +164,7 @@ public:
             int x=2;
             for (auto* w:lamps)
             {
-                const int width=w->spec.type==DesignControlType::Button ? 104 : w->spec.type==DesignControlType::Knob ? 78 : 136;
+                const int width=w->spec.type==DesignControlType::Button ? 104 : w->spec.vertical ? 102 : w->spec.type==DesignControlType::Knob ? 78 : 136;
                 w->setBounds(x,0,width,h);
                 x+=width+5;
             }
@@ -181,15 +183,33 @@ public:
 private:
     struct Widget final : juce::Component
     {
-        explicit Widget(InstrumentDesignControl s) : spec(std::move(s)) {}
+        explicit Widget(InstrumentDesignControl s,bool compactMode)
+            : spec(std::move(s)), controlLook(spec), compact(compactMode)
+        {
+            if(spec.skin!=DesignSkin::Standard)
+            {
+                slider.setLookAndFeel(&controlLook);
+                button.setLookAndFeel(&controlLook);
+            }
+        }
+        ~Widget() override
+        {
+            slider.setLookAndFeel(nullptr);
+            button.setLookAndFeel(nullptr);
+        }
         void resized() override
         {
             auto area=getLocalBounds().reduced(1);
             button.setBounds(area);
-            label.setBounds(area.removeFromTop(juce::jmin(18,area.getHeight()/2)));
+            if (compact && spec.vertical)
+                label.setBounds(area.removeFromLeft(juce::jmax(0,area.getWidth()-36)));
+            else
+                label.setBounds(area.removeFromTop(juce::jmin(18,area.getHeight()/2)));
             slider.setBounds(area);
         }
         InstrumentDesignControl spec;
+        SamplerControlLook controlLook;
+        bool compact;
         juce::TextButton button;
         juce::Label label;
         juce::Slider slider;

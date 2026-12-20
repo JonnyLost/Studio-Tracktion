@@ -22,7 +22,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 29;
+constexpr int version = 30;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -77,7 +77,9 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     });
     const bool instrumentEq = model.settings.eqHz != 1000.f || model.settings.eqDb != 0.f || model.settings.eqQ != 1.f;
     const bool hasLayerMix = model.mix != LayerMix{};
-    xml.setAttribute ("version", !model.design.empty()?29:fxRackSize(model.fxRack)>0?28:hasLayerMix?27:model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const auto hasControlAppearance=std::any_of(model.design.controls.begin(),model.design.controls.end(),
+        [](const auto& c){return c.hasAppearance();});
+    xml.setAttribute ("version", hasControlAppearance?30:!model.design.empty()?29:fxRackSize(model.fxRack)>0?28:hasLayerMix?27:model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     if (hasLayerMix)
     {
         xml.setAttribute("mixSamplesLevelDb", model.mix.samplesLevelDb);
@@ -109,6 +111,12 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
             n.setAttribute("full", c.showFull ? 1 : 0);
             n.setAttribute("dock", c.showDock ? 1 : 0);
             n.setAttribute("transport", c.showTransport ? 1 : 0);
+            if(c.hasAppearance())
+            {
+                n.setAttribute("skin", static_cast<int>(c.skin));
+                n.setAttribute("colour", c.colour);
+                n.setAttribute("vertical", c.vertical ? 1 : 0);
+            }
         }
     }
     if (fxRackSize(model.fxRack)>0)
@@ -393,10 +401,11 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
         return Result::fail("Missing sampler effects rack.");
     model.design = {};
     int designNodes = 0;
+    const auto designVersion=xml->getIntAttribute("version");
     for (auto* node : xml->getChildIterator())
     {
         if (!node->hasTagName("DESIGN")) continue;
-        if (++designNodes != 1 || xml->getIntAttribute("version") != 29
+        if (++designNodes != 1 || designVersion < 29
             || node->getNumChildElements() > InstrumentDesign::maxControls)
             return Result::fail("Invalid instrument design section.");
         if (node->hasAttribute("wallpaperPng"))
@@ -422,15 +431,24 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
             if (!type || *type<0 || *type>2 || !binding || *binding<0 || *binding>1 || !number
                 || !x || !y || !w || !h || !flag(full) || !flag(dock) || !flag(transport))
                 return Result::fail("Invalid instrument control properties.");
+            const bool hasAppearance=element->hasAttribute("skin") || element->hasAttribute("colour") || element->hasAttribute("vertical");
+            auto skin=std::optional<int>{0}, colour=std::optional<int>{0}, vertical=std::optional<int>{0};
+            if(hasAppearance)
+            {
+                skin=read("skin"); colour=read("colour"); vertical=read("vertical");
+                if(designVersion<30 || !skin || *skin<0 || *skin>=designSkinCount || !colour || !flag(vertical))
+                    return Result::fail("Invalid instrument control appearance.");
+            }
             model.design.controls.push_back({
                 element->getStringAttribute("id"), element->getStringAttribute("label"),
                 static_cast<DesignControlType>(*type), {*x,*y,*w,*h},
-                static_cast<DesignBinding>(*binding), *number, *full!=0, *dock!=0, *transport!=0
+                static_cast<DesignBinding>(*binding), *number, *full!=0, *dock!=0, *transport!=0,
+                static_cast<DesignSkin>(*skin), *colour, *vertical!=0
             });
         }
         if (auto valid=validateInstrumentDesign(model.design); valid.failed()) return valid;
     }
-    if (xml->getIntAttribute("version") == 29 && (designNodes != 1 || model.design.empty()))
+    if (designVersion >= 29 && (designNodes != 1 || model.design.empty()))
         return Result::fail("Missing instrument design.");
     auto& s = model.settings;
     s.attack = bounded (*xml, "attack", s.attack, 0, 10);

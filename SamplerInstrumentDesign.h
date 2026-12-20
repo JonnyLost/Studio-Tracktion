@@ -10,6 +10,21 @@ namespace studio::sampler
 {
 enum class DesignControlType { Button, Knob, Fader };
 enum class DesignBinding { Keyswitch, MidiCC };
+enum class DesignSkin { Standard, IceConsole, MachinedCarbon, FrostGlass, SolidCrayon, CrayonGlass };
+inline constexpr int designSkinCount=6;
+inline constexpr int designColourCount(DesignSkin skin) noexcept
+{
+    switch(skin)
+    {
+        case DesignSkin::Standard: return 1;
+        case DesignSkin::IceConsole:
+        case DesignSkin::MachinedCarbon:
+        case DesignSkin::FrostGlass: return 6;
+        case DesignSkin::SolidCrayon:
+        case DesignSkin::CrayonGlass: return 9;
+    }
+    return 0;
+}
 
 struct InstrumentDesignControl
 {
@@ -19,6 +34,10 @@ struct InstrumentDesignControl
     DesignBinding binding = DesignBinding::MidiCC;
     int number = 1;
     bool showFull = true, showDock = false, showTransport = false;
+    DesignSkin skin = DesignSkin::Standard;
+    int colour = 0;
+    bool vertical = false;
+    bool hasAppearance() const noexcept {return skin!=DesignSkin::Standard || colour!=0 || vertical;}
     bool operator== (const InstrumentDesignControl&) const = default;
 };
 
@@ -42,6 +61,9 @@ inline juce::Result validateInstrumentDesign(const InstrumentDesign& design)
     for (const auto& control : design.controls)
     {
         const auto& b = control.bounds;
+        if(control.colour<0 || control.colour>=designColourCount(control.skin)
+            || (control.vertical && control.type!=DesignControlType::Fader))
+            return juce::Result::fail("Invalid instrument control appearance.");
         if (control.id.isEmpty() || control.id.length() > 80 || ids.contains(control.id)
             || control.label.trim().isEmpty() || control.label.length() > 80)
             return juce::Result::fail("Invalid or duplicate instrument control ID or label.");

@@ -922,6 +922,37 @@ Result run (const File& screenshots)
         if (!invalidDesign->writeTo(invalidDesignFile) || other->loadPreset(invalidDesignFile).wasOk()
             || other->instrument().design!=design)
             return Result::fail("reject oversized wallpaper payload without changing instrument");
+        const auto legacyDesign=XmlDocument::parse(designFile);
+        if (!legacyDesign || legacyDesign->getIntAttribute("version")!=29)
+            return Result::fail("default controls retain sampler schema 29");
+        auto styled=design;
+        styled.controls.front().skin=DesignSkin::SolidCrayon;
+        styled.controls.front().colour=8;
+        styled.controls.back().skin=DesignSkin::CrayonGlass;
+        styled.controls.back().colour=4;
+        styled.controls.back().vertical=true;
+        const auto styledFile=directory.getChildFile("Styled Instrument Design.studiosampler");
+        if (other->editInstrumentDesign(styled).failed() || other->savePreset(styledFile).failed()
+            || other->loadPreset(styledFile).failed() || other->instrument().design!=styled || other->instrument().fxRack!=rack)
+            return Result::fail("round-trip control skins, colour, orientation, pins, and existing effects");
+        auto invalidSkin=XmlDocument::parse(styledFile);
+        if (!invalidSkin || invalidSkin->getIntAttribute("version")!=30)
+            return Result::fail("styled controls use sampler schema 30");
+        auto* controls=invalidSkin->getChildByName("DESIGN");
+        if (!controls || controls->getNumChildElements()!=2)
+            return Result::fail("read styled sampler control properties");
+        const auto brokenSkin=directory.getChildFile("Invalid Styled Instrument Design.studiosampler");
+        controls->getChildElement(1)->setAttribute("colour",99);
+        if (!invalidSkin->writeTo(brokenSkin) || other->loadPreset(brokenSkin).wasOk() || other->instrument().design!=styled)
+            return Result::fail("reject unrecognised control colour without modifying instrument");
+        controls->getChildElement(1)->setAttribute("colour",4);
+        invalidSkin->setAttribute("version",29);
+        if (!invalidSkin->writeTo(brokenSkin) || other->loadPreset(brokenSkin).wasOk())
+            return Result::fail("reject new control fields in old schema");
+        auto malformed=styled;
+        malformed.controls.front().vertical=true;
+        if (other->editInstrumentDesign(malformed).wasOk() || other->instrument().design!=styled)
+            return Result::fail("reject vertical orientation for non-faders");
         other->commitImport(original,original.dirty);
     }
     auto instrumentEq = sampler->instrument().settings;
