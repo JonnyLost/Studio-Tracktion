@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SamplerEditor.h"
+#include "SamplerColourPalette.h"
 #include "SamplerFxRackPanel.h"
 #include "StudioObsidian.h"
 #include "SamplerGuidedBuilder.h"
@@ -85,7 +86,7 @@ public:
         setLookAndFeel (&look);
         addAndMakeVisible (description);
         description.setText (String (static_cast<int> (programs.size())) + " programs. Select one instrument to convert.", dontSendNotification);
-        addAndMakeVisible (search); search.setTextToShowWhenEmpty ("Search by name, bank or program", colours::secondary);
+        addAndMakeVisible (search); search.setTextToShowWhenEmpty ("Search by name, bank or program", samplerColours::secondary);
         search.onTextChange = [this] { refresh(); };
         addAndMakeVisible (list); list.setTextWhenNothingSelected ("No matching programs");
         list.onChange = [this] { accept.setEnabled (list.getSelectedId() > 0); };
@@ -459,11 +460,11 @@ public:
     void paint (Graphics& g) override
     {
         auto area = getLocalBounds().toFloat();
-        g.setColour (colours::canvas);
+        g.setColour (samplerColours::canvas);
         g.fillRoundedRectangle (area, 6);
         area = area.reduced (12, 9);
-        for(int n=0;n<=4;++n){g.setColour(Colour(0xff314149));g.drawHorizontalLine(roundToInt(area.getY()+area.getHeight()*n/4.f),area.getX(),area.getRight());}
-        for(int n=1;n<8;++n){g.setColour(Colour(0xff24363e));g.drawVerticalLine(roundToInt(area.getX()+area.getWidth()*n/8.f),area.getY(),area.getBottom());}
+        for(int n=0;n<=4;++n){g.setColour(samplerColours::divider);g.drawHorizontalLine(roundToInt(area.getY()+area.getHeight()*n/4.f),area.getX(),area.getRight());}
+        for(int n=1;n<8;++n){g.setColour(samplerColours::divider);g.drawVerticalLine(roundToInt(area.getX()+area.getWidth()*n/8.f),area.getY(),area.getBottom());}
         auto s = plugin.instrument().settings;
         if (const auto* entry = selection(); entry && entry->mapping.sfz.enabled)
         { const auto& f = entry->mapping.sfz; s.attack = f.attack; s.decay = f.decay; s.sustain = f.sustain; s.release = f.release; }
@@ -480,9 +481,9 @@ public:
         path.lineTo (area.getRight(), area.getBottom());
         auto fill = path;
         fill.closeSubPath();
-        g.setColour (Colour(0xffcda86f).withAlpha (0.18f));
+        g.setColour (samplerColours::action.withAlpha (0.18f));
         g.fillPath (fill);
-        g.setColour (Colour(0xffdfb978));
+        g.setColour (samplerColours::action);
         g.strokePath (path, PathStrokeType (1.8f));
     }
 private:
@@ -496,7 +497,7 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     setLookAndFeel (&look);
     setName ("Studio Sampler");
     setTitle ("Studio Sampler instrument");
-    addAndMakeVisible(viewBadge); viewBadge.setColour(Label::textColourId,Colour(0xffc6a47a));
+    addAndMakeVisible(viewBadge); viewBadge.setColour(Label::textColourId,samplerColours::action);
     limits.setSizeLimits (460, 320, 3840, 2160);
     limits.setMinimumOnscreenAmounts (0x10000, 30, 28, 30);
     for (Component* c : std::initializer_list<Component*> { &importArticulation, &name, &preset, &loadPreset, &savePreset, &audition,
@@ -520,7 +521,7 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     {
         label->setBorderSize (BorderSize<int>());
         label->setMinimumHorizontalScale (1);
-        label->setColour (Label::textColourId, label == &name ? colours::text : colours::secondary);
+        label->setColour (Label::textColourId, label == &name ? samplerColours::text : samplerColours::secondary);
     }
     name.setEditable (false, true);
     name.setTooltip ("Double-click to rename the instrument");
@@ -531,8 +532,8 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
                           &load, &locate, &remove, &audition })
     {
         button->setTitle (button->getButtonText());
-        button->setColour (TextButton::buttonColourId, colours::control);
-        button->setColour (TextButton::buttonOnColourId, colours::selected);
+        button->setColour (TextButton::buttonColourId, samplerColours::control);
+        button->setColour (TextButton::buttonOnColourId, samplerColours::selected);
         button->setWantsKeyboardFocus (true);
     }
     for (auto* b : { &groups, &duplicate, &undo, &redo, &addGroup, &copyGroup, &importArticulation, &deleteGroup, &moveGroup })
@@ -574,12 +575,12 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
             auditionNote = z->mapping.root; clearAudition = false; audition.setButtonText ("Stop");
         }
     };
-    analyzePitch.setColour(TextButton::buttonColourId,colours::action);
+    analyzePitch.setColour(TextButton::buttonColourId,samplerColours::action);
     analyzePitch.setTitle ("Analyze pitch of the selected sample");
     analyzePitch.setTooltip ("Measure pitch in the visible part of the selected sample without changing the recording.");
     analyzePitch.onClick = [this] { analyzeSelectedPitch(); };
-    load.setColour (TextButton::buttonColourId, colours::action);
-    load.setColour (TextButton::textColourOffId, colours::rail);
+    load.setColour (TextButton::buttonColourId, samplerColours::action);
+    load.setColour (TextButton::textColourOffId, samplerColours::rail);
     loadPreset.onClick = [this] { choose (true, false, false); };
     loadPreset.setTooltip ("Load a Studio preset or import SFZ, EXS, Decent Sampler, legacy Kontakt, SoundFont, DLS, GIG or extracted Akai.");
     savePreset.onClick = [this] { choose (true, true, false); };
@@ -625,7 +626,7 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     };
     for (auto* l : { &playSummary, &playHelp, &soundScope, &articulationLabel })
     {
-        l->setColour (Label::textColourId, colours::secondary);
+        l->setColour (Label::textColourId, samplerColours::secondary);
         l->setMinimumHorizontalScale (1.0f);
         l->setBorderSize (BorderSize<int>());
     }
@@ -729,12 +730,12 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     splitSilence.setTooltip("Scan one selected WAV or AIFF and preview playable zones without changing the recording.");
     splitSilence.onClick = [this] { openSilenceSplit(); };
     sampleFilter.setTitle("Filter sample filenames");
-    sampleFilter.setTextToShowWhenEmpty("Filter by name", colours::secondary);
+    sampleFilter.setTextToShowWhenEmpty("Filter by name", samplerColours::secondary);
     sampleFilter.setTooltip("Filter sample filenames, for example LGFF. Filtering alone does not change which zones are selected.");
     sampleFilter.onTextChange = [this] { refreshSampleRows(); };
     sampleRows.setTitle("Sample zones");
     sampleRows.setMultipleSelectionEnabled(true);
-    sampleRows.setColour(ListBox::backgroundColourId, colours::panel);
+    sampleRows.setColour(ListBox::backgroundColourId, samplerColours::panel);
     selectMatches.setTooltip("Replace the current selection with all visible samples matching the filter.");
     selectMatches.onClick = [this] { selectMatchingSamples(); };
 
@@ -821,7 +822,7 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     body.addAndMakeVisible(synthLayerTitle);
     body.addAndMakeVisible(synthSound);
     synthLayerTitle.setText("Obsidian synth layer", dontSendNotification);
-    synthLayerTitle.setColour(Label::textColourId,colours::text);
+    synthLayerTitle.setColour(Label::textColourId,samplerColours::text);
     synthSound.setTitle("Obsidian synth layer");
     synthSound.addItem("Off • samples only", 1);
     for (int i=0;i<obsidian::factoryPresetCount();++i)
@@ -1003,11 +1004,11 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     keyboard.setOctaveForMiddleC (4);
     keyboard.setLowestVisibleKey (36);
     keyboard.setKeyWidth (16.0f);
-    keyboard.setColour (MidiKeyboardComponent::whiteNoteColourId, Colour (0xffe0e7f0));
-    keyboard.setColour (MidiKeyboardComponent::blackNoteColourId, colours::rail);
-    keyboard.setColour (MidiKeyboardComponent::textLabelColourId, colours::rail);
-    keyboard.setColour (MidiKeyboardComponent::keyDownOverlayColourId, colours::action.withAlpha (0.82f));
-    keyboard.setColour (MidiKeyboardComponent::mouseOverKeyOverlayColourId, colours::focus.withAlpha (0.30f));
+    keyboard.setColour (MidiKeyboardComponent::whiteNoteColourId, samplerColours::whiteKey);
+    keyboard.setColour (MidiKeyboardComponent::blackNoteColourId, samplerColours::rail);
+    keyboard.setColour (MidiKeyboardComponent::textLabelColourId, samplerColours::rail);
+    keyboard.setColour (MidiKeyboardComponent::keyDownOverlayColourId, samplerColours::action.withAlpha (0.82f));
+    keyboard.setColour (MidiKeyboardComponent::mouseOverKeyOverlayColourId, samplerColours::focus.withAlpha (0.30f));
     keyboard.setWantsKeyboardFocus (true);
     const std::array<int, 4> defaultCC { 1, 11, 74, -1 };
     for (std::size_t i = 0; i < auditionFaders.size(); ++i)
@@ -1080,16 +1081,16 @@ void Editor::setup (Control& c, String label, double min, double max, double int
     c.label.setJustificationType (dial ? Justification::centred : Justification::centredLeft);
     c.label.setBorderSize (BorderSize<int>());
     c.label.setMinimumHorizontalScale (1);
-    c.label.setColour (Label::textColourId, colours::text);
+    c.label.setColour (Label::textColourId, samplerColours::text);
     c.slider.setTitle (label);
     c.slider.setTooltip (label);
     c.slider.setSliderStyle (dial ? Slider::RotaryHorizontalVerticalDrag : Slider::LinearHorizontal);
     c.slider.setTextBoxStyle (dial ? Slider::TextBoxBelow : Slider::TextBoxRight, false, 72, 22);
     c.slider.setRange (min, max, interval);
     c.slider.setTextValueSuffix (suffix);
-    c.slider.setColour (Slider::rotarySliderFillColourId, colours::action);
-    c.slider.setColour (Slider::trackColourId, colours::action);
-    c.slider.setColour (Slider::textBoxOutlineColourId, colours::divider);
+    c.slider.setColour (Slider::rotarySliderFillColourId, samplerColours::action);
+    c.slider.setColour (Slider::trackColourId, samplerColours::action);
+    c.slider.setColour (Slider::textBoxOutlineColourId, samplerColours::divider);
     c.slider.setWantsKeyboardFocus (true);
     c.slider.onDragEnd = [this] { refresh(); };
     c.slider.onValueChange = [this, &c, apply = std::move (apply)]
@@ -1135,14 +1136,14 @@ void Editor::SampleListModel::paintListBoxItem (int row, Graphics& g, int w, int
 {
     if(!isPositiveAndBelow(row,int(owner.shownSampleZones.size()))) return;
     const auto index=owner.shownSampleZones[size_t(row)]; const auto& entry=owner.plugin.instrument().zones[size_t(index)];
-    g.fillAll(selected ? Colour(0xff685239) : Colour(row%2 ? 0xff192328 : 0xff141e23));
-    if(selected) { g.setColour(Colour(0xffb38f5d));g.drawHorizontalLine(0,0,float(w)); }
+    g.fillAll(selected ? samplerColours::selected : (row%2 ? samplerColours::panel : samplerColours::canvas));
+    if(selected) { g.setColour(samplerColours::action);g.drawHorizontalLine(0,0,float(w)); }
     auto cell=Rectangle<int>(0,0,w,h).reduced(6,0); auto check=cell.removeFromLeft(16).withSizeKeepingCentre(10,10);
-    g.setColour(selected ? Colour(0xffddbb85) : Colour(0xff46575c));g.drawRoundedRectangle(check.toFloat(),2,1);
+    g.setColour(selected ? samplerColours::action : samplerColours::outline);g.drawRoundedRectangle(check.toFloat(),2,1);
     if(selected) { Path tick;tick.startNewSubPath(float(check.getX()+2),float(check.getCentreY()));tick.lineTo(float(check.getX()+4),float(check.getBottom()-2));tick.lineTo(float(check.getRight()-1),float(check.getY()+2));g.strokePath(tick,PathStrokeType(1.5f)); }
     auto velocity=cell.removeFromRight(jmin(54,cell.getWidth()/3)); auto key=cell.removeFromRight(jmin(42,cell.getWidth()/3));
-    g.setFont(uiFont(12));g.setColour(Colour(0xffe8e3d9));g.drawFittedText(entry.file.getFileName(),cell,Justification::centredLeft,1);
-    g.setColour(Colour(0xffb5c2c3));g.drawText(noteName(entry.mapping.root),key,Justification::centred);
+    g.setFont(uiFont(12));g.setColour(samplerColours::text);g.drawFittedText(entry.file.getFileName(),cell,Justification::centredLeft,1);
+    g.setColour(samplerColours::secondary);g.drawText(noteName(entry.mapping.root),key,Justification::centred);
     g.drawText(String(entry.mapping.soft)+"-"+String(entry.mapping.hard),velocity,Justification::centredRight);
 
 }
@@ -1320,7 +1321,7 @@ void Editor::openSilenceSplit()
     const int index = selection;
     DialogWindow::LaunchOptions options;
     options.dialogTitle = "Split by Silence";
-    options.dialogBackgroundColour = colours::panel;
+    options.dialogBackgroundColour = samplerColours::panel;
     options.useNativeTitleBar = true;
     options.resizable = false;
     options.componentToCentreAround = this;
@@ -1362,7 +1363,7 @@ void Editor::showFxRack()
     const auto safe=Component::SafePointer<Editor>(this);
     DialogWindow::LaunchOptions options;
     options.dialogTitle = "Studio Sound Lab • Effects";
-    options.dialogBackgroundColour = colours::panel;
+    options.dialogBackgroundColour = samplerColours::panel;
     options.useNativeTitleBar = true;
     options.resizable = true;
     options.componentToCentreAround = this;
@@ -1395,7 +1396,7 @@ void Editor::openGuidedBuilder()
     const auto safe=Component::SafePointer<Editor>(this);
     const auto revision=plugin.changeCount();
     DialogWindow::LaunchOptions options;
-    options.dialogTitle="Studio Instrument Builder";options.dialogBackgroundColour=colours::panel;
+    options.dialogTitle="Studio Instrument Builder";options.dialogBackgroundColour=samplerColours::panel;
     options.useNativeTitleBar=true;options.resizable=false;options.componentToCentreAround=this;
     options.content.setOwned(new GuidedBuilder([safe,revision](Instrument proposal)->Result
     {
@@ -1855,12 +1856,12 @@ void Editor::appearanceChanged()
         c->slider.setTextBoxStyle (Slider::TextBoxBelow, false, appearance.span (78), appearance.control (23, 10));
     }
     for (auto* label : { &keyTitle, &velocityTitle, &controllerToolsTitle, &trimTitle, &loopTitle, &pitchTitle, &envelopeTitle, &eqTitle, &outputTitle, &articulationTitle })
-    { label->setFont(FontOptions(14.f,Font::bold)); label->setColour(Label::textColourId,Colour(0xffe4d8c8)); }
-    ccLook.setColour(ComboBox::textColourId,colours::text);
-    ccLook.setColour(PopupMenu::backgroundColourId,colours::panel);
-    ccLook.setColour(PopupMenu::textColourId,colours::text);
-    ccLook.setColour(PopupMenu::highlightedBackgroundColourId,colours::selected);
-    ccLook.setColour(PopupMenu::highlightedTextColourId,colours::text);
+    { label->setFont(FontOptions(14.f,Font::bold)); label->setColour(Label::textColourId,samplerColours::text); }
+    ccLook.setColour(ComboBox::textColourId,samplerColours::text);
+    ccLook.setColour(PopupMenu::backgroundColourId,samplerColours::panel);
+    ccLook.setColour(PopupMenu::textColourId,samplerColours::text);
+    ccLook.setColour(PopupMenu::highlightedBackgroundColourId,samplerColours::selected);
+    ccLook.setColour(PopupMenu::highlightedTextColourId,samplerColours::text);
     sampleRows.setRowHeight(appearance.control(28, 8));
     viewport.setScrollBarThickness (appearance.scrollbar());
     keyboard.setKeyWidth (static_cast<float> (appearance.px (16)));
@@ -2363,24 +2364,24 @@ void Editor::resized()
 Editor::SamplerLook::SamplerLook()
 {
     setColourScheme(getDarkColourScheme());
-    setColour(Label::textColourId,Colour(0xffe5e1d8));
-    setColour(ComboBox::textColourId,Colour(0xffe5e1d8));
-    setColour(ComboBox::backgroundColourId,Colour(0xff11191d));
-    setColour(ComboBox::outlineColourId,Colour(0xff4c565a));
-    setColour(PopupMenu::backgroundColourId,Colour(0xff182126));
-    setColour(PopupMenu::textColourId,Colour(0xffe5e1d8));
-    setColour(PopupMenu::highlightedBackgroundColourId,Colour(0xff6b5237));
+    setColour(Label::textColourId,samplerColours::text);
+    setColour(ComboBox::textColourId,samplerColours::text);
+    setColour(ComboBox::backgroundColourId,samplerColours::inset);
+    setColour(ComboBox::outlineColourId,samplerColours::outline);
+    setColour(PopupMenu::backgroundColourId,samplerColours::panel);
+    setColour(PopupMenu::textColourId,samplerColours::text);
+    setColour(PopupMenu::highlightedBackgroundColourId,samplerColours::selected);
     setColour(PopupMenu::highlightedTextColourId,Colours::white);
-    setColour(Slider::textBoxTextColourId,Colour(0xffece7dc));
-    setColour(Slider::textBoxBackgroundColourId,Colour(0xff11181c));
-    setColour(Slider::textBoxOutlineColourId,Colour(0xff586166));
-    setColour(Slider::thumbColourId,Colour(0xffc7a675));
-    setColour(TextEditor::backgroundColourId,Colour(0xff11191d));
-    setColour(TextEditor::textColourId,Colour(0xffece7dc));
-    setColour(TextEditor::outlineColourId,Colour(0xff515b60));
-    setColour(TextEditor::focusedOutlineColourId,Colour(0xffc7a675));
-    setColour(ListBox::backgroundColourId,Colour(0xff131c20));
-    setColour(ScrollBar::thumbColourId,Colour(0xff536065));
+    setColour(Slider::textBoxTextColourId,samplerColours::text);
+    setColour(Slider::textBoxBackgroundColourId,samplerColours::inset);
+    setColour(Slider::textBoxOutlineColourId,samplerColours::outline);
+    setColour(Slider::thumbColourId,samplerColours::action);
+    setColour(TextEditor::backgroundColourId,samplerColours::inset);
+    setColour(TextEditor::textColourId,samplerColours::text);
+    setColour(TextEditor::outlineColourId,samplerColours::outline);
+    setColour(TextEditor::focusedOutlineColourId,samplerColours::action);
+    setColour(ListBox::backgroundColourId,samplerColours::inset);
+    setColour(ScrollBar::thumbColourId,samplerColours::outline);
 }
 Font Editor::SamplerLook::getLabelFont(Label& l) { return l.getFont().withHeight(appearance.fontSize(l.getFont().getHeight())); }
 Font Editor::SamplerLook::getComboBoxFont(ComboBox&) { return FontOptions(12.f); }
@@ -2389,49 +2390,49 @@ Font Editor::SamplerLook::getPopupMenuFont() { return uiFont(14.f); }
 void Editor::SamplerLook::drawButtonBackground(Graphics& g,Button& b,const Colour&,bool over,bool down)
 {
     auto r=b.getLocalBounds().toFloat().reduced(.7f);
-    const bool selected=b.getToggleState() || (b.isEnabled() && b.findColour(TextButton::buttonColourId)==colours::action);
-    const auto top=selected ? Colour(0xffa17b4e) : Colour(over ? 0xff35434a : 0xff2a363d);
-    const auto bottom=selected ? Colour(0xff5b422a) : Colour(down ? 0xff10181c : 0xff151e23);
+    const bool selected=b.getToggleState() || (b.isEnabled() && b.findColour(TextButton::buttonColourId)==samplerColours::action);
+    const auto top=selected ? samplerColours::selectionTop : (over ? samplerColours::hover : samplerColours::control);
+    const auto bottom=selected ? samplerColours::selectionBottom : (down ? samplerColours::rail : samplerColours::inset);
     g.setGradientFill(ColourGradient(top,r.getX(),r.getY(),bottom,r.getX(),r.getBottom(),false));
     g.fillRoundedRectangle(r,4);
-    g.setColour(selected ? Colour(0xffd0b48a) : Colour(0xff4c5b62)); g.drawRoundedRectangle(r,4,1);
+    g.setColour(selected ? samplerColours::action : samplerColours::outline); g.drawRoundedRectangle(r,4,1);
     g.setColour(Colours::black.withAlpha(.3f)); g.drawHorizontalLine(roundToInt(r.getBottom()-1),r.getX()+4,r.getRight()-4);
 }
 void Editor::SamplerLook::drawComboBox(Graphics& g,int w,int h,bool,int,int,int,int,ComboBox& box)
 {
     auto r=Rectangle<float>(0,0,float(w),float(h)).reduced(.7f);
-    g.setGradientFill(ColourGradient(Colour(0xff243138),0,0,Colour(0xff11191d),0,float(h),false)); g.fillRoundedRectangle(r,3);
-    g.setColour(box.hasKeyboardFocus(true) ? Colour(0xffc7a675) : Colour(0xff596268)); g.drawRoundedRectangle(r,3,1);
+    g.setGradientFill(ColourGradient(samplerColours::control,0,0,samplerColours::inset,0,float(h),false)); g.fillRoundedRectangle(r,3);
+    g.setColour(box.hasKeyboardFocus(true) ? samplerColours::action : samplerColours::outline); g.drawRoundedRectangle(r,3,1);
     Path arrow; const float x=w-12.f,y=h*.5f; arrow.addTriangle(x-4,y-2,x+4,y-2,x,y+3);
-    g.setColour(Colour(0xffc7a675)); g.fillPath(arrow);
+    g.setColour(samplerColours::action); g.fillPath(arrow);
 }
 void Editor::SamplerLook::drawRotarySlider(Graphics& g,int x,int y,int w,int h,float value,float start,float end,Slider& slider)
 {
     const float diameter=jmax(4.f,jmin(float(w),float(h))-10.f);
     auto knob=Rectangle<float>(diameter,diameter).withCentre({x+w*.5f,y+h*.5f});
     auto shadow=knob.translated(0,3).expanded(3); g.setColour(Colours::black.withAlpha(.55f)); g.fillEllipse(shadow);
-    g.setGradientFill(ColourGradient(Colour(0xffe0c59a),knob.getX(),knob.getY(),Colour(0xff59442e),knob.getRight(),knob.getBottom(),false)); g.fillEllipse(knob);
-    g.setColour(Colour(0xffa9a18f)); g.drawEllipse(knob,1.1f);
+    g.setGradientFill(ColourGradient(samplerColours::metalLight,knob.getX(),knob.getY(),samplerColours::metalDark,knob.getRight(),knob.getBottom(),false)); g.fillEllipse(knob);
+    g.setColour(samplerColours::metalRim); g.drawEllipse(knob,1.1f);
     auto face=knob.reduced(3);
-    g.setGradientFill(ColourGradient(Colour(0xffd0ae7c),face.getX(),face.getY(),Colour(0xff694e31),face.getRight(),face.getBottom(),false)); g.fillEllipse(face);
-    g.setColour(Colour(0xfff1d6a4).withAlpha(.35f)); g.drawEllipse(face.reduced(1),.8f);
+    g.setGradientFill(ColourGradient(samplerColours::knobLight,face.getX(),face.getY(),samplerColours::knobDark,face.getRight(),face.getBottom(),false)); g.fillEllipse(face);
+    g.setColour(samplerColours::thumbTop.withAlpha(.35f)); g.drawEllipse(face.reduced(1),.8f);
     const auto centre=face.getCentre(); const float angle=start+value*(end-start),radius=face.getWidth()*.5f;
     const Point<float> tip {centre.x+std::sin(angle)*radius*.82f,centre.y-std::cos(angle)*radius*.82f};
     const Point<float> inner {centre.x+std::sin(angle)*radius*.52f,centre.y-std::cos(angle)*radius*.52f};
-    g.setColour(slider.isEnabled() ? Colour(0xffffe9c0) : Colour(0xff817765)); g.drawLine({inner,tip},2.4f);
+    g.setColour(slider.isEnabled() ? samplerColours::action : samplerColours::subtle); g.drawLine({inner,tip},2.4f);
 }
 void Editor::SamplerLook::drawLinearSlider(Graphics& g,int x,int y,int w,int h,float pos,float,float,Slider::SliderStyle style,Slider& slider)
 {
     const bool vertical=style==Slider::LinearVertical;
     const float cx=x+w*.5f,cy=y+h*.5f;
-    g.setColour(Colour(0xff080e11));
+    g.setColour(samplerColours::rail);
     if(vertical) g.fillRoundedRectangle(cx-2,float(y),4,float(h),2); else g.fillRoundedRectangle(float(x),cy-2,float(w),4,2);
-    g.setColour(Colour(0xffc19b67).withAlpha(slider.isEnabled()? .8f:.3f));
+    g.setColour(samplerColours::action.withAlpha(slider.isEnabled()? .8f:.3f));
     if(vertical) g.fillRect(cx-1,pos,2.f,jmax(0.f,y+h-pos)); else g.fillRect(float(x),cy-1,jmax(0.f,pos-x),2.f);
     auto thumb=vertical ? Rectangle<float>(18,9).withCentre({cx,pos}) : Rectangle<float>(10,16).withCentre({pos,cy});
     g.setColour(Colours::black.withAlpha(.7f)); g.fillRoundedRectangle(thumb.translated(0,2).expanded(1),2);
-    g.setGradientFill(ColourGradient(Colour(0xffe4c597),thumb.getX(),thumb.getY(),Colour(0xff967044),thumb.getX(),thumb.getBottom(),false)); g.fillRoundedRectangle(thumb,2);
-    g.setColour(Colour(0xfff1d4a8)); g.drawRoundedRectangle(thumb,2,.7f);
+    g.setGradientFill(ColourGradient(samplerColours::thumbTop,thumb.getX(),thumb.getY(),samplerColours::thumbBottom,thumb.getX(),thumb.getBottom(),false)); g.fillRoundedRectangle(thumb,2);
+    g.setColour(samplerColours::thumbTop); g.drawRoundedRectangle(thumb,2,.7f);
 }
 
 void Editor::SoundArticulations::paint(Graphics& g)
@@ -2440,17 +2441,17 @@ void Editor::SoundArticulations::paint(Graphics& g)
     std::erase_if(items,[&](const auto& a) { for(const auto& group:owner.plugin.instrument().groups) if(a.id=="sampler-group-"+String(group.id)) return group.playback.mute || std::none_of(owner.plugin.instrument().zones.begin(),owner.plugin.instrument().zones.end(),[&](const auto& z){return z.folder==group.id && z.mapping.sample && z.problem.isEmpty();}); return true; });
     auto area=getLocalBounds().reduced(6);
     const int row=appearance.control(40,14);
-    if(items.empty()) { g.setColour(Colour(0xffa5afb2));g.setFont(uiFont(12));g.drawFittedText("No mapped articulations\n\nAssign switches in Build / Groups.",area,Justification::topLeft,4);return; }
+    if(items.empty()) { g.setColour(samplerColours::secondary);g.setFont(uiFont(12));g.drawFittedText("No mapped articulations\n\nAssign switches in Build / Groups.",area,Justification::topLeft,4);return; }
     for(const auto& item:items)
     {
         auto r=area.removeFromTop(row).reduced(0,3);
         if(r.getBottom()>getHeight()) break;
         const bool active=owner.plugin.articulationActive(item,1);
-        if(active) {g.setGradientFill(ColourGradient(Colour(0xff8a6b43),0,float(r.getY()),Colour(0xff483724),0,float(r.getBottom()),false));g.fillRoundedRectangle(r.toFloat(),4);g.setColour(Colour(0xffc5a06d));g.drawRoundedRectangle(r.toFloat(),4,1);}
-        g.setColour(active ? Colour(0xffe1bd80) : Colour(0xff5b696c));g.fillEllipse(float(r.getX()+5),float(r.getCentreY()-3),6,6);
+        if(active) {g.setGradientFill(ColourGradient(samplerColours::selectionTop,0,float(r.getY()),samplerColours::selectionBottom,0,float(r.getBottom()),false));g.fillRoundedRectangle(r.toFloat(),4);g.setColour(samplerColours::focus);g.drawRoundedRectangle(r.toFloat(),4,1);}
+        g.setColour(active ? samplerColours::action : samplerColours::outline);g.fillEllipse(float(r.getX()+5),float(r.getCentreY()-3),6,6);
         auto label=r.withTrimmedLeft(17);auto key=label.removeFromRight(jmin(appearance.span(48),label.getWidth()/3));
-        g.setColour(Colour(0xffe6e2d8));g.setFont(uiFont(13));g.drawFittedText(item.name,label,Justification::centredLeft,1);
-        g.setColour(Colour(0xffd4ad70));g.setFont(uiFont(11));g.drawText(item.message==studio::ArticulationMessage::keyswitch ? noteName(item.number) : "CC"+String(item.number),key,Justification::centredRight);
+        g.setColour(samplerColours::text);g.setFont(uiFont(13));g.drawFittedText(item.name,label,Justification::centredLeft,1);
+        g.setColour(samplerColours::keyswitch);g.setFont(uiFont(11));g.drawText(item.message==studio::ArticulationMessage::keyswitch ? noteName(item.number) : "CC"+String(item.number),key,Justification::centredRight);
     }
 }
 void Editor::SoundArticulations::mouseDown(const MouseEvent& event)
@@ -2471,11 +2472,11 @@ void Editor::CompactCCLook::positionComboBoxText(ComboBox& box, Label& label)
 void Editor::CompactCCLook::drawComboBox(Graphics& g, int w, int h, bool, int, int, int, int, ComboBox& box)
 {
     const auto bounds=Rectangle<float>(0,0,float(w),float(h)).reduced(.5f);
-    g.setColour(colours::control); g.fillRoundedRectangle(bounds,3);
-    g.setColour(box.hasKeyboardFocus(true) ? colours::focus : colours::divider); g.drawRoundedRectangle(bounds,3,1);
+    g.setColour(samplerColours::control); g.fillRoundedRectangle(bounds,3);
+    g.setColour(box.hasKeyboardFocus(true) ? samplerColours::focus : samplerColours::divider); g.drawRoundedRectangle(bounds,3,1);
     const float x=float(w-appearance.px(7)), y=h*.5f;
     Path arrow; arrow.addTriangle(x-3,y-1,x+3,y-1,x,y+2);
-    g.setColour(colours::text); g.fillPath(arrow);
+    g.setColour(samplerColours::text); g.fillPath(arrow);
 }
 
 void Editor::labelTextChanged(Label* label)
@@ -2498,10 +2499,10 @@ void Editor::PanelBody::paint(Graphics& g)
     {
         if(bounds.isEmpty()) return;
         auto r=bounds.toFloat().expanded(5);
-        g.setGradientFill(ColourGradient(Colour(0xff25323a),r.getX(),r.getY(),Colour(0xff10191e),r.getX(),r.getBottom(),false));g.fillRoundedRectangle(r,5);
-        g.setColour(Colour(0xff52616a).withAlpha(.8f));g.drawRoundedRectangle(r,5,1);
-        g.setColour(Colour(0xff050a0d));g.drawRoundedRectangle(r.expanded(1),5,1);
-        if(header>0){const float y=float(bounds.getY()+header);g.setColour(Colour(0xff627079).withAlpha(.5f));g.drawHorizontalLine(roundToInt(y),r.getX()+8,r.getRight()-8);}
+        g.setGradientFill(ColourGradient(samplerColours::control,r.getX(),r.getY(),samplerColours::inset,r.getX(),r.getBottom(),false));g.fillRoundedRectangle(r,5);
+        g.setColour(samplerColours::outline.withAlpha(.8f));g.drawRoundedRectangle(r,5,1);
+        g.setColour(samplerColours::rail);g.drawRoundedRectangle(r.expanded(1),5,1);
+        if(header>0){const float y=float(bounds.getY()+header);g.setColour(samplerColours::stroke.withAlpha(.5f));g.drawHorizontalLine(roundToInt(y),r.getX()+8,r.getRight()-8);}
     };
     const int heading=appearance.line(13,10);
     if(owner.page==Page::basic)
@@ -2522,7 +2523,7 @@ void Editor::PanelBody::paint(Graphics& g)
     {
         panel(owner.sampleListTitle.getBounds().getUnion(owner.sampleRows.getBounds()),heading);
         auto columns=owner.sampleRows.getBounds().withY(owner.sampleRows.getY()-appearance.line(12,5)).withHeight(appearance.line(12,5)).reduced(6,0);
-        g.setColour(Colour(0xff26343a));g.fillRect(columns.expanded(5,0));g.setFont(uiFont(11));g.setColour(Colour(0xffb9c2c4));
+        g.setColour(samplerColours::panel);g.fillRect(columns.expanded(5,0));g.setFont(uiFont(11));g.setColour(samplerColours::secondary);
         auto vel=columns.removeFromRight(jmin(54,columns.getWidth()/3));auto key=columns.removeFromRight(jmin(42,columns.getWidth()/3));
         g.drawText("VEL",vel,Justification::centredRight);g.drawText("KEY",key,Justification::centred);g.drawText("SAMPLE",columns.withTrimmedLeft(16),Justification::centredLeft);
     }
@@ -2537,9 +2538,9 @@ void Editor::PanelBody::paint(Graphics& g)
 
 void Editor::EqGraph::paint(Graphics& g)
 {
-    g.fillAll(Colour(0xff171e22));
+    g.fillAll(samplerColours::canvas);
     auto plot=getLocalBounds().reduced(10,8).toFloat();
-    g.setColour(Colour(0xffb1c0c2)); g.setFont(uiFont(11));
+    g.setColour(samplerColours::secondary); g.setFont(uiFont(11));
     g.drawText("+18 dB",plot.removeFromTop(16),Justification::centredLeft);
     auto caption=plot.removeFromBottom(18);
 
@@ -2562,15 +2563,15 @@ void Editor::EqGraph::paint(Graphics& g)
     for (int hz : {20,100,1000,10000,20000}) if (hz<=maxHz)
     {
         const float x=plot.getX()+plot.getWidth()*float(std::log(hz/20.)/std::log(maxHz/20.));
-        g.setColour(colours::control); g.drawVerticalLine(roundToInt(x),plot.getY(),plot.getBottom());
+        g.setColour(samplerColours::control); g.drawVerticalLine(roundToInt(x),plot.getY(),plot.getBottom());
         const auto label=tickBounds(hz);
         if(label.getX()<previousRight+3 || (hz!=finalTick && label.getRight()+3>lastTickBounds.getX())) continue;
-        g.setColour(colours::secondary);g.drawText(tickText(hz),label,Justification::centred);
+        g.setColour(samplerColours::secondary);g.drawText(tickText(hz),label,Justification::centred);
         previousRight=label.getRight();
     }
     for (int db : {-18,0,18})
     {
-        g.setColour(colours::control); const float y=plot.getCentreY()-plot.getHeight()*db/36.f;
+        g.setColour(samplerColours::control); const float y=plot.getCentreY()-plot.getHeight()*db/36.f;
         g.drawHorizontalLine(roundToInt(y),plot.getX(),plot.getRight());
     }
     Path response;
@@ -2583,28 +2584,28 @@ void Editor::EqGraph::paint(Graphics& g)
         const float x=plot.getX()+plot.getWidth()*i/240.f,y=plot.getCentreY()-plot.getHeight()*float(db)/36.f;
         if (!i) response.startNewSubPath(x,y); else response.lineTo(x,y);
     }
-    g.setColour(Colour(0xffc6a47a)); g.strokePath(response,PathStrokeType(2.f));
-    g.setColour(colours::secondary); g.drawText("-18 dB",plot.toNearestInt().removeFromBottom(16),Justification::centredLeft);
+    g.setColour(samplerColours::action); g.strokePath(response,PathStrokeType(2.f));
+    g.setColour(samplerColours::secondary); g.drawText("-18 dB",plot.toNearestInt().removeFromBottom(16),Justification::centredLeft);
 }
 
 void Editor::StateGraph::paint(Graphics& g)
 {
-    g.fillAll(Colour(0xff111c21));
+    g.fillAll(samplerColours::inset);
     auto bounds=getLocalBounds().reduced(6);
-    g.setFont(uiFont(10));g.setColour(Colour(0xffadbcbe));g.drawText("HELD-NOTE CC GAIN / CHANNEL 1",bounds.removeFromTop(appearance.line(10,4)),Justification::centredLeft);
+    g.setFont(uiFont(10));g.setColour(samplerColours::secondary);g.drawText("HELD-NOTE CC GAIN / CHANNEL 1",bounds.removeFromTop(appearance.line(10,4)),Justification::centredLeft);
     auto plot=bounds.withTrimmedLeft(27).withTrimmedRight(8).withTrimmedBottom(18).toFloat();
     if(plot.getHeight()<12) return;
     for(int n=0;n<=4;++n)
     {
         const float y=plot.getBottom()-plot.getHeight()*n/4.f;
-        g.setColour(Colour(0xff34454c));g.drawHorizontalLine(roundToInt(y),plot.getX(),plot.getRight());
-        g.setColour(Colour(0xffaabbbb));g.drawText(String(n*.25,2),Rectangle<float>(0,y-7,27,14),Justification::centredRight);
+        g.setColour(samplerColours::divider);g.drawHorizontalLine(roundToInt(y),plot.getX(),plot.getRight());
+        g.setColour(samplerColours::secondary);g.drawText(String(n*.25,2),Rectangle<float>(0,y-7,27,14),Justification::centredRight);
     }
     for(int v:{0,32,64,96,127})
     {
         const float x=plot.getX()+plot.getWidth()*v/127.f;
-        g.setColour(Colour(0xff26383f));g.drawVerticalLine(roundToInt(x),plot.getY(),plot.getBottom());
-        g.setColour(Colour(0xffaabbbb));g.drawText(String(v),Rectangle<float>(x-12,plot.getBottom()+2,24,15),Justification::centred);
+        g.setColour(samplerColours::divider);g.drawVerticalLine(roundToInt(x),plot.getY(),plot.getBottom());
+        g.setColour(samplerColours::secondary);g.drawText(String(v),Rectangle<float>(x-12,plot.getBottom()+2,24,15),Justification::centred);
     }
     auto chosen=owner.selectedZones;if(chosen.empty())chosen.insert(owner.selection);
     int count=0;
@@ -2621,41 +2622,41 @@ void Editor::StateGraph::paint(Graphics& g)
             const float x=plot.getX()+plot.getWidth()*cc/127.f,y=plot.getBottom()-plot.getHeight()*gain;
             if(cc==0)path.startNewSubPath(x,y);else path.lineTo(x,y);
         }
-        g.setColour(fade.falling?Colour(0xff69c2b4):Colour(0xffd4ac78));g.strokePath(path,PathStrokeType(1.8f));
+        g.setColour(fade.falling?samplerColours::secondary:samplerColours::action);g.strokePath(path,PathStrokeType(1.8f));
         if(count++==0)
         {
             const int current=owner.plugin.controllerValue(fade.number);const float x=plot.getX()+plot.getWidth()*current/127.f;
-            const float dash[]{3,3};g.setColour(Colour(0xffd4c8b4));g.drawDashedLine(Line<float>(x,plot.getY(),x,plot.getBottom()),dash,2,1);
+            const float dash[]{3,3};g.setColour(samplerColours::secondary);g.drawDashedLine(Line<float>(x,plot.getY(),x,plot.getBottom()),dash,2,1);
             auto tag=Rectangle<float>(jlimit(plot.getX(),jmax(plot.getX(),plot.getRight()-65),x-30),plot.getY()+2,65,17);
-            g.setColour(Colour(0xff18232a));g.fillRoundedRectangle(tag,3);g.setColour(Colour(0xffcdb184));g.drawRoundedRectangle(tag,3,1);
+            g.setColour(samplerColours::panel);g.fillRoundedRectangle(tag,3);g.setColour(samplerColours::action);g.drawRoundedRectangle(tag,3,1);
             g.drawText("CC"+String(fade.number)+": "+String(current),tag,Justification::centred);
         }
     }
-    if(count==0){g.setColour(Colour(0xff8d9da1));g.drawText("No controller assigned",plot,Justification::centred);}
+    if(count==0){g.setColour(samplerColours::subtle);g.drawText("No controller assigned",plot,Justification::centred);}
 }
 
 void Editor::paint (Graphics& g)
 {
-    g.fillAll(Colour(0xff0c1419));
+    g.fillAll(samplerColours::canvas);
     auto header=headerFrame.toFloat().expanded(10,8);
-    g.setGradientFill(ColourGradient(Colour(0xff293a43),0,header.getY(),Colour(0xff142027),0,header.getBottom(),false));g.fillRect(header);
-    g.setColour(Colour(0xff697980).withAlpha(.6f));g.drawHorizontalLine(roundToInt(header.getBottom()),0,float(getWidth()));
+    g.setGradientFill(ColourGradient(samplerColours::control,0,header.getY(),samplerColours::canvas,0,header.getBottom(),false));g.fillRect(header);
+    g.setColour(samplerColours::stroke.withAlpha(.6f));g.drawHorizontalLine(roundToInt(header.getBottom()),0,float(getWidth()));
     if(name.getX()>headerFrame.getX()+appearance.span(220))
     {
         auto brand=headerFrame.withWidth(appearance.span(225));
-        g.setColour(Colour(0xffd8bb8d));
+        g.setColour(samplerColours::action);
         const int base=brand.getCentreY();
         for(int i=0;i<7;++i){const int height=appearance.px(9+(3-std::abs(i-3))*6);g.fillRoundedRectangle(float(brand.getX()+i*4),float(base-height/2),2.f,float(height),1);}
         g.setFont(FontOptions(appearance.fontSize(18.f),Font::bold));g.drawText("STUDIO SAMPLER",brand.withTrimmedLeft(appearance.px(38)),Justification::centredLeft);
     }
     auto foot=footerFrame.toFloat().expanded(4);
-    g.setGradientFill(ColourGradient(Colour(0xff24343b),0,foot.getY(),Colour(0xff0e171c),0,foot.getBottom(),false));g.fillRoundedRectangle(foot,5);
-    g.setColour(Colour(0xff53646d));g.drawRoundedRectangle(foot,5,1);
+    g.setGradientFill(ColourGradient(samplerColours::control,0,foot.getY(),samplerColours::inset,0,foot.getBottom(),false));g.fillRoundedRectangle(foot,5);
+    g.setColour(samplerColours::outline);g.drawRoundedRectangle(foot,5,1);
     const int split=auditionFaders.back().cc.getRight()+appearance.px(7);g.drawVerticalLine(split,foot.getY()+8,foot.getBottom()-8);
     auto legend=Rectangle<int>(keyboard.getX(),keyboard.getBottom()+appearance.px(3),keyboard.getWidth(),appearance.px(20));
     g.setFont(uiFont(11));
-    for(const auto& item:std::array<std::pair<const char*,Colour>,3>{{{"Mapped keys",Colour(0xff76c9bd)},{"Keyswitches",Colour(0xffdcb16a)},{"Selected zones",Colour(0xffd7af70)}}})
-    {auto row=legend.removeFromLeft(jmin(appearance.span(160),legend.getWidth()));g.setColour(item.second);g.fillRoundedRectangle(float(row.getX()),float(row.getCentreY()-4),8,8,1);g.setColour(Colour(0xffb5c1c4));g.drawText(item.first,row.withTrimmedLeft(14),Justification::centredLeft);}
+    for(const auto& item:std::array<std::pair<const char*,Colour>,3>{{{"Mapped keys",samplerColours::playable},{"Keyswitches",samplerColours::keyswitch},{"Selected zones",samplerColours::action}}})
+    {auto row=legend.removeFromLeft(jmin(appearance.span(160),legend.getWidth()));g.setColour(item.second);g.fillRoundedRectangle(float(row.getX()),float(row.getCentreY()-4),8,8,1);g.setColour(samplerColours::secondary);g.drawText(item.first,row.withTrimmedLeft(14),Justification::centredLeft);}
 }
 
 void Editor::choose (bool presetFile, bool save, bool replace)
@@ -2842,7 +2843,7 @@ void Editor::finishImport()
     const auto safe = Component::SafePointer<Editor> (this);
     DialogWindow::LaunchOptions dialog;
     dialog.dialogTitle = task->articulationPhase ? "Review articulation import" : task->xmlInstrument ? "Review sample instrument conversion - confirm replacement" : task->exs ? "Review EXS24 conversion - confirm replacement" : task->soundBank ? "Review sound bank conversion - confirm replacement" : task->sfz ? "Review SFZ conversion - confirm replacement" : "Review and revise mapping - C4 = MIDI 60";
-    dialog.dialogBackgroundColour = colours::panel;
+    dialog.dialogBackgroundColour = samplerColours::panel;
     dialog.useNativeTitleBar = true; dialog.resizable = true; dialog.componentToCentreAround = this;
     const auto media = task->bankMedia;
     const bool convertedInstrument = task->sfz || task->soundBank || task->exs || task->xmlInstrument;
@@ -3002,7 +3003,7 @@ void Editor::showBankCatalog (const ImportTask& task)
     const auto revision = task.revision;
     DialogWindow::LaunchOptions dialog;
     dialog.dialogTitle = "Choose instrument - " + file.getFileName();
-    dialog.dialogBackgroundColour = colours::panel;
+    dialog.dialogBackgroundColour = samplerColours::panel;
     dialog.useNativeTitleBar = true; dialog.resizable = false; dialog.componentToCentreAround = this;
     dialog.content.setOwned (new BankChooser (task.catalog, [safe,file,size,time,revision] (int index)
     {
@@ -3098,8 +3099,8 @@ int Editor::getNumRows() { return static_cast<int> (plugin.instrument().groups.s
 void Editor::paintListBoxItem (int row, Graphics& g, int width, int height, bool selected)
 {
     if (! isPositiveAndBelow (row, getNumRows())) return;
-    g.fillAll (selected ? colours::selected : colours::canvas);
-    g.setColour (colours::text); g.setFont (uiFont (12));
+    g.fillAll (selected ? samplerColours::selected : samplerColours::canvas);
+    g.setColour (samplerColours::text); g.setFont (uiFont (12));
     g.drawFittedText (plugin.instrument().groups[static_cast<std::size_t> (row)].name, 8, 0, width - 16, height, Justification::centredLeft, 1);
 }
 void Editor::selectedRowsChanged (int row)
@@ -3114,36 +3115,36 @@ void Editor::Keyboard::drawRange (int note, Graphics& g, Rectangle<float> area)
 {
     if (owner.playableKeys[size_t(note)])
     {
-        g.setColour(Colour(0xff63b7aa).withAlpha(.30f)); g.fillRect(area);
+        g.setColour(samplerColours::action.withAlpha(.30f)); g.fillRect(area);
     }
     if (owner.plugin.authoredSwitchForInput(1,note)>=0)
     {
-        g.setColour(Colour(0xffcf9d56)); g.fillRect(area.removeFromBottom(jmin(14.f,area.getHeight()/3)));
+        g.setColour(samplerColours::keyswitch); g.fillRect(area.removeFromBottom(jmin(14.f,area.getHeight()/3)));
     }
     if (owner.page != Page::perform && owner.selectedKeys[size_t(note)])
     {
-        g.setColour(Colour(0xffc6a47a)); g.fillRect(area.removeFromTop(3));
+        g.setColour(samplerColours::action); g.fillRect(area.removeFromTop(3));
     }
 }
 void Editor::Keyboard::drawWhiteNote(int note,Graphics& g,Rectangle<float> area,bool down,bool over,Colour,Colour)
 {
     const bool playable=owner.playableKeys[size_t(note)], keySwitch=owner.plugin.authoredSwitchForInput(1,note)>=0;
     const bool active=down || owner.plugin.noteActive(note);
-    Colour colour=keySwitch ? Colour(0xffdcb16a) : playable ? Colour(0xff76c9bd) : Colour(0xffd6d6cf);
+    Colour colour=keySwitch ? samplerColours::keyswitch : playable ? samplerColours::playable : samplerColours::whiteKey;
     if(active) colour=colour.brighter(.35f); else if(over) colour=colour.brighter(.12f);
     g.setGradientFill(ColourGradient(colour.darker(.13f),area.getX(),area.getY(),colour,area.getX(),area.getBottom(),false));g.fillRect(area);
-    g.setColour(Colour(0xff20272a));g.drawRect(area,1);
-    if(owner.selectedKeys[size_t(note)] && owner.page!=Page::perform){g.setColour(Colour(0xffe1bb7f));g.fillRect(area.withHeight(3));}
-    if(note%12==0 || keySwitch){g.setFont(uiFont(10));g.setColour(Colour(0xff16272a));g.drawText(noteName(note),area.withTop(area.getBottom()-15),Justification::centred);}
+    g.setColour(samplerColours::divider);g.drawRect(area,1);
+    if(owner.selectedKeys[size_t(note)] && owner.page!=Page::perform){g.setColour(samplerColours::action);g.fillRect(area.withHeight(3));}
+    if(note%12==0 || keySwitch){g.setFont(uiFont(10));g.setColour(samplerColours::ink);g.drawText(noteName(note),area.withTop(area.getBottom()-15),Justification::centred);}
 }
 void Editor::Keyboard::drawBlackNote(int note,Graphics& g,Rectangle<float> area,bool down,bool over,Colour)
 {
     const bool keySwitch=owner.plugin.authoredSwitchForInput(1,note)>=0,active=down || owner.plugin.noteActive(note);
-    auto colour=keySwitch ? Colour(0xff916c34) : owner.playableKeys[size_t(note)] ? Colour(0xff193d39) : Colour(0xff080c0e);
+    auto colour=keySwitch ? samplerColours::keyswitchDark : owner.playableKeys[size_t(note)] ? samplerColours::playableDark : samplerColours::rail;
     if(active || over) colour=colour.brighter(.3f);
     g.setGradientFill(ColourGradient(colour.brighter(.1f),area.getX(),area.getY(),colour.darker(.25f),area.getRight(),area.getBottom(),false));g.fillRoundedRectangle(area.reduced(.5f),1.5f);
-    g.setColour(Colour(0xff030608));g.drawRoundedRectangle(area.reduced(.5f),1.5f,1);
-    if(owner.selectedKeys[size_t(note)] && owner.page!=Page::perform){g.setColour(Colour(0xffd7af70));g.fillRect(area.withHeight(3));}
+    g.setColour(samplerColours::rail);g.drawRoundedRectangle(area.reduced(.5f),1.5f,1);
+    if(owner.selectedKeys[size_t(note)] && owner.page!=Page::perform){g.setColour(samplerColours::action);g.fillRect(area.withHeight(3));}
 }
 
 Editor::Display::Display (Editor& editor, bool mapping) : owner (editor), mapOnly(mapping) { setTitle ("Sample waveform or keyboard mapping"); }
@@ -3187,7 +3188,7 @@ Rectangle<float> Editor::Display::zoneBounds (const Zone& z) const
 
 void Editor::Display::paint (Graphics& g)
 {
-    g.setColour (draggingFiles ? Colour(0xff334f52) : Colour(0xff101b20));
+    g.setColour (draggingFiles ? samplerColours::selected : samplerColours::canvas);
     g.fillRoundedRectangle (getLocalBounds().toFloat(), 7);
     auto area = plot();
     const auto* entry = owner.zone();
@@ -3196,7 +3197,7 @@ void Editor::Display::paint (Graphics& g)
         if (streamThumbnail) clearThumbnail();
         const auto keys = area.removeFromBottom (appearance.line (10, 4));
         g.setFont (uiFont (10));
-        g.setColour (colours::secondary);
+        g.setColour (samplerColours::secondary);
         const auto legend = Rectangle<int> (appearance.px (4), area.getY(), area.getX() - appearance.px (8), area.getHeight());
         g.drawText ("127", legend, Justification::topRight);
         g.drawText ("1", legend, Justification::bottomRight);
@@ -3204,13 +3205,13 @@ void Editor::Display::paint (Graphics& g)
         {
             const float left = static_cast<float> (keys.getX()) + static_cast<float> ((i - owner.mapFirst()) * keys.getWidth()) / owner.mapSpan();
             const auto w = static_cast<float> (keys.getWidth()) / owner.mapSpan();
-            g.setColour (MidiMessage::isMidiNoteBlack (i) ? colours::rail : colours::secondary);
+            g.setColour (MidiMessage::isMidiNoteBlack (i) ? samplerColours::rail : samplerColours::secondary);
             g.fillRect (Rectangle<float> (left, static_cast<float> (keys.getY()), jmax (1.0f, w - 0.5f), 5));
             if (i % 12 != 0 && owner.mapSpan() > 32) continue;
-            g.setColour (colours::divider);
+            g.setColour (samplerColours::divider);
             g.drawVerticalLine (roundToInt (left), static_cast<float> (area.getY()), static_cast<float> (area.getBottom()));
             g.setFont (uiFont (10));
-            g.setColour (colours::secondary);
+            g.setColour (samplerColours::secondary);
             g.drawText (noteName (i), roundToInt (left), keys.getY() + 4, roundToInt (12 * w), keys.getHeight() - 4, Justification::centredLeft);
         }
         const auto draw = [&] (const SampleZone& sample, const Zone& z, bool selected)
@@ -3219,15 +3220,15 @@ void Editor::Display::paint (Graphics& g)
             if (block.isEmpty()) return;
             const bool related = owner.page != Page::groups || sample.folder == owner.groupList.getSelectedId() - 1;
             selected = selected && related;
-            const std::array<Colour,4> palette {Colour(0xff287b78),Colour(0xff9c7542),Colour(0xffa06450),Colour(0xff4e8079)};
+            const std::array<Colour,4> palette {samplerColours::zoneA,samplerColours::zoneB,samplerColours::zoneC,samplerColours::zoneD};
             auto colour=palette[size_t(jmax(0,sample.folder))%palette.size()].withAlpha(related ? (selected?.72f:.45f):.15f);
             g.setColour (colour);
             g.fillRect (block);
-            g.setColour (related ? (selected ? Colour(0xffd4b17b) : Colour(0xff65bcb0).withAlpha(.55f)) : colours::divider.withAlpha (.2f));
+            g.setColour (related ? (selected ? samplerColours::action : samplerColours::playable.withAlpha(.55f)) : samplerColours::divider.withAlpha (.2f));
             g.drawRect (block, selected ? 1.5f : 1.0f);
             const auto rootX = plot().getX() + (z.root - owner.mapFirst() + 0.5f) * plot().getWidth() / owner.mapSpan();
-            if (rootX >= block.getX() && rootX <= block.getRight()) { g.setColour (colours::warning.withAlpha (related ? 1.0f : .2f)); g.drawVerticalLine (roundToInt (rootX), block.getY(), block.getBottom()); }
-            g.setColour (colours::text.withAlpha (related ? 1.0f : .25f));
+            if (rootX >= block.getX() && rootX <= block.getRight()) { g.setColour (samplerColours::warning.withAlpha (related ? 1.0f : .2f)); g.drawVerticalLine (roundToInt (rootX), block.getY(), block.getBottom()); }
+            g.setColour (samplerColours::text.withAlpha (related ? 1.0f : .25f));
             g.setFont (uiFont (12));
             g.drawFittedText (sample.file.getFileNameWithoutExtension(), block.toNearestInt().reduced (5, 1),
                               Justification::centred, 1, 1.0f);
@@ -3237,9 +3238,9 @@ void Editor::Display::paint (Graphics& g)
         draw (*entry, marker != 0 ? dragZone : entry->mapping, true);
         if (selectingMarquee && ! marquee.isEmpty())
         {
-            g.setColour (colours::focus.withAlpha (0.18f));
+            g.setColour (samplerColours::focus.withAlpha (0.18f));
             g.fillRect (marquee);
-            g.setColour (colours::focus);
+            g.setColour (samplerColours::focus);
             g.drawRect (marquee, 1.0f);
         }
         return;
@@ -3248,7 +3249,7 @@ void Editor::Display::paint (Graphics& g)
     if (! entry || ! entry->mapping.sample)
     {
         if (streamThumbnail) clearThumbnail();
-        g.setColour (colours::text);
+        g.setColour (samplerColours::text);
         g.setFont (uiFont (16));
         const auto empty = owner.page == Page::perform ? "Drop WAV/AIFF files or a sample folder here."
             : isMap() ? (owner.page == Page::loops ? "Drop a sample here." : "Drop a sample here or choose Add Sample.")
@@ -3273,19 +3274,19 @@ void Editor::Display::paint (Graphics& g)
     {
         const auto start = position (jlimit (0, length, z.loopStart));
         const auto end = position (jlimit (0, length, z.loopEnd));
-        g.setColour (colours::action.withAlpha (z.loop && ! z.oneShot ? 0.20f : 0.07f));
+        g.setColour (samplerColours::action.withAlpha (z.loop && ! z.oneShot ? 0.20f : 0.07f));
         g.fillRect (Rectangle<float> (start, static_cast<float> (area.getY()), end - start, static_cast<float> (area.getHeight())));
         const int blend = jmin (z.loopCrossfade < 0 ? 64 : z.loopCrossfade, (z.loopEnd - z.loopStart) / 4);
         if (z.loop && blend > 0)
-        { g.setColour (colours::warning.withAlpha (.28f)); g.fillRect (Rectangle<float> (position (z.loopEnd - blend), static_cast<float> (area.getY()), end - position (z.loopEnd - blend), static_cast<float> (area.getHeight()))); }
+        { g.setColour (samplerColours::warning.withAlpha (.28f)); g.fillRect (Rectangle<float> (position (z.loopEnd - blend), static_cast<float> (area.getY()), end - position (z.loopEnd - blend), static_cast<float> (area.getHeight()))); }
     }
 
     const auto wave = [&] (const std::vector<float>& data, Rectangle<int> lane)
     {
         const float center = lane.getCentreY(), scale = lane.getHeight() * 0.45f;
-        g.setColour (colours::divider);
+        g.setColour (samplerColours::divider);
         g.drawHorizontalLine (lane.getCentreY(), static_cast<float> (lane.getX()), static_cast<float> (lane.getRight()));
-        g.setColour (colours::action);
+        g.setColour (samplerColours::action);
         for (int x = 0; x < lane.getWidth(); ++x)
         {
             const auto first = static_cast<int> (origin + static_cast<int64> (x) * visible / lane.getWidth());
@@ -3318,11 +3319,11 @@ void Editor::Display::paint (Graphics& g)
             streamThumbnail->thumbnail.setSource (new FileInputSource (entry->file));
         }
         auto& thumbnail = streamThumbnail->thumbnail;
-        g.setColour (colours::action);
+        g.setColour (samplerColours::action);
         thumbnail.drawChannels (g, area, origin / sample.rate, (origin + static_cast<double> (visible)) / sample.rate, 0.9f);
         if (! thumbnail.isFullyLoaded())
         {
-            g.setColour (colours::secondary);
+            g.setColour (samplerColours::secondary);
             g.setFont (uiFont (11));
             g.drawText ("Building streamed waveform…", area.withTrimmedTop (18).withHeight (18), Justification::centred);
         }
@@ -3341,20 +3342,20 @@ void Editor::Display::paint (Graphics& g)
     if (!isMap() && owner.page == Page::loops)
     {
         g.setFont (uiFont (11));
-        g.setColour (colours::text);
+        g.setColour (samplerColours::text);
         const std::array<int,4> points{z.loopStart,z.loopEnd,z.start,z.end?z.end:length};
         for(size_t i=0;i<points.size();++i)
         {
             const float x=position(jlimit(0,length,points[i]));if(x<area.getX() || x>area.getRight())continue;
-            const auto colour=i<2?Colour(0xffd4ac69):Colour(0xff6acabb);g.setColour(colour);g.drawVerticalLine(roundToInt(x),float(area.getY()),float(area.getBottom()));
+            const auto colour=i<2?samplerColours::action:samplerColours::keyswitch;g.setColour(colour);g.drawVerticalLine(roundToInt(x),float(area.getY()),float(area.getBottom()));
             if(i<2)
             {
                 auto tag=Rectangle<float>(jlimit(float(area.getX()),jmax(float(area.getX()),float(area.getRight()-60)),x-25),float(area.getY()+2),60,18);
-                g.fillRoundedRectangle(tag,3);g.setColour(Colour(0xff182127));g.drawText(i==0?"Loop In":"Loop Out",tag,Justification::centred);
+                g.fillRoundedRectangle(tag,3);g.setColour(samplerColours::panel);g.drawText(i==0?"Loop In":"Loop Out",tag,Justification::centred);
             }
             else {Path triangle;triangle.addTriangle(x-5,float(area.getY()),x+5,float(area.getY()),x,float(area.getY()+8));g.fillPath(triangle);}
         }
-        g.setFont(uiFont(10));g.setColour(Colour(0xffacbbbd));
+        g.setFont(uiFont(10));g.setColour(samplerColours::secondary);
         for(int i=0;i<=4;++i)
         {
             const float x=area.getX()+area.getWidth()*i/4.f;

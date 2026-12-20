@@ -140,8 +140,8 @@ uses only a shallow placeholder.
 **Sound** groups Envelope, the instrument's one parametric EQ band, and Output.
 The EQ graph uses the playback sample rate and the same coefficients as the
 engine. Zero gain draws a flat response. The shallow waveform provides context.
-Keyboard color shows loaded playable ranges (teal), selected ranges (bronze
-edge), and mapped keyswitches (gold). The four CC faders show MIDI values
+In the Carbon / Ice palette, the keyboard shows playable ranges in slate,
+selected ranges with an ice-blue edge, and keyswitches in lilac. The four CC faders show MIDI values
 0–127 and are addressed to channel one.
 
 ## Combine converted articulations

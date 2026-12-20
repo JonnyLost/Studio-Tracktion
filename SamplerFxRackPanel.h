@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "SamplerColourPalette.h"
 #include "SamplerFxRack.h"
 #include <JuceHeader.h>
 #include <functional>
@@ -15,9 +16,20 @@ public:
         : rack(std::move(initial)), submit(std::move(apply))
     {
         setLookAndFeel(&theme);
-        theme.setColour(juce::Label::textColourId, juce::Colour(0xffe5e1d8));
-        theme.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff29373d));
-        theme.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff6b5237));
+        theme.setColour(juce::Label::textColourId, samplerColours::text);
+        theme.setColour(juce::TextButton::buttonColourId, samplerColours::control);
+        theme.setColour(juce::TextButton::buttonOnColourId, samplerColours::selected);
+        theme.setColour(juce::ComboBox::backgroundColourId, samplerColours::control);
+        theme.setColour(juce::ComboBox::textColourId, samplerColours::text);
+        theme.setColour(juce::ComboBox::outlineColourId, samplerColours::outline);
+        theme.setColour(juce::PopupMenu::backgroundColourId, samplerColours::panel);
+        theme.setColour(juce::PopupMenu::textColourId, samplerColours::text);
+        theme.setColour(juce::PopupMenu::highlightedBackgroundColourId, samplerColours::selected);
+        theme.setColour(juce::PopupMenu::highlightedTextColourId, samplerColours::text);
+        theme.setColour(juce::Slider::thumbColourId, samplerColours::action);
+        theme.setColour(juce::Slider::trackColourId, samplerColours::divider);
+        theme.setColour(juce::Slider::textBoxTextColourId, samplerColours::text);
+        theme.setColour(juce::Slider::textBoxBackgroundColourId, samplerColours::inset);
         setSize(760,520);
         for (auto* c : std::initializer_list<juce::Component*> {
             &laneChoice,&addChoice,&add,&remove,&earlier,&later,&bypass,&applyButton,&close,&status,&view })
