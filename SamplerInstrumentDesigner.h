@@ -292,7 +292,7 @@ private:
     void tell(String message){status.setText(std::move(message),juce::dontSendNotification);}
     void add(Kind type)
     {
-        InstrumentDesignControl next;
+        InstrumentDesignControl next;\n        next.bounds={};
         next.id=juce::Uuid().toString();
         next.type=type;
         next.label=type==Kind::Button?"Articulation":type==Kind::Knob?"Knob":"Fader";
@@ -304,8 +304,20 @@ private:
                 if(route.message==studio::ArticulationMessage::keyswitch)
                 {next.number=route.number;next.label=route.name;break;}
         }
-        const int offset=int(design.controls.size()%8)*24;
-        next.bounds={64+offset,96+offset,160,type==Kind::Button?48:72};
+        // Find an open grid cell instead of piling new widgets on top of
+        // previous ones. Authoring can still intentionally overlap by drag.
+        const int width=type==Kind::Button?160:192;
+        const int height=type==Kind::Button?48:96;
+        for (int yy=72;yy+height<=InstrumentDesign::canvasHeight-8 && next.bounds.isEmpty();yy+=8)
+            for (int xx=48;xx+width<=InstrumentDesign::canvasWidth-8;xx+=8)
+            {
+                const Bounds candidate{xx,yy,width,height};
+                const bool blocked=std::any_of(design.controls.begin(),design.controls.end(),[&](const auto& c)
+                {return c.bounds.expanded(7).intersects(candidate);});
+                if(!blocked) {next.bounds=candidate;break;}
+            }
+        if(next.bounds.isEmpty())
+        {tell("No room for a new control. Move or resize a control first.");return;}
         design.controls.push_back(next);
         if (const auto r=validateInstrumentDesign(design); r.failed())
         {design.controls.pop_back();tell(r.getErrorMessage());return;}
@@ -369,7 +381,7 @@ private:
         }
         const auto& c=design.controls[selection.back()];
         label.setText(one?c.label:String{},false);
-        bindingCaption.setText(one?(c.type==Kind::Button?"Keyswitch MIDI note (0–127)":"MIDI CC number (0–127)"):"Multiple controls",n);
+        bindingCaption.setText(one?(c.type==Kind::Button?"Keyswitch MIDI note (0-127)":"MIDI CC number (0-127)"):"Multiple controls",n);
         binding.setText(one?String(c.number):String{},false);
         x.setText(one?String(c.bounds.getX()):String{},false);
         y.setText(one?String(c.bounds.getY()):String{},false);
@@ -409,7 +421,7 @@ private:
                     safe->chooser.reset();
                     if (!file.existsAsFile()) return;
                     if(file.getSize()>InstrumentDesign::maxWallpaperBytes)
-                    {safe->tell("Use a PNG under 2 MB, at most 2048 × 2048.");return;}
+                    {safe->tell("Use a PNG under 2 MB, at most 2048 x 2048.");return;}
                     juce::MemoryBlock bytes;
                     if(!file.loadFileAsData(bytes))
                     {safe->tell("Could not read that wallpaper.");return;}
@@ -428,7 +440,7 @@ private:
     unsigned revision;
     juce::LookAndFeel_V4 look;
     Canvas canvas;
-    juce::TextButton addButton{"+ Button"},addKnob{"+ Knob"},addFader{"+ Fader"},wallpaper{"Wallpaper…"},clearWallpaper{"Clear wallpaper"},
+    juce::TextButton addButton{"+ Button"},addKnob{"+ Knob"},addFader{"+ Fader"},wallpaper{"Wallpaper..."},clearWallpaper{"Clear wallpaper"},
         erase{"Delete selected"},left{"Align left"},top{"Align tops"},distribute{"Distribute evenly"},
         edit{"Design canvas"},full{"Full preview"},dock{"Dock preview"},transport{"Transport"},
         apply{"Apply design"},close{"Close"};
