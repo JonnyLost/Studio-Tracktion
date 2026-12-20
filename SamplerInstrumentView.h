@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "StudioSampler.h"
+#include "SamplerColourPalette.h"
+#include <algorithm>
+#include <limits>
+#include <optional>
+
+namespace studio::sampler
+{
+enum class DesignSurface { full, dock, transport };
+
+inline bool shownOn(const InstrumentDesignControl& c, DesignSurface surface)
+{
+    switch (surface)
+    {
+        case DesignSurface::full: return c.showFull;
+        case DesignSurface::dock: return c.showDock;
+        case DesignSurface::transport: return c.showTransport;
+    }
+    return false;
+}
+
+class SamplerInstrumentView final : public juce::Component, private juce::Timer
+{
+public:
+    SamplerInstrumentView(Plugin& p, DesignSurface destination, const InstrumentDesign* draftDesign=nullptr)
+        : plugin(p), surface(destination), draft(draftDesign)
+    {
+        addAndMakeVisible(viewport);
+        viewport.setViewedComponent(&content,false);
+        viewport.setTitle("Instrument performance controls");
+        setTitle("Instrument performance");
+        setLookAndFeel(&look);
+        look.setColour(juce::Label::textColourId,samplerColours::text);
+        look.setColour(juce::TextButton::buttonColourId,samplerColours::control);
+        look.setColour(juce::TextButton::buttonOnColourId,samplerColours::selected);
+        look.setColour(juce::TextButton::textColourOnId,samplerColours::action);
+        look.setColour(juce::TextButton::textColourOffId,samplerColours::text);
+        look.setColour(juce::Slider::thumbColourId,samplerColours::action);
+        look.setColour(juce::Slider::trackColourId,samplerColours::action);
+        look.setColour(juce::Slider::rotarySliderFillColourId,samplerColours::action);
+        look.setColour(juce::Slider::textBoxTextColourId,samplerColours::text);
+        look.setColour(juce::Slider::textBoxOutlineColourId,samplerColours::divider);
+        refresh();
+        if (!draft) startTimerHz(24);
+    }
+    ~SamplerInstrumentView() override
+    {
+        stopTimer();
+        viewport.setViewedComponent(nullptr,false);
+        setLookAndFeel(nullptr);
+    }
+
+    static bool hasControls(const Plugin& p, DesignSurface s)
+    {
+        const auto& design=p.instrument().design;
+        return (s==DesignSurface::full && design.wallpaper.getSize()!=0)
+            || std::any_of(design.controls.begin(),design.controls.end(),[s](const auto& c){return shownOn(c,s);});
+    }
+
+    void refresh()
+    {
+        const auto& d=draft ? *draft : plugin.instrument().design;
+        if (!draft && seen == plugin.changeCount()) return;
+        seen=plugin.changeCount();
+        lamps.clear();
+        routes=plugin.articulations();
+        image=surface==DesignSurface::transport || d.wallpaper.getSize()==0 ? juce::Image{}
+            : juce::ImageFileFormat::loadFrom(d.wallpaper.getData(),d.wallpaper.getSize());
+        for (const auto& spec:d.controls)
+        {
+            if (!shownOn(spec,surface)) continue;
+            auto* w=lamps.add(new Widget(spec));
+            content.addAndMakeVisible(*w);
+            w->setTitle(spec.label);
+            if (spec.type==DesignControlType::Button)
+            {
+                w->addAndMakeVisible(w->button);
+                w->button.setButtonText(spec.label);
+                w->button.setTitle(spec.label);
+                w->button.onClick=[this,w] {
+                    if (auto route=keyswitch(w->spec.number)) plugin.sendArticulation(*route);
+                };
+            }
+            else
+            {
+                w->addAndMakeVisible(w->label);
+                w->label.setText(spec.label,juce::dontSendNotification);
+                w->label.setFont(juce::FontOptions(13.0f));
+                w->label.setJustificationType(juce::Justification::centredLeft);
+                w->addAndMakeVisible(w->slider);
+                w->slider.setTitle(spec.label);
+                w->slider.setRange(0.0,127.0,1.0);
+                w->slider.setSliderStyle(spec.type==DesignControlType::Knob
+                    ? juce::Slider::RotaryHorizontalVerticalDrag : juce::Slider::LinearHorizontal);
+                w->slider.setTextBoxStyle(surface==DesignSurface::transport ? juce::Slider::NoTextBox : juce::Slider::TextBoxRight,
+                    false,36,18);
+                w->slider.onValueChange=[this,w] {
+                    plugin.previewController(1,w->spec.number,juce::roundToInt(w->slider.getValue()));
+                    w->valueTime=juce::Time::getMillisecondCounter();
+                };
+            }
+            if (draft) w->setEnabled(false);
+        }
+        sync();
+        resized();
+        repaint();
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(samplerColours::canvas);
+        const auto area=surface==DesignSurface::full ? panelArea() : getLocalBounds().reduced(4);
+        if (image.isValid())
+        {
+            const auto target=(surface==DesignSurface::dock ? area.withHeight(62) : area).toFloat();
+            juce::Graphics::ScopedSaveState restore(g);
+            g.reduceClipRegion(target.toNearestInt());
+            g.drawImage(image,target,juce::RectanglePlacement::fillDestination);
+            g.setColour(samplerColours::rail.withAlpha(.33f));
+            g.fillRect(target);
+        }
+        if (surface!=DesignSurface::transport)
+        {
+            g.setColour(samplerColours::text);
+            g.setFont(juce::FontOptions(surface==DesignSurface::dock ? 15.0f : 19.0f,juce::Font::bold));
+            g.drawFittedText(plugin.instrument().name,area.withHeight(surface==DesignSurface::dock ? 42 : 34).reduced(8,0),
+                juce::Justification::centredLeft,1);
+        }
+    }
+
+    void resized() override
+    {
+        if (surface==DesignSurface::full)
+        {
+            viewport.setScrollBarsShown(false,false,false,false);
+            const auto area=panelArea();
+            viewport.setBounds(area);
+            content.setSize(area.getWidth(),area.getHeight());
+            for (auto* w:lamps) w->setBounds(project(w->spec.bounds, content.getLocalBounds()));
+        }
+        else if (surface==DesignSurface::dock)
+        {
+            viewport.setScrollBarsShown(true,false);
+            viewport.setBounds(getLocalBounds().reduced(4).withTrimmedTop(48));
+            const int width=juce::jmax(1,viewport.getMaximumVisibleWidth()-viewport.getScrollBarThickness());
+            int y=2;
+            for (auto* w:lamps)
+            {
+                const int h=w->spec.type==DesignControlType::Button ? 30 : w->spec.type==DesignControlType::Knob ? 72 : 56;
+                w->setBounds(4,y,juce::jmax(1,width-8),h);
+                y+=h+5;
+            }
+            content.setSize(width,juce::jmax(y,viewport.getHeight()));
+        }
+        else
+        {
+            viewport.setScrollBarsShown(false,true);
+            viewport.setBounds(getLocalBounds().reduced(3));
+            const int h=juce::jmax(20,viewport.getHeight()-viewport.getScrollBarThickness());
+            int x=2;
+            for (auto* w:lamps)
+            {
+                const int width=w->spec.type==DesignControlType::Button ? 104 : w->spec.type==DesignControlType::Knob ? 78 : 136;
+                w->setBounds(x,0,width,h);
+                x+=width+5;
+            }
+            content.setSize(juce::jmax(x,viewport.getWidth()),h);
+        }
+    }
+
+    static juce::Rectangle<int> project(juce::Rectangle<int> r, juce::Rectangle<int> into)
+    {
+        return { into.getX()+juce::roundToInt(r.getX()*into.getWidth()/float(InstrumentDesign::canvasWidth)),
+                 into.getY()+juce::roundToInt(r.getY()*into.getHeight()/float(InstrumentDesign::canvasHeight)),
+                 juce::jmax(1,juce::roundToInt(r.getWidth()*into.getWidth()/float(InstrumentDesign::canvasWidth))),
+                 juce::jmax(1,juce::roundToInt(r.getHeight()*into.getHeight()/float(InstrumentDesign::canvasHeight))) };
+    }
+
+private:
+    struct Widget final : juce::Component
+    {
+        explicit Widget(InstrumentDesignControl s) : spec(std::move(s)) {}
+        void resized() override
+        {
+            auto area=getLocalBounds().reduced(1);
+            button.setBounds(area);
+            label.setBounds(area.removeFromTop(juce::jmin(18,area.getHeight()/2)));
+            slider.setBounds(area);
+        }
+        InstrumentDesignControl spec;
+        juce::TextButton button;
+        juce::Label label;
+        juce::Slider slider;
+        juce::uint32 valueTime=0;
+    };
+    juce::Rectangle<int> panelArea() const
+    {
+        auto b=getLocalBounds().reduced(4);
+        const auto h=juce::jmin(b.getHeight(),juce::roundToInt(b.getWidth()*InstrumentDesign::canvasHeight/float(InstrumentDesign::canvasWidth)));
+        const auto w=juce::jmin(b.getWidth(),juce::roundToInt(h*InstrumentDesign::canvasWidth/float(InstrumentDesign::canvasHeight)));
+        return b.withSizeKeepingCentre(w,h);
+    }
+    std::optional<studio::ArticulationMapping> keyswitch(int note) const
+    {
+        for (const auto& route:routes)
+            if (route.message==studio::ArticulationMessage::keyswitch && route.number==note)
+                return route;
+        return {};
+    }
+    void sync()
+    {
+        // Look up actual authored mappings, not playable notes. Read CC state back
+        // from the renderer so every view and a hardware controller agree.
+        const auto now=juce::Time::getMillisecondCounter();
+        for (auto* w:lamps)
+        {
+            if (w->spec.type==DesignControlType::Button)
+            {
+                const auto route=std::find_if(routes.begin(),routes.end(),[w](const auto& r){
+                    return r.message==studio::ArticulationMessage::keyswitch && r.number==w->spec.number; });
+                const bool valid=route!=routes.end();
+                w->button.setEnabled(valid && !draft);
+                w->button.setToggleState(valid && plugin.articulationActive(*route,1),juce::dontSendNotification);
+            }
+            else if (!w->slider.isMouseButtonDown() && now-w->valueTime>125)
+                w->slider.setValue(plugin.controllerValue(w->spec.number),juce::dontSendNotification);
+        }
+    }
+    void timerCallback() override { if(isShowing()) { refresh();sync(); } }
+    Plugin& plugin;
+    DesignSurface surface;
+    const InstrumentDesign* draft;
+    unsigned seen=std::numeric_limits<unsigned>::max();
+    juce::LookAndFeel_V4 look {juce::LookAndFeel_V4::getDarkColourScheme()};
+    juce::Component content;
+    juce::Viewport viewport;
+    juce::OwnedArray<Widget> lamps;
+    std::vector<studio::ArticulationMapping> routes;
+    juce::Image image;
+};
+}

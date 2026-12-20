@@ -57,6 +57,7 @@ using namespace tracktion::literals;
 extern "C" void studioNoteRecentDocument (const char* path, bool directory);
 #endif
 #include "SamplerEditor.h"
+#include "SamplerInstrumentView.h"
 #include "SamplerAuthoring.h"
 #include "SamplerReviewCapture.h"
 #include "StudioSynth.h"
@@ -816,6 +817,16 @@ public:
         meter.setTooltip ("Edit the time signature at the current bar while stopped");
         addAndMakeVisible (music);
         addAndMakeVisible (transportOptions);
+        addChildComponent (samplerTransportOpen);
+        samplerTransportOpen.setTooltip ("Open the selected sampler instrument");
+        samplerTransportOpen.onClick = [this]
+        {
+            auto* track = workflowTrack();
+            if (track != nullptr && samplerTransportPlugin.get() == studio::findInstrument (*track)
+                && samplerTransportPlugin != nullptr)
+                if (showNativeInstrument (*samplerTransportPlugin))
+                    if (auto* editor = instrumentWorkspace.getEditor()) editor->restoreView ({});
+        };
         addAndMakeVisible (flashbackButton);
         addAndMakeVisible (keyboardButton);
         keyboardButton.setTooltip ("Show or hide the MIDI keyboard (Shift-Command-K); Dock/Float in View menu");
@@ -1288,6 +1299,7 @@ public:
         piano.setClip (nullptr);
         timeline.setViewedComponent (nullptr);
         stopTimer();
+        clearSamplerTransport();
         if(projectLoadingWindow!=nullptr)projectLoadingWindow.deleteAndZero();
         if(projectSavingWindow!=nullptr)projectSavingWindow.deleteAndZero();
         projectLoad.reset();
@@ -1754,7 +1766,9 @@ public:
         const int transportHeight = std::max ({ m.control (44, 12),
             m.px (effectiveTransport == 0 ? 47 : (effectiveTransport == 2 ? 78 : 64)),
             m.interfacePercent()<100 ? m.transportRowHeight()+2*m.px(5) : 0 });
-        topBar = area.removeFromTop (projectHeight + transportHeight + m.px (6));
+        refreshSamplerTransport();
+        const int instrumentRowHeight = samplerTransportView != nullptr ? m.control (58, 20) : 0;
+        topBar = area.removeFromTop (projectHeight + transportHeight + m.px (6) + instrumentRowHeight);
         auto commands = topBar.withHeight (projectHeight).reduced (m.px (10), m.px (2));
        #if JUCE_MAC
         performanceMode.setVisible (false);
@@ -1794,6 +1808,12 @@ public:
         title.setBounds (commands.reduced (m.px (8), 0));
 
         auto strip = topBar.withTrimmedTop (projectHeight + m.px (3)).reduced (m.px (10), m.px (2));
+        if (samplerTransportView)
+        {
+            auto authored = strip.removeFromBottom (instrumentRowHeight).reduced (m.px (3), m.px (3));
+            samplerTransportOpen.setBounds (authored.removeFromRight (m.span (112)).reduced (m.px (2), m.px (4)));
+            samplerTransportView->setBounds (authored);
+        }
         const int gap = m.px (6);
         const bool roomyTransport = effectiveTransport != 0;
         const int barW = m.span (effectiveTransport == 2 ? 126 : (roomyTransport ? 112 : 91));
@@ -3220,6 +3240,9 @@ private:
     std::unique_ptr<MidiMonitorWindow> monitorWindow;
     TextButton monitorButton { "MIDI Monitor" };
     TextButton transportOptions { "Customize..." }, keyboardButton { "Keyboard" };
+    te::Plugin::Ptr samplerTransportPlugin;
+    std::unique_ptr<studio::sampler::SamplerInstrumentView> samplerTransportView;
+    TextButton samplerTransportOpen { "Open panel" };
     studio::TransportButton flashbackButton { "Capture MIDI", studio::TransportIcon::captureMidi };
     TextButton retryAriaButton { "Retry ARIA" };
     TextButton confirmAriaButton { "Confirm ARIA" };
@@ -5266,6 +5289,7 @@ private:
 
         if ((++workspaceTicks & 1u) == 0)
         {
+            if (refreshSamplerTransport()) resized();
             instrumentWorkspace.updateSelection (workflowTrack(), tracks,
                 workspace == Workspace::instrumentEditor || instrumentWorkspace.isFloating());
             refreshInstrumentWorkflow (tracks, selectedMidiClips.size() == 1 ? selectedMidiClips.getFirst() : nullptr);
@@ -5621,6 +5645,7 @@ private:
     void detachProject (const File& document)
     {
         lastSuccessfulSave=File();
+        clearSamplerTransport();
         pendingPlugin.reset();
         if (importedPresetLoad) importedPresetLoad->cancelled.store (true);
         spatialEffectWindow.reset();
@@ -7347,6 +7372,34 @@ private:
         if (convolution) convolutionWindow=std::make_unique<ConvolutionWindow>([resolve]{return dynamic_cast<ConvolutionPlugin*>(resolve());});
         else if (reverb) reverbWindow=std::make_unique<ReverbWindow>([resolve]{return dynamic_cast<ReverbPlugin*>(resolve());});
         else spatialEffectWindow=std::make_unique<SourceWindow>([resolve]{return dynamic_cast<SourcePlugin*>(resolve());});
+        return true;
+    }
+
+    void clearSamplerTransport()
+    {
+        samplerTransportView.reset();
+        samplerTransportPlugin = nullptr;
+        samplerTransportOpen.setVisible (false);
+    }
+
+    bool refreshSamplerTransport()
+    {
+        using studio::sampler::DesignSurface;
+        using studio::sampler::SamplerInstrumentView;
+        auto* track = edit != nullptr ? workflowTrack() : nullptr;
+        auto* native = track != nullptr && &track->edit == edit.get()
+                     ? dynamic_cast<studio::sampler::Plugin*> (studio::findInstrument (*track)) : nullptr;
+        if (native != nullptr && ! SamplerInstrumentView::hasControls (*native, DesignSurface::transport))
+            native = nullptr;
+        if (native == samplerTransportPlugin.get()) return false;
+        clearSamplerTransport();
+        if (native != nullptr)
+        {
+            samplerTransportPlugin = native;
+            samplerTransportView = std::make_unique<SamplerInstrumentView> (*native, DesignSurface::transport);
+            addAndMakeVisible (*samplerTransportView);
+            samplerTransportOpen.setVisible (true);
+        }
         return true;
     }
 

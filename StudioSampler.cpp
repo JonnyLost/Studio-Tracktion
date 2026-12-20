@@ -22,7 +22,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 28;
+constexpr int version = 29;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -77,7 +77,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     });
     const bool instrumentEq = model.settings.eqHz != 1000.f || model.settings.eqDb != 0.f || model.settings.eqQ != 1.f;
     const bool hasLayerMix = model.mix != LayerMix{};
-    xml.setAttribute ("version", fxRackSize(model.fxRack)>0?28:hasLayerMix?27:model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    xml.setAttribute ("version", !model.design.empty()?29:fxRackSize(model.fxRack)>0?28:hasLayerMix?27:model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     if (hasLayerMix)
     {
         xml.setAttribute("mixSamplesLevelDb", model.mix.samplesLevelDb);
@@ -93,6 +93,23 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         xml.setAttribute("hybridHigh", model.hybrid.high);
         xml.setAttribute("hybridCC", model.hybrid.cc);
         xml.setAttribute("hybridSwitch", model.hybrid.keyswitch);
+    }
+    if (!model.design.empty())
+    {
+        auto& design = *xml.createNewChildElement("DESIGN");
+        if (model.design.wallpaper.getSize() != 0) design.setAttribute("wallpaperPng", model.design.wallpaper.toBase64Encoding());
+        for (const auto& c : model.design.controls)
+        {
+            auto& n = *design.createNewChildElement("CONTROL");
+            n.setAttribute("id", c.id); n.setAttribute("label", c.label);
+            n.setAttribute("type", static_cast<int>(c.type)); n.setAttribute("binding", static_cast<int>(c.binding));
+            n.setAttribute("number", c.number);
+            n.setAttribute("x", c.bounds.getX()); n.setAttribute("y", c.bounds.getY());
+            n.setAttribute("w", c.bounds.getWidth()); n.setAttribute("h", c.bounds.getHeight());
+            n.setAttribute("full", c.showFull ? 1 : 0);
+            n.setAttribute("dock", c.showDock ? 1 : 0);
+            n.setAttribute("transport", c.showTransport ? 1 : 0);
+        }
     }
     if (fxRackSize(model.fxRack)>0)
     {
@@ -284,7 +301,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
 Result decode (const XmlElement* xml, const File& base, Instrument& model, const File* registrationCatalog = nullptr)
 {
     if (xml == nullptr || ! xml->hasTagName (documentTag) || (xml->getIntAttribute ("version") < 1 || xml->getIntAttribute ("version") > version)
-        || xml->getNumChildElements() > maxZones + maxGroups)
+        || xml->getNumChildElements() > maxZones + maxGroups + 1)
         return Result::fail ("Unsupported or invalid Studio Sampler instrument.");
 
     model.name = xml->getStringAttribute ("name", "Studio Sampler").substring (0, 120);
@@ -338,7 +355,7 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
     if (xml->hasAttribute("fxRack"))
     {
         const auto raw=xml->getStringAttribute("fxRack");
-        if (xml->getIntAttribute("version")!=28 || raw.isEmpty() || raw.length()>20000)
+        if (xml->getIntAttribute("version")<28 || raw.isEmpty() || raw.length()>20000)
             return Result::fail("Invalid sampler effects rack.");
         FxRack rack;
         const auto slots=StringArray::fromTokens(raw,";",{});
@@ -374,6 +391,47 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
     }
     else if (xml->getIntAttribute("version")==28)
         return Result::fail("Missing sampler effects rack.");
+    model.design = {};
+    int designNodes = 0;
+    for (auto* node : xml->getChildIterator())
+    {
+        if (!node->hasTagName("DESIGN")) continue;
+        if (++designNodes != 1 || xml->getIntAttribute("version") != 29
+            || node->getNumChildElements() > InstrumentDesign::maxControls)
+            return Result::fail("Invalid instrument design section.");
+        if (node->hasAttribute("wallpaperPng"))
+        {
+            const auto data = node->getStringAttribute("wallpaperPng");
+            const auto advertised = sfz::integer(data.upToFirstOccurrenceOf(".", false, false).toStdString());
+            if (!data.containsChar('.') || !advertised || *advertised <= 0
+                || *advertised > int(InstrumentDesign::maxWallpaperBytes)
+                || data.length() != data.indexOfChar('.') + 1 + (*advertised * 8 + 5) / 6
+                || ! model.design.wallpaper.fromBase64Encoding(data)
+                || model.design.wallpaper.getSize() != static_cast<std::size_t>(*advertised))
+                return Result::fail("Invalid instrument wallpaper.");
+        }
+        for (auto* element : node->getChildIterator())
+        {
+            if (!element->hasTagName("CONTROL") || element->getNumChildElements() != 0)
+                return Result::fail("Invalid instrument design control.");
+            const auto read = [&](const char* key) { return sfz::integer(element->getStringAttribute(key).toStdString()); };
+            const auto type=read("type"), binding=read("binding"), number=read("number"),
+                       x=read("x"), y=read("y"), w=read("w"), h=read("h"),
+                       full=read("full"), dock=read("dock"), transport=read("transport");
+            const auto flag=[](const auto& v){ return v && (*v == 0 || *v == 1); };
+            if (!type || *type<0 || *type>2 || !binding || *binding<0 || *binding>1 || !number
+                || !x || !y || !w || !h || !flag(full) || !flag(dock) || !flag(transport))
+                return Result::fail("Invalid instrument control properties.");
+            model.design.controls.push_back({
+                element->getStringAttribute("id"), element->getStringAttribute("label"),
+                static_cast<DesignControlType>(*type), {*x,*y,*w,*h},
+                static_cast<DesignBinding>(*binding), *number, *full!=0, *dock!=0, *transport!=0
+            });
+        }
+        if (auto valid=validateInstrumentDesign(model.design); valid.failed()) return valid;
+    }
+    if (xml->getIntAttribute("version") == 29 && (designNodes != 1 || model.design.empty()))
+        return Result::fail("Missing instrument design.");
     auto& s = model.settings;
     s.attack = bounded (*xml, "attack", s.attack, 0, 10);
     s.decay = bounded (*xml, "decay", s.decay, 0, 10);
@@ -450,6 +508,7 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
     if (xml->getChildByName ("GROUP")) model.groups.clear();
     for (auto* child : xml->getChildIterator())
     {
+        if (child->hasTagName ("DESIGN")) continue;
         if (child->hasTagName ("GROUP"))
         {
             const int id = child->getIntAttribute ("id", -1);
@@ -1180,7 +1239,7 @@ void Plugin::valueTreePropertyChanged (ValueTree& tree, const Identifier& proper
     if (tree == state && property == presetState && ! writing) loadState();
 }
 
-void Plugin::change (Instrument next, bool markDirty)
+void Plugin::change (Instrument next, bool markDirty, bool designOnly)
 {
     if (markDirty) next.dirty = true;
     const auto document = encode (next, projectDirectory(), true);
@@ -1191,7 +1250,14 @@ void Plugin::change (Instrument next, bool markDirty)
     if (auto* undo = getUndoManager()) undo->beginNewTransaction ("Edit Studio Sampler");
     state.setProperty (presetState, xml, getUndoManager());
     restoreError.clear();
-    publish (std::move (next));
+    if (designOnly)
+    {
+        model.design = std::move(next.design);
+        model.dirty = next.dirty;
+        ++modelRevision;
+    }
+    else
+        publish (std::move (next));
 }
 
 void Plugin::timerCallback()
@@ -1289,6 +1355,19 @@ std::shared_ptr<obsidian::Runtime> Plugin::makeHybridRuntime(const HybridLayer& 
     if (obsidian::parsePatch(patch["preset"]["patch"],plan,warning).failed()) return {};
     auto runtime = std::make_shared<obsidian::Runtime>(plan,sampleRate);
     return runtime->valid() ? runtime : nullptr;
+}
+
+Result Plugin::editInstrumentDesign(InstrumentDesign design, std::optional<unsigned> expectedRevision)
+{
+    if (expectedRevision && *expectedRevision != modelRevision)
+        return Result::fail("Instrument changed while its design was open.");
+    if (auto valid=validateInstrumentDesign(design); valid.failed()) return valid;
+    if (design == model.design) return Result::ok();
+    auto next = model;
+    next.design = std::move(design);
+    const auto previous = modelRevision;
+    change(std::move(next), true, true);
+    return modelRevision != previous ? Result::ok() : Result::fail("Instrument design exceeds the native preset size limit.");
 }
 
 Result Plugin::editFxRack(FxRack rack)

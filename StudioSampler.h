@@ -5,6 +5,7 @@
 #include "SamplerEngine.h"
 #include "ObsidianEngine.h"
 #include "SamplerEffectsDsp.h"
+#include "SamplerInstrumentDesign.h"
 #include <mutex>
 #include "SampleSources.h"
 #include "StudioResources.h"
@@ -79,6 +80,7 @@ struct Instrument
     HybridLayer hybrid;
     LayerMix mix;
     FxRack fxRack;
+    InstrumentDesign design;
     std::vector<SampleZone> zones;
     std::vector<InstrumentGroup> groups { {} };
 };
@@ -248,6 +250,7 @@ public:
     juce::Result editHybrid(HybridLayer);
     juce::Result editLayerMix(LayerMix);
     juce::Result editFxRack(FxRack);
+    juce::Result editInstrumentDesign(InstrumentDesign, std::optional<unsigned> expectedRevision = {});
     void undoMapping (bool redo);
     void editZone (int, const Zone&);
     juce::Result editZones (const std::vector<std::pair<int, Zone>>&);
@@ -263,7 +266,7 @@ public:
 private:
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
     void loadState();
-    void change (Instrument, bool markDirty);
+    void change (Instrument, bool markDirty, bool designOnly = false);
     void publish (Instrument);
     void timerCallback() override;
     juce::File projectDirectory() const;

@@ -2,6 +2,7 @@
 #include "InstrumentWorkspace.h"
 #include "AtelierInstrumentEditor.h"
 #include "StudioSampler.h"
+#include "SamplerInstrumentView.h"
 #include "StudioSynth.h"
 #include "StudioSoundFont.h"
 #include "StudioObsidian.h"
@@ -111,6 +112,13 @@ void InstrumentWorkspace::Content::resized()
         floating.setBounds (toolbar.removeFromRight (actionWidth).reduced (appearance.px (2), 0));
         choice.setBounds (toolbar.withWidth (jmin (toolbar.getWidth(), appearance.span (390))));
     }
+    if (host.samplerDockView && ! host.isFloating())
+    {
+        auto controls = area.getWidth() >= appearance.span (1040)
+            ? area.removeFromRight (appearance.span (320))
+            : area.removeFromTop (host.samplerDockBandHeight());
+        host.samplerDockView->setBounds (controls.reduced (appearance.px (5)));
+    }
     if (host.editor) host.editor->setBounds (area);
 }
 
@@ -155,9 +163,31 @@ void InstrumentWorkspace::rememberView()
 void InstrumentWorkspace::releaseEditor()
 {
     rememberView();
+    samplerDockView.reset();
     editor.reset();
     plugin = nullptr;
     atelierMode = false;
+}
+
+bool InstrumentWorkspace::refreshSamplerDock (bool selectionMatches)
+{
+    auto* native = ! window && selectionMatches ? dynamic_cast<sampler::Plugin*> (plugin.get()) : nullptr;
+    const bool wanted = native != nullptr
+        && sampler::SamplerInstrumentView::hasControls (*native, sampler::DesignSurface::dock);
+    if (wanted == (samplerDockView != nullptr)) return false;
+    if (wanted)
+    {
+        samplerDockView = std::make_unique<sampler::SamplerInstrumentView> (*native, sampler::DesignSurface::dock);
+        content.addAndMakeVisible (*samplerDockView);
+    }
+    else samplerDockView.reset();
+    content.resized();
+    return true;
+}
+
+int InstrumentWorkspace::samplerDockBandHeight() const
+{
+    return appearance.control (108, 20);
 }
 
 void InstrumentWorkspace::clear()
@@ -222,6 +252,7 @@ bool InstrumentWorkspace::open (te::Plugin& candidate, te::AudioTrack& track)
         };
         content.addAndMakeVisible (*editor);
     }
+    refreshSamplerDock (true);
     populateChoices (&track);
     if (window) window->setName (track.getName() + " - " + plugin->getName());
     resized();
@@ -322,6 +353,7 @@ void InstrumentWorkspace::updateSelection (te::AudioTrack* selected, const Array
             else if (! window && plugin != nullptr) { releaseEditor(); changed = true; }
         }
     }
+    changed |= refreshSamplerDock (follow && selected != nullptr && selected->itemID == choiceTrack);
     if (changed)
     {
         if (plugin == nullptr) populateChoices (selected);
@@ -359,7 +391,8 @@ int InstrumentWorkspace::minimumContentHeight() const
     if (! editor || window) return appearance.control (48, 13);
     // Docked selector and Float now live in the host header; do not reserve
     // a second invisible toolbar before checking for vertical overflow.
-    return editor->minimumDockHeight();
+    return editor->minimumDockHeight() + (samplerDockView && getWidth() < appearance.span (1040)
+        ? samplerDockBandHeight() : 0);
 }
 
 int InstrumentWorkspace::editorHeight() const
@@ -380,6 +413,7 @@ void InstrumentWorkspace::setFloating (bool makeWindow)
     if (makeWindow == isFloating() || ! editor) return;
     if (makeWindow)
     {
+        samplerDockView.reset();
         // Reparent selector and Float/Dock to the content before that content
         // moves into the top-level window's Viewport.
         layoutDockedHeader (nullptr, {});
@@ -406,6 +440,7 @@ void InstrumentWorkspace::setFloating (bool makeWindow)
         preferences.setValue (windowStateKey(), window->getWindowStateAsString());
         window.reset();
         addAndMakeVisible (content);
+        refreshSamplerDock (true);
         if (onDock) onDock();
     }
     resized();

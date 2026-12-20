@@ -12,6 +12,8 @@ namespace studio::sampler
 int runSamplerIntegrationTest (const juce::File& screenshots);
 #endif
 
+class SamplerInstrumentView;
+
 class Editor final : public NativeInstrumentEditor,
                      private juce::Timer,
                      private juce::MidiKeyboardState::Listener,
@@ -173,6 +175,12 @@ private:
     juce::Component::SafePointer<juce::DialogWindow> fxRackWindow;
     void showFxRack();
     juce::TextButton fxRackButton { "Effects" };
+    juce::Component::SafePointer<juce::DialogWindow> designWindow;
+    juce::TextButton designButton { "Design" }, standardPlayButton { "Standard controls" };
+    std::unique_ptr<SamplerInstrumentView> designedPlay;
+    bool standardPlay=false;
+    void showInstrumentDesign();
+
     void showContextHelp();
     void showBankCatalog (const ImportTask&);
     juce::Component::SafePointer<juce::DialogWindow> importReview;

@@ -192,3 +192,20 @@ in Obsidian, leave Samples dry, then add a touch of **Studio Reverb** at
 Instrument Output. Each lane holds up to six serial effects. The rack does
 not render to or alter source recordings. Group-specific processing and
 parallel sends are separate from this first shared rack.
+
+## Design your own Play panel
+
+Open **Play → Design**. Add buttons for authored keyswitch notes and knobs or
+faders for CC messages (channel 1). Drag controls on the 960 × 540 design grid.
+Shift-click to select several; align edges or distribute a row evenly.
+Toggle the 8 px snap and smart guides independently. Arrow keys move by one
+logical pixel; Shift + arrows move by eight. The inspector also accepts exact
+positions, sizes, labels and MIDI numbers.
+
+The wallpaper is an optional embedded PNG (up to 2048 × 2048 and 2 MiB).
+Use the inspector to pin each control to Full Play, the Instrument Dock, or the
+Transport. Full Play uses your placement; compact surfaces reflow the pinned
+controls. Preview each surface, then **Apply design** and save your instrument.
+**Standard controls** switches back to the original Play panel without
+deleting the design. Pinned controls in Studio target the selected sampler,
+not a global instrument; selecting a different track does not change its patch.

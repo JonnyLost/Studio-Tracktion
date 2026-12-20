@@ -4,6 +4,7 @@
 
 namespace studio
 {
+namespace sampler { class SamplerInstrumentView; }
 class NativeInstrumentEditor : public tracktion::Plugin::EditorComponent
 {
 public:
@@ -70,6 +71,9 @@ private:
     bool dockedHeader = false;
     tracktion::Plugin::Ptr plugin;
     std::unique_ptr<NativeInstrumentEditor> editor;
+    std::unique_ptr<sampler::SamplerInstrumentView> samplerDockView;
+    bool refreshSamplerDock (bool selectionMatches);
+    int samplerDockBandHeight() const;
     juce::Array<tracktion::EditItemID> choices;
     tracktion::EditItemID choiceTrack;
     void rememberView();

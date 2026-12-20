@@ -2,6 +2,7 @@
 #include "SamplerEditor.h"
 #include "SamplerColourPalette.h"
 #include "SamplerFxRackPanel.h"
+#include "SamplerInstrumentDesigner.h"
 #include "StudioObsidian.h"
 #include "SamplerGuidedBuilder.h"
 #include "StudioInstrumentHelp.h"
@@ -512,6 +513,12 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
         body.addAndMakeVisible (*c);
 
     body.addAndMakeVisible(fxRackButton);
+    body.addAndMakeVisible(designButton);
+    designButton.setTooltip("Design a custom Play panel and pin its controls to Studio.");
+    designButton.onClick=[this]{ showInstrumentDesign(); };
+    body.addAndMakeVisible(standardPlayButton);
+    standardPlayButton.onClick=[this]{ standardPlay=!standardPlay; refresh(); };
+
     fxRackButton.setTooltip("Open the instrument’s Samples, Obsidian and Output effects lanes.");
     fxRackButton.onClick=[this]{ showFxRack(); };
     auto* plot = owned.add (new EnvelopePlot (p, [this] { return zone(); }));
@@ -1062,6 +1069,7 @@ Editor::~Editor()
     if (guidedWindow) guidedWindow->exitModalState (0);
     if (helpWindow) helpWindow->exitModalState (0);
     if (fxRackWindow) fxRackWindow->exitModalState (0);
+    if (designWindow) designWindow->exitModalState (0);
     if (silenceWindow) silenceWindow->exitModalState (0);
     keys.removeListener (this);
     for (auto* c : { &root, &low, &high, &soft, &hard, &fadeIn, &fadeOut, &zoneGain, &crossfadeLow, &crossfadeHigh })
@@ -1355,6 +1363,23 @@ void Editor::openSilenceSplit()
             return Result::ok();
         }));
     silenceWindow = options.launchAsync();
+}
+
+void Editor::showInstrumentDesign()
+{
+    if (designWindow) { designWindow->toFront(true); return; }
+    DialogWindow::LaunchOptions options;
+    options.dialogTitle="Studio Instrument Design";
+    options.dialogBackgroundColour=samplerColours::canvas;
+    options.useNativeTitleBar=true;
+    options.resizable=true;
+    options.componentToCentreAround=this;
+    auto designer=std::make_unique<SamplerInstrumentDesigner>(plugin);
+    const auto safe=Component::SafePointer<Editor>(this);
+    designer->onApplied=[safe]{if(safe){safe->standardPlay=false;safe->refresh();}};
+    options.content.setOwned(designer.release());
+    designWindow=options.launchAsync();
+    if(designWindow) designWindow->setResizeLimits(830,590,2200,1500);
 }
 
 void Editor::showFxRack()
@@ -1730,6 +1755,32 @@ void Editor::refresh()
         }
     }
     display.setVisible(display.isVisible() || (page==Page::perform && plugin.instrument().zones.empty()));
+    const bool performing=page==Page::perform;
+    const bool authored=SamplerInstrumentView::hasControls(plugin,DesignSurface::full);
+    if(authored && !designedPlay)
+    {
+        designedPlay=std::make_unique<SamplerInstrumentView>(plugin,DesignSurface::full);
+        body.addChildComponent(*designedPlay);
+    }
+    designButton.setVisible(performing);
+    designButton.setEnabled(!importTask && !importReview && !guidedWindow);
+    standardPlayButton.setVisible(performing && authored);
+    standardPlayButton.setButtonText(standardPlay?"Designed panel":"Standard controls");
+    if(designedPlay)
+    {
+        const bool show=performing && authored && !standardPlay;
+        designedPlay->setVisible(show);
+        if(show)
+        {
+            designedPlay->refresh();
+            for (auto* c:std::initializer_list<Component*>{&playSummary,&playHelp,&display,&createInstrument,&findMissing,
+                  &articulationLabel,&articulationChoice,&applyArticulation,&pedalBehavior,&pedalBehaviorLabel,
+                  &gain.label,&gain.slider,&pianoVolume.label,&pianoVolume.slider,&pianoDecay.label,&pianoDecay.slider,
+                  &pianoCrossfade.label,&pianoCrossfade.slider,&pianoRange.label,&pianoRange.slider})
+                c->setVisible(false);
+        }
+    }
+
     resized(); body.repaint();
     fadeGraph.repaint();
     display.repaint(); splitMap.repaint();
@@ -1945,6 +1996,18 @@ void Editor::resized()
     const int width = jmax (1, viewport.getMaximumVisibleWidth() - viewport.getScrollBarThickness());
     if (page == Page::perform)
     {
+        if(designedPlay && designedPlay->isVisible())
+        {
+            body.setSize(width,jmax(viewport.getHeight(),m.px(234)));
+            auto ui=body.getLocalBounds().reduced(3);
+            auto actions=ui.removeFromTop(button);
+            put(actions,designButton,m.span(100));
+            put(actions,standardPlayButton,m.span(152));
+            ui.removeFromTop(gap);
+            status.setBounds(ui.removeFromBottom(line));
+            designedPlay->setBounds(ui);
+            return;
+        }
         const int pedalHeight = pedalBehavior.isVisible() ? button + gap : 0;
         const std::array pianoControls { &pianoVolume, &pianoDecay, &pianoCrossfade, &pianoRange };
         const auto visibleControls = static_cast<int> (std::count_if (pianoControls.begin(), pianoControls.end(),
@@ -1967,6 +2030,10 @@ void Editor::resized()
             content.removeFromTop (gap);
         }
         auto newRow=content.removeFromTop(button);
+        designButton.setBounds(newRow.removeFromRight(jmin(m.span(103),newRow.getWidth()/4)).reduced(2));
+        if(standardPlayButton.isVisible())
+            standardPlayButton.setBounds(newRow.removeFromRight(jmin(m.span(142),newRow.getWidth()/3)).reduced(2));
+
         if(findMissing.isVisible())
         {
             findMissing.setBounds(newRow.removeFromRight(newRow.getWidth()/2).reduced(2));
@@ -4218,6 +4285,38 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
         if (plugin.savePreset(composite.getFile()).failed() || plugin.loadPreset(composite.getFile()).failed()
             || !verify(plugin.instrument())) return reviewFailure(__LINE__);
         saveCompositeAsNew=false;
+    }
+    {
+        // Exercise the real designer entry, authenticated model revision and
+        // both the custom and standard Play layouts, then leave the fixture clean.
+        setPage(Page::perform);
+        if (!designButton.isVisible() || designButton.getBounds().isEmpty()) return reviewFailure(__LINE__);
+        designButton.onClick();
+        if (!designWindow || !designWindow->getContentComponent()) return reviewFailure(__LINE__);
+        auto* designer=designWindow->getContentComponent();
+        const auto press=[designer](const String& caption)
+        {
+            for(auto* child:designer->getChildren())
+                if(auto* b=dynamic_cast<TextButton*>(child);b && b->getButtonText()==caption && b->isEnabled())
+                {b->onClick();return true;}
+            return false;
+        };
+        if(!press("+ Fader") || !press("+ Knob") || !press("+ Button")) return reviewFailure(__LINE__);
+        if(output!=File())
+        {
+            FileOutputStream shot(output.getChildFile("sampler-instrument-designer.png"));
+            if(!shot.openedOk() || !shot.setPosition(0) || shot.truncate().failed()
+                || !PNGImageFormat().writeImageToStream(designer->createComponentSnapshot(designer->getLocalBounds()),shot))
+                return reviewFailure(__LINE__);
+        }
+        if(!press("Apply design") || plugin.instrument().design.controls.size()!=3
+            || !designedPlay || !designedPlay->isVisible() || !standardPlayButton.isVisible())
+            return reviewFailure(__LINE__);
+        designWindow->exitModalState(0);
+        if(!awaitDismissal(designWindow) || !capture("sampler-designed-play.png")) return reviewFailure(__LINE__);
+        standardPlayButton.onClick();
+        if(designedPlay->isVisible() || !createInstrument.isVisible()) return reviewFailure(__LINE__);
+        standardPlay=false;
     }
     plugin.commitImport(beforeGuidedReview,beforeGuidedReview.dirty);selectZone(0);setPage(Page::perform);
     return true;

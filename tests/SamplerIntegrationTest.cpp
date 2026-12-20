@@ -888,6 +888,40 @@ Result run (const File& screenshots)
         const auto old=directory.getChildFile("Invalid Sound Lab rack.studiosampler");
         if (!bad->writeTo(old) || other->loadPreset(old).wasOk() || other->instrument().fxRack!=rack)
             return Result::fail("reject effects data in an older sampler schema");
+        if (!other->instrument().design.empty()) return Result::fail("legacy sampler design must be empty");
+        InstrumentDesign design;
+        design.controls.push_back({"sustain","Sustain",DesignControlType::Button,{12,12,140,36},
+                                   DesignBinding::Keyswitch,24,true,true,false});
+        design.controls.push_back({"dynamics","Dynamics",DesignControlType::Fader,{12,60,220,40},
+                                   DesignBinding::MidiCC,1,true,true,true});
+        {
+            Image wallpaper(Image::RGB, 2, 2, true);
+            MemoryOutputStream imageBytes(design.wallpaper, false);
+            if (!PNGImageFormat().writeImageToStream(wallpaper, imageBytes))
+                return Result::fail("encode design wallpaper fixture");
+        }
+        const auto revision=other->changeCount();
+        if (other->editInstrumentDesign(design,revision).failed()
+            || other->instrument().design!=design
+            || other->changeCount()!=revision+1)
+            return Result::fail("apply guarded metadata-only sampler design");
+        auto badDesign=design;
+        badDesign.controls.back().id="sustain";
+        if (other->editInstrumentDesign(badDesign).wasOk()
+            || other->editInstrumentDesign({},revision).wasOk()
+            || other->instrument().design!=design)
+            return Result::fail("reject invalid and stale sampler front panel edits");
+        const auto designFile=directory.getChildFile("Instrument Design.studiosampler");
+        if (other->savePreset(designFile).failed() || other->loadPreset(designFile).failed()
+            || other->instrument().design!=design || other->instrument().fxRack!=rack)
+            return Result::fail("round-trip instrument design and preserve schema 28 effects");
+        auto invalidDesign=XmlDocument::parse(designFile);
+        if (!invalidDesign || !invalidDesign->getChildByName("DESIGN")) return Result::fail("read design XML");
+        invalidDesign->getChildByName("DESIGN")->setAttribute("wallpaperPng","999999999.A");
+        const auto invalidDesignFile=directory.getChildFile("Invalid Instrument Design.studiosampler");
+        if (!invalidDesign->writeTo(invalidDesignFile) || other->loadPreset(invalidDesignFile).wasOk()
+            || other->instrument().design!=design)
+            return Result::fail("reject oversized wallpaper payload without changing instrument");
         other->commitImport(original,original.dirty);
     }
     auto instrumentEq = sampler->instrument().settings;

@@ -995,6 +995,12 @@ if(BUILD_TESTING)
     add_dependencies(Studio StudioAriaCatalogTests)
     add_test(NAME StudioAriaCatalog COMMAND StudioAriaCatalogTests)
 
+    add_executable(StudioSamplerDesignGeometryTests tests/SamplerDesignGeometryTests.cpp)
+    target_compile_features(StudioSamplerDesignGeometryTests PRIVATE cxx_std_20)
+    target_compile_options(StudioSamplerDesignGeometryTests PRIVATE -UNDEBUG)
+    add_dependencies(Studio StudioSamplerDesignGeometryTests)
+    add_test(NAME StudioSamplerDesignGeometry COMMAND StudioSamplerDesignGeometryTests)
+
     add_executable(StudioSamplerEffectsRackDspTests tests/SamplerEffectsRackDspTests.cpp SpatialReverb.cpp)
     target_compile_features(StudioSamplerEffectsRackDspTests PRIVATE cxx_std_20)
     add_test(NAME StudioSamplerEffectsRackDsp COMMAND StudioSamplerEffectsRackDspTests)
