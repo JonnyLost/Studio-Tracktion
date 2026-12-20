@@ -1498,14 +1498,13 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             if (! v) { if (invalid.empty()) invalid = k + "=" + get (k); return fallback; }
             return *v;
         };
-        if(recovery&&recovery->gosExpression){
-            for(const auto* offset:{"note_offset","octave_offset"}){
-                if(has(offset)){
-                    const auto value=sfz::integer(get(offset));
-                    if(!value||*value!=0)
-                        return Result::fail(String(prefix+"GOS authored "+offset+" requires verified note-offset translation; no misleading review preset generated."));
-                }
-            }
+        const bool gosOffsets=recovery&&recovery->gosExpression;
+        const int noteShift=gosOffsets?integer("note_offset",0,-127,127):0;
+        const int octaveShift=gosOffsets?integer("octave_offset",0,-10,10):0;
+        const int mappingShift=noteShift+12*octaveShift;
+        if(gosOffsets&&(has("note_offset")||has("octave_offset"))){
+            limitedHeader=true;
+            warn("GOS offset review: authored control offsets shift mapping and root together; explicit transpose remains independent. Confirm pitch and range against ARIA.");
         }
         sfz::ModTranslation modulation;
         try{modulation=sfz::translateModulation(document,o,recovery&&recovery->gosExpression);}
@@ -1600,6 +1599,10 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 classifications[key]=(key=="group"||key.starts_with("off_"))?"inert: no choke relationships":"translated or approximated by native playback";
                 continue;
             }
+            if(gosOffsets&&(key=="note_offset"||key=="octave_offset")){
+                classifications[key]="GOS review: shifts incoming mapping and root together";
+                continue;
+            }
             if (supported.count (key))
             {
                 if (recovery)
@@ -1669,6 +1672,12 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         x.lowpassHz=modulation.legacyLowpassHz;
         z.root = note ("pitch_keycenter", 60);
         z.low = note ("lokey", 0); z.high = note ("hikey", 127);
+        if(mappingShift!=0){
+            const int low=z.low+mappingShift,high=z.high+mappingShift,root=z.root+mappingShift;
+            if(low<0||high>127||root<0||root>127)
+                return Result::fail(String(prefix+"GOS shifted mapping exceeds MIDI range."));
+            z.low=low;z.high=high;z.root=root;
+        }
         z.soft = std::max (1, integer ("lovel", 1, 0, 127)); z.hard = integer ("hivel", 127, 1, 127);
         const bool extendedVolume=recovery&&recovery->extendedSourceVolume;
         z.gainDb = number ("volume", 0, -60, extendedVolume?24:12); z.cents = number ("tune", 0, recovery?-2400:-100, recovery?2400:100);
@@ -1904,11 +1913,19 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
 
         if (sequenceLength > 1)
         {
-            const auto sequenceKey = groupKey + ":" + std::to_string (z.low) + ":" + std::to_string (z.high)
+            const bool authoredShift=gosOffsets&&has("note_offset");
+            const auto sequenceKey = authoredShift
+                ? "gos-offset:"+groupKey+":"+std::to_string(sequenceLength)
+                : groupKey + ":" + std::to_string (z.low) + ":" + std::to_string (z.high)
                 + ":" + std::to_string (z.soft) + ":" + std::to_string (z.hard) + ":" + std::to_string (sequenceLength);
             auto& sequence = sequences[sequenceKey];
             sequence.folder = z.folder;
             sequence.length = sequenceLength;
+            if(authoredShift){
+                sequence.explicitPositions=true;
+                limitedHeader=true;
+                warn("GOS shifted round robin: all authored positions share a counter; edge notes may lack a position. Verify repeated notes and boundary behavior against ARIA.");
+            }
             auto& layers=sequence.positions[sequencePosition];
             if(!recovery&&!layers.empty())return Result::fail(String(prefix+"duplicate round-robin position; overlapping sequence layers require recovery."));
             layers.push_back(static_cast<int>(converted.zones.size()));
