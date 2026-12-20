@@ -580,7 +580,7 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     analyzePitch.setTooltip ("Measure pitch in the visible part of the selected sample without changing the recording.");
     analyzePitch.onClick = [this] { analyzeSelectedPitch(); };
     load.setColour (TextButton::buttonColourId, samplerColours::action);
-    load.setColour (TextButton::textColourOffId, samplerColours::rail);
+    load.setColour (TextButton::textColourOffId, samplerColours::text);
     loadPreset.onClick = [this] { choose (true, false, false); };
     loadPreset.setTooltip ("Load a Studio preset or import SFZ, EXS, Decent Sampler, legacy Kontakt, SoundFont, DLS, GIG or extracted Akai.");
     savePreset.onClick = [this] { choose (true, true, false); };
