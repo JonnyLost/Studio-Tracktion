@@ -292,7 +292,8 @@ private:
     void tell(String message){status.setText(std::move(message),juce::dontSendNotification);}
     void add(Kind type)
     {
-        InstrumentDesignControl next;\n        next.bounds={};
+        InstrumentDesignControl next;
+        next.bounds = Bounds{};
         next.id=juce::Uuid().toString();
         next.type=type;
         next.label=type==Kind::Button?"Articulation":type==Kind::Knob?"Knob":"Fader";
