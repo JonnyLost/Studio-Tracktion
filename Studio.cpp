@@ -4425,6 +4425,7 @@ private:
     void showAutomation (bool visible)
     {
         if (! editor) return;
+        if (! visible) studio::automation::disarm (*edit);
         automationButton.setToggleState (visible, dontSendNotification);
         auto& view = editor->getEditViewState();
         view.automationVisible = visible;
@@ -6857,6 +6858,7 @@ private:
         workflowTiming("Open detail: detach old project and views",detachStarted);
         const auto replacementStarted=Time::getMillisecondCounterHiRes();
         edit = std::move (next);
+        studio::automation::disarm (*edit);
         lastSuccessfulSave=File();
         workflowTiming("Open: replace old edit",replacementStarted);
         const auto graphStarted=Time::getMillisecondCounterHiRes();
@@ -10213,6 +10215,19 @@ int StudioView::runTrackAutomationReview()
 {
     stopTimer();
     environmentWelcome.dismiss();
+    auto& devices = engine.getDeviceManager();
+    devices.setCpuLimitBeforeMuting (1000);
+    auto& hosted = devices.getHostedAudioDeviceInterface();
+    hosted.initialise ({ .sampleRate = 48000, .blockSize = 256, .inputChannels = 0, .outputChannels = 2 });
+    hosted.prepareToPlay (48000, 256);
+    devices.dispatchPendingUpdates();
+    const ScopeGuard resetDevice { [&]
+    {
+        detachProject ({});
+        edit.reset();
+        devices.deviceManager.closeAudioDevice();
+        devices.removeHostedAudioDeviceInterface();
+    } };
     TemporaryFile fixture (".tracktionedit");
     loadProject (fixture.getFile(), true);
     const auto fail = [] (const char* reason) { std::fprintf (stderr, "Track automation: %s\n", reason); return 1; };
@@ -10227,6 +10242,19 @@ int StudioView::runTrackAutomationReview()
     auto* pan = resolve (*track, MixerTarget::pan);
     if (! volume || ! pan || volume == pan || volume->paramID == pan->paramID)
         return fail ("parameter binding");
+    using te::AutomationMode;
+    auto& manager = edit->getAutomationRecordManager();
+    if (manager.isWritingAutomation()) return fail ("unsafe default arm");
+    for (auto mode : { AutomationMode::touch, AutomationMode::latch, AutomationMode::write })
+    {
+        if (! studio::automation::arm (*track, MixerTarget::volume, mode)
+            || ! manager.isWritingAutomation() || te::getAutomationMode (*volume) != mode
+            || te::getAutomationMode (*pan) != AutomationMode::read)
+            return fail ("isolated recording mode");
+    }
+    studio::automation::disarm (*edit);
+    if (manager.isWritingAutomation() || te::getAutomationMode (*volume) != AutomationMode::read)
+        return fail ("return to read");
     if (! editor) return fail ("arrangement missing");
     for (int attempt = 0; attempt < 20 && ! editor->isStudioTrackVisible (track->itemID); ++attempt)
         MessageManager::getInstance()->runDispatchLoopUntil (25);
@@ -10364,6 +10392,75 @@ int StudioView::runTrackAutomationReview()
             if (! std::isfinite (rms) || (channel == section ? rms < 0.01f : rms > 0.001f))
                 return fail ("expected left, right, then silence");
         }
+    }
+    // Run the real playback graph on Studio's hosted device. The channel
+    // checks are taken well inside each plateau, away from seek crossfades.
+    auto& transport = edit->getTransport();
+    edit->dispatchPendingUpdatesSynchronously();
+    transport.ensureContextAllocated (true);
+    AudioBuffer<float> block (2, 256);
+    MidiBuffer midi;
+    const auto process = [&] (int blocks)
+    {
+        for (int i = 0; i < blocks; ++i)
+        {
+            block.clear();
+            midi.clear();
+            hosted.processBlock (block, midi);
+        }
+    };
+    const auto audible = [&] (int channel)
+    {
+        return block.getRMSLevel (channel, 0, 256) > 0.01f
+            && block.getRMSLevel (1 - channel, 0, 256) < 0.001f;
+    };
+    transport.setLoopRange ({ 0.25_tp, 1.75_tp });
+    transport.looping = true;
+    transport.setPosition (0.3_tp);
+    transport.play (false);
+    process (40);
+    if (! audible (0)) return fail ("live left channel");
+    transport.setPosition (1.3_tp, 1.3_tp);
+    process (40);
+    if (! audible (1)) return fail ("seek right channel");
+    process (90);
+    if (! audible (0)) return fail ("loop back to left channel");
+    transport.stop (false, false);
+    process (4);
+    transport.looping = false;
+    auto& recorder = edit->getAutomationRecordManager();
+    const auto pump = [&] { MessageManager::getInstance()->runDispatchLoopUntil (30); };
+    pump();
+    auto* level = resolve (*dry, MixerTarget::volume);
+    for (auto mode : { AutomationMode::touch, AutomationMode::latch, AutomationMode::write })
+    {
+        if (! studio::automation::arm (*dry, MixerTarget::volume, mode)) return fail ("arm mixer");
+        edit->getUndoManager().beginNewTransaction ("Record volume");
+        transport.setPosition (0.25_tp);
+        transport.play (false);
+        process (12);
+        pump();
+        if (recorder.isParameterRecording (level) != (mode == AutomationMode::write))
+            return fail ("Write should start at play, Touch and Latch should wait");
+        level->parameterChangeGestureBegin();
+        level->setParameter (0.35f, sendNotification);
+        process (24);
+        if (! recorder.isParameterRecording (level) || recorder.isParameterRecording (dryPan))
+            return fail ("gesture capture");
+        level->parameterChangeGestureEnd();
+        if (recorder.isParameterRecording (level) != (mode != AutomationMode::touch))
+            return fail ("gesture termination");
+        process (12);
+        transport.stop (false, false);
+        process (4);
+        pump();
+        if (recorder.isRecordingAutomation() || level->getCurve().getNumPoints() <= 2
+            || dryPan->getCurve().getNumPoints() != 2)
+            return fail ("stop and preserve pan");
+        studio::automation::disarm (*edit);
+        if (! edit->getUndoManager().undo() || level->getCurve().getNumPoints() != 2)
+            return fail ("undo recorded pass");
+        level->updateStream();
     }
     std::puts ("Native mixer automation binding, interpolation, undo and persistence passed.");
     return 0;

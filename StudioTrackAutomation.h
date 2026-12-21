@@ -44,7 +44,42 @@ struct MixerBinding
 
 inline bool canEdit (tracktion::AudioTrack& track)
 {
-    return ! track.isFrozen (tracktion::Track::anyFreeze) && ! track.edit.getTransport().isRecording();
+    return ! track.isFrozen (tracktion::Track::anyFreeze) && ! track.edit.getTransport().isRecording()
+        && ! track.edit.getAutomationRecordManager().isRecordingAutomation();
+}
+
+// Session only. Never restore a destructive arm from a document. The native
+// manager still owns punch-in/out, glide, simplification, looping and undo.
+inline void disarm (tracktion::Edit& edit)
+{
+    auto& manager = edit.getAutomationRecordManager();
+    manager.punchOut (false);
+    manager.setWritingAutomation (false);
+    manager.studioRecordingMode = [] (const auto&) { return tracktion::AutomationMode::read; };
+}
+
+inline bool arm (tracktion::AudioTrack& track, MixerTarget target, tracktion::AutomationMode mode)
+{
+    auto& edit = track.edit;
+    if (mode == tracktion::AutomationMode::read) { disarm (edit); return true; }
+    auto binding = MixerBinding::capture (track, target);
+    if (! binding || edit.getTransport().isPlaying() || ! canEdit (track)) return false;
+
+    disarm (edit);
+    auto& manager = edit.getAutomationRecordManager();
+    manager.studioRecordingMode = [id = *binding, mode] (const tracktion::AutomatableParameter& p)
+    {
+        auto* plugin = p.getPlugin();
+        if (plugin && plugin->itemID == id.pluginID && p.paramID == id.parameterID)
+            if (auto* owner = dynamic_cast<tracktion::AudioTrack*> (plugin->getOwnerTrack()))
+                if (owner->itemID == id.trackID && ! owner->isFrozen (tracktion::Track::anyFreeze)
+                    && owner->getVolumePlugin() == plugin)
+                    return mode;
+        return tracktion::AutomationMode::read;
+    };
+    manager.setReadingAutomation (true);
+    manager.setWritingAutomation (true);
+    return true;
 }
 
 inline bool validPoint (double seconds, float normalised)

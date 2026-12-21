@@ -26,6 +26,7 @@ endif()
 include(cmake/ProjectLifecycle.cmake)
 set(TE_ADD_EXAMPLES OFF CACHE BOOL "Build Tracktion examples" FORCE)
 include(cmake/StudioDirectionalSends.cmake)
+include(cmake/StudioAutomation.cmake)
 add_subdirectory("${TRACKTION_ROOT}" tracktion)
 
 # Keep Studio's changes to the example editor in the build directory.

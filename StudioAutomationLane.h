@@ -28,12 +28,14 @@ public:
         g.setColour (colours::panel);
         g.fillRect (label);
         label.reduce (appearance.px (10), 0);
-        g.setColour (accent);
+        auto* p = parameter();
+        const auto mode = p ? tracktion::getAutomationMode (*p) : tracktion::AutomationMode::read;
+        const bool armed = mode != tracktion::AutomationMode::read;
+        g.setColour (armed ? colours::record : accent);
         g.setFont (uiFont (13, juce::Font::bold));
-        g.drawText (title() + "  ▾", label.removeFromTop (getHeight() / 2), juce::Justification::centredLeft);
+        g.drawText (title() + (armed ? "  " + tracktion::toString (mode) : juce::String ("  ▾")), label.removeFromTop (getHeight() / 2), juce::Justification::centredLeft);
         g.setColour (colours::secondary);
         g.setFont (uiFont (11));
-        auto* p = parameter();
         g.drawText (p ? (shape == 0 ? "Linear" : shape == 1 ? "Step" : "Smooth") + juce::String (snap ? "   1/16" : "   Free")
                       : juce::String ("Unavailable"), label, juce::Justification::centredLeft);
         if (! p || ! g.reduceClipRegion (header(), 0, width(), getHeight())) return;
@@ -194,6 +196,15 @@ private:
         m.addItem (3, "Volume and Pan", true, mask == 3);
         m.addItem (11, "Hide Track Automation");
         m.addSeparator();
+        auto* p = parameter();
+        const auto current = p ? tracktion::getAutomationMode (*p) : tracktion::AutomationMode::read;
+        const bool ready = p && ! track.edit.getTransport().isPlaying() && canEdit (track);
+        m.addSectionHeader ("Recording • one lane at a time");
+        m.addItem (12, "Read / Disarm All", true, current == tracktion::AutomationMode::read);
+        m.addItem (13, "Touch", ready, current == tracktion::AutomationMode::touch);
+        m.addItem (14, "Latch", ready, current == tracktion::AutomationMode::latch);
+        m.addItem (15, "Write • overwrite on playback", ready, current == tracktion::AutomationMode::write);
+        m.addSeparator();
         m.addItem (4, "Linear", true, shape == 0);
         m.addItem (5, "Smooth", true, shape == 0.4f);
         m.addItem (6, "Step", true, shape == 1);
@@ -208,7 +219,20 @@ private:
 
     void action (int id)
     {
-        if (id <= 3 || id == 11) { view.setLanes (track.itemID, id == 11 ? 0 : id); return; }
+        if (id <= 3 || id == 11)
+        {
+            disarm (track.edit);
+            view.setLanes (track.itemID, id == 11 ? 0 : id);
+            return;
+        }
+        if (id >= 12 && id <= 15)
+        {
+            using Mode = tracktion::AutomationMode;
+            constexpr Mode modes[] { Mode::read, Mode::touch, Mode::latch, Mode::write };
+            if (id == 12 || parameter()) arm (track, kind, modes[id - 12]);
+            if (auto* parent = getParentComponent()) parent->repaint();
+            return;
+        }
         if (id == 10) { snap = ! snap; repaint(); return; }
         auto* p = parameter();
         if (! p) return;
