@@ -10181,7 +10181,9 @@ int StudioView::runTrackAutomationReview()
     auto tracks = te::getAudioTracks (*edit);
     if (tracks.isEmpty()) return fail ("missing track");
     auto* track = tracks.getFirst();
-    using namespace studio::automation;
+    using studio::automation::MixerTarget;
+    using studio::automation::putPoint;
+    using studio::automation::resolve;
     auto* volume = resolve (*track, MixerTarget::volume);
     auto* pan = resolve (*track, MixerTarget::pan);
     if (! volume || ! pan || volume == pan || volume->paramID == pan->paramID)
