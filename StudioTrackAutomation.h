@@ -140,6 +140,25 @@ inline bool validPoint (double seconds, float normalised)
 
 inline constexpr double pointTolerance = 1.0e-9;
 
+inline int firstAtOrAfter (const tracktion::AutomationCurve& curve, double seconds)
+{
+    int first = 0, last = curve.getNumPoints();
+    while (first < last)
+    {
+        const int mid = first + (last - first) / 2;
+        if (curve.getPointTime (mid).inSeconds() < seconds) first = mid + 1;
+        else last = mid;
+    }
+    return first;
+}
+
+inline int pointAt (const tracktion::AutomationCurve& curve, double seconds)
+{
+    const int index = firstAtOrAfter (curve, seconds - pointTolerance);
+    return index < curve.getNumPoints() && std::abs (curve.getPointTime (index).inSeconds() - seconds) <= pointTolerance
+        ? index : -1;
+}
+
 // Message-thread editing only. Tracktion owns playback, smoothing and serialization.
 template<typename Target>
 inline bool putPoint (tracktion::AudioTrack& track, const Target& target, double seconds,
@@ -156,13 +175,12 @@ inline bool putPoint (tracktion::AudioTrack& track, const Target& target, double
     const auto time = tracktion::TimePosition::fromSeconds (seconds);
     const auto value = param->snapToState (param->valueRange.snapToLegalValue (param->valueRange.convertFrom0to1 (normalised)));
     if (param->isDiscrete()) shape = 1.0f;
-    for (int i = 0; i < curve.getNumPoints(); ++i)
-        if (std::abs (curve.getPointTime (i).inSeconds() - seconds) < pointTolerance)
-        {
-            curve.setPointValue (i, value, &undo);
-            curve.setCurveValue (i, shape, &undo);
-            return true;
-        }
+    if (const int i = pointAt (curve, seconds); i >= 0)
+    {
+        curve.setPointValue (i, value, &undo);
+        curve.setCurveValue (i, shape, &undo);
+        return true;
+    }
     curve.addPoint (time, value, shape, &undo);
     return true;
 }
@@ -176,9 +194,9 @@ inline bool movePoint (tracktion::AudioTrack& track, const Target& target, int i
     if (! param || ! canEdit (track) || ! validPoint (seconds, normalised)) return false;
     auto& curve = param->getCurve();
     if (! juce::isPositiveAndBelow (index, curve.getNumPoints())
-        || (index > 0 && seconds - curve.getPointTime (index - 1).inSeconds() < pointTolerance)
+        || (index > 0 && seconds - curve.getPointTime (index - 1).inSeconds() <= pointTolerance)
         || (index + 1 < curve.getNumPoints()
-            && curve.getPointTime (index + 1).inSeconds() - seconds < pointTolerance))
+            && curve.getPointTime (index + 1).inSeconds() - seconds <= pointTolerance))
         return false;
     auto& undo = track.edit.getUndoManager();
     if (begin) undo.beginNewTransaction ("Move automation point");

@@ -31,11 +31,15 @@ public:
         const bool armed = mode != tracktion::AutomationMode::read;
         g.setColour (armed ? colours::record : accent);
         g.setFont (uiFont (13, juce::Font::bold));
-        g.drawText ((armed ? tracktion::toString (mode).toUpperCase() + "  " : juce::String()) + caption + "  ▾", label.removeFromTop (getHeight() / 2), juce::Justification::centredLeft);
+        g.drawText ((armed ? tracktion::toString (mode).toUpperCase() + "  " : juce::String()) + caption + juce::String::fromUTF8 ("  ▾"), label.removeFromTop (getHeight() / 2), juce::Justification::centredLeft);
         g.setColour (colours::secondary);
         g.setFont (uiFont (11));
-        g.drawText (p ? (shape == 0 ? "Linear" : shape == 1 ? "Step" : "Smooth") + juce::String (snap ? "   1/16" : "   Free")
-                      : juce::String ("Unavailable"), label, juce::Justification::centredLeft);
+        const int index = p && selected.isValid() ? p->getCurve().state.indexOf (selected) : -1;
+        const float bend = index >= 0 ? p->getCurve().getPointCurve (index) : shape;
+        juce::String detail = bend == 0 ? "Linear" : bend == 1 ? "Step" : "Smooth";
+        if (index >= 0) detail += "   " + p->valueToString (p->getCurve().getPointValue (index));
+        else detail += snap ? "   1/16" : "   Free";
+        g.drawText (p ? detail : juce::String ("Unavailable"), label, juce::Justification::centredLeft);
         if (! p || ! g.reduceClipRegion (header(), 0, width(), getHeight())) return;
         g.setColour (colours::grid);
         g.drawHorizontalLine (getHeight() / 2, (float) header(), (float) getWidth());
@@ -50,8 +54,10 @@ public:
         }
         juce::Path line;
         const auto pointY = [&] (int i) { return y (p->valueRange.convertTo0to1 (c.getPointValue (i))); };
-        line.startNewSubPath ((float) header(), pointY (0));
-        for (int i = 0; i < count; ++i)
+        // Keep a single predecessor to draw the segment crossing the viewport.
+        const int first = juce::jmax (0, firstAtOrAfter (c, view.xToTime (0, width()).inSeconds()) - 1);
+        line.startNewSubPath (juce::jmin ((float) header(), x (c.getPointTime (first))), pointY (first));
+        for (int i = first; i < count; ++i)
         {
             const float x1 = x (c.getPointTime (i)), y1 = pointY (i);
             line.lineTo (x1, y1);
@@ -87,22 +93,28 @@ public:
         if (! p) return;
         auto& c = p->getCurve();
         selected = {};
-        for (int i = 0; i < c.getNumPoints(); ++i)
+        const int radius = appearance.px (7);
+        const auto left = view.xToTime (e.x - header() - radius, width());
+        for (int i = firstAtOrAfter (c, left.inSeconds()); i < c.getNumPoints(); ++i)
+        {
+            if (x (c.getPointTime (i)) > e.x + radius) break;
             if (std::abs (e.x - x (c.getPointTime (i))) <= appearance.px (6)
                 && std::abs (e.y - y (p->valueRange.convertTo0to1 (c.getPointValue (i)))) <= appearance.px (7))
             {
                 selected = c.state.getChild (i);
                 break;
             }
+        }
         cursor = seconds (e);
         repaint();
+        if (selected.isValid()) shape = c.getPointCurve (c.state.indexOf (selected));
         if (e.mods.isPopupMenu()) { menu(); return; }
         if (! canEdit (track)) return;
         drawing = e.mods.isShiftDown();
         if (! selected.isValid() || drawing)
         {
             if (! putPoint (track, *binding, cursor, value (e), shape)) return;
-            selected = c.state.getChild (c.nextIndexAfter (tracktion::TimePosition::fromSeconds (cursor)));
+            selected = c.state.getChild (pointAt (c, cursor));
         }
         else track.edit.getUndoManager().beginNewTransaction ("Drag mixer automation");
         lastX = e.x;
@@ -121,7 +133,7 @@ public:
         {
             if (std::abs (lastX-e.x) < appearance.px (8) || std::abs (time-cursor) < 0.02) return;
             if (! putPoint (track, *binding, time, value (e), shape, false)) return;
-            selected = c.state.getChild (c.nextIndexAfter (tracktion::TimePosition::fromSeconds (time)));
+            selected = c.state.getChild (pointAt (c, time));
             lastX = e.x;
         }
         else if (! movePoint (track, *binding, i, time, value (e), false)) return;
@@ -231,11 +243,11 @@ private:
             auto* p = parameter();
             const auto current = p ? tracktion::getAutomationMode (*p) : tracktion::AutomationMode::read;
             const bool ready = p && ! track.edit.getTransport().isPlaying() && canEdit (track);
-            m.addSectionHeader ("Recording • one lane at a time");
+            m.addSectionHeader ("Recording (one lane at a time)");
             m.addItem (12, "Read / Disarm All", true, current == tracktion::AutomationMode::read);
             m.addItem (13, "Touch", ready, current == tracktion::AutomationMode::touch);
             m.addItem (14, "Latch", ready, current == tracktion::AutomationMode::latch);
-            m.addItem (15, "Write • overwrite on playback", ready, current == tracktion::AutomationMode::write);
+            m.addItem (15, "Write (overwrite on playback)", ready, current == tracktion::AutomationMode::write);
             m.addSeparator();
         }
         m.addItem (4, "Linear", true, shape == 0);
