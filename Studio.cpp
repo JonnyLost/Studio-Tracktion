@@ -10347,6 +10347,14 @@ int StudioView::runTrackAutomationReview()
         || std::abs (volume->getCurve().getPointTime (1).inSeconds() - remapped) > 1e-6
         || std::abs (pan->getCurve().getPointTime (1).inSeconds() - remapped) > 1e-6)
         return fail ("tempo remapping");
+    const auto between = te::BeatPosition::fromBeats (beat.inBeats() * 0.5);
+    if (! studio::setTempoEvent (*edit, between, 150.0))
+        return fail ("insert tempo event");
+    const auto mappedEnd = sequence.toTime (beat).inSeconds();
+    if (std::abs (mappedEnd - remapped) < 0.01
+        || std::abs (volume->getCurve().getPointTime (1).inSeconds() - mappedEnd) > 1e-6
+        || std::abs (pan->getCurve().getPointTime (1).inSeconds() - mappedEnd) > 1e-6)
+        return fail ("tempo map insertion moved automation off beat");
 
     // Separate dry track, with wide plateaus clear of the native smoothing ramps.
     TemporaryFile source (".wav"), output (".wav");
@@ -10449,6 +10457,11 @@ int StudioView::runTrackAutomationReview()
             return fail ("Write should start at play, Touch and Latch should wait");
         level->parameterChangeGestureBegin();
         level->setParameter (0.35f, sendNotification);
+        if (mode == AutomationMode::latch)
+        {
+            level->midiControllerMoved (0.45f);
+            if (! near (level->getCurrentValue(), 0.45f)) return fail ("native controller gesture");
+        }
         process (24);
         if (! recorder.isParameterRecording (level) || recorder.isParameterRecording (dryPan))
             return fail ("gesture capture");
@@ -10499,7 +10512,45 @@ int StudioView::runTrackAutomationReview()
     if (! replacement || fx->lookup (*edit) || putPoint (*dry, *fx, 0.5, 0.3f))
         return fail ("stale FX binding after replacement");
     if (! before.isEquivalentTo (events.state)) return fail ("FX altered MIDI expression");
+    {
+        auto removed = edit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr);
+        if (! removed) return fail ("deletion fixture");
+        const auto old = studio::automation::ParameterBinding::capture (*removed, MixerTarget::pan);
+        if (! old || ! old->lookup (*edit)) return fail ("bind before track deletion");
+        edit->deleteTrack (removed.get());
+        removed = nullptr;
+        edit->dispatchPendingUpdatesSynchronously();
+        if (old->lookup (*edit)) return fail ("stale deleted track");
+    }
     if (! measureAutomationStreams (*edit)) return fail ("stream benchmark");
+    const auto screenshots = SystemStats::getEnvironmentVariable ("STUDIO_INTERFACE_SCREENSHOTS", {});
+    if (screenshots.isNotEmpty())
+    {
+        const File folder (screenshots);
+        if (folder.createDirectory().failed()) return fail ("automation review directory");
+        auto* first = tracks.getFirst();
+        if (! putPoint (*first, MixerTarget::volume, 4.0, 0.45f, 0.4f)
+            || ! putPoint (*first, MixerTarget::volume, 6.0, 0.8f)
+            || ! putPoint (*first, MixerTarget::volume, 9.0, 0.3f)
+            || ! putPoint (*first, MixerTarget::pan, 5.0, 0.25f, 1.0f)
+            || ! putPoint (*first, MixerTarget::pan, 7.5, 0.5f))
+            return fail ("automation review points");
+        edit->dispatchPendingUpdatesSynchronously();
+        pump();
+        showAutomation (true);
+        editor->getEditViewState().setLanes (first->itemID, 3);
+        zoom.setSelectedId (1, sendNotificationSync);
+        for (auto size : { Point<int> (1024, 640), Point<int> (1366, 768) })
+        {
+            setSize (size.x, size.y);
+            sizeEditor();
+            editor->refreshStudioLayout();
+            FileOutputStream file (folder.getChildFile ("composer-automation-" + String (size.x) + ".png"));
+            if (! file.openedOk() || ! file.setPosition (0) || file.truncate().failed()
+                || ! PNGImageFormat().writeImageToStream (createComponentSnapshot (getLocalBounds()), file))
+                return fail ("capture automation editor");
+        }
+    }
     std::puts ("Studio track automation regression passed.");
     return 0;
 }
