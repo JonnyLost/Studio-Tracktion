@@ -418,11 +418,11 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         const auto defs=in.installation.getChildFile("Instruments");
         const auto definitionIndex=indexFiles(defs,cancelled);
         require(!cancelled.load(),"Cancelled before creating output.");
-        summary.directory=in.outputParent.getChildFile(String(in.gosPilot?"GOS4.5 Pilot ":gos?"GOS4 Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
+        summary.directory=in.outputParent.getChildFile(String(in.gosPilot?"GOS4.5 Pilot ":gos?"GOS4.6 Full Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
-        XmlElement report(gos?"STUDIO_GOS4_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.gosPilot?"GOS4.5 seven-program pilot":gos?"Standalone GOS review":"Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?"GOS4.5":gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
+        XmlElement report(gos?"STUDIO_GOS4_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.gosPilot?"GOS4.5 seven-program pilot":gos?"GOS4.6 full Standard bank review":"Standard only");
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6"):gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
         report.setAttribute("sourceRoot",in.installation.getFullPathName());report.setAttribute("wavRoot",in.wavs.getFullPathName());
         report.setAttribute("bankCount",summary.banks);report.setAttribute("programCount",summary.programs);
         if(gos){report.setAttribute("bankProgramCount",bankProgramCount);report.setAttribute("pilot",in.gosPilot);}
@@ -786,7 +786,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 row->setAttribute("presetSha256",studio::recovery::checksum(target,cancelled));
                 row->setAttribute("regions",int(instrument.zones.size()));row->setAttribute("groups",int(instrument.groups.size()));
                 row->setAttribute("recordings",int(programRecordings.size()));
-                if(in.gosPilot){
+                if(gos){
                     row->setAttribute("auditionStatus","pending-owner");
                     // Readable names are report metadata; hash-based filenames remain stable.
                 }

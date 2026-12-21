@@ -40,9 +40,9 @@ private:
     void startScan (const juce::File& source, bool build = false, const juce::File& sampleRoot = {}, bool recover = false);
     void startConversion (bool batch);
     void chooseNativeGpo();
-    void chooseNativeGpoSource(bool gos);
+    void chooseNativeGpoSource(bool gos,bool pilot);
     void chooseNativeAssembly();
-    void startNativeGpo (juce::File installation, juce::File wavs, juce::File conversionReport, juce::File output, bool candidates, bool gos=false);
+    void startNativeGpo (juce::File installation, juce::File wavs, juce::File conversionReport, juce::File output, bool candidates, bool gos=false, bool pilot=false);
     void startRelink (const juce::File& preset, const juce::File& newRoot);
     void timerCallback() override;
     void refreshButtons();

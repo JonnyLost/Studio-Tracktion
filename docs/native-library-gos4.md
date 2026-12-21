@@ -126,3 +126,7 @@ of the owner's missing detection is not yet confirmed on their Mac.
 ### GOS4.5.2 — offset review
 
 GOS-only control note_offset and octave_offset shift mapped low/high/root together (octaves times twelve), retaining explicit transpose. Invalid or out-of-range mappings fail closed. Authored note-offset sequences retain all positions under a shared articulation counter, including unequal edge coverage; edge playback and counter behavior require ARIA comparison. This is a review approximation, not certified equivalence. GPO paths unchanged. Owner pilot must be rerun.
+
+## GOS4.6 full Standard bank review
+
+Choose GOS — full Standard bank in the native translator, then the installation root, original GOS_Samples root, and separate output parent. Generate full review presets (or strict mappings only). The existing full-bank translation path processes every distinct registered program; the seven-program pilot remains available. Reports retain per-program compatibility, verified recordings, blocked reasons, cancellation counts and pending-owner audition status. Full reviews remain unregistered; no sample assembly or fidelity certification is implied. The owner bank is expected to contain 261 distinct programs. Review the actual report before proceeding to GOS5.
