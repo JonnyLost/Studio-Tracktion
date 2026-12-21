@@ -22,7 +22,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 31;
+constexpr int version = 32;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -79,7 +79,9 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     const bool hasLayerMix = model.mix != LayerMix{};
     const auto hasControlAppearance=std::any_of(model.design.controls.begin(),model.design.controls.end(),
         [](const auto& c){return c.hasAppearance();});
-    xml.setAttribute ("version", model.settings.modWheelDepthDb>0.f?31:hasControlAppearance?30:!model.design.empty()?29:fxRackSize(model.fxRack)>0?28:hasLayerMix?27:model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool hasEffectControls=std::ranges::any_of(model.design.controls,
+        [](const auto& c){return c.binding==DesignBinding::Effect;});
+    xml.setAttribute ("version", hasEffectControls?32:model.settings.modWheelDepthDb>0.f?31:hasControlAppearance?30:!model.design.empty()?29:fxRackSize(model.fxRack)>0?28:hasLayerMix?27:model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     if (hasLayerMix)
     {
         xml.setAttribute("mixSamplesLevelDb", model.mix.samplesLevelDb);
@@ -106,6 +108,11 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
             n.setAttribute("id", c.id); n.setAttribute("label", c.label);
             n.setAttribute("type", static_cast<int>(c.type)); n.setAttribute("binding", static_cast<int>(c.binding));
             n.setAttribute("number", c.number);
+            if (c.binding==DesignBinding::Effect)
+            {
+                n.setAttribute("fxInstance",c.effect.instance);
+                n.setAttribute("fxParameter",c.effect.parameter);
+            }
             n.setAttribute("x", c.bounds.getX()); n.setAttribute("y", c.bounds.getY());
             n.setAttribute("w", c.bounds.getWidth()); n.setAttribute("h", c.bounds.getHeight());
             n.setAttribute("full", c.showFull ? 1 : 0);
@@ -123,12 +130,14 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     {
         StringArray slots;
         for (std::size_t lane=0; lane<model.fxRack.size(); ++lane)
-            for (const auto& slot : model.fxRack[lane])
+            for (std::size_t index=0; index<model.fxRack[lane].size(); ++index)
             {
+                const auto& slot=model.fxRack[lane][index];
                 StringArray fields { String(static_cast<int>(lane)), fxSlotId(slot.kind), slot.bypassed?"1":"0" };
                 const auto spec=fxSlotParameters(slot.kind);
                 for (std::size_t i=0;i<spec.size();++i)
                     fields.add(String(static_cast<double>(slot.values[i]),9));
+                if (hasEffectControls) fields.add(String(fxIdentity(slot,lane,index)));
                 slots.add(fields.joinIntoString(":"));
             }
         xml.setAttribute("fxRack",slots.joinIntoString(";"));
@@ -385,7 +394,8 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
             auto slot=makeFxSlot(*kind);
             slot.bypassed=fields[2]=="1";
             const auto spec=fxSlotParameters(*kind);
-            if (fields.size()!=3+static_cast<int>(spec.size()))
+            const bool hasIds=xml->getIntAttribute("version")>=32;
+            if (fields.size()!=3+static_cast<int>(spec.size())+(hasIds?1:0))
                 return Result::fail("Invalid sampler effect parameter count.");
             for (std::size_t i=0;i<spec.size();++i)
             {
@@ -393,6 +403,11 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
                 if (!value || !std::isfinite(*value) || *value<spec[i].low-1e-6 || *value>spec[i].high+1e-6)
                     return Result::fail("Invalid sampler effect parameter.");
                 slot.values[i]=jlimit(spec[i].low,spec[i].high,static_cast<float>(*value));
+            }
+            if (hasIds)
+            {
+                slot.instanceId=fields[fields.size()-1].toStdString();
+                if (!validFxIdentity(slot.instanceId)) return Result::fail("Invalid sampler effect identity.");
             }
             chain.push_back(slot);
         }
@@ -430,7 +445,7 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
                        x=read("x"), y=read("y"), w=read("w"), h=read("h"),
                        full=read("full"), dock=read("dock"), transport=read("transport");
             const auto flag=[](const auto& v){ return v && (*v == 0 || *v == 1); };
-            if (!type || *type<0 || *type>2 || !binding || *binding<0 || *binding>1 || !number
+            if (!type || *type<0 || *type>2 || !binding || *binding<0 || *binding>(designVersion>=32?2:1) || !number
                 || !x || !y || !w || !h || !flag(full) || !flag(dock) || !flag(transport))
                 return Result::fail("Invalid instrument control properties.");
             const bool hasAppearance=element->hasAttribute("skin") || element->hasAttribute("colour") || element->hasAttribute("vertical");
@@ -445,13 +460,17 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
                 element->getStringAttribute("id"), element->getStringAttribute("label"),
                 static_cast<DesignControlType>(*type), {*x,*y,*w,*h},
                 static_cast<DesignBinding>(*binding), *number, *full!=0, *dock!=0, *transport!=0,
-                static_cast<DesignSkin>(*skin), *colour, *vertical!=0
+                static_cast<DesignSkin>(*skin), *colour, *vertical!=0,
+                {element->getStringAttribute("fxInstance"),element->getStringAttribute("fxParameter")}
             });
         }
         if (auto valid=validateInstrumentDesign(model.design); valid.failed()) return valid;
     }
     if ((designVersion == 29 || designVersion == 30) && (designNodes != 1 || model.design.empty()))
         return Result::fail("Missing instrument design.");
+    if (designVersion==32 && !std::ranges::any_of(model.design.controls,
+            [](const auto& c){return c.binding==DesignBinding::Effect;}))
+        return Result::fail("Missing sampler effect controls.");
     auto& s = model.settings;
     s.attack = bounded (*xml, "attack", s.attack, 0, 10);
     s.decay = bounded (*xml, "decay", s.decay, 0, 10);
@@ -1395,6 +1414,28 @@ Result Plugin::editInstrumentDesign(InstrumentDesign design, std::optional<unsig
     const auto previous = modelRevision;
     change(std::move(next), true, true);
     return modelRevision != previous ? Result::ok() : Result::fail("Instrument design exceeds the native preset size limit.");
+}
+
+const FxSlot* Plugin::effectTarget(const DesignFxTarget& target) const
+{
+    return findFxSlot(model.fxRack,target.instance.toStdString());
+}
+
+Result Plugin::editEffectControl(const DesignFxTarget& target,float value)
+{
+    if (!std::isfinite(value)) return Result::fail("Invalid effect control value.");
+    auto rack=model.fxRack;
+    auto* slot=findFxSlot(rack,target.instance.toStdString());
+    if (!slot) return Result::fail("Effect no longer exists.");
+    if (target.parameter=="enabled")
+        slot->bypassed=value<.5f;
+    else if (const auto index=fxParameterIndex(slot->kind,target.parameter.toStdString()))
+    {
+        const auto p=fxSlotParameters(slot->kind)[*index];
+        slot->values[*index]=jlimit(p.low,p.high,value);
+    }
+    else return Result::fail("Effect parameter no longer exists.");
+    return editFxRack(std::move(rack));
 }
 
 Result Plugin::editFxRack(FxRack rack)

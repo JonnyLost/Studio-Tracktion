@@ -3,6 +3,8 @@
 #include "StudioFxCore.h"
 #include <optional>
 #include <string_view>
+#include <string>
+#include <cctype>
 
 namespace studio::sampler
 {
@@ -24,6 +26,7 @@ struct FxSlot
     FxKind kind = FxKind::equalizer;
     bool bypassed = false;
     fx::Values values{};
+    std::string instanceId; // Identity is independent of order and algorithm.
     bool operator==(const FxSlot&) const = default;
 };
 using FxRack = std::array<std::vector<FxSlot>,3>;
@@ -77,13 +80,50 @@ inline std::size_t fxRackSize(const FxRack& rack) noexcept
     for (const auto& lane : rack) n+=lane.size();
     return n;
 }
+inline bool validFxIdentity(std::string_view id)
+{
+    return !id.empty() && id.size()<=48 && std::all_of(id.begin(),id.end(),
+        [](unsigned char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-';});
+}
+inline std::string fxIdentity(const FxSlot& slot, std::size_t lane, std::size_t index)
+{
+    return slot.instanceId.empty() ? "legacy-"+std::to_string(lane)+"-"+std::to_string(index) : slot.instanceId;
+}
+inline void assignFxIdentities(FxRack& rack)
+{
+    for (std::size_t lane=0; lane<rack.size(); ++lane)
+        for (std::size_t i=0; i<rack[lane].size(); ++i)
+            rack[lane][i].instanceId=fxIdentity(rack[lane][i],lane,i);
+}
+template<class Rack>
+auto findFxSlot(Rack& rack,std::string_view id) -> decltype(&rack[0][0])
+{
+    if (id.empty()) return nullptr;
+    for (std::size_t lane=0; lane<rack.size(); ++lane)
+        for (std::size_t i=0; i<rack[lane].size(); ++i)
+            if (fxIdentity(rack[lane][i],lane,i)==id) return &rack[lane][i];
+    return nullptr;
+}
+inline std::optional<std::size_t> fxParameterIndex(FxKind kind,std::string_view id)
+{
+    if (id=="bypass") return {};
+    const auto spec=fxSlotParameters(kind);
+    for (std::size_t i=0;i<spec.size();++i)
+        if (id==spec[i].id) return i;
+    return {};
+}
 inline bool validFxRack(const FxRack& rack)
 {
-    for (const auto& lane : rack)
+    std::vector<std::string> ids;
+    for (std::size_t lane=0; lane<rack.size(); ++lane)
     {
-        if (lane.size()>maxFxSlotsPerLane) return false;
-        for (const auto& slot : lane)
+        if (rack[lane].size()>maxFxSlotsPerLane) return false;
+        for (std::size_t i=0; i<rack[lane].size(); ++i)
         {
+            const auto& slot=rack[lane][i];
+            auto id=fxIdentity(slot,lane,i);
+            if (!validFxIdentity(id) || std::find(ids.begin(),ids.end(),id)!=ids.end()) return false;
+            ids.push_back(std::move(id));
             const auto spec=fxSlotParameters(slot.kind);
             if (spec.empty() || spec.size()>slot.values.size()) return false;
             for (std::size_t i=0;i<spec.size();++i)

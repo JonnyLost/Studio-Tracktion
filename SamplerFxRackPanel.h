@@ -8,13 +8,15 @@
 
 namespace studio::sampler
 {
-class FxRackPanel final : public juce::Component
+class FxRackPanel final : public juce::Component, private juce::Timer
 {
 public:
-    using Apply=std::function<juce::Result(FxRack)>;
-    FxRackPanel(FxRack initial, Apply apply)
-        : rack(std::move(initial)), submit(std::move(apply))
+    using Apply=std::function<juce::Result(FxRack,const FxRack&)>;
+    using Read=std::function<std::optional<FxRack>()>;
+    FxRackPanel(FxRack initial, Apply apply, Read read)
+        : rack(initial), source(std::move(initial)), submit(std::move(apply)), readCurrent(std::move(read))
     {
+        assignFxIdentities(rack);
         setLookAndFeel(&theme);
         theme.setColour(juce::Label::textColourId, samplerColours::text);
         theme.setColour(juce::TextButton::buttonColourId, samplerColours::control);
@@ -48,6 +50,7 @@ public:
             auto& chain=currentLane();
             if (id<0 || id>=static_cast<int>(fxKinds.size()) || chain.size()>=maxFxSlotsPerLane) return;
             chain.push_back(makeFxSlot(fxKinds[static_cast<std::size_t>(id)]));
+            chain.back().instanceId=juce::Uuid().toString().toStdString();
             selected=static_cast<int>(chain.size())-1;
             changed(); refresh();
         };
@@ -71,8 +74,9 @@ public:
         };
         applyButton.onClick=[this]
         {
-            const auto result=submit(rack);
+            const auto result=submit(rack,source);
             if (result.failed()) { status.setText(result.getErrorMessage(),juce::dontSendNotification); return; }
+            source=rack;
             pending=false;
             status.setText("Applied to this instrument. Save the preset to keep it.",juce::dontSendNotification);
             updateActions();
@@ -88,8 +92,9 @@ public:
         status.setText("Choose a lane, then add and order effects. Changes take effect when applied.",
                        juce::dontSendNotification);
         refresh(); resized();
+        startTimerHz(8);
     }
-    ~FxRackPanel() override { view.setViewedComponent(nullptr,false); setLookAndFeel(nullptr); }
+    ~FxRackPanel() override { stopTimer(); view.setViewedComponent(nullptr,false); setLookAndFeel(nullptr); }
 
     void resized() override
     {
@@ -118,8 +123,21 @@ public:
 
 private:
     juce::LookAndFeel_V4 theme { juce::LookAndFeel_V4::getDarkColourScheme() };
-    FxRack rack;
+    FxRack rack,source;
     Apply submit;
+    Read readCurrent;
+    void timerCallback() override
+    {
+        if (pending || !isShowing()) return;
+        if (auto current=readCurrent(); current && *current!=source)
+        {
+            source=*current;
+            rack=std::move(*current);
+            assignFxIdentities(rack);
+            selected=juce::jlimit(0,juce::jmax(0,static_cast<int>(currentLane().size())-1),selected);
+            refresh();
+        }
+    }
     int selected=0;
     bool pending=false;
     juce::ComboBox laneChoice,addChoice;

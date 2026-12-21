@@ -250,6 +250,8 @@ public:
     juce::Result editHybrid(HybridLayer);
     juce::Result editLayerMix(LayerMix);
     juce::Result editFxRack(FxRack);
+    const FxSlot* effectTarget(const DesignFxTarget&) const;
+    juce::Result editEffectControl(const DesignFxTarget&,float value);
     juce::Result editInstrumentDesign(InstrumentDesign, std::optional<unsigned> expectedRevision = {});
     void undoMapping (bool redo);
     void editZone (int, const Zone&);

@@ -34,9 +34,12 @@ public:
                       &edit,&full,&dock,&transport,&apply,&close})
             addAndMakeVisible(*b);
         for (auto* b:{&snap,&guides,&pinFull,&pinDock,&pinTransport}) addAndMakeVisible(*b);
-        for (auto* c : std::initializer_list<juce::Component*>{&canvas,&label,&binding,&x,&y,&w,&h,&status,&labelCaption,&bindingCaption,&positionCaption,&pinsCaption,&skinBox,&colourBox,&orientationBox,&swatch})
+        for (auto* c : std::initializer_list<juce::Component*>{&canvas,&label,&binding,&x,&y,&w,&h,&status,&labelCaption,&bindingCaption,&positionCaption,&pinsCaption,&skinBox,&colourBox,&orientationBox,&swatch,&effectBinding})
             addAndMakeVisible(*c);
         for (auto* f:{&binding,&x,&y,&w,&h}) f->setInputRestrictions(4,"0123456789");
+        effectBinding.setTitle("Effect parameter binding");
+        effectBinding.setTextWhenNothingSelected("Choose binding");
+        effectBinding.onChange=[this]{ storeEffectBinding(); };
         label.setInputRestrictions(64);
         label.setTitle("Control label"); binding.setTitle("MIDI binding number");
         skinBox.setTitle("Control style"); skinBox.setTextWhenNothingSelected("Style");
@@ -125,6 +128,7 @@ public:
         label.setBounds(prop.removeFromTop(29));
         bindingCaption.setBounds(prop.removeFromTop(30));
         binding.setBounds(prop.removeFromTop(29));
+        effectBinding.setBounds(prop.removeFromTop(29).reduced(0,2));
         positionCaption.setBounds(prop.removeFromTop(31));
         auto coordinates=prop.removeFromTop(30);
         const int cell=coordinates.getWidth()/4;
@@ -419,6 +423,62 @@ private:
         canvas.repaint();
         if(preview)preview->refresh();
     }
+    void storeEffectBinding()
+    {
+        if (writing || selection.size()!=1) return;
+        const int id=effectBinding.getSelectedId();
+        if (id<=0 || static_cast<std::size_t>(id)>effectTargets.size()) return;
+        storeFields();
+        auto& c=design.controls[selection.front()];
+        c.effect=effectTargets[static_cast<std::size_t>(id-1)];
+        c.binding=c.effect.instance.isEmpty() ? (c.type==Kind::Button?DesignBinding::Keyswitch:DesignBinding::MidiCC)
+                                             : DesignBinding::Effect;
+        refreshInspector();
+        if (preview) preview->refresh();
+    }
+    void populateEffectBindings(const InstrumentDesignControl* c)
+    {
+        const auto n=juce::dontSendNotification;
+        effectBinding.clear(n);
+        effectTargets.clear();
+        effectBinding.setEnabled(c!=nullptr);
+        if (!c) return;
+        const bool button=c->type==Kind::Button;
+        effectTargets.push_back({});
+        effectBinding.addItem(button?"MIDI keyswitch":"MIDI CC",1);
+        const auto& rack=plugin.instrument().fxRack;
+        int selected=c->binding==DesignBinding::Effect?0:1;
+        for (std::size_t lane=0; lane<rack.size(); ++lane)
+        {
+            juce::PopupMenu laneMenu;
+            for (std::size_t i=0; i<rack[lane].size(); ++i)
+            {
+                const auto& slot=rack[lane][i];
+                const auto name=String(static_cast<int>(i+1))+". "+fxSlotName(slot.kind);
+                juce::PopupMenu parameters;
+                const String instance(fxIdentity(slot,lane,i));
+                auto add=[&](String key,String title){
+                    effectTargets.push_back({instance,std::move(key)});
+                    const int id=static_cast<int>(effectTargets.size());
+                    parameters.addItem(id,title);
+                    if (c->effect==effectTargets.back()) selected=id;
+                };
+                if (button) add("enabled","Effect On/Off");
+                else for (const auto& p:fxSlotParameters(slot.kind))
+                    if (String(p.id)!="bypass") add(p.id,p.label);
+                if (parameters.getNumItems()!=0) laneMenu.addSubMenu(name,parameters);
+            }
+            if (laneMenu.getNumItems()!=0) effectBinding.getRootMenu()->addSubMenu(fxLaneNames[lane],laneMenu);
+        }
+        if (selected) effectBinding.setSelectedId(selected,n);
+        else
+        {
+            effectTargets.push_back(c->effect);
+            const int missing=static_cast<int>(effectTargets.size());
+            effectBinding.addItem("Effect unavailable",missing);
+            effectBinding.setSelectedId(missing,n);
+        }
+    }
     void refreshInspector()
     {
         juce::ScopedValueSetter<bool> write(writing,true);
@@ -430,6 +490,7 @@ private:
         top.setEnabled(selection.size()>=2);
         distribute.setEnabled(selection.size()>=3);
         const auto n=juce::dontSendNotification;
+        populateEffectBindings(one?&design.controls[selection.front()]:nullptr);
         skinBox.setEnabled(one);
         colourBox.clear(n);
         colourBox.setEnabled(one);
@@ -444,6 +505,7 @@ private:
         {
             for(auto* t:{&label,&binding,&x,&y,&w,&h})t->setText("",false);
             for(auto* t:{&pinFull,&pinDock,&pinTransport})t->setToggleState(false,n);
+            binding.setVisible(true);
             bindingCaption.setText("MIDI binding",n);
             return;
         }
@@ -473,7 +535,9 @@ private:
             swatch.setColour(juce::Label::outlineColourId,samplerColours::outline);
         }
         label.setText(one?c.label:String{},false);
-        bindingCaption.setText(one?(c.type==Kind::Button?"Keyswitch MIDI note (0-127)":"MIDI CC number (0-127)"):"Multiple controls",n);
+        const bool effect=one && c.binding==DesignBinding::Effect;
+        binding.setVisible(!effect);
+        bindingCaption.setText(effect?"Effect binding":one?(c.type==Kind::Button?"Keyswitch MIDI note (0-127)":"MIDI CC number (0-127)"):"Multiple controls",n);
         binding.setText(one?String(c.number):String{},false);
         x.setText(one?String(c.bounds.getX()):String{},false);
         y.setText(one?String(c.bounds.getY()):String{},false);
@@ -538,7 +602,8 @@ private:
         apply{"Apply design"},close{"Close"};
     juce::ToggleButton snap{"Snap to 8 px"},guides{"Smart guides"},pinFull{"Full Play panel"},pinDock{"Instrument dock"},pinTransport{"Transport strip"};
     juce::TextEditor label,binding,x,y,w,h;
-    juce::ComboBox skinBox,colourBox,orientationBox;
+    juce::ComboBox skinBox,colourBox,orientationBox,effectBinding;
+    std::vector<DesignFxTarget> effectTargets;
     juce::Label swatch;
     juce::Label status,labelCaption{"","Control label"},bindingCaption{"","MIDI binding"},
       positionCaption{"","X / Y / Width / Height"},pinsCaption{"","Show in"};

@@ -217,3 +217,19 @@ In **Build → Advanced**, set **Mod Wheel → Volume Depth** to **18 dB** as a 
 On a scratch violin preset, hold G3 and sweep the wheel up and back. At 0, 64 and 127 an 18 dB depth gives about −18, −9 and 0 dB of additional sample gain. Compare against 0 dB depth to hear the timbre crossfade alone. The gain follows held notes and release tails per MIDI channel; CC11 and authored modulation keep their existing behavior. It doesn’t add pitch vibrato, change the Obsidian layer, or alter the WAVs. Until a CC1 message arrives, no extra attenuation is applied.
 
 Save as a new preset and reopen it. Nonzero depth uses schema 31; older builds can't open it. At 0 dB the feature is off and presets still use the prior format where applicable. Studio and Standalone share these settings.
+
+### Put effects on a Play panel
+
+In **Sound → Effects**, add the effect to the Samples, Obsidian or Instrument
+Output lane and apply it. Go to **Play → Design**, add or select a knob or
+fader, and choose its binding from the lane, numbered effect and parameter
+menu (for example **Instrument Output → Studio Reverb → Wet mix (%)**).
+A button can bind to **Effect On/Off** instead of a keyswitch. Name the
+control, pin it to the desired surfaces, and apply the design. Use **Save As**
+for a first test: effects bindings require preset schema 32.
+
+These are controls for the existing rack, not extra inserts or MIDI messages.
+Rack changes show up on the Play controls, and moving a rack slot preserves
+its bindings. If you remove an effect, its controls are disabled until you
+rebind them in Design. Adding a new effect of the same type doesn't replace an
+old binding. Only presets with effect bindings need schema 32.

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <limits>
 #include <optional>
+#include <utility>
 
 namespace studio::sampler
 {
@@ -65,8 +66,12 @@ public:
         const auto& d=draft ? *draft : plugin.instrument().design;
         if (!draft && seen == plugin.changeCount()) return;
         seen=plugin.changeCount();
-        lamps.clear();
         routes=plugin.articulations();
+        const auto& name=plugin.instrument().name;
+        if (!draft && renderedDesign==d && renderedName==name) { sync(); return; }
+        renderedDesign=d;
+        renderedName=name;
+        lamps.clear();
         image=surface==DesignSurface::transport || d.wallpaper.getSize()==0 ? juce::Image{}
             : juce::ImageFileFormat::loadFrom(d.wallpaper.getData(),d.wallpaper.getSize());
         for (const auto& spec:d.controls)
@@ -81,7 +86,14 @@ public:
                 w->button.setButtonText(spec.label);
                 w->button.setTitle(spec.label);
                 w->button.onClick=[this,w] {
-                    if (auto route=keyswitch(w->spec.number)) plugin.sendArticulation(*route);
+                    if (draft || !current(w->spec)) return;
+                    if (w->spec.binding==DesignBinding::Effect)
+                    {
+                        if (const auto* slot=plugin.effectTarget(w->spec.effect))
+                            reportResult(*w,plugin.editEffectControl(w->spec.effect,slot->bypassed?1.f:0.f));
+                        sync();
+                    }
+                    else if (auto route=keyswitch(w->spec.number)) plugin.sendArticulation(*route);
                 };
             }
             else
@@ -99,9 +111,17 @@ public:
                 w->slider.setTextBoxStyle(surface==DesignSurface::transport ? juce::Slider::NoTextBox : juce::Slider::TextBoxRight,
                     false,36,18);
                 w->slider.onValueChange=[this,w] {
-                    plugin.previewController(1,w->spec.number,juce::roundToInt(w->slider.getValue()));
+                    if (draft || !current(w->spec)) return;
+                    if (w->spec.binding==DesignBinding::Effect)
+                    {
+                        w->pending=w->slider.getValue();
+                        if (!w->slider.isMouseButtonDown()) commit(*w);
+                    }
+                    else
+                        plugin.previewController(1,w->spec.number,juce::roundToInt(w->slider.getValue()));
                     w->valueTime=juce::Time::getMillisecondCounter();
                 };
+                w->slider.onDragEnd=[this,w]{ if (w->pending) commit(*w); };
             }
             if (draft) w->setEnabled(false);
         }
@@ -213,7 +233,9 @@ private:
         juce::TextButton button;
         juce::Label label;
         juce::Slider slider;
-        juce::uint32 valueTime=0;
+        juce::uint32 valueTime=0, effectTime=0;
+        std::optional<double> pending;
+        juce::String failure;
     };
     juce::Rectangle<int> panelArea() const
     {
@@ -229,6 +251,53 @@ private:
                 return route;
         return {};
     }
+    bool current(const InstrumentDesignControl& spec) const
+    {
+        const auto& controls=plugin.instrument().design.controls;
+        return std::find(controls.begin(),controls.end(),spec)!=controls.end();
+    }
+    static void reportResult(Widget& w,const juce::Result& result)
+    {
+        w.failure=result.failed()?result.getErrorMessage():juce::String{};
+    }
+    void commit(Widget& w)
+    {
+        const auto value=std::exchange(w.pending,std::nullopt);
+        if (!draft && value && current(w.spec))
+        {
+            reportResult(w,plugin.editEffectControl(w.spec.effect,static_cast<float>(*value)));
+            w.effectTime=juce::Time::getMillisecondCounter();
+        }
+    }
+    void syncEffect(Widget& w,juce::uint32 now)
+    {
+        const auto* slot=plugin.effectTarget(w.spec.effect);
+        const auto tip=w.failure.isNotEmpty()?w.failure:
+            slot?juce::String(fxSlotName(slot->kind)):"Effect removed. Choose another target in Design.";
+        if (w.spec.type==DesignControlType::Button)
+        {
+            w.button.setEnabled(slot!=nullptr && !draft);
+            w.button.setToggleState(slot && !slot->bypassed,juce::dontSendNotification);
+            w.button.setTooltip(tip);
+            return;
+        }
+        const auto index=slot?fxParameterIndex(slot->kind,w.spec.effect.parameter.toStdString()):std::nullopt;
+        w.slider.setEnabled(index.has_value() && !draft);
+        w.slider.setTooltip(index?tip:"Effect or parameter unavailable. Choose a target in Design.");
+        if (!index)
+        {
+            w.pending.reset();
+            return;
+        }
+        if (w.pending && now-w.effectTime>=125) { commit(w); return; }
+        if (!w.slider.isMouseButtonDown() && !w.pending)
+        {
+            const auto p=fxSlotParameters(slot->kind)[*index];
+            if (w.slider.getMinimum()!=p.low || w.slider.getMaximum()!=p.high || w.slider.getInterval()!=p.step)
+                w.slider.setRange(p.low,p.high,p.step);
+            w.slider.setValue(slot->values[*index],juce::dontSendNotification);
+        }
+    }
     void sync()
     {
         // Look up actual authored mappings, not playable notes. Read CC state back
@@ -236,6 +305,7 @@ private:
         const auto now=juce::Time::getMillisecondCounter();
         for (auto* w:lamps)
         {
+            if (w->spec.binding==DesignBinding::Effect) { syncEffect(*w,now); continue; }
             if (w->spec.type==DesignControlType::Button)
             {
                 const auto route=std::find_if(routes.begin(),routes.end(),[w](const auto& r){
@@ -259,5 +329,7 @@ private:
     juce::OwnedArray<Widget> lamps;
     std::vector<studio::ArticulationMapping> routes;
     juce::Image image;
+    InstrumentDesign renderedDesign;
+    juce::String renderedName;
 };
 }

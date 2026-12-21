@@ -2,6 +2,7 @@
 #include "../SamplerEditor.h"
 #include "../StudioLibrary.h"
 #include "../SamplerNoteText.h"
+#include "../SamplerInstrumentDesigner.h"
 #include "../StudioInstrumentHelp.h"
 #include "LegacyBankFixtures.h"
 #include "ExsFixtures.h"
@@ -954,6 +955,60 @@ Result run (const File& screenshots)
         malformed.controls.front().vertical=true;
         if (other->editInstrumentDesign(malformed).wasOk() || other->instrument().design!=styled)
             return Result::fail("reject vertical orientation for non-faders");
+        {
+            auto findControl=[]<class T>(auto&& search,Component& parent,const String& title) -> T*
+            {
+                for (auto* child:parent.getChildren())
+                {
+                    if (auto* target=dynamic_cast<T*>(child); target && target->getTitle()==title) return target;
+                    if (auto* nested=search.template operator()<T>(search,*child,title)) return nested;
+                }
+                return nullptr;
+            };
+            const auto binding=DesignFxTarget{String(fxIdentity(rack[2][0],2,0)),"mix"};
+            auto controlsDesign=styled;
+            controlsDesign.controls.push_back({"room","Room",DesignControlType::Knob,{250,60,106,100},
+                DesignBinding::Effect,1,true,true,true,DesignSkin::Standard,0,false,binding});
+            controlsDesign.controls.push_back({"room-toggle","Room On",DesignControlType::Button,{250,165,106,38},
+                DesignBinding::Effect,1,true,true,true,DesignSkin::Standard,0,false,{binding.instance,"enabled"}});
+            if (other->editInstrumentDesign(controlsDesign).failed()) return Result::fail("author Play effect controls");
+            SamplerInstrumentView play(*other,DesignSurface::full), dock(*other,DesignSurface::dock),
+                                  transport(*other,DesignSurface::transport);
+            auto* room=findControl.template operator()<Slider>(findControl,play,"Room");
+            auto* dockRoom=findControl.template operator()<Slider>(findControl,dock,"Room");
+            auto* on=findControl.template operator()<TextButton>(findControl,transport,"Room On");
+            if (!room || !dockRoom || !on || room->getValue()!=35. || !on->getToggleState())
+                return Result::fail("Play, Dock and Transport show the same existing effect");
+            room->setValue(63.,sendNotificationSync);
+            dock.refresh();
+            if (dockRoom->getValue()!=63. || other->instrument().fxRack[2][0].values[0]!=63.f)
+                return Result::fail("Play knob writes real rack mix and Dock reflects it");
+            on->onClick();
+            if (!other->instrument().fxRack[2][0].bypassed)
+                return Result::fail("Transport button bypasses the real effect");
+            auto reordered=other->instrument().fxRack;
+            assignFxIdentities(reordered);
+            std::swap(reordered[2][0],reordered[2][1]);
+            reordered[2][1].values[0]=27.f;
+            if (other->editFxRack(reordered).failed()) return Result::fail("reorder effects");
+            play.refresh();
+            if (room->getValue()!=27. || !other->effectTarget(binding)
+                || other->effectTarget(binding)->kind!=FxKind::reverb)
+                return Result::fail("rack edit updates Play; control follows effect after reorder");
+            const auto effectFile=directory.getChildFile("Play Effects.studiosampler");
+            if (other->savePreset(effectFile).failed() || other->loadPreset(effectFile).failed()
+                || other->instrument().fxRack!=reordered || other->instrument().design!=controlsDesign)
+                return Result::fail("round-trip durable effect bindings and values");
+            reordered[2].pop_back();
+            auto replacement=makeFxSlot(FxKind::reverb);
+            replacement.instanceId="replacement-reverb";
+            reordered[2].push_back(replacement);
+            if (other->editFxRack(reordered).failed()) return Result::fail("replace effect with same type");
+            play.refresh();
+            if (room->isEnabled() || other->effectTarget(binding) || other->editEffectControl(binding,77.f).wasOk()
+                || other->instrument().fxRack[2][1]!=replacement)
+                return Result::fail("removed effect leaves disabled control; never retarget to replacement");
+        }
         other->commitImport(original,original.dirty);
     }
     auto instrumentEq = sampler->instrument().settings;

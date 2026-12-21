@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <JuceHeader.h>
+#include "SamplerFxRack.h"
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
@@ -9,7 +10,13 @@
 namespace studio::sampler
 {
 enum class DesignControlType { Button, Knob, Fader };
-enum class DesignBinding { Keyswitch, MidiCC };
+enum class DesignBinding { Keyswitch, MidiCC, Effect };
+
+struct DesignFxTarget
+{
+    juce::String instance, parameter; // "enabled" is a button, all other IDs are rack parameters.
+    bool operator==(const DesignFxTarget&) const = default;
+};
 enum class DesignSkin { Standard, IceConsole, MachinedCarbon, FrostGlass, SolidCrayon, CrayonGlass };
 inline constexpr int designSkinCount=6;
 inline constexpr int designColourCount(DesignSkin skin) noexcept
@@ -37,6 +44,7 @@ struct InstrumentDesignControl
     DesignSkin skin = DesignSkin::Standard;
     int colour = 0;
     bool vertical = false;
+    DesignFxTarget effect;
     bool hasAppearance() const noexcept {return skin!=DesignSkin::Standard || colour!=0 || vertical;}
     bool operator== (const InstrumentDesignControl&) const = default;
 };
@@ -73,12 +81,18 @@ inline juce::Result validateInstrumentDesign(const InstrumentDesign& design)
             || b.getWidth() > InstrumentDesign::canvasWidth - b.getX()
             || b.getHeight() > InstrumentDesign::canvasHeight - b.getY())
             return juce::Result::fail("Instrument control is outside the design canvas.");
-        if (control.number < 0 || control.number > 127
-            || (control.type == DesignControlType::Button && control.binding != DesignBinding::Keyswitch)
-            || ((control.type == DesignControlType::Knob || control.type == DesignControlType::Fader)
-                 && control.binding != DesignBinding::MidiCC)
-            || (control.type != DesignControlType::Button && control.type != DesignControlType::Knob
-                && control.type != DesignControlType::Fader))
+        const bool button=control.type==DesignControlType::Button;
+        if (control.type!=DesignControlType::Knob && control.type!=DesignControlType::Fader && !button)
+            return juce::Result::fail("Invalid instrument control type.");
+        if (control.binding==DesignBinding::Effect)
+        {
+            if (!validFxIdentity(control.effect.instance.toStdString())
+                || !validFxIdentity(control.effect.parameter.toStdString())
+                || button!=(control.effect.parameter=="enabled") || control.effect.parameter=="bypass")
+                return juce::Result::fail("Invalid effect control binding.");
+        }
+        else if (control.number<0 || control.number>127 || control.effect!=DesignFxTarget{}
+                 || control.binding!=(button?DesignBinding::Keyswitch:DesignBinding::MidiCC))
             return juce::Result::fail("Invalid instrument control binding.");
     }
 

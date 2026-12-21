@@ -1395,14 +1395,18 @@ void Editor::showFxRack()
     options.resizable = true;
     options.componentToCentreAround = this;
     options.content.setOwned(new FxRackPanel(plugin.instrument().fxRack,
-        [safe,revision=plugin.changeCount()](FxRack next) mutable -> Result
+        [safe,revision=plugin.changeCount()](FxRack next,const FxRack& source) mutable -> Result
         {
             if (!safe) return Result::fail("Sampler editor closed.");
-            if (safe->plugin.changeCount()!=revision)
+            if (safe->plugin.instrument().fxRack!=source ||
+                (source==FxRack{} && safe->plugin.changeCount()!=revision))
                 return Result::fail("Instrument changed. Reopen Effects to avoid replacing newer edits.");
             const auto result=safe->plugin.editFxRack(std::move(next));
             if (result.wasOk()) { revision=safe->plugin.changeCount(); safe->refresh(); }
             return result;
+        },
+        [safe]() -> std::optional<FxRack> {
+            return safe ? std::optional<FxRack>(safe->plugin.instrument().fxRack) : std::nullopt;
         }));
     fxRackWindow=options.launchAsync();
 }
