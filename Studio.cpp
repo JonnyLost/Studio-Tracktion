@@ -7,6 +7,9 @@
 #include <limits>
 #include <optional>
 #include <thread>
+#if JUCE_MAC || JUCE_LINUX
+ #include <sys/resource.h>
+#endif
 using namespace juce;
 using namespace tracktion::literals;
 
@@ -10211,6 +10214,8 @@ int StudioView::runUnifiedStageReview (const File& output)
     return 0;
 }
 
+#include "tests/AutomationStreamReview.inc"
+
 int StudioView::runTrackAutomationReview()
 {
     stopTimer();
@@ -10494,6 +10499,7 @@ int StudioView::runTrackAutomationReview()
     if (! replacement || fx->lookup (*edit) || putPoint (*dry, *fx, 0.5, 0.3f))
         return fail ("stale FX binding after replacement");
     if (! before.isEquivalentTo (events.state)) return fail ("FX altered MIDI expression");
+    if (! measureAutomationStreams (*edit)) return fail ("stream benchmark");
     std::puts ("Studio track automation regression passed.");
     return 0;
 }
