@@ -422,7 +422,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
         XmlElement report(gos?"STUDIO_GOS4_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.gosPilot?"GOS4.5 seven-program pilot":gos?"GOS4.6 full Standard bank review":"Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.2"):gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.3"):gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
         report.setAttribute("sourceRoot",in.installation.getFullPathName());report.setAttribute("wavRoot",in.wavs.getFullPathName());
         report.setAttribute("bankCount",summary.banks);report.setAttribute("programCount",summary.programs);
         if(gos){report.setAttribute("bankProgramCount",bankProgramCount);report.setAttribute("pilot",in.gosPilot);}
@@ -542,6 +542,40 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                             d.regions.erase(std::remove_if(d.regions.begin(),d.regions.end(),[](const sfz::Region& region){return !region.ops.count("sample");}),d.regions.end());
                             d.warnings.insert("GOS4.6.2 review: shared 32-voice limit applied uniformly; original sampleless MIDI 60 placeholders excluded, no replacement recording inferred. Check range, layering and voice stealing against ARIA.");
                             row->setAttribute("sourceRepair","GOS4.6.2: uniform 32 voices; excluded "+String(static_cast<int>(placeholders))+" authored sampleless placeholders; review only");
+                            return Result::ok();
+                        }catch(const std::exception& e){return Result::fail(String(e.what()));}
+                    };
+                }
+                // GOS4.6.3: Ambient Noise omits the shared curve include.
+                // Read the owner's exact local curve file, not an invented curve.
+                if(gos&&allowReviewCandidates&&p.entry.name=="Extras/Ambient Noise"
+                    &&definitionHash=="35a0251a5bba893e4d80a6339aadc49f4c76ed924d9fe87882a0110e3cfe1d18"){
+                    recovery.reviewSourceRepair=[&](sfz::Document& d)->Result{
+                        try{
+                            require(d.regions.size()==5&&!d.curves.count(7)&&!d.ambiguousCurves.count(7),"Unexpected Ambient Noise mapping or curve conflict.");
+                            const auto donor=recovery.resolveDefinition(in.installation.getChildFile("Instruments/Include/curves.sfz"));
+                            require(recovery.permits(donor)&&studio::recovery::checksum(donor,cancelled)=="8a2512c8c5236d11c793c0df82a61ca462ff8d3736a068b93d3f29a9f221dcbd","GOS shared curves differ from inspected source.");
+                            const auto parsed=sfz::Parser().parse(studio::recovery::localPath(donor),
+                                [&](const sfz::Path& path)->std::optional<std::string>{
+                                    const auto file=studio::recovery::localFile(path);
+                                    if(cancelled.load()||file!=donor||!recovery.permits(file)||file.getSize()>8*1024*1024)return {};
+                                    MemoryBlock bytes;if(!file.loadFileAsData(bytes))return {};
+                                    // Parser requires a region. This sentinel is confined
+                                    // to the donor document and is never imported.
+                                    return std::string(static_cast<const char*>(bytes.getData()),bytes.getSize())+"\n<region> sample=curve-parser-sentinel.wav key=60\n";
+                                },sampler::maxZones,true,[&](const sfz::Path& path){return studio::recovery::localPath(recovery.resolveDefinition(studio::recovery::localFile(path)));},macros,syntax);
+                            require(parsed.error.empty()&&!parsed.ambiguousCurves.count(7)&&parsed.curves.count(7),"GOS shared curve 7 missing or ambiguous.");
+                            require(parsed.curves.at(7).size()==129,"GOS curve 7 does not contain all 128 points.");
+                            bool approx=false;const auto values=sfz::cc1Curve(parsed,7,approx);(void)values;
+                            require(!approx,"GOS curve 7 would require interpolation.");
+                            for(const auto& [index,curve]:parsed.curves){
+                                require(!parsed.ambiguousCurves.count(index)&&!d.ambiguousCurves.count(index),"Ambiguous GOS shared curve.");
+                                const auto existing=d.curves.find(index);
+                                require(existing==d.curves.end()||existing->second==curve,"Conflicting GOS shared curve.");
+                                d.curves.emplace(index,curve);
+                            }
+                            d.warnings.insert("GOS4.6.3 review: missing shared curve include recovered from checksum-verified local curves.sfz. Original five regions retained; ARIA controller behavior requires audition.");
+                            row->setAttribute("sourceRepair","GOS4.6.3: restore local shared curves, including all 128 authored curve 7 points; review only");
                             return Result::ok();
                         }catch(const std::exception& e){return Result::fail(String(e.what()));}
                     };
