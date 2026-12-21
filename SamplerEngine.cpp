@@ -392,6 +392,7 @@ void Engine::use (const Bank& next) noexcept
         revision = next.sampleRevision;
     }
     bank = &next;
+    const auto previousWheelDepth = settings.modWheelDepthDb;
     settings = next.settings;
     settings.polyphony=std::clamp(settings.polyphony,1,maxVoices);
     const auto knob = [] (float value, float fallback) { return std::isfinite (value) ? std::clamp (value, 0.f, 127.f) : fallback; };
@@ -401,6 +402,13 @@ void Engine::use (const Bank& next) noexcept
     settings.pianoDynamicRange = knob (settings.pianoDynamicRange, 63.5f);
     settings.velocityVolumeAmount = std::isfinite(settings.velocityVolumeAmount)
         ? std::clamp(settings.velocityVolumeAmount, 0.f, 100.f) : 100.f;
+    settings.modWheelDepthDb = std::isfinite(settings.modWheelDepthDb)
+        ? std::clamp(settings.modWheelDepthDb, 0.f, Settings::maxModWheelDepthDb) : 0.f;
+    if (settings.modWheelDepthDb > 0.f && settings.modWheelDepthDb != previousWheelDepth)
+        for (std::size_t value=0; value<modWheelAmplitude.size(); ++value)
+            modWheelAmplitude[value] = amplitude(-settings.modWheelDepthDb * (1.f - float(value)/127.f));
+    if (settings.modWheelDepthDb == 0.f && previousWheelDepth != 0.f)
+        for (auto& channel : channels) channel.modWheelGain = 1.f;
     anySolo = next.hasSoloGroup;
     // Native CC fades own an assigned wheel at instrument scope, so the
     // legacy vibrato cannot wobble any of the layers in the same blend.
@@ -958,12 +966,25 @@ void Engine::midi (int status, int data1, int data2, bool sharedLive) noexcept
             }
             state.cc[static_cast<std::size_t> (data1)] = static_cast<unsigned char> (data2);
             state.received.set(static_cast<std::size_t>(data1));
-            if (data1 == 1) { state.modulation = static_cast<float> (data2) / 127.0f; state.modulationReceived = true; }
+            if (data1 == 1)
+            {
+                state.modulation = static_cast<float>(data2) / 127.0f;
+                state.modulationReceived = true;
+                // An idle channel should start its next note at the requested level.
+                if (settings.modWheelDepthDb > 0.f && std::ranges::none_of(voices,
+                    [channel](const Voice& v) { return v.sample && v.source == 0 && v.channel == channel; }))
+                    state.modWheelGain = modWheelAmplitude[static_cast<std::size_t>(data2)];
+            }
             if(data1==21)state.releaseReceived=true;
             if (data1 == 7) state.volume = static_cast<float> (data2) / 127.0f;
             if (data1 == 11) state.expression = static_cast<float> (data2) / 127.0f;
             if (data1 == 64) state.pedal = data2 >= 64;
-            if (data1 == 121) state = {};
+            if (data1 == 121)
+            {
+                const auto wheelGain = state.modWheelGain;
+                state = {};
+                state.modWheelGain = wheelGain; // Slew back to unity after reset.
+            }
             if ((data1 == 64 || data1 == 121) && ! state.pedal)
                 for (int n = 0; n < 128; ++n) if ((*held)[0][static_cast<std::size_t> (channel)][static_cast<std::size_t> (n)].pending) releaseSamples (0, channel, n);
             if (data1 == 120 || data1 == 123) (*held)[0][static_cast<std::size_t> (channel)].fill ({});
@@ -1059,6 +1080,17 @@ void Engine::renderDry (float* left, float* right, int frames, bool offline) noe
         const float movement=overlapStep*float(frame+1);
         return start+std::clamp(target-start,-movement,movement);
     };
+    const bool wheelVolumeEnabled = settings.modWheelDepthDb > 0.f;
+    const float wheelStep = 1.f/float(std::max(1.0,.008*outputRate));
+    std::array<float,16> wheelTarget {};
+    if (wheelVolumeEnabled)
+        for (std::size_t ch=0; ch<channels.size(); ++ch)
+            wheelTarget[ch] = channels[ch].modulationReceived ? modWheelAmplitude[channels[ch].cc[1]] : 1.f;
+    const auto wheelGainAt = [&](std::size_t ch,int frame) noexcept {
+        const float start=channels[ch].modWheelGain;
+        const float movement=wheelStep*float(frame+1);
+        return start+std::clamp(wheelTarget[ch]-start,-movement,movement);
+    };
     const Channel previewChannel;
     for (int voiceIndex=0;voiceIndex<settings.polyphony;++voiceIndex)
     {
@@ -1067,7 +1099,7 @@ void Engine::renderDry (float* left, float* right, int frames, bool offline) noe
         const auto& channel = v.source == 0 ? channels[static_cast<std::size_t> (v.channel)] : previewChannel;
         const double bendRange=v.sfz.enabled&&v.sfz.sourceBend?(channel.bend>=0?v.sfz.bendUpCents:-v.sfz.bendDownCents)*.01:settings.bendRange;
         const double step = v.baseStep * pitchRatio (settings.semitones + channel.bend * bendRange);
-        const float wheelVibrato = cc1UsedForFade ? 0.f : channel.modulation;
+        const float wheelVibrato = (cc1UsedForFade || wheelVolumeEnabled) ? 0.f : channel.modulation;
         const float vibrato = v.sfz.enabled ? 0.0f : 0.5f * std::max (wheelVibrato, channel.pressure);
         const float sustainLevel = v.sfz.enabled ? v.sfz.sustain : settings.sustain;
         const auto authoredAttackFrames = std::max (1.0, v.sfz.attack * outputRate);
@@ -1077,6 +1109,7 @@ void Engine::renderDry (float* left, float* right, int frames, bool offline) noe
             ? float(1-std::exp(-2*std::numbers::pi*std::min(double(v.sfz.lowpassHz),outputRate*.45)/outputRate)):1.f;
         const float panL = v.sfz.enabled&&!v.sfz.timbre.panWidth ? 1.0f - std::max (0.0f, v.sfz.pan / 100.0f) : 1.0f;
         const float panR = v.sfz.enabled&&!v.sfz.timbre.panWidth ? 1.0f + std::min (0.0f, v.sfz.pan / 100.0f) : 1.0f;
+        const bool wheelVoice = wheelVolumeEnabled && v.source == 0;
         const float gain = v.velocityGain * instrumentGain * channel.volume * channel.expression;
         const float tailGain = v.sfz.pianoReleaseSample ? pianoTailAmplitude (settings.pianoReleaseVolume) : 1.f;
         const bool authoredFade = v.controllerFadesActive;
@@ -1228,7 +1261,8 @@ void Engine::renderDry (float* left, float* right, int frames, bool offline) noe
             if (authoredFade) v.controllerFadeGain += crossfadeSlew * (fadeTarget - v.controllerFadeGain);
             if (v.pianoTailGain != tailGain)
                 v.pianoTailGain += std::clamp (tailGain - v.pianoTailGain, -overlapStep, overlapStep);
-            const auto level = v.level * gain * v.controllerGain * v.controllerFadeGain * modGain * v.pianoGain * v.pianoTailGain * static_cast<float> (endFade);
+            const auto wheelGain = wheelVoice ? wheelGainAt(static_cast<std::size_t>(v.channel),i) : 1.f;
+            const auto level = v.level * gain * wheelGain * v.controllerGain * v.controllerFadeGain * modGain * v.pianoGain * v.pianoTailGain * static_cast<float> (endFade);
             float l = 0, r = 0;
             if (! stream)
             {
@@ -1303,7 +1337,10 @@ void Engine::renderDry (float* left, float* right, int frames, bool offline) noe
         }
     }
     if(frames>0)for(std::size_t ch=0;ch<channels.size();++ch)
+    {
         channels[ch].overlapGain=overlapAt(ch,frames-1);
+        if(wheelVolumeEnabled) channels[ch].modWheelGain=wheelGainAt(ch,frames-1);
+    }
     vibratoPhase = std::fmod (basePhase + frames * phaseStep, 2 * std::numbers::pi);
     if(frames>0)renderedSeconds+=frames/outputRate;
 }

@@ -742,8 +742,61 @@ void velocityVolumeAmount()
             "0% preserves the mod-wheel fade");
 }
 
+void modWheelVolumeDepth()
+{
+    auto make = [](float depth)
+    {
+        auto h=std::make_unique<Harness>();
+        h->bank.settings.velocityVolumeAmount=0.f;
+        h->bank.settings.modWheelDepthDb=depth;
+        auto& pp=h->bank.zones.front();
+        pp.sample=tone(.2f);
+        pp.controllerFades[0]={ .number=1, .low=0, .high=127, .falling=true };
+        auto ff=pp;
+        ff.sample=tone(.4f);
+        ff.controllerFades[0].falling=false;
+        h->bank.zones.push_back(std::move(ff));
+        h->use();
+        return h;
+    };
+    const auto gain = [](int v) { return std::pow(10.f,-18.f*(1.f-float(v)/127.f)/20.f); };
+    auto base=make(0), shaped=make(18);
+    // No wheel message yet: the new loudness curve must be transparent.
+    base->on(); shaped->on();
+    require(base->render(500)==shaped->render(500), "No incoming CC1 leaves instrument loudness unchanged");
+    for (const auto value : {127,64,0,64,127})
+    {
+        base->cc(1,value); shaped->cc(1,value);
+        const auto reference=base->render(3200).back();
+        const auto measured=shaped->render(3200).back();
+        require(std::abs(measured-reference*gain(value))<.0001f, "Held-note PP/FF blend and dB endpoints combine on both sweeps");
+    }
+    auto isolated=make(18);
+    isolated->cc(1,0,0);
+    isolated->on(60,20,1);
+    require(std::abs(isolated->render(2500).back()-.2f)<.0001f, "CC1 depth is MIDI-channel local");
+    isolated->on(60,127,0);
+    auto block=isolated->render(64);
+    require(std::abs(block.front()-(.2f+.2f*gain(0)))<.0001f, "Wheel before note starts attenuated without a loud transient");
+    isolated->cc(1,127,0);
+    block=isolated->render(512);
+    require(block.front()<.24f && block.back()>block.front(), "Wheel jump is smoothed on the held note");
+    auto pitch=[](int value)
+    {
+        Harness h;
+        h.bank.settings.modWheelDepthDb=18;
+        h.bank.zones.front().sample=tone(.4f,48000,true);
+        h.use(); h.cc(1,value); h.on();
+        return h.render(4096);
+    };
+    const auto up=pitch(127), down=pitch(0);
+    for(std::size_t i=0;i<up.size();++i)
+        require(std::abs(down[i]-up[i]*gain(0))<.00001f, "Loudness CC1 alone adds no fallback pitch vibrato");
+}
+
 int main()
 {
+    modWheelVolumeDepth();
     velocityVolumeAmount();
     instrumentEqualizer();
     controllerCrossfade();

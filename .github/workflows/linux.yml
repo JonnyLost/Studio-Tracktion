@@ -35,6 +35,7 @@ on:
       - feature/studio-sampler-sound-lab-racks
       - feature/studio-sampler-instrument-design
       - feature/studio-sampler-control-skins
+      - feature/studio-sampler-mod-wheel-volume
       - feature/studio-native-audio-editor
       - feature/studio-native-library-gpo5-nl73
       - feature/studio-native-library-gpo5-nl731

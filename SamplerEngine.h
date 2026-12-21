@@ -173,6 +173,8 @@ struct Settings
     std::array<float, 128> pianoDecayTimes {};
     float eqHz = 1000.f, eqDb = 0.f, eqQ = 1.f; // Instrument output bell; 0 dB is transparent bypass.
     float velocityVolumeAmount = 100.f; // Percent of the original strike-velocity gain response.
+    static constexpr float maxModWheelDepthDb = 48.f;
+    float modWheelDepthDb = 0.f; // CC1 attenuation at zero; 127 always leaves gain unchanged.
     int sourceOffsetOverride = -1; // -1 restores each zone's authored default, 0..127 overrides.
 };
 
@@ -234,6 +236,7 @@ private:
     {
         float volume = 1, expression = 1, bend = 0, modulation = 0, pressure = 0;
         bool pedal = false, modulationReceived = false, releaseReceived=false;
+        float modWheelGain = 1.f;
         float overlapGain=1.f; // G1.11: smooth channel-level legato overlap compensation.
         int selectedKey = -1;
         std::array<unsigned char, 128> cc {}, polyPressure {};
@@ -296,6 +299,7 @@ private:
     std::uint32_t offsetRng = 0x9e3779b9u;
     double outputRate = 44100, vibratoPhase = 0, renderedSeconds = 0;
     float instrumentGain = 0;
+    std::array<float,128> modWheelAmplitude {};
     std::array<studio::fx::Biquad, 2> instrumentEq {};
     bool instrumentEqEnabled = false;
     float eqHz = 0, eqDb = 0, eqQ = 0;

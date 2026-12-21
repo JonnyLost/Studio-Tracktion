@@ -209,3 +209,11 @@ controls. Preview each surface, then **Apply design** and save your instrument.
 **Standard controls** switches back to the original Play panel without
 deleting the design. Pinned controls in Studio target the selected sampler,
 not a global instrument; selecting a different track does not change its patch.
+
+## Make the mod wheel change loudness and sample blend
+
+In **Build → Advanced**, set **Mod Wheel → Volume Depth** to **18 dB** as a starting point for strings. Keep the PP/FF sample fades assigned to **CC1: Mod Wheel**. Depth controls how much quieter the sample layer is at CC1 = 0; it rises on a straight dB curve to the original level at 127. This never boosts the original full-wheel level. Set **Velocity → Volume Amount** to **0%** if you also want to remove strike-to-volume scaling. Velocity ranges remain in effect.
+
+On a scratch violin preset, hold G3 and sweep the wheel up and back. At 0, 64 and 127 an 18 dB depth gives about −18, −9 and 0 dB of additional sample gain. Compare against 0 dB depth to hear the timbre crossfade alone. The gain follows held notes and release tails per MIDI channel; CC11 and authored modulation keep their existing behavior. It doesn’t add pitch vibrato, change the Obsidian layer, or alter the WAVs. Until a CC1 message arrives, no extra attenuation is applied.
+
+Save as a new preset and reopen it. Nonzero depth uses schema 31; older builds can't open it. At 0 dB the feature is off and presets still use the prior format where applicable. Studio and Standalone share these settings.

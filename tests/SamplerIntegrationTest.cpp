@@ -855,7 +855,8 @@ Result run (const File& screenshots)
     const auto legacyFile = directory.getChildFile ("Legacy.studiosampler");
     if (! legacy->writeTo (legacyFile) || other->loadPreset (legacyFile).failed()
         || other->instrument().groups.size() != 1 || other->instrument().zones[0].mapping.start != 0
-        || other->instrument().settings.velocityVolumeAmount != 100.f)
+        || other->instrument().settings.velocityVolumeAmount != 100.f
+        || other->instrument().settings.modWheelDepthDb != 0.f)
         return Result::fail ("version one preset migration with original velocity response");
     if (sampler->instrument().zones.size() != 2)
         return Result::fail ("preset fixture must contain two original zones after editor review");
@@ -960,6 +961,7 @@ Result run (const File& screenshots)
     instrumentEq.eqDb = -5;
     instrumentEq.eqQ = 2.5f;
     instrumentEq.velocityVolumeAmount = 37.f;
+    instrumentEq.modWheelDepthDb = 18.f;
     sampler->editSettings(instrumentEq);
     if (auto result = sampler->savePreset (preset); result.failed())
         return Result::fail ("save instrument preset: " + result.getErrorMessage());
@@ -968,6 +970,19 @@ Result run (const File& screenshots)
     const auto& eq = other->instrument().settings;
     if (eq.eqHz != 730 || eq.eqDb != -5 || eq.eqQ != 2.5f)
         return Result::fail("preserve instrument-wide EQ through preset");
+    if (eq.modWheelDepthDb != 18.f)
+        return Result::fail("preserve independent mod-wheel depth through preset without a Play design");
+    if (auto wheelXml=XmlDocument::parse(preset))
+    {
+        if (wheelXml->getIntAttribute("version")!=31)
+            return Result::fail("mod-wheel depth requires schema 31");
+        const auto invalid=directory.getChildFile("Invalid Mod Wheel Volume.studiosampler");
+        wheelXml->setAttribute("modWheelDepthDb",100);
+        if (!wheelXml->writeTo(invalid) || other->loadPreset(invalid).wasOk()
+            || other->instrument().settings.modWheelDepthDb!=18.f)
+            return Result::fail("invalid mod-wheel value is rejected without mutating the preset");
+    }
+    else return Result::fail("parse mod-wheel preset");
     if (eq.velocityVolumeAmount != 37.f)
         return Result::fail("preserve instrument-wide velocity amount through preset");
     if (other->instrument().zones.size() != 2)

@@ -22,7 +22,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 30;
+constexpr int version = 31;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -79,7 +79,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     const bool hasLayerMix = model.mix != LayerMix{};
     const auto hasControlAppearance=std::any_of(model.design.controls.begin(),model.design.controls.end(),
         [](const auto& c){return c.hasAppearance();});
-    xml.setAttribute ("version", hasControlAppearance?30:!model.design.empty()?29:fxRackSize(model.fxRack)>0?28:hasLayerMix?27:model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    xml.setAttribute ("version", model.settings.modWheelDepthDb>0.f?31:hasControlAppearance?30:!model.design.empty()?29:fxRackSize(model.fxRack)>0?28:hasLayerMix?27:model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:envelopeShape?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     if (hasLayerMix)
     {
         xml.setAttribute("mixSamplesLevelDb", model.mix.samplesLevelDb);
@@ -146,6 +146,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     xml.setAttribute ("sustain", s.sustain);
     xml.setAttribute ("release", s.release);
     xml.setAttribute ("gain", s.gainDb);
+    if (s.modWheelDepthDb > 0.f)
+        xml.setAttribute ("modWheelDepthDb", s.modWheelDepthDb);
     if (s.velocityVolumeAmount != 100.f)
         xml.setAttribute ("velocityVolumeAmount", s.velocityVolumeAmount);
     if (instrumentEq)
@@ -448,7 +450,7 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
         }
         if (auto valid=validateInstrumentDesign(model.design); valid.failed()) return valid;
     }
-    if (designVersion >= 29 && (designNodes != 1 || model.design.empty()))
+    if ((designVersion == 29 || designVersion == 30) && (designNodes != 1 || model.design.empty()))
         return Result::fail("Missing instrument design.");
     auto& s = model.settings;
     s.attack = bounded (*xml, "attack", s.attack, 0, 10);
@@ -456,6 +458,13 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
     s.sustain = bounded (*xml, "sustain", s.sustain, 0, 1);
     s.release = bounded (*xml, "release", s.release, 0, 15);
     s.gainDb = bounded (*xml, "gain", s.gainDb, -60, 12);
+    if (designVersion == 31 || xml->hasAttribute("modWheelDepthDb"))
+    {
+        const auto depth = sfz::number(xml->getStringAttribute("modWheelDepthDb").toStdString());
+        if (designVersion < 31 || !depth || !std::isfinite(*depth) || *depth <= 0 || *depth > Settings::maxModWheelDepthDb)
+            return Result::fail("Invalid mod-wheel volume depth.");
+        s.modWheelDepthDb = static_cast<float>(*depth);
+    }
     if (xml->hasAttribute("velocityVolumeAmount"))
     {
         const auto amount = sfz::number(xml->getStringAttribute("velocityVolumeAmount").toStdString());

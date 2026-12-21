@@ -825,6 +825,8 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     setup (eqGain, "Gain", -18, 18, .1, " dB", setSetting (&Settings::eqDb), true);
     setup (eqWidth, "Q", .2, 10, .01, {}, setSetting (&Settings::eqQ), true);
     setup (velocityVolume, "Velocity → Volume Amount", 0, 100, 1, "%", setSetting (&Settings::velocityVolumeAmount));
+    setup (modWheelVolume, "Mod Wheel → Volume Depth", 0, Settings::maxModWheelDepthDb, 1, " dB", setSetting (&Settings::modWheelDepthDb));
+    modWheelVolume.slider.setTooltip ("CC1 lowers sample volume by this amount with the wheel down. Wheel up is unchanged; 0 dB is off. CC fades still control the sample blend.");
     velocityVolume.slider.setTooltip ("0% removes strike-velocity gain. Note-on ranges, layer fades and MIDI CC modulation still work.");
     body.addAndMakeVisible(synthLayerTitle);
     body.addAndMakeVisible(synthSound);
@@ -1558,6 +1560,7 @@ void Editor::refresh()
     value (eqGain, s.eqDb);
     value (eqWidth, s.eqQ);
     value (velocityVolume, s.velocityVolumeAmount);
+    value (modWheelVolume, s.modWheelDepthDb);
     const auto& hybrid=plugin.instrument().hybrid;
     synthSound.setSelectedId(obsidian::factoryPresetIndex(hybrid.factoryId)+2,dontSendNotification);
     const auto& mix = model.mix;
@@ -1684,11 +1687,11 @@ void Editor::refresh()
     pedalBehavior.setVisible (page == Page::advanced);
     pedalBehaviorLabel.setVisible (page == Page::advanced);
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
-                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset, &velocityVolume })
+                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset, &velocityVolume, &modWheelVolume })
     {
         const bool show = main ? c == &attack || c == &decay || c == &sustain || c == &release || c == &gain || c == &root
             : map ? (grouping ? (c == &keySwitch && triggerMode.getSelectedId() == 2) || ((c == &ccNumber || c == &ccLow || c == &ccHigh) && triggerMode.getSelectedId() == 3) : c == &root || c == &low || c == &high || c == &soft || c == &hard || c == &zoneGain || c == &fadeIn || c == &fadeOut || c == &crossfadeDirection || c == &crossfadeLow || c == &crossfadeHigh) || c == &mapZoom || c == &mapPosition
-            : loop ? c == &root || c == &cents || c == &loopFade || c == &zoom || c == &position || c == &sampleStart || c == &sampleEnd || c == &loopStart || c == &loopEnd : c == &voices || c == &bend || c == &tune || c == &velocityVolume || c == &group || c == &cents || (c == &sourceOffset && hasSourceOffset);
+            : loop ? c == &root || c == &cents || c == &loopFade || c == &zoom || c == &position || c == &sampleStart || c == &sampleEnd || c == &loopStart || c == &loopEnd : c == &voices || c == &bend || c == &tune || c == &velocityVolume || c == &modWheelVolume || c == &group || c == &cents || (c == &sourceOffset && hasSourceOffset);
         c->label.setVisible (show);
         c->slider.setVisible (show);
     }
@@ -1879,7 +1882,7 @@ void Editor::refreshPerformance()
         &sampleListTitle, &sampleListCount, &controllerToolsTitle, &sampleFilter, &selectMatches, &sampleRows, &splitSilence })
         c->setVisible (false);
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
-                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset, &velocityVolume })
+                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset, &velocityVolume, &modWheelVolume })
     { c->label.setVisible (c == &gain); c->slider.setVisible (c == &gain); }
 }
 
@@ -1890,7 +1893,7 @@ void Editor::appearanceChanged()
     for (auto* label : { &preset, &filename, &status, &meter, &playSummary, &playHelp, &articulationLabel, &soundScope, &pedalBehaviorLabel, &crossfadeSlotLabel, &crossfadeCCLabel, &sampleListTitle, &sampleListCount, &controllerToolsTitle })
         label->setFont (FontOptions (12));
     for (auto* c : { &attack, &decay, &sustain, &release, &gain, &tune, &root, &low, &high, &soft, &hard,
-                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset, &velocityVolume })
+                     &zoneGain, &cents, &mapZoom, &mapPosition, &keySwitch, &ccNumber, &ccLow, &ccHigh, &fadeIn, &fadeOut, &crossfadeDirection, &crossfadeLow, &crossfadeHigh, &loopFade, &zoom, &position, &sampleStart, &sampleEnd, &loopStart, &loopEnd, &voices, &bend, &group, &sourceOffset, &velocityVolume, &modWheelVolume })
     {
         c->label.setFont (FontOptions (13));
         const bool note=c==&root||c==&low||c==&high||c==&keySwitch;
@@ -2289,7 +2292,7 @@ void Editor::resized()
     const int dialHeight = m.px (74) + line;
     const int gridColumns = page == Page::mapping ? (width < m.span (495) ? 3 : 4)
         : page == Page::loops ? (width >= m.span (720) ? 3 : 2) : (width < m.span (500) ? 2 : 3);
-    const int cells = page == Page::mapping || page == Page::groups ? 8 : page == Page::loops ? 7 : page == Page::basic ? 2 : (sourceOffset.slider.isVisible()?7:6);
+    const int cells = page == Page::mapping || page == Page::groups ? 8 : page == Page::loops ? 7 : page == Page::basic ? 2 : (sourceOffset.slider.isVisible()?8:7);
     const int rows = (cells + gridColumns - 1) / gridColumns;
     const int actionMinimum = m.span (132);
     const int actionColumns = jlimit (1, 4, (width + gap) / (actionMinimum + gap));
@@ -2414,8 +2417,8 @@ void Editor::resized()
     }
     else
     {
-        if(sourceOffset.slider.isVisible())placeGrid ({ &voices, &bend, &tune, &group, &cents, &velocityVolume, &sourceOffset }, gridColumns);
-        else placeGrid ({ &voices, &bend, &tune, &group, &cents, &velocityVolume }, gridColumns);
+        if(sourceOffset.slider.isVisible())placeGrid ({ &voices, &bend, &tune, &group, &cents, &velocityVolume, &modWheelVolume, &sourceOffset }, gridColumns);
+        else placeGrid ({ &voices, &bend, &tune, &group, &cents, &velocityVolume, &modWheelVolume }, gridColumns);
         pedalBehaviorLabel.setBounds (content.removeFromTop (line));
         pedalBehavior.setBounds (content.removeFromTop (button));
         content.removeFromTop (gap);
@@ -4085,6 +4088,11 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
     velocityVolume.slider.setValue (0, sendNotificationSync);
     if (plugin.instrument().settings.velocityVolumeAmount != 0) return reviewFailure (__LINE__);
     velocityVolume.slider.setValue (100, sendNotificationSync);
+    if (!modWheelVolume.slider.isVisible() || modWheelVolume.slider.getValue()!=0)
+        return reviewFailure (__LINE__);
+    modWheelVolume.slider.setValue (18, sendNotificationSync);
+    if (plugin.instrument().settings.modWheelDepthDb!=18) return reviewFailure (__LINE__);
+    modWheelVolume.slider.setValue (0, sendNotificationSync);
     if (!synthSound.isVisible() || synthSound.getBounds().isEmpty() || synthSound.getSelectedId()!=1)
         return reviewFailure(__LINE__);
     synthSound.setSelectedId(2,sendNotificationSync);
