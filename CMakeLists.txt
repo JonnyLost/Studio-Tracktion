@@ -1109,6 +1109,8 @@ if(BUILD_TESTING)
     set_tests_properties(StudioFilmScoringWorkspace PROPERTIES TIMEOUT 90
         ENVIRONMENT "STUDIO_FILM_TEST_VIDEO=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/film-sync-test.mp4")
     add_test(NAME StudioSeatingProject COMMAND $<TARGET_FILE:Studio> --studio-test-seating-project)
+    add_test(NAME StudioTrackAutomation COMMAND $<TARGET_FILE:Studio> --studio-test-track-automation)
+    set_tests_properties(StudioTrackAutomation PROPERTIES TIMEOUT 60)
     set_tests_properties(StudioSeatingProject PROPERTIES TIMEOUT 60)
     add_test(NAME StudioUnifiedStage COMMAND $<TARGET_FILE:Studio> --studio-test-unified-stage)
     set_tests_properties(StudioUnifiedStage PROPERTIES TIMEOUT 90)

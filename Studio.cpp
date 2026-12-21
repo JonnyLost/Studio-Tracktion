@@ -16,6 +16,7 @@ using namespace tracktion::literals;
 #include "MidiMonitor.h"
 #include "PianoRoll.h"
 #include "AudioEditor.h"
+#include "StudioTrackAutomation.h"
 #include "MusicalRuler.h"
 #include "MusicalTransport.h"
 #include "ComposerMidi.h"
@@ -648,6 +649,7 @@ public:
     int runInstrumentWorkspaceReview (const File& output);
     int runAdaptiveWorkspaceReview (const File& output);
     int runSeatingProjectReview (const File& output);
+    int runTrackAutomationReview();
     int runUnifiedStageReview (const File& output);
     int runFilmScoringReview (const File& output);
    #if JUCE_MAC
@@ -10168,6 +10170,60 @@ int StudioView::runUnifiedStageReview (const File& output)
     return 0;
 }
 
+int StudioView::runTrackAutomationReview()
+{
+    stopTimer();
+    environmentWelcome.dismiss();
+    TemporaryFile fixture (".tracktionedit");
+    loadProject (fixture.getFile(), true);
+    const auto fail = [] (const char* reason) { std::fprintf (stderr, "Track automation: %s\n", reason); return 1; };
+    if (! edit) return fail ("create edit");
+    auto tracks = te::getAudioTracks (*edit);
+    if (tracks.isEmpty()) return fail ("missing track");
+    auto* track = tracks.getFirst();
+    using namespace studio::automation;
+    auto* volume = resolve (*track, MixerTarget::volume);
+    auto* pan = resolve (*track, MixerTarget::pan);
+    if (! volume || ! pan || volume == pan || volume->paramID == pan->paramID)
+        return fail ("parameter binding");
+    const auto near = [] (float a, float b) { return std::abs (a-b) < 0.001f; };
+    if (! putPoint (*track, MixerTarget::volume, 0.0, 0.2f)
+        || ! putPoint (*track, MixerTarget::volume, 2.0, 0.8f)
+        || ! putPoint (*track, MixerTarget::pan, 0.0, 0.0f)
+        || ! putPoint (*track, MixerTarget::pan, 2.0, 1.0f)
+        || putPoint (*track, MixerTarget::pan, -1.0, 0.5f))
+        return fail ("point validation");
+    auto& vc = volume->getCurve();
+    auto& pc = pan->getCurve();
+    const auto mid = te::TimePosition::fromSeconds (1.0);
+    if (vc.getNumPoints() != 2 || pc.getNumPoints() != 2
+        || ! near (vc.getValueAt (mid, 0.0f), 0.5f)
+        || ! near (pc.getValueAt (mid, 0.0f), 0.0f))
+        return fail ("independent linear curves");
+    if (! putPoint (*track, MixerTarget::pan, 2.0, 0.75f)
+        || pc.getNumPoints() != 2 || ! near (pc.getPointValue (1), 0.5f))
+        return fail ("replace existing point");
+    auto& undo = edit->getUndoManager();
+    if (! undo.undo() || ! near (pc.getPointValue (1), 1.0f)
+        || ! undo.redo() || ! near (pc.getPointValue (1), 0.5f))
+        return fail ("undo redo");
+    if (! te::EditFileOperations (*edit).writeToFile (fixture.getFile(), false))
+        return fail ("save");
+    loadProject (fixture.getFile(), false);
+    if (! edit) return fail ("reopen");
+    tracks = te::getAudioTracks (*edit);
+    if (tracks.isEmpty()) return fail ("reopen track");
+    volume = resolve (*tracks.getFirst(), MixerTarget::volume);
+    pan = resolve (*tracks.getFirst(), MixerTarget::pan);
+    if (! volume || ! pan || volume->getCurve().getNumPoints() != 2
+        || pan->getCurve().getNumPoints() != 2
+        || ! near (volume->getCurve().getValueAt (mid, 0.0f), 0.5f)
+        || ! near (pan->getCurve().getPointValue (1), 0.5f))
+        return fail ("persistent curves");
+    std::puts ("Native mixer automation binding, interpolation, undo and persistence passed.");
+    return 0;
+}
+
 int StudioView::runSeatingProjectReview (const File& output)
 {
     stopTimer();
@@ -12077,6 +12133,13 @@ public:
             StudioView view;
             const auto path = SystemStats::getEnvironmentVariable ("STUDIO_UNIFIED_STAGE_SCREENSHOTS", {});
             setApplicationReturnValue (view.runUnifiedStageReview (path.isEmpty() ? File() : File (path)));
+            quit();
+            return;
+        }
+        if (commandLine == "--studio-test-track-automation")
+        {
+            StudioView view;
+            setApplicationReturnValue (view.runTrackAutomationReview());
             quit();
             return;
         }
