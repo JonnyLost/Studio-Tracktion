@@ -422,7 +422,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
         XmlElement report(gos?"STUDIO_GOS4_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.gosPilot?"GOS4.5 seven-program pilot":gos?"GOS4.6 full Standard bank review":"Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6"):gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.1"):gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
         report.setAttribute("sourceRoot",in.installation.getFullPathName());report.setAttribute("wavRoot",in.wavs.getFullPathName());
         report.setAttribute("bankCount",summary.banks);report.setAttribute("programCount",summary.programs);
         if(gos){report.setAttribute("bankProgramCount",bankProgramCount);report.setAttribute("pilot",in.gosPilot);}
@@ -505,7 +505,12 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                     recovery.compactStreaming=true;
                     recovery.planOffsetPreloads=true;
                 }
-                recovery.mergeCompleteSequenceScopes=denseKS||(nl744&&(
+                // GOS4.6.1: the authored bass alternates have overlapping ranges.
+                // Reuse the full-union coverage proof; never waive missing coverage.
+                const bool gosDetache=gos&&allowReviewCandidates
+                    &&p.entry.name=="Basses/Basses Short Bows/Basses Grand Detache Alt"
+                    &&definitionHash=="2ce4eccee13feba16a426cd2ce59b1e830a995f0d67504e26360974a8d02bfac";
+                recovery.mergeCompleteSequenceScopes=gosDetache||denseKS||(nl744&&(
                     definitionHash=="4d0fea9a4bea62bbaa2812b94ee3faff7e2262690c40b48c063e3c4992d4cc45"
                     ||definitionHash=="d49cfd0e4ce20061c6c90139be1699d9226e188285baffe482a0e307fcb2bf29"));
                 const bool organEffect=nl744&&definitionHash=="749a49240697f3f85f3f5315c0a1145c9aba1a724340bfb0c4036844dfe8bd95"
