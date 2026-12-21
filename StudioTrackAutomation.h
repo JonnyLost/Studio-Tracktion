@@ -18,29 +18,75 @@ inline tracktion::AutomatableParameter* resolve (tracktion::AudioTrack& track, M
     return nullptr;
 }
 
-// Scoped to one project. A replacement mixer must never inherit a stale gesture.
-struct MixerBinding
+// One project's identifiers only. Never substitute by display name, ordinal
+// or another instance of the same effect when an insert goes away.
+struct ParameterBinding
 {
     tracktion::EditItemID trackID, pluginID;
-    MixerTarget target;
-    juce::String parameterID;
+    std::optional<MixerTarget> mixer;
+    juce::String parameterID, pluginType;
 
-    static std::optional<MixerBinding> capture (tracktion::AudioTrack& track, MixerTarget target)
+    static std::optional<ParameterBinding> capture (tracktion::AudioTrack& track, MixerTarget target)
     {
         if (auto* parameter = resolve (track, target))
-            return MixerBinding { track.itemID, track.getVolumePlugin()->itemID, target, parameter->paramID };
+            return ParameterBinding { track.itemID, track.getVolumePlugin()->itemID, target, parameter->paramID, {} };
         return {};
+    }
+
+    static bool supported (tracktion::Plugin& plugin)
+    {
+        if (dynamic_cast<tracktion::ExternalPlugin*> (&plugin) || plugin.isMissing()) return false;
+        const auto type = plugin.getPluginType();
+        return type.startsWith ("studioFx") || type == "studioNativeSynth" || type == "studioObsidian"
+            || type == "studioNativeSampler" || type == tracktion::AuxSendPlugin::xmlTypeName;
+    }
+
+    static std::optional<ParameterBinding> capture (tracktion::AudioTrack& track, tracktion::AutomatableParameter& p)
+    {
+        auto* plugin = p.getPlugin();
+        if (! plugin || ! track.pluginList.contains (plugin) || ! supported (*plugin)
+            || p.paramID.isEmpty() || p.valueRange.end <= p.valueRange.start) return {};
+        ParameterBinding result { track.itemID, plugin->itemID, {}, p.paramID, plugin->getPluginType() };
+        if (result.onTrack (track) != &p) return {};
+        return result;
+    }
+
+    tracktion::AutomatableParameter* onTrack (tracktion::AudioTrack& track) const
+    {
+        if (track.itemID != trackID) return nullptr;
+        if (mixer)
+        {
+            if (auto* plugin = track.getVolumePlugin(); plugin && plugin->itemID == pluginID)
+                if (auto* p = resolve (track, *mixer); p && p->paramID == parameterID) return p;
+            return nullptr;
+        }
+        for (auto* plugin : track.pluginList)
+            if (plugin && plugin->itemID == pluginID && plugin->getPluginType() == pluginType && supported (*plugin))
+            {
+                tracktion::AutomatableParameter* match = nullptr;
+                for (auto* p : plugin->getAutomatableParameters())
+                    if (p->paramID == parameterID)
+                    {
+                        if (match) return nullptr;
+                        match = p;
+                    }
+                return match;
+            }
+        return nullptr;
     }
 
     tracktion::AutomatableParameter* lookup (tracktion::Edit& edit) const
     {
         if (auto* track = dynamic_cast<tracktion::AudioTrack*> (tracktion::findTrackForID (edit, trackID)))
-            if (auto* plugin = track->getVolumePlugin(); plugin && plugin->itemID == pluginID)
-                if (auto* parameter = resolve (*track, target); parameter && parameter->paramID == parameterID)
-                    return parameter;
+            return onTrack (*track);
         return nullptr;
     }
 };
+
+inline tracktion::AutomatableParameter* resolve (tracktion::AudioTrack& track, const ParameterBinding& target)
+{
+    return target.onTrack (track);
+}
 
 inline bool canEdit (tracktion::AudioTrack& track)
 {
@@ -58,12 +104,11 @@ inline void disarm (tracktion::Edit& edit)
     manager.studioRecordingMode = [] (const auto&) { return tracktion::AutomationMode::read; };
 }
 
-inline bool arm (tracktion::AudioTrack& track, MixerTarget target, tracktion::AutomationMode mode)
+inline bool arm (tracktion::AudioTrack& track, const std::optional<ParameterBinding>& binding, tracktion::AutomationMode mode)
 {
     auto& edit = track.edit;
     if (mode == tracktion::AutomationMode::read) { disarm (edit); return true; }
-    auto binding = MixerBinding::capture (track, target);
-    if (! binding || edit.getTransport().isPlaying() || ! canEdit (track)) return false;
+    if (! binding || ! binding->onTrack (track) || edit.getTransport().isPlaying() || ! canEdit (track)) return false;
 
     disarm (edit);
     auto& manager = edit.getAutomationRecordManager();
@@ -73,13 +118,18 @@ inline bool arm (tracktion::AudioTrack& track, MixerTarget target, tracktion::Au
         if (plugin && plugin->itemID == id.pluginID && p.paramID == id.parameterID)
             if (auto* owner = dynamic_cast<tracktion::AudioTrack*> (plugin->getOwnerTrack()))
                 if (owner->itemID == id.trackID && ! owner->isFrozen (tracktion::Track::anyFreeze)
-                    && owner->getVolumePlugin() == plugin)
+                    && id.onTrack (*owner) == &p)
                     return mode;
         return tracktion::AutomationMode::read;
     };
     manager.setReadingAutomation (true);
     manager.setWritingAutomation (true);
     return true;
+}
+
+inline bool arm (tracktion::AudioTrack& track, MixerTarget target, tracktion::AutomationMode mode)
+{
+    return arm (track, ParameterBinding::capture (track, target), mode);
 }
 
 inline bool validPoint (double seconds, float normalised)
@@ -91,7 +141,8 @@ inline bool validPoint (double seconds, float normalised)
 inline constexpr double pointTolerance = 1.0e-9;
 
 // Message-thread editing only. Tracktion owns playback, smoothing and serialization.
-inline bool putPoint (tracktion::AudioTrack& track, MixerTarget target, double seconds,
+template<typename Target>
+inline bool putPoint (tracktion::AudioTrack& track, const Target& target, double seconds,
                       float normalised, float shape = 0.0f, bool begin = true)
 {
     if (! validPoint (seconds, normalised) || ! std::isfinite (shape)
@@ -101,9 +152,10 @@ inline bool putPoint (tracktion::AudioTrack& track, MixerTarget target, double s
     if (param == nullptr) return false;
     auto& curve = param->getCurve();
     auto& undo = track.edit.getUndoManager();
-    if (begin) undo.beginNewTransaction ("Edit mixer automation");
+    if (begin) undo.beginNewTransaction ("Edit automation");
     const auto time = tracktion::TimePosition::fromSeconds (seconds);
-    const auto value = param->valueRange.convertFrom0to1 (normalised);
+    const auto value = param->snapToState (param->valueRange.snapToLegalValue (param->valueRange.convertFrom0to1 (normalised)));
+    if (param->isDiscrete()) shape = 1.0f;
     for (int i = 0; i < curve.getNumPoints(); ++i)
         if (std::abs (curve.getPointTime (i).inSeconds() - seconds) < pointTolerance)
         {
@@ -116,7 +168,8 @@ inline bool putPoint (tracktion::AudioTrack& track, MixerTarget target, double s
 }
 
 // Reject crossings instead of erasing intervening automation or stacking points.
-inline bool movePoint (tracktion::AudioTrack& track, MixerTarget target, int index,
+template<typename Target>
+inline bool movePoint (tracktion::AudioTrack& track, const Target& target, int index,
                        double seconds, float normalised, bool begin = true)
 {
     auto* param = resolve (track, target);
@@ -128,19 +181,20 @@ inline bool movePoint (tracktion::AudioTrack& track, MixerTarget target, int ind
             && curve.getPointTime (index + 1).inSeconds() - seconds < pointTolerance))
         return false;
     auto& undo = track.edit.getUndoManager();
-    if (begin) undo.beginNewTransaction ("Move mixer automation point");
+    if (begin) undo.beginNewTransaction ("Move automation point");
     curve.movePoint (*param, index, tracktion::TimePosition::fromSeconds (seconds),
-                     param->valueRange.convertFrom0to1 (normalised), false, &undo);
+                     param->valueRange.snapToLegalValue (param->valueRange.convertFrom0to1 (normalised)), false, &undo);
     return true;
 }
 
-inline bool deletePoint (tracktion::AudioTrack& track, MixerTarget target, int index)
+template<typename Target>
+inline bool deletePoint (tracktion::AudioTrack& track, const Target& target, int index)
 {
     auto* param = resolve (track, target);
     if (! param || ! canEdit (track) || ! juce::isPositiveAndBelow (index, param->getCurve().getNumPoints()))
         return false;
     auto& undo = track.edit.getUndoManager();
-    undo.beginNewTransaction ("Delete mixer automation point");
+    undo.beginNewTransaction ("Delete automation point");
     param->getCurve().removePoint (index, &undo);
     return true;
 }

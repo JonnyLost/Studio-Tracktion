@@ -10290,7 +10290,7 @@ int StudioView::runTrackAutomationReview()
     if (! undo.undo() || ! near (pc.getPointValue (1), 1.0f)
         || ! undo.redo() || ! near (pc.getPointValue (1), 0.5f))
         return fail ("undo redo");
-    const auto binding = studio::automation::MixerBinding::capture (*track, MixerTarget::pan);
+    const auto binding = studio::automation::ParameterBinding::capture (*track, MixerTarget::pan);
     if (! binding || binding->lookup (*edit) != pan) return fail ("capture mixer identity");
     auto stale = *binding;
     stale.parameterID = volume->paramID;
@@ -10462,7 +10462,39 @@ int StudioView::runTrackAutomationReview()
             return fail ("undo recorded pass");
         level->updateStream();
     }
-    std::puts ("Native mixer automation binding, interpolation, undo and persistence passed.");
+    auto phrase = dry->insertMIDIClip ("Expression", { 0_tp, 2_tp }, nullptr);
+    if (! phrase) return fail ("MIDI independence fixture");
+    auto& events = phrase->getSequence();
+    for (int cc : { 1, 7, 11, 64, (int) te::MidiControllerEvent::pitchWheelType })
+        if (! events.addControllerEvent (te::BeatPosition::fromBeats (0.5), cc, 96 << 7, nullptr))
+            return fail ("MIDI expression fixture");
+    const auto before = events.state.createCopy();
+    if (! putPoint (*dry, MixerTarget::volume, 0, 0.65f, 1)
+        || ! putPoint (*dry, MixerTarget::pan, 1, 0.8f)
+        || ! before.isEquivalentTo (events.state))
+        return fail ("mixer altered MIDI expression");
+    const auto insertCompressor = [&]
+    {
+        auto plugin = edit->getPluginCache().createNewPlugin (studio::fx::id (studio::fx::Kind::compressor), {});
+        if (plugin) dry->pluginList.insertPlugin (plugin, 0, nullptr);
+        return plugin;
+    };
+    auto compressor = insertCompressor();
+    if (! compressor) return fail ("create FX1 compressor");
+    auto threshold = compressor->getAutomatableParameterByID ("threshold");
+    if (! threshold) return fail ("find FX1 threshold");
+    const auto fx = studio::automation::ParameterBinding::capture (*dry, *threshold);
+    if (! fx || ! putPoint (*dry, *fx, 0.25, 0.5f)
+        || ! near (threshold->getCurve().getPointValue (0), -30.0f)
+        || dryPan->getCurve().getNumPoints() != 2 || level->getCurve().getNumPoints() != 2)
+        return fail ("independent native FX range");
+    threshold = nullptr;
+    compressor->deleteFromParent();
+    auto replacement = insertCompressor();
+    if (! replacement || fx->lookup (*edit) || putPoint (*dry, *fx, 0.5, 0.3f))
+        return fail ("stale FX binding after replacement");
+    if (! before.isEquivalentTo (events.state)) return fail ("FX altered MIDI expression");
+    std::puts ("Studio track automation regression passed.");
     return 0;
 }
 

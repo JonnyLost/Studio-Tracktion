@@ -10,11 +10,9 @@ class Lane final : public juce::Component
 {
 public:
     Lane (EditViewState& v, tracktion::AudioTrack& t, MixerTarget target)
-        : view (v), track (t), kind (target), binding (MixerBinding::capture (t, target)),
-          changes (binding ? resolve (t, target)->getCurve().state : juce::ValueTree(),
-                   [this] { if (isShowing()) repaint(); })
+        : view (v), track (t), kind (target)
     {
-        setTitle (title());
+        choose (ParameterBinding::capture (t, target), target == MixerTarget::volume ? "Volume" : "Pan");
         setWantsKeyboardFocus (true);
     }
 
@@ -33,7 +31,7 @@ public:
         const bool armed = mode != tracktion::AutomationMode::read;
         g.setColour (armed ? colours::record : accent);
         g.setFont (uiFont (13, juce::Font::bold));
-        g.drawText (title() + (armed ? "  " + tracktion::toString (mode) : juce::String ("  ▾")), label.removeFromTop (getHeight() / 2), juce::Justification::centredLeft);
+        g.drawText (caption + (armed ? "  " + tracktion::toString (mode) : juce::String ("  ▾")), label.removeFromTop (getHeight() / 2), juce::Justification::centredLeft);
         g.setColour (colours::secondary);
         g.setFont (uiFont (11));
         g.drawText (p ? (shape == 0 ? "Linear" : shape == 1 ? "Step" : "Smooth") + juce::String (snap ? "   1/16" : "   Free")
@@ -71,7 +69,8 @@ public:
                     c.getBezierEnds (i, a, va, b, vb);
                     line.lineTo (x (tracktion::TimePosition::fromSeconds (a)), y (p->valueRange.convertTo0to1 (va)));
                 }
-                const float k = juce::jlimit (-1.0f, 1.0f, bend * 2);
+                // Match AutomationIterator, which uses the stored bend directly.
+                const float k = bend;
                 const float endX = std::abs (bend) > 0.5f ? x (tracktion::TimePosition::fromSeconds (b)) : x2;
                 const float endY = std::abs (bend) > 0.5f ? y (p->valueRange.convertTo0to1 (vb)) : y2;
                 line.quadraticTo (x1 + (x2-x1)*(1+k)*0.5f, y1 + (y2-y1)*(1-k)*0.5f, endX, endY);
@@ -102,7 +101,7 @@ public:
         drawing = e.mods.isShiftDown();
         if (! selected.isValid() || drawing)
         {
-            if (! putPoint (track, kind, cursor, value (e), shape)) return;
+            if (! putPoint (track, *binding, cursor, value (e), shape)) return;
             selected = c.state.getChild (c.nextIndexAfter (tracktion::TimePosition::fromSeconds (cursor)));
         }
         else track.edit.getUndoManager().beginNewTransaction ("Drag mixer automation");
@@ -121,11 +120,11 @@ public:
         if (drawing)
         {
             if (std::abs (lastX-e.x) < appearance.px (8) || std::abs (time-cursor) < 0.02) return;
-            if (! putPoint (track, kind, time, value (e), shape, false)) return;
+            if (! putPoint (track, *binding, time, value (e), shape, false)) return;
             selected = c.state.getChild (c.nextIndexAfter (tracktion::TimePosition::fromSeconds (time)));
             lastX = e.x;
         }
-        else if (! movePoint (track, kind, i, time, value (e), false)) return;
+        else if (! movePoint (track, *binding, i, time, value (e), false)) return;
         cursor = time;
     }
 
@@ -156,15 +155,28 @@ private:
     EditViewState& view;
     tracktion::AudioTrack& track;
     MixerTarget kind;
-    std::optional<MixerBinding> binding;
-    tracktion::LambdaValueTreeAllEventListener changes;
+    std::optional<ParameterBinding> binding;
+    juce::String caption;
+    std::unique_ptr<tracktion::LambdaValueTreeAllEventListener> changes;
     juce::ValueTree selected;
     double cursor = 0;
     float shape = 0;
     bool snap = true, dragging = false, drawing = false;
     int lastX = 0;
 
-    juce::String title() const { return kind == MixerTarget::volume ? "Volume" : "Pan"; }
+    void choose (std::optional<ParameterBinding> next, const juce::String& name)
+    {
+        changes.reset();
+        binding = next;
+        caption = name;
+        setTitle (name);
+        selected = {};
+        dragging = drawing = false;
+        if (auto* p = parameter())
+            changes = std::make_unique<tracktion::LambdaValueTreeAllEventListener> (p->getCurve().state,
+                [this] { if (isShowing()) repaint(); });
+        repaint();
+    }
     int header() const { return view.showHeaders ? appearance.trackHeader() : 0; }
     int width() const { return juce::jmax (1, getWidth() - header()); }
     int inset() const { return appearance.px (7); }
@@ -184,7 +196,7 @@ private:
     }
     tracktion::AutomatableParameter* parameter() const
     {
-        return binding ? binding->lookup (track.edit) : nullptr;
+        return binding ? binding->onTrack (track) : nullptr;
     }
 
     void menu()
@@ -195,6 +207,23 @@ private:
         m.addItem (2, "Pan", true, mask == 2);
         m.addItem (3, "Volume and Pan", true, mask == 3);
         m.addItem (11, "Hide Track Automation");
+        for (auto* plugin : track.pluginList)
+        {
+            if (! plugin || ! ParameterBinding::supported (*plugin)) continue;
+            juce::PopupMenu sub;
+            for (auto* param : plugin->getAutomatableParameters())
+                if (auto next = ParameterBinding::capture (track, *param))
+                {
+                    const auto label = param->getParameterName();
+                    sub.addItem (label, [safe = SafePointer<Lane> (this), next, label]
+                    {
+                        if (! safe || ! next->onTrack (safe->track)) return;
+                        disarm (safe->track.edit);
+                        safe->choose (next, label);
+                    });
+                }
+            if (sub.getNumItems()) m.addSubMenu (plugin->getName(), sub);
+        }
         m.addSeparator();
         auto* p = parameter();
         const auto current = p ? tracktion::getAutomationMode (*p) : tracktion::AutomationMode::read;
@@ -214,7 +243,7 @@ private:
         m.addItem (9, "Paste Point", view.copiedAutomation.has_value());
         m.addItem (7, "Delete Point", selected.isValid());
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
-                         [safe = SafePointer<Lane> (this)] (int id) { if (safe && id) safe->action (id); });
+                         [safe = SafePointer<Lane> (this)] (int id) { if (safe && id > 0 && id <= 15) safe->action (id); });
     }
 
     void action (int id)
@@ -222,6 +251,11 @@ private:
         if (id <= 3 || id == 11)
         {
             disarm (track.edit);
+            if (auto* parent = getParentComponent())
+                for (auto* child : parent->getChildren())
+                    if (auto* lane = dynamic_cast<Lane*> (child); lane && &lane->track == &track)
+                        lane->choose (ParameterBinding::capture (track, lane->kind),
+                                      lane->kind == MixerTarget::volume ? "Volume" : "Pan");
             view.setLanes (track.itemID, id == 11 ? 0 : id);
             return;
         }
@@ -229,7 +263,7 @@ private:
         {
             using Mode = tracktion::AutomationMode;
             constexpr Mode modes[] { Mode::read, Mode::touch, Mode::latch, Mode::write };
-            if (id == 12 || parameter()) arm (track, kind, modes[id - 12]);
+            if (id == 12 || parameter()) arm (track, binding, modes[id - 12]);
             if (auto* parent = getParentComponent()) parent->repaint();
             return;
         }
@@ -240,7 +274,7 @@ private:
         const int i = c.state.indexOf (selected);
         if (id == 9 && view.copiedAutomation)
         {
-            putPoint (track, kind, cursor, view.copiedAutomation->first, view.copiedAutomation->second);
+            putPoint (track, *binding, cursor, view.copiedAutomation->first, view.copiedAutomation->second);
             return;
         }
         if (id >= 4 && id <= 6)
@@ -251,8 +285,8 @@ private:
         if (i < 0) return;
         const float normal = p->valueRange.convertTo0to1 (c.getPointValue (i));
         if (id == 8) view.copiedAutomation = std::make_pair (normal, c.getPointCurve (i));
-        if (id == 7) deletePoint (track, kind, i);
-        if (id >= 4 && id <= 6) putPoint (track, kind, c.getPointTime (i).inSeconds(), normal, shape);
+        if (id == 7) deletePoint (track, *binding, i);
+        if (id >= 4 && id <= 6) putPoint (track, *binding, c.getPointTime (i).inSeconds(), normal, shape);
     }
 };
 }
