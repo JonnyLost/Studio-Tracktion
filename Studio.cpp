@@ -830,6 +830,10 @@ public:
         regionActions.setTooltip ("Split, duplicate, copy or paste selected arrangement regions");
         regionActions.onClick = [this] { showRegionActions(); };
 
+        addAndMakeVisible (automationButton);
+        automationButton.setTooltip ("Show automation (A). Shift-drag to draw, Alt for free positioning.");
+        automationButton.setTitle ("Show automation");
+        automationButton.onClick = [this] { showAutomation (! automationButton.getToggleState()); };
         addAndMakeVisible (arrangementZoomOut);
         addAndMakeVisible (arrangementZoomIn);
         arrangementZoomOut.setTooltip ("Zoom out in the arrangement timeline");
@@ -1671,6 +1675,15 @@ public:
             else play.onClick();
             return true;
         }
+        if (key.getModifiers().getRawFlags() == 0 && (key.getKeyCode() == 'A' || key.getKeyCode() == 'a')
+            && automationButton.isEnabled())
+        {
+            auto* focus = Component::getCurrentlyFocusedComponent();
+            if (focus && (dynamic_cast<TextEditor*> (focus) || focus->findParentComponentOfClass<TextEditor>()))
+                return false;
+            automationButton.onClick();
+            return true;
+        }
         // Dedicated composition shortcuts, independent of fragile button order.
         const auto mods = key.getModifiers();
         if (mods.isCommandDown() && mods.isShiftDown() && ! mods.isAltDown()
@@ -1966,6 +1979,7 @@ public:
         zoom.setBounds (tools.removeFromRight (m.span (107)).reduced (m.px (2), 0));
         const int zoomButtonWidth = m.span (32);
         arrangementZoomIn.setBounds (tools.removeFromRight (zoomButtonWidth).reduced (m.px (1), 0));
+        automationButton.setBounds (tools.removeFromRight (zoomButtonWidth).reduced (m.px (1), 0));
         arrangementZoomOut.setBounds (tools.removeFromRight (zoomButtonWidth).reduced (m.px (1), 0));
        #if JUCE_MAC
         // Native Track menu contains creation commands; right-click edits a track.
@@ -3062,6 +3076,7 @@ private:
     studio::TransportReadout bars { "Bars / Beats" }, position { "Elapsed" }, tempo { "BPM", true }, meter { "Meter", true };
     ComboBox zoom;
     StringArray trackNames;
+    TextButton automationButton { "A" };
     TextButton arrangementZoomOut { "-" }, arrangementZoomIn { "+" };
     studio::RailButton instrumentsButton { "Instruments", studio::RailIcon::instruments },
                        pictureButton { "Picture", studio::RailIcon::picture },
@@ -4407,6 +4422,15 @@ private:
         return dynamic_cast<te::FolderTrack*> (selection.getSelectedObject (0));
     }
 
+    void showAutomation (bool visible)
+    {
+        if (! editor) return;
+        automationButton.setToggleState (visible, dontSendNotification);
+        auto& view = editor->getEditViewState();
+        view.automationVisible = visible;
+        view.layoutAutomation();
+    }
+
     void sizeEditor()
     {
         if (editor != nullptr)
@@ -4874,6 +4898,14 @@ private:
         const auto id = track.itemID;
         PopupMenu subMenu;
         PopupMenu& tracks = nested ? subMenu : parent;
+        tracks.addItem ("Show Automation Lane", trackMenuAction (id,
+            [] (StudioView& owner, te::AudioTrack& target)
+            {
+                if (! owner.editor) return;
+                owner.showAutomation (true);
+                auto& view = owner.editor->getEditViewState();
+                if (! view.lanesFor (&target)) view.setLanes (target.itemID, 1);
+            }));
         if (studio::findInstrument (track) != nullptr)
         {
             tracks.addItem ("Open Instrument Editor", trackMenuAction (id,
@@ -5174,6 +5206,7 @@ private:
         record.setEnabled (ready && (recording || (transportReady && ! edit->getTransport().looping)));
         record.setToggleState (recording, dontSendNotification);
         zoom.setEnabled (ready);
+        automationButton.setEnabled (ready);
         arrangementZoomOut.setEnabled (ready);
         arrangementZoomIn.setEnabled (ready);
         retryAriaButton.setEnabled (ready && ! recording && ariaReviewPending);
@@ -6878,6 +6911,12 @@ private:
 
         editor = std::make_unique<EditComponent> (*edit, selection);
         auto& view = editor->getEditViewState();
+        view.automationVisible = automationButton.getToggleState();
+        view.layoutAutomation = [this]
+        {
+            sizeEditor();
+            editor->refreshStudioLayout();
+        };
         // The FX menu now lives in the left-hand track header. Retain the
         // actual plug-in chain but reclaim the old Tracktion footer column.
         view.showFooters = false;
@@ -10188,6 +10227,20 @@ int StudioView::runTrackAutomationReview()
     auto* pan = resolve (*track, MixerTarget::pan);
     if (! volume || ! pan || volume == pan || volume->paramID == pan->paramID)
         return fail ("parameter binding");
+    if (! editor) return fail ("arrangement missing");
+    for (int attempt = 0; attempt < 20 && ! editor->isStudioTrackVisible (track->itemID); ++attempt)
+        MessageManager::getInstance()->runDispatchLoopUntil (25);
+    if (! editor->isStudioTrackVisible (track->itemID)) return fail ("missing arrangement row");
+    showAutomation (false);
+    const int collapsed = editor->getStudioContentHeight();
+    automationButton.onClick();
+    const int expanded = editor->getStudioContentHeight();
+    auto& laneView = editor->getEditViewState();
+    laneView.setLanes (track->itemID, 3);
+    if (expanded <= collapsed || editor->getStudioContentHeight() != expanded + studio::automation::Lane::height())
+        return fail ("two automation lanes");
+    showAutomation (false);
+    if (editor->getStudioContentHeight() != collapsed) return fail ("restore row geometry");
     const auto near = [] (float a, float b) { return std::abs (a-b) < 0.001f; };
     if (! putPoint (*track, MixerTarget::volume, 0.0, 0.2f)
         || ! putPoint (*track, MixerTarget::volume, 2.0, 0.8f)

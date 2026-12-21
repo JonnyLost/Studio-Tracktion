@@ -57,7 +57,7 @@ inline constexpr double pointTolerance = 1.0e-9;
 
 // Message-thread editing only. Tracktion owns playback, smoothing and serialization.
 inline bool putPoint (tracktion::AudioTrack& track, MixerTarget target, double seconds,
-                      float normalised, float shape = 0.0f)
+                      float normalised, float shape = 0.0f, bool begin = true)
 {
     if (! validPoint (seconds, normalised) || ! std::isfinite (shape)
         || shape < -1.0f || shape > 1.0f || ! canEdit (track))
@@ -66,7 +66,7 @@ inline bool putPoint (tracktion::AudioTrack& track, MixerTarget target, double s
     if (param == nullptr) return false;
     auto& curve = param->getCurve();
     auto& undo = track.edit.getUndoManager();
-    undo.beginNewTransaction ("Edit mixer automation");
+    if (begin) undo.beginNewTransaction ("Edit mixer automation");
     const auto time = tracktion::TimePosition::fromSeconds (seconds);
     const auto value = param->valueRange.convertFrom0to1 (normalised);
     for (int i = 0; i < curve.getNumPoints(); ++i)
@@ -82,7 +82,7 @@ inline bool putPoint (tracktion::AudioTrack& track, MixerTarget target, double s
 
 // Reject crossings instead of erasing intervening automation or stacking points.
 inline bool movePoint (tracktion::AudioTrack& track, MixerTarget target, int index,
-                       double seconds, float normalised)
+                       double seconds, float normalised, bool begin = true)
 {
     auto* param = resolve (track, target);
     if (! param || ! canEdit (track) || ! validPoint (seconds, normalised)) return false;
@@ -93,7 +93,7 @@ inline bool movePoint (tracktion::AudioTrack& track, MixerTarget target, int ind
             && curve.getPointTime (index + 1).inSeconds() - seconds < pointTolerance))
         return false;
     auto& undo = track.edit.getUndoManager();
-    undo.beginNewTransaction ("Move mixer automation point");
+    if (begin) undo.beginNewTransaction ("Move mixer automation point");
     curve.movePoint (*param, index, tracktion::TimePosition::fromSeconds (seconds),
                      param->valueRange.convertFrom0to1 (normalised), false, &undo);
     return true;

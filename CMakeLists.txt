@@ -83,6 +83,7 @@ string(REPLACE "${track_header_anchor}" [=[    void resized() override;
     void mouseDrag (const MouseEvent&) override;
     void mouseUp (const MouseEvent&) override;
     te::Track* getTrack() const { return track.get(); }
+    std::unique_ptr<Component> volumeLane, panLane;
 
 private:
     std::unique_ptr<Component> lasso;
@@ -113,6 +114,24 @@ string(REPLACE "${studio_view_callbacks_anchor}" [=[    ValueTree state;
     std::function<void (te::EditItemID)> openStudioAudioEditor;
     // Studio-only UI choice; the Tracktion Edit and audio graph are unchanged.
     bool showStudioRoomReturn = false;
+    bool automationVisible = false;
+    std::optional<std::pair<float, float>> copiedAutomation;
+    std::function<void()> layoutAutomation;
+    std::vector<std::pair<te::EditItemID, int>> laneMasks;
+    int lanesFor (te::Track* track) const
+    {
+        if (! automationVisible || ! dynamic_cast<te::AudioTrack*> (track)) return 0;
+        for (auto& entry : laneMasks)
+            if (entry.first == track->itemID) return entry.second;
+        return 1;
+    }
+    void setLanes (te::EditItemID id, int mask)
+    {
+        auto it = std::find_if (laneMasks.begin(), laneMasks.end(), [id] (auto& p) { return p.first == id; });
+        if (it == laneMasks.end()) laneMasks.emplace_back (id, mask);
+        else it->second = mask;
+        if (layoutAutomation) layoutAutomation();
+    }
 };]=] editor_header "${editor_header}")
 set(studio_track_header_controls_anchor [=[    TextButton armButton {"A"}, muteButton {"M"}, soloButton {"S"}, inputButton {"I"};]=])
 string(FIND "${editor_header}" "${studio_track_header_controls_anchor}" studio_track_header_controls_match)
@@ -590,7 +609,7 @@ string(REPLACE "${studio_track_name_anchor}" [=[    if (te::TrackList::isTrack (
             updateMiniControls();
         else if (i == te::IDs::mute)]=] editor "${editor}")
 
-string(PREPEND editor "#include \"StudioUI.h\"\n#include \"StudioInstrumentIcons.h\"\n#include \"MusicalRuler.h\"\n#include \"SpatialRouting.h\"\n")
+string(PREPEND editor "#include \"StudioAutomationLane.h\"\n#include \"StudioUI.h\"\n#include \"StudioInstrumentIcons.h\"\n#include \"MusicalRuler.h\"\n#include \"SpatialRouting.h\"\n")
 # The stock example always replaces clip selection on click. Keep Shift-click
 # additive/toggle selection without modifying the Tracktion checkout itself.
 set(single_clip_selection [=[void ClipComponent::mouseDown (const MouseEvent&)
@@ -631,7 +650,28 @@ string(REPLACE "${studio_height_bounds_anchor}" [=[        const int rowHeight =
         t->setBounds (headerWidth, y, getWidth() - headerWidth - footerWidth, rowHeight);
         f->setBounds (getWidth() - footerWidth, y, footerWidth, rowHeight);
 
-        y += rowHeight + trackGap;]=] editor "${editor}")
+        y += rowHeight;
+        const int lanes = editViewState.lanesFor (t->getTrack());
+        const auto layoutLane = [&] (std::unique_ptr<Component>& lane, int flag, studio::automation::MixerTarget target)
+        {
+            if ((lanes & flag) == 0)
+            {
+                if (lane) lane->setVisible (false);
+                return;
+            }
+            if (! lane)
+            {
+                lane = std::make_unique<studio::automation::Lane> (editViewState, *static_cast<te::AudioTrack*> (t->getTrack()), target);
+                addChildComponent (*lane, 0);
+            }
+            lane->setVisible (true);
+            lane->setBounds (0, y, getWidth() - footerWidth, studio::automation::Lane::height());
+            lane->repaint();
+            y += lane->getHeight();
+        };
+        layoutLane (t->volumeLane, 1, studio::automation::MixerTarget::volume);
+        layoutLane (t->panLane, 2, studio::automation::MixerTarget::pan);
+        y += trackGap;]=] editor "${editor}")
 
 set(studio_height_method_anchor [=[void EditComponent::resized()
 {]=])
@@ -649,6 +689,8 @@ string(REPLACE "${studio_height_method_anchor}" [=[int EditComponent::getStudioC
         total += t != nullptr && t->state.hasProperty ("studioTrackHeight")
             ? metrics.px (juce::jlimit (36, 300, (int) t->state.getProperty ("studioTrackHeight")))
             : metrics.trackHeight();
+        const int lanes = editViewState.lanesFor (row->getTrack());
+        total += ((lanes & 1) + ((lanes >> 1) & 1)) * studio::automation::Lane::height();
         total += metrics.trackGap();
     }
     return total;
