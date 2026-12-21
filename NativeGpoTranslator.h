@@ -422,7 +422,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
         XmlElement report(gos?"STUDIO_GOS4_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.gosPilot?"GOS4.5 seven-program pilot":gos?"GOS4.6 full Standard bank review":"Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.1"):gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.2"):gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
         report.setAttribute("sourceRoot",in.installation.getFullPathName());report.setAttribute("wavRoot",in.wavs.getFullPathName());
         report.setAttribute("bankCount",summary.banks);report.setAttribute("programCount",summary.programs);
         if(gos){report.setAttribute("bankProgramCount",bankProgramCount);report.setAttribute("pilot",in.gosPilot);}
@@ -513,6 +513,39 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 recovery.mergeCompleteSequenceScopes=gosDetache||denseKS||(nl744&&(
                     definitionHash=="4d0fea9a4bea62bbaa2812b94ee3faff7e2262690c40b48c063e3c4992d4cc45"
                     ||definitionHash=="d49cfd0e4ce20061c6c90139be1699d9226e188285baffe482a0e307fcb2bf29"));
+                // GOS4.6.2: exact reviewed definitions contain sampleless C4
+                // placeholders and lose the shared 32-voice global on later masters.
+                const bool gosCresc=gos&&allowReviewCandidates
+                    &&p.bankHash=="a5b94783c7459c9925f9d95ef2017773a2f6320920f31a932ba55d8c2012d1d0"
+                    &&((definitionHash=="c050ff7d341b54cc263b36825e3d8d6abbc34cacbb29e51c5979c0888f8c00d8"&&p.entry.name=="Full Strings/Full Strings Long/Full Strings Cresc-Dim")
+                    ||(definitionHash=="1acacbeae59a1abfd6b3359ce39c5893aecd30c1ecb36d2e76ed719d6d7ef545"&&p.entry.name=="Full Strings/Full Strings Long/Full Strings Cresc-Dim Sordino")
+                    ||(definitionHash=="728af84f01174a0db220d948db02396207e61576dc3f2e56d70077d169ef2630"&&p.entry.name=="Full Strings/Full Strings Long/Full Strings Cresc-Dim Huge"));
+                if(gosCresc){
+                    recovery.reviewSourceRepair=[&](sfz::Document& d)->Result{
+                        try{
+                            const auto control=recovery.resolveDefinition(in.installation.getChildFile("Instruments/Include/basic_template_controls.sfz"));
+                            require(studio::recovery::checksum(control,cancelled)=="d92492991db6b121ddeda7ce18f1cae3797ae45cf545f57872913d3deb8d4e60","GOS control template differs from reviewed source.");
+                            const bool huge=p.entry.name=="Full Strings/Full Strings Long/Full Strings Cresc-Dim Huge";
+                            require(d.regions.size()==(huge?91u:54u),"Unexpected GOS Cresc-Dim region count.");
+                            std::size_t placeholders=0;
+                            for(auto& region:d.regions){
+                                auto& o=region.ops;
+                                if(!o.count("sample")){
+                                    require(o.count("key")&&sfz::integer(o.at("key"))==60,"Unexpected sampleless GOS region.");
+                                    ++placeholders;
+                                }
+                                require(!o.count("group")||sfz::integer(o.at("group"))==0,"Unexpected GOS polyphony group.");
+                                require(!o.count("polyphony")||sfz::integer(o.at("polyphony"))==32,"Unexpected GOS voice limit.");
+                                o["polyphony"]="32";
+                            }
+                            require(placeholders==(huge?2u:1u),"Unexpected GOS placeholder count.");
+                            d.regions.erase(std::remove_if(d.regions.begin(),d.regions.end(),[](const sfz::Region& region){return !region.ops.count("sample");}),d.regions.end());
+                            d.warnings.insert("GOS4.6.2 review: shared 32-voice limit applied uniformly; original sampleless MIDI 60 placeholders excluded, no replacement recording inferred. Check range, layering and voice stealing against ARIA.");
+                            row->setAttribute("sourceRepair","GOS4.6.2: uniform 32 voices; excluded "+String(static_cast<int>(placeholders))+" authored sampleless placeholders; review only");
+                            return Result::ok();
+                        }catch(const std::exception& e){return Result::fail(String(e.what()));}
+                    };
+                }
                 const bool organEffect=nl744&&definitionHash=="749a49240697f3f85f3f5315c0a1145c9aba1a724340bfb0c4036844dfe8bd95"
                     &&p.entry.name=="Standard/06 Pipe Organ/Full Organ 2"&&!macros.count("$custom_effect");
                 if(organEffect){
