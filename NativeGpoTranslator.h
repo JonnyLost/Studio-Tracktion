@@ -422,7 +422,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
         XmlElement report(gos?"STUDIO_GOS4_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.gosPilot?"GOS4.5 seven-program pilot":gos?"GOS4.6 full Standard bank review":"Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.3"):gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.4"):gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
         report.setAttribute("sourceRoot",in.installation.getFullPathName());report.setAttribute("wavRoot",in.wavs.getFullPathName());
         report.setAttribute("bankCount",summary.banks);report.setAttribute("programCount",summary.programs);
         if(gos){report.setAttribute("bankProgramCount",bankProgramCount);report.setAttribute("pilot",in.gosPilot);}
@@ -531,7 +531,13 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                             for(auto& region:d.regions){
                                 auto& o=region.ops;
                                 if(!o.count("sample")){
-                                    require(o.count("key")&&sfz::integer(o.at("key"))==60,"Unexpected sampleless GOS region.");
+                                    // The SFZ parser expands key into three inherited opcodes.
+                                    for(const auto* field:{"lokey","hikey","pitch_keycenter"})
+                                        require(o.count(field)&&sfz::note(o.at(field))==60,"Unexpected sampleless GOS region.");
+                                    require(o.count("offset")&&sfz::integer(o.at("offset"))==2000
+                                        &&o.count("lovel")&&sfz::integer(o.at("lovel"))==1
+                                        &&o.count("hivel")&&sfz::integer(o.at("hivel"))==127,
+                                        "Unexpected sampleless GOS placeholder parameters.");
                                     ++placeholders;
                                 }
                                 require(!o.count("group")||sfz::integer(o.at("group"))==0,"Unexpected GOS polyphony group.");
@@ -540,8 +546,8 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                             }
                             require(placeholders==(huge?2u:1u),"Unexpected GOS placeholder count.");
                             d.regions.erase(std::remove_if(d.regions.begin(),d.regions.end(),[](const sfz::Region& region){return !region.ops.count("sample");}),d.regions.end());
-                            d.warnings.insert("GOS4.6.2 review: shared 32-voice limit applied uniformly; original sampleless MIDI 60 placeholders excluded, no replacement recording inferred. Check range, layering and voice stealing against ARIA.");
-                            row->setAttribute("sourceRepair","GOS4.6.2: uniform 32 voices; excluded "+String(static_cast<int>(placeholders))+" authored sampleless placeholders; review only");
+                            d.warnings.insert("GOS4.6.4 review: shared 32-voice limit applied uniformly; original sampleless MIDI 60 placeholders excluded, no replacement recording inferred. Check range, layering and voice stealing against ARIA.");
+                            row->setAttribute("sourceRepair","GOS4.6.4: uniform 32 voices; excluded "+String(static_cast<int>(placeholders))+" authored sampleless placeholders; review only");
                             return Result::ok();
                         }catch(const std::exception& e){return Result::fail(String(e.what()));}
                     };
