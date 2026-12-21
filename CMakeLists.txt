@@ -116,6 +116,7 @@ string(REPLACE "${studio_view_callbacks_anchor}" [=[    ValueTree state;
     // Studio-only UI choice; the Tracktion Edit and audio graph are unchanged.
     bool showStudioRoomReturn = false;
     bool automationVisible = false;
+    bool advancedAutomation = false;
     std::optional<std::pair<float, float>> copiedAutomation;
     std::function<void()> layoutAutomation;
     std::vector<std::pair<te::EditItemID, int>> laneMasks;

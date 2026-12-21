@@ -31,7 +31,7 @@ public:
         const bool armed = mode != tracktion::AutomationMode::read;
         g.setColour (armed ? colours::record : accent);
         g.setFont (uiFont (13, juce::Font::bold));
-        g.drawText (caption + (armed ? "  " + tracktion::toString (mode) : juce::String ("  ▾")), label.removeFromTop (getHeight() / 2), juce::Justification::centredLeft);
+        g.drawText ((armed ? tracktion::toString (mode).toUpperCase() + "  " : juce::String()) + caption + "  ▾", label.removeFromTop (getHeight() / 2), juce::Justification::centredLeft);
         g.setColour (colours::secondary);
         g.setFont (uiFont (11));
         g.drawText (p ? (shape == 0 ? "Linear" : shape == 1 ? "Step" : "Smooth") + juce::String (snap ? "   1/16" : "   Free")
@@ -207,33 +207,37 @@ private:
         m.addItem (2, "Pan", true, mask == 2);
         m.addItem (3, "Volume and Pan", true, mask == 3);
         m.addItem (11, "Hide Track Automation");
-        for (auto* plugin : track.pluginList)
+        m.addItem (16, view.advancedAutomation ? "Switch to Simple Mode" : "Switch to Advanced Mode");
+        if (view.advancedAutomation)
         {
-            if (! plugin || ! ParameterBinding::supported (*plugin)) continue;
-            juce::PopupMenu sub;
-            for (auto* param : plugin->getAutomatableParameters())
-                if (auto next = ParameterBinding::capture (track, *param))
-                {
-                    const auto label = param->getParameterName();
-                    sub.addItem (label, [safe = SafePointer<Lane> (this), next, label]
+            for (auto* plugin : track.pluginList)
+            {
+                if (! plugin || ! ParameterBinding::supported (*plugin)) continue;
+                juce::PopupMenu sub;
+                for (auto* param : plugin->getAutomatableParameters())
+                    if (auto next = ParameterBinding::capture (track, *param))
                     {
-                        if (! safe || ! next->onTrack (safe->track)) return;
-                        disarm (safe->track.edit);
-                        safe->choose (next, label);
-                    });
-                }
-            if (sub.getNumItems()) m.addSubMenu (plugin->getName(), sub);
+                        const auto label = param->getParameterName();
+                        sub.addItem (label, [safe = SafePointer<Lane> (this), next, label]
+                        {
+                            if (! safe || ! next->onTrack (safe->track)) return;
+                            disarm (safe->track.edit);
+                            safe->choose (next, label);
+                        });
+                    }
+                if (sub.getNumItems()) m.addSubMenu (plugin->getName(), sub);
+            }
+            m.addSeparator();
+            auto* p = parameter();
+            const auto current = p ? tracktion::getAutomationMode (*p) : tracktion::AutomationMode::read;
+            const bool ready = p && ! track.edit.getTransport().isPlaying() && canEdit (track);
+            m.addSectionHeader ("Recording • one lane at a time");
+            m.addItem (12, "Read / Disarm All", true, current == tracktion::AutomationMode::read);
+            m.addItem (13, "Touch", ready, current == tracktion::AutomationMode::touch);
+            m.addItem (14, "Latch", ready, current == tracktion::AutomationMode::latch);
+            m.addItem (15, "Write • overwrite on playback", ready, current == tracktion::AutomationMode::write);
+            m.addSeparator();
         }
-        m.addSeparator();
-        auto* p = parameter();
-        const auto current = p ? tracktion::getAutomationMode (*p) : tracktion::AutomationMode::read;
-        const bool ready = p && ! track.edit.getTransport().isPlaying() && canEdit (track);
-        m.addSectionHeader ("Recording • one lane at a time");
-        m.addItem (12, "Read / Disarm All", true, current == tracktion::AutomationMode::read);
-        m.addItem (13, "Touch", ready, current == tracktion::AutomationMode::touch);
-        m.addItem (14, "Latch", ready, current == tracktion::AutomationMode::latch);
-        m.addItem (15, "Write • overwrite on playback", ready, current == tracktion::AutomationMode::write);
-        m.addSeparator();
         m.addItem (4, "Linear", true, shape == 0);
         m.addItem (5, "Smooth", true, shape == 0.4f);
         m.addItem (6, "Step", true, shape == 1);
@@ -243,11 +247,18 @@ private:
         m.addItem (9, "Paste Point", view.copiedAutomation.has_value());
         m.addItem (7, "Delete Point", selected.isValid());
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
-                         [safe = SafePointer<Lane> (this)] (int id) { if (safe && id > 0 && id <= 15) safe->action (id); });
+                         [safe = SafePointer<Lane> (this)] (int id) { if (safe && id > 0 && id <= 16) safe->action (id); });
     }
 
     void action (int id)
     {
+        if (id == 16)
+        {
+            view.advancedAutomation = ! view.advancedAutomation;
+            if (! view.advancedAutomation) disarm (track.edit);
+            if (auto* parent = getParentComponent()) parent->repaint();
+            return;
+        }
         if (id <= 3 || id == 11)
         {
             disarm (track.edit);

@@ -4,7 +4,7 @@ Development branch `feature/studio-native-track-automation` starts from Unified 
 
 ## Editing
 
-Press **A** outside text entry or click **A** beside timeline zoom. The track menu also offers **Show Automation Lane**. A lane starts with mixer volume. Click its label to choose pan, both lanes, a supported insert parameter or a send. An insert replaces the display of that lane. Switching the display leaves the previous curve in its native plug-in.
+Press **A** outside text entry or click **A** beside timeline zoom. The track menu also offers **Show Automation Lane**. A lane starts with mixer volume. Click its label for pan or both lanes. Choose **Switch to Advanced Mode** for recording, supported inserts and send gain. Returning to Simple Mode disarms writing. An insert replaces the display of that lane. Switching the display leaves the previous curve in its native plug-in.
 
 - Click to insert, drag a point to move it, or select it and press Delete. Moving past another point is rejected. Shift-drag draws a stroke. Alt temporarily bypasses sixteenth-note snapping.
 - Right-click a point to change its outgoing segment to Linear, Smooth or Step. Right-click empty space to choose the shape for new points.
@@ -29,4 +29,4 @@ The pinned engine uses track-wide Write and normally changes that track to Latch
 
 Run the full Intel and Linux workflows. For a focused run use `ctest --test-dir build -R '^StudioTrackAutomation$' --output-on-failure -V` under a display server. The regression exercises real mixer curves, undo, saved projects, tempo change, offline stereo output, hosted transport, recording, FX replacement and MIDI independence. The stream probe measures 192 Tracktion iterators at 256 points each over 4096 simulated 256-sample blocks at 48 kHz. Peak resident memory is the process high-water mark before and after allocation. It can stay flat after earlier allocations. This does not measure a loaded orchestral project.
 
-Outstanding work includes physical controller tests, audible smoothing and bypass evaluation, project-scale profiling, additional tempo maps, AU migration, master and group lanes, mute, acoustic controls, advanced instrument adapters, and separate Simple and Advanced presentations. Validate scaling and compact layouts on hardware. Review the latest CI logs before treating any milestone as verified.
+Outstanding work includes physical controller tests, audible smoothing and bypass evaluation, project-scale profiling, additional tempo maps, AU migration, master and group lanes, mute, acoustic controls, and advanced instrument adapters. Validate scaling and compact layouts on hardware. Review the latest CI logs before treating any milestone as verified.
