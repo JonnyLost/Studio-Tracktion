@@ -2,6 +2,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include <cmath>
+#include <optional>
 
 namespace studio::automation
 {
@@ -17,14 +18,49 @@ inline tracktion::AutomatableParameter* resolve (tracktion::AudioTrack& track, M
     return nullptr;
 }
 
+// Scoped to one project. A replacement mixer must never inherit a stale gesture.
+struct MixerBinding
+{
+    tracktion::EditItemID trackID, pluginID;
+    MixerTarget target;
+    juce::String parameterID;
+
+    static std::optional<MixerBinding> capture (tracktion::AudioTrack& track, MixerTarget target)
+    {
+        if (auto* parameter = resolve (track, target))
+            return MixerBinding { track.itemID, track.getVolumePlugin()->itemID, target, parameter->paramID };
+        return {};
+    }
+
+    tracktion::AutomatableParameter* lookup (tracktion::Edit& edit) const
+    {
+        if (auto* track = dynamic_cast<tracktion::AudioTrack*> (tracktion::findTrackForID (edit, trackID)))
+            if (auto* plugin = track->getVolumePlugin(); plugin && plugin->itemID == pluginID)
+                if (auto* parameter = resolve (*track, target); parameter && parameter->paramID == parameterID)
+                    return parameter;
+        return nullptr;
+    }
+};
+
+inline bool canEdit (tracktion::AudioTrack& track)
+{
+    return ! track.isFrozen (tracktion::Track::anyFreeze) && ! track.edit.getTransport().isRecording();
+}
+
+inline bool validPoint (double seconds, float normalised)
+{
+    return std::isfinite (seconds) && seconds >= 0.0 && std::isfinite (normalised)
+        && normalised >= 0.0f && normalised <= 1.0f;
+}
+
+inline constexpr double pointTolerance = 1.0e-9;
+
 // Message-thread editing only. Tracktion owns playback, smoothing and serialization.
 inline bool putPoint (tracktion::AudioTrack& track, MixerTarget target, double seconds,
                       float normalised, float shape = 0.0f)
 {
-    if (! std::isfinite (seconds) || seconds < 0.0 || ! std::isfinite (normalised)
-        || normalised < 0.0f || normalised > 1.0f || ! std::isfinite (shape)
-        || shape < -1.0f || shape > 1.0f || track.isFrozen (tracktion::Track::anyFreeze)
-        || track.edit.getTransport().isRecording())
+    if (! validPoint (seconds, normalised) || ! std::isfinite (shape)
+        || shape < -1.0f || shape > 1.0f || ! canEdit (track))
         return false;
     auto* param = resolve (track, target);
     if (param == nullptr) return false;
@@ -34,13 +70,43 @@ inline bool putPoint (tracktion::AudioTrack& track, MixerTarget target, double s
     const auto time = tracktion::TimePosition::fromSeconds (seconds);
     const auto value = param->valueRange.convertFrom0to1 (normalised);
     for (int i = 0; i < curve.getNumPoints(); ++i)
-        if (std::abs (curve.getPointTime (i).inSeconds() - seconds) < 1.0e-9)
+        if (std::abs (curve.getPointTime (i).inSeconds() - seconds) < pointTolerance)
         {
             curve.setPointValue (i, value, &undo);
             curve.setCurveValue (i, shape, &undo);
             return true;
         }
     curve.addPoint (time, value, shape, &undo);
+    return true;
+}
+
+// Reject crossings instead of erasing intervening automation or stacking points.
+inline bool movePoint (tracktion::AudioTrack& track, MixerTarget target, int index,
+                       double seconds, float normalised)
+{
+    auto* param = resolve (track, target);
+    if (! param || ! canEdit (track) || ! validPoint (seconds, normalised)) return false;
+    auto& curve = param->getCurve();
+    if (! juce::isPositiveAndBelow (index, curve.getNumPoints())
+        || (index > 0 && seconds - curve.getPointTime (index - 1).inSeconds() < pointTolerance)
+        || (index + 1 < curve.getNumPoints()
+            && curve.getPointTime (index + 1).inSeconds() - seconds < pointTolerance))
+        return false;
+    auto& undo = track.edit.getUndoManager();
+    undo.beginNewTransaction ("Move mixer automation point");
+    curve.movePoint (*param, index, tracktion::TimePosition::fromSeconds (seconds),
+                     param->valueRange.convertFrom0to1 (normalised), false, &undo);
+    return true;
+}
+
+inline bool deletePoint (tracktion::AudioTrack& track, MixerTarget target, int index)
+{
+    auto* param = resolve (track, target);
+    if (! param || ! canEdit (track) || ! juce::isPositiveAndBelow (index, param->getCurve().getNumPoints()))
+        return false;
+    auto& undo = track.edit.getUndoManager();
+    undo.beginNewTransaction ("Delete mixer automation point");
+    param->getCurve().removePoint (index, &undo);
     return true;
 }
 }

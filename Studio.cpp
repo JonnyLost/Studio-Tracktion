@@ -10209,6 +10209,33 @@ int StudioView::runTrackAutomationReview()
     if (! undo.undo() || ! near (pc.getPointValue (1), 1.0f)
         || ! undo.redo() || ! near (pc.getPointValue (1), 0.5f))
         return fail ("undo redo");
+    const auto binding = studio::automation::MixerBinding::capture (*track, MixerTarget::pan);
+    if (! binding || binding->lookup (*edit) != pan) return fail ("capture mixer identity");
+    auto stale = *binding;
+    stale.parameterID = volume->paramID;
+    if (stale.lookup (*edit)) return fail ("unrelated parameter accepted");
+
+    using studio::automation::movePoint;
+    using studio::automation::deletePoint;
+    if (putPoint (*track, MixerTarget::pan, 1, 1.1f)
+        || putPoint (*track, MixerTarget::pan, 1, 0.5f, -1.1f)
+        || ! putPoint (*track, MixerTarget::pan, 1, 0.5f, 0.4f)
+        || movePoint (*track, MixerTarget::pan, 1, 2, 0.5f)
+        || ! movePoint (*track, MixerTarget::pan, 1, 0.75, 0.6f)
+        || pc.getPointTime (1) != 0.75_tp || ! near (pc.getPointValue (1), 0.2f)
+        || ! near (pc.getPointCurve (1), 0.4f)
+        || deletePoint (*track, MixerTarget::pan, -1)
+        || ! deletePoint (*track, MixerTarget::pan, 1)
+        || pc.getNumPoints() != 2 || ! undo.undo() || pc.getNumPoints() != 3
+        || ! undo.redo() || pc.getNumPoints() != 2)
+        return fail ("move, delete and restore");
+    if (! putPoint (*track, MixerTarget::volume, 0, 0.2f, 0.4f)
+        || ! (vc.getValueAt (mid, 0.0f) > 0.2f && vc.getValueAt (mid, 0.0f) < 0.5f)
+        || ! putPoint (*track, MixerTarget::volume, 0, 0.2f, 1.0f)
+        || ! near (vc.getValueAt (1.99_tp, 0.0f), 0.2f)
+        || ! near (vc.getValueAt (2.01_tp, 0.0f), 0.8f)
+        || ! putPoint (*track, MixerTarget::volume, 0, 0.2f))
+        return fail ("smooth and stepped interpolation");
     if (! te::EditFileOperations (*edit).writeToFile (fixture.getFile(), false))
         return fail ("save");
     loadProject (fixture.getFile(), false);
@@ -10222,6 +10249,69 @@ int StudioView::runTrackAutomationReview()
         || ! near (volume->getCurve().getValueAt (mid, 0.0f), 0.5f)
         || ! near (pan->getCurve().getPointValue (1), 0.5f))
         return fail ("persistent curves");
+    if (binding->lookup (*edit) != pan) return fail ("mixer identity after reopen");
+    auto& sequence = edit->tempoSequence;
+    const auto beat = sequence.toBeats (2_tp);
+    const auto start = sequence.toBeats (0_tp);
+    const double bpm = sequence.getTempoAt (start).getBpm();
+    if (! studio::setTempoEvent (*edit, start, bpm > 100 ? 80 : 120))
+        return fail ("change tempo");
+    const auto remapped = sequence.toTime (beat).inSeconds();
+    if (std::abs (remapped - 2.0) < 0.01
+        || std::abs (volume->getCurve().getPointTime (1).inSeconds() - remapped) > 1e-6
+        || std::abs (pan->getCurve().getPointTime (1).inSeconds() - remapped) > 1e-6)
+        return fail ("tempo remapping");
+
+    // Separate dry track, with wide plateaus clear of the native smoothing ramps.
+    TemporaryFile source (".wav"), output (".wav");
+    WavAudioFormat wav;
+    {
+        std::unique_ptr<OutputStream> stream = source.getFile().createOutputStream();
+        auto writer = wav.createWriterFor (stream, AudioFormatWriterOptions().withSampleRate (48000)
+                                                 .withNumChannels (1).withBitsPerSample (16));
+        AudioBuffer<float> tone (1, 144000);
+        for (int i = 0; i < tone.getNumSamples(); ++i)
+            tone.setSample (0, i, 0.25f * std::sin (MathConstants<float>::twoPi * i / 120.0f));
+        if (! writer || ! writer->writeFromAudioSampleBuffer (tone, 0, tone.getNumSamples()))
+            return fail ("write tone");
+    }
+    auto dry = edit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr);
+    if (! dry || ! dry->insertWaveClip ("Tone", source.getFile(), { { 0_tp, 3_tp }, {} }, false)
+        || ! putPoint (*dry, MixerTarget::pan, 0, 0, 1)
+        || ! putPoint (*dry, MixerTarget::pan, 1, 1)
+        || ! putPoint (*dry, MixerTarget::volume, 0, 0.75f, 1)
+        || ! putPoint (*dry, MixerTarget::volume, 2, 0))
+        return fail ("prepare automated tone");
+    // The synchronous fixture does not pump Tracktion's deferred stream update.
+    auto* dryPan = resolve (*dry, MixerTarget::pan);
+    dryPan->updateStream();
+    resolve (*dry, MixerTarget::volume)->updateStream();
+    for (auto position : { 1.5_tp, 0.5_tp, 1.5_tp, 0.5_tp })
+    {
+        dryPan->updateFromAutomationSources (position);
+        if (! near (dryPan->getCurrentValue(), position < 1_tp ? -1.0f : 1.0f))
+            return fail ("automation stream repositioning");
+    }
+    BigInteger mask;
+    mask.setBit (te::getAllTracks (*edit).indexOf (dry.get()));
+    if (! te::Renderer::renderToFile ("Automation", output.getFile(), *edit, { 0_tp, 3_tp },
+                                      mask, true, false, {}, false))
+        return fail ("offline render");
+    std::unique_ptr<AudioFormatReader> reader (wav.createReaderFor (output.getFile().createInputStream().release(), true));
+    if (! reader || reader->numChannels != 2 || reader->lengthInSamples < reader->sampleRate * 2.8)
+        return fail ("stereo render format");
+    AudioBuffer<float> samples (2, 4096);
+    for (int section = 0; section < 3; ++section)
+    {
+        if (! reader->read (&samples, 0, 4096, juce::roundToInt ((section + 0.5) * reader->sampleRate), true, true))
+            return fail ("read render");
+        for (int channel = 0; channel < 2; ++channel)
+        {
+            const auto rms = samples.getRMSLevel (channel, 0, 4096);
+            if (! std::isfinite (rms) || (channel == section ? rms < 0.01f : rms > 0.001f))
+                return fail ("expected left, right, then silence");
+        }
+    }
     std::puts ("Native mixer automation binding, interpolation, undo and persistence passed.");
     return 0;
 }
