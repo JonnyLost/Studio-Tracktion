@@ -432,7 +432,8 @@ void ImportWindow::chooseNativeAssembly()
     if(task||chooser)return;
     choosePath("Choose the successful review's Translation Report.xml",false,[this](File selectedReport){
         String description;
-        const auto preflight=nativeLibrary::preflightReport(selectedReport,description);
+        bool isGos=false;
+        const auto preflight=nativeLibrary::preflightReport(selectedReport,description,&isGos);
         if(preflight.failed()){
             status.setText("Review report rejected before assembly.",dontSendNotification);
             results.setText(preflight.getErrorMessage(),false);refreshButtons();return;
@@ -440,8 +441,8 @@ void ImportWindow::chooseNativeAssembly()
         const auto review=selectedReport.getParentDirectory();
         status.setText("Review accepted. Choose the verified sample folder.",dontSendNotification);
         results.setText(description,false);
-        choosePath("Choose recovered or converted WAV folder",true,[this,review,selectedReport](File wavs){
-            choosePath("Choose the verified Sample Conversion JSON",false,[this,review,selectedReport,wavs](File conversion){
+        choosePath(isGos?"Choose original GOS_Samples folder":"Choose recovered or converted WAV folder",true,[this,review,selectedReport,isGos](File wavs){
+            const auto chooseDestination=[this,review,selectedReport,wavs](File conversion){
                 choosePath("Choose a separate parent folder for the native library",true,[this,review,selectedReport,wavs,conversion](File destination){
                     if(task)return;
                     inventory={};instruments.clear(dontSendNotification);report=File();results.clear();
@@ -456,7 +457,7 @@ void ImportWindow::chooseNativeAssembly()
                         {
                             job->report=summary.root.getChildFile("Library.xml");
                             job->installed.add(summary.root.getFullPathName()
-                                +"\n"+String(summary.programs)+" instruments | "+String(summary.regions)+" regions | "+String(summary.sourceRecordings)+" recording paths | "+String(summary.recordings)+" unique WAV contents"
+                                +"\n"+String(summary.programs)+" instruments | "+String(summary.regions)+" regions | "+String(summary.sourceRecordings)+" recording paths | "+String(summary.recordings)+" stored WAV files"
                                 +"\nRecording pool: "+String(summary.after)+" bytes | Savings: "+String(summary.before-summary.after)+" bytes"
                                 +"\nTotal library: "+String(summary.packageBytes)+" bytes"
                                 +"\nElapsed: "+String((Time::getMillisecondCounterHiRes()-start)*.001,1)+" seconds"
@@ -467,7 +468,9 @@ void ImportWindow::chooseNativeAssembly()
                     status.setText("Validating Standard review and recording inventory…",dontSendNotification);
                     refreshButtons();startTimer(100);
                 });
-            });
+            };
+            if(isGos)chooseDestination(File());
+            else choosePath("Choose the verified Sample Conversion JSON",false,chooseDestination);
         });
     });
 }
@@ -809,3 +812,4 @@ void ImportWindow::refreshButtons()
         [allowPartial] (const auto& definition) { return canConvert (definition.compatibility, allowPartial); }));
 }
 }
+

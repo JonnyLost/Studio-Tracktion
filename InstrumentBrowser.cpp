@@ -74,6 +74,7 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
     libraryView.addSeparator();
     libraryView.addItem ("GPO4 Standard", 6);
     libraryView.addItem ("GPO5 Standard", 7);
+    libraryView.addItem ("Garritan Orchestral Strings (GOS)", 10);
     libraryView.addItem ("Other Native Libraries", 8);
     libraryView.addItem ("All Native Versions", 9);
     libraryView.setSelectedId (1, dontSendNotification);
@@ -99,7 +100,7 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
         }
         const int id=libraryView.getSelectedId();
         nativeOnly=id==1||id>=6;
-        packageFilter=id==6?String(nativeLibrary::gpo4.id):id==7?String(nativeLibrary::gpo5.id):id==8?String("other"):id==9?String("allVersions"):String();
+        packageFilter=id==6?String(nativeLibrary::gpo4.id):id==7?String(nativeLibrary::gpo5.id):id==8?String("other"):id==9?String("allVersions"):id==10?String(nativeLibrary::gos.id):String();
         collection=id==2?Collection::appleSounds:id==3?Collection::appleEffects:Collection::instruments;
         // Preserve family/type filters inside each collection where possible.
         family = "All Instruments";
@@ -236,6 +237,7 @@ int InstrumentBrowser::librarySelectionId() const
     if(collection!=Collection::instruments)return static_cast<int>(collection)+1;
     if(packageFilter==nativeLibrary::gpo4.id)return 6;
     if(packageFilter==nativeLibrary::gpo5.id)return 7;
+    if(packageFilter==nativeLibrary::gos.id)return 10;
     if(packageFilter=="other")return 8;
     if(packageFilter=="allVersions")return 9;
     return nativeOnly?1:5;
@@ -243,7 +245,7 @@ int InstrumentBrowser::librarySelectionId() const
 bool InstrumentBrowser::matchesPackage(const Entry& e) const
 {
     if(packageFilter.isEmpty()||packageFilter=="allVersions")return true;
-    if(packageFilter=="other")return e.packageId.isNotEmpty()&&e.packageId!=nativeLibrary::gpo4.id&&e.packageId!=nativeLibrary::gpo5.id;
+    if(packageFilter=="other")return e.packageId.isNotEmpty()&&e.packageId!=nativeLibrary::gpo4.id&&e.packageId!=nativeLibrary::gpo5.id&&e.packageId!=nativeLibrary::gos.id;
     return e.packageId==packageFilter;
 }
 void InstrumentBrowser::rebuildCatalog()
@@ -427,6 +429,8 @@ void InstrumentBrowser::rebuildCatalog()
                 auto& added=entries.back();
                 added.packageId=instrument.packageId;added.libraryLabel=library::packageLabel(instrument.packageId);
                 added.vendor=added.libraryLabel+" | "+instrument.hierarchy;
+                if(packageFilter==nativeLibrary::gos.id&&instrument.packageId==nativeLibrary::gos.id)
+                    added.family=instrument.hierarchy.upToFirstOccurrenceOf("/",false,false);
                 if(instrument.available)
                     added.comparisonKey=library::nativeDuplicateKey(instrument.comparisonSignature,instrument.name,instrument.family);
             }
@@ -911,3 +915,4 @@ void InstrumentBrowser::paint (Graphics& g)
     }
 }
 }
+

@@ -130,3 +130,25 @@ GOS-only control note_offset and octave_offset shift mapped low/high/root togeth
 ## GOS4.6 full Standard bank review
 
 Choose GOS — full Standard bank in the native translator, then the installation root, original GOS_Samples root, and separate output parent. Generate full review presets (or strict mappings only). The existing full-bank translation path processes every distinct registered program; the seven-program pilot remains available. Reports retain per-program compatibility, verified recordings, blocked reasons, cancellation counts and pending-owner audition status. Full reviews remain unregistered; no sample assembly or fidelity certification is implied. The owner bank is expected to contain 261 distinct programs. Review the actual report before proceeding to GOS5.
+
+
+## GOS7 / GOS8 — portable library and Studio registration
+
+Use **Assemble GPO4 / GPO5 / GOS Library** in Instrument Importer.
+Select the successful GOS4.6.4 Translation Report.xml beside its original
+review presets, the original GOS_Samples directory, then an empty separate
+parent folder. No conversion JSON is required. The accepted report contains
+261 instruments, 13,765 regions, and 7,262 original recording paths.
+Assembly verifies the bank identity, candidate checksums and WAV provenance,
+including the eight IEEE float recordings, and rewrites only sample paths
+and package identity for portable use. Each distinct original recording path
+gets its own checksum-verified WAV file; content deduplication is deferred.
+The original sources and review presets are not changed.
+
+Register the resulting Garritan Orchestral Strings folder using **Add folder**
+in Sample Library Manager. Studio's Instrument Browser has a dedicated
+Garritan Orchestral Strings (GOS) source with the authored bank hierarchy.
+Existing project relocation and sampler loading paths are used. The library
+is explicitly pending musical review; no sampler DSP changes or ARIA fidelity
+certification are included. GPO4/GPO5 retain their existing receipt and
+content-deduplication workflows.

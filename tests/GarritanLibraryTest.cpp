@@ -707,6 +707,56 @@ int runLibraryTest()
             ||std::abs(zone.mapping.sample->left.front()-0.25f)>0.0001f)
             return fail("GOS4.3 reopened decoded sample, length, rate or signal");
         std::puts("GOS4.3: standalone bank, local verified WAV, case resolution, blocked missing sample and native preset roundtrip.");
+        // GOS7/8 use the existing sampler and preserve two authored source
+        // paths even when both WAVs are byte-identical.
+        const auto dest=sandbox.getChildFile("GOS portable destination");
+        if(dest.createDirectory().failed()||!sample.copyFileTo(wavs.getChildFile("Alias.wav"))
+            ||!defs.getChildFile("Good.sfz").replaceWithText("<control> default_path=$sample_dir\n<region> key=60 sample=tone.WAV\n<region> key=61 sample=Alias.wav\n")
+            ||!banks.getChildFile("GOS.bank.xml").replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Orchestral Strings">
+<AriaProgram name="Violins 1/Sustains/Good"><AriaElement path="../../Instruments/Good.sfz"/></AriaProgram>
+</AriaBank>)xml"))return fail("GOS7 assembly fixture");
+        nativegpo::Summary full;
+        const auto rerun=nativegpo::run({install,wavs,File(),output,true},true,abort,processed,pct,full);
+        if(rerun.failed()||full.candidates!=1||full.blocked!=0||full.verified!=2)return fail("GOS7 complete review fixture");
+        const nativeLibrary::Profile fixture{"studio.synthetic.gos","Portable GOS test",1,1,2,2,false,true};
+        const nativeLibrary::AssemblyInputs inputs{full.directory,full.report,wavs,File(),dest};
+        nativeLibrary::AssemblyResult assembled;
+        if(nativeLibrary::assembleSelected(inputs,abort,processed,assembled).wasOk())
+            return fail("GOS7 rejects partial production inventory");
+        const auto assembledResult=nativeLibrary::assemble(inputs,fixture,abort,processed,assembled);
+        if(assembledResult.failed()){
+            std::fprintf(stderr,"%s\n",assembledResult.getErrorMessage().toRawUTF8());
+            return fail("GOS7 portable assembly");
+        }
+        if(assembled.recordings!=2||assembled.before!=assembled.after||assembled.after!=2*sample.getSize()
+            ||assembled.root.getChildFile("Samples").getNumberOfChildFiles(File::findFiles)!=2)
+            return fail("GOS7 preserves distinct source WAVs");
+        library::Catalog registrations;
+        registrations.roots.add(assembled.root.getFullPathName());
+        String message;
+        if(library::scan(registrations,abort,processed,message).failed()||registrations.entries.size()!=1
+            ||registrations.entries[0].hierarchy!="Violins 1/Sustains/Good"
+            ||registrations.entries[0].family!="Garritan Orchestral Strings"
+            ||library::packageLabel(nativeLibrary::gos.id)!="GOS")
+            return fail("GOS8 verified registration and bank hierarchy");
+        sampler::Instrument portable;
+        if(sampler::Plugin::preparePreset(registrations.entries[0].source,{},portable).failed()
+            ||portable.zones.size()!=2||portable.zones[0].file==portable.zones[1].file
+            ||!portable.zones[0].mapping.sample||!portable.zones[1].mapping.sample
+            ||!library::isPoolRecording(portable.zones[0].file))
+            return fail("GOS8 separate portable sampler paths");
+        const auto moved=sandbox.getChildFile("Relocated GOS fixture");
+        const auto original=portable.zones[0].file;
+        if(!assembled.root.moveFileTo(moved)||library::relocatedRecording(moved,original)==File())
+            return fail("GOS8 relocation");
+        registrations.roots.add(moved.getFullPathName());
+        if(library::scan(registrations,abort,processed,message).failed()||registrations.entries.size()!=1
+            ||!registrations.entries[0].available)
+            return fail("GOS8 relocated registration");
+        if(!library::relocatedRecording(moved,original).appendText("changed")
+            ||library::scan(registrations,abort,processed,message).wasOk())
+            return fail("GOS8 altered recording rejected");
+        std::puts("GOS7/8: distinct source paths, portable assembly, registration and relocation.");
     }
     {
         const auto offsetSource=sandbox.getChildFile("Offset.sfz");
@@ -1598,3 +1648,4 @@ int runLibraryTest()
     return 0;
 }
 }
+

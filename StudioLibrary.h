@@ -27,6 +27,7 @@ inline String packageLabel(const String& id)
 {
     if(id==nativeLibrary::gpo4.id)return "GPO4";
     if(id==nativeLibrary::gpo5.id)return "GPO5";
+    if(id==nativeLibrary::gos.id)return "GOS";
     return id;
 }
 // Equality key is deliberately scoped to the same name and family.
@@ -379,3 +380,4 @@ inline Result repair(Entry& e,const File& root,const File& sampleRoot,std::atomi
 }
 
 }
+
