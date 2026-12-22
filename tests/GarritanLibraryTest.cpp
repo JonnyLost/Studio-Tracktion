@@ -41,6 +41,48 @@ int runLibraryTest()
         if (! writer || ! writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()))
             return fail ("write synthetic PCM");
     }
+    // IO3 uses an explicit product profile and a scoped parser repair.
+    {
+        const auto dir=sandbox.getChildFile("IO3 receipts");
+        if(dir.createDirectory().failed())return fail("IO3 receipt directory");
+        const auto bank=dir.getChildFile("Instant Orchestra.bank.xml");
+        if(!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Instant Orchestra">
+<Define name="$layout" value="first"/>
+<AriaProgram name="Textures/First"><AriaElement path="first.sfz"/></AriaProgram>
+<Define name="$layout" value="second"/>
+<AriaProgram name="Textures/Second"><AriaElement path="second.sfz"/></AriaProgram>
+</AriaBank>)xml"))return fail("IO3 bank fixture");
+        const auto programs=recovery::readBank(bank,true,recovery::BankProfile::ioStandard);
+        if(programs.size()!=2||programs[0].id!="Textures/First"||programs[1].macros.at("$layout")!="second")
+            return fail("IO3 ordered Standard bank");
+        const auto source=sfz::path("synthetic.sfz");
+        const sfz::Loader load=[](const sfz::Path&)->std::optional<std::string>{
+            return "--------\nVery cool effects!\n<region> sample=Tone.audio key=C4\n";
+        };
+        const auto strict=sfz::Parser{}.parse(source,load);
+        sfz::SourceSyntax syntax;syntax.ioReviewedHeaderComments=true;
+        const auto reviewed=sfz::Parser{}.parse(source,load,128,true,{}, {},syntax);
+        if(strict.error.empty()||!reviewed.error.empty()||reviewed.regions.size()!=1||reviewed.warnings.empty())
+            return fail("IO3 scoped comment normalization");
+        const auto main=dir.getChildFile("Conversion.json");
+        const auto individual=dir.getChildFile("Studio Sample Individual Conversion synthetic.json");
+        if(!main.replaceWithText(R"json({"operation":"convert","library_profile":"IO","cancelled":false,"recordings":[{"source":"Tone.audio","output":"Tone.wav","status":"skipped"}]})json"))
+            return fail("IO3 main receipt");
+        std::atomic<bool> stop{false};
+        StringArray fingerprints;
+        bool rejected=false;
+        try{(void)nativegpo::readIoReport(main,nativegpo::conversionDocument(main),stop,fingerprints,1);}
+        catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)return fail("IO3 missing individual receipt must fail");
+        const auto hash=recovery::checksum(sample,stop);
+        const auto row=String(R"json({"operation":"convert","library_profile":"IO","cancelled":false,"recordings":[{"source":"Tone.audio","output":"Tone.wav","status":"converted","bits":16,"channels":1,"rate":48000,"frames":4800,"approval_scope":"individual recording","approval_evidence":"synthetic test","source_sha256":")json")
+            +hash+"\",\"wav_sha256\":\""+hash+"\"}]}";
+        if(!individual.replaceWithText(row))return fail("IO3 individual receipt fixture");
+        const auto records=nativegpo::readIoReport(main,nativegpo::conversionDocument(main),stop,fingerprints,1);
+        if(records.size()!=1||!records.count("tone.audio")||records.at("tone.audio").wavSha!=hash||fingerprints.size()!=1)
+            return fail("IO3 individual receipt reconciliation");
+        std::puts("IO3: scoped bank, source normalization and individual receipt reconciliation.");
+    }
     // NL4 end-to-end fixture uses only synthetic recordings and bank metadata.
     {
         const auto install=sandbox.getChildFile("NL4 Source");

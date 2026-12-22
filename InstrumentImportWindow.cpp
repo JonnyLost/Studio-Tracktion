@@ -358,10 +358,10 @@ void ImportWindow::chooseNativeGpo()
     if(task||chooser)return;
     const auto safe=Component::SafePointer<ImportWindow>(this);
     auto* dialog=new AlertWindow("Choose native Garritan library",
-        "Standalone GOS reads original WAVs directly and does not need a conversion JSON. GPO4 and GPO5 use the existing verified conversion receipt workflow.",
+        "Standalone GOS reads original WAVs directly and does not need a conversion JSON. GPO4, GPO5 and Instant Orchestra use the existing verified conversion receipt workflow.",
         MessageBoxIconType::NoIcon,this);
     dialog->addButton("GOS — seven-program pilot",1);
-    dialog->addButton("GPO4 / GPO5",2);
+    dialog->addButton("GPO4 / GPO5 / Instant Orchestra",2);
     dialog->addButton("GOS — full Standard bank",3);
     dialog->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));
     dialog->enterModalState(true,ModalCallbackFunction::create([safe](int answer){
@@ -373,7 +373,7 @@ void ImportWindow::chooseNativeGpo()
 void ImportWindow::chooseNativeGpoSource(bool gos,bool pilot)
 {
     if(task||chooser)return;
-    choosePath(gos?"Choose GOS installation root containing Banks and Instruments":"Choose GPO4 or GPO5 installation root containing Banks and Instruments",true,[this,gos,pilot](File installation){
+    choosePath(gos?"Choose GOS installation root containing Banks and Instruments":"Choose GPO4, GPO5 or Instant Orchestra installation root containing Banks and Instruments",true,[this,gos,pilot](File installation){
         const auto gosBank=installation.getChildFile("Banks/Standard/GOS.bank.xml");
         if(gos){
             if(!gosBank.existsAsFile()||!installation.getChildFile("Instruments").isDirectory()){
@@ -408,7 +408,7 @@ void ImportWindow::chooseNativeGpoSource(bool gos,bool pilot)
             return;
         }
         choosePath("Choose converted WAV folder (full original hierarchy)",true,[this,installation](File wavs){
-            choosePath("Choose GPO4 conversion JSON or reconciled GPO5 NL7.2 JSON",false,[this,installation,wavs](File conversionReport){
+            choosePath("Choose full IO conversion JSON (individual receipts alongside), GPO4 JSON or GPO5 aggregate",false,[this,installation,wavs](File conversionReport){
                 choosePath("Choose separate native translation review output parent",true,[this,installation,wavs,conversionReport](File output){
                     const auto safe=Component::SafePointer<ImportWindow>(this);
                     auto* dialog=new AlertWindow("Garritan Standard native translation",

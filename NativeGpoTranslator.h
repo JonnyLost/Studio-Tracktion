@@ -59,9 +59,7 @@ inline File resolve(const File& root,const Index& index,const sfz::Path& request
 }
 struct Recording { sfz::Path output; String sourceSha,wavSha; recovery::Pcm pcm; };
 using Recordings=std::map<String,Recording>;
-inline Recordings readReport(const File& file,bool* gpo5=nullptr){
-    require(file.existsAsFile()&&!file.isSymbolicLink()&&file.getSize()>0&&file.getSize()<=32*1024*1024,"Select the NL1.2 conversion JSON (maximum 32 MiB).");
-    const auto v=JSON::parse(file);
+inline Recordings readReportDocument(const var& v,bool* gpo5=nullptr){
     require(v.isObject()&&v.getProperty("operation",{}).toString()=="convert"
         &&v.getProperty("cancelled",{}).isBool()&&!bool(v.getProperty("cancelled",{})),"Report is not a completed recording conversion.");
     const auto rows=v.getProperty("recordings",{});const auto* a=rows.getArray();
@@ -94,6 +92,87 @@ inline Recordings readReport(const File& file,bool* gpo5=nullptr){
         require(outputs.insert(key(output)).second&&out.emplace(key(source),std::move(rec)).second,"Duplicate recording source or output path.");
     }
     return out;
+}
+inline var conversionDocument(const File& file){
+    require(file.existsAsFile()&&!file.isSymbolicLink()&&file.getSize()>0&&file.getSize()<=32*1024*1024,
+        "Select a completed conversion JSON (maximum 32 MiB).");
+    return JSON::parse(file);
+}
+inline Recordings readReport(const File& file,bool* gpo5=nullptr){
+    return readReportDocument(conversionDocument(file),gpo5);
+}
+// IO3: use the owner's full inventory plus separately approved individual
+// conversions. Do not accept a partial batch or silently replace a good row.
+inline Recordings readIoReport(const File& file,const var& main,const std::atomic<bool>& cancelled,
+                               StringArray& receiptHashes,int expected=2322){
+    const auto valid=[](const var& v){
+        return v.isObject()&&v.getProperty("operation",{}).toString()=="convert"
+            &&v.getProperty("library_profile",{}).toString()=="IO"
+            &&v.getProperty("cancelled",{}).isBool()&&!bool(v.getProperty("cancelled",{}));
+    };
+    require(valid(main),"Select the completed Instant Orchestra conversion receipt.");
+    const auto inventory=main.getProperty("recordings",{});const auto* rows=inventory.getArray();
+    require(rows&&rows->size()==expected,"IO3 requires the complete recording inventory (2322 for the audited bank).");
+    std::map<String,var> missing,replacements;
+    std::set<String> seen;
+    const auto sourceKey=[](const var& row){
+        require(row.isObject()&&row.getProperty("source",{}).isString(),"Invalid IO recording entry.");
+        auto source=sfz::path(row.getProperty("source",{}).toString().toStdString());
+        require(safeRelative(source),"Unsafe IO source path.");
+        return key(source);
+    };
+    for(const auto& row:*rows){
+        const auto k=sourceKey(row);
+        require(seen.insert(k).second,"Duplicate IO inventory path.");
+        const auto status=row.getProperty("status",{}).toString();
+        if(status=="skipped"||status=="outside_batch")missing.emplace(k,row);
+        else require(status=="converted"||status=="reused","Incomplete IO recording inventory.");
+    }
+    if(!missing.empty()){
+        const auto directory=canonicalDirectory(file.getParentDirectory());
+        auto files=directory.findChildFiles(File::findFiles,false,"Studio Sample Individual Conversion*.json");
+        require(files.size()<=2500,"Too many IO individual receipts.");
+        for(const auto& receipt:files){
+            require(!cancelled.load(),"Cancelled.");
+            require(safeFile(directory,receipt),"Unsafe IO individual receipt.");
+            const auto hash=recovery::checksum(receipt,cancelled);
+            const auto v=conversionDocument(receipt);
+            if(!valid(v))continue;
+            const auto list=v.getProperty("recordings",{});const auto* a=list.getArray();
+            require(a&&a->size()==1,"Expected one recording per IO individual receipt.");
+            const auto& row=a->getReference(0);
+            const auto k=sourceKey(row);
+            if(!missing.count(k))continue;
+            require(row.getProperty("approval_scope",{}).toString()=="individual recording"
+                &&row.getProperty("approval_evidence",{}).toString().isNotEmpty(),
+                "IO individual receipt lacks recording-specific approval.");
+            const auto& original=missing.at(k);
+            for(const auto* field:{"output","source_sha256"}){
+                const auto old=original.getProperty(field,{}).toString();
+                if(old.isNotEmpty())require(old.equalsIgnoreCase(row.getProperty(field,{}).toString()),
+                    "IO individual receipt conflicts with main inventory.");
+            }
+            const auto existing=replacements.find(k);
+            if(existing!=replacements.end()){
+                for(const auto* field:{"output","source_sha256","wav_sha256","bits","channels","rate","frames"})
+                    require(existing->second.getProperty(field,{}).toString().equalsIgnoreCase(row.getProperty(field,{}).toString()),
+                        "Conflicting IO individual receipts.");
+            }else replacements.emplace(k,row);
+            require(recovery::checksum(receipt,cancelled)==hash,"IO individual receipt changed during read.");
+            receiptHashes.addIfNotAlreadyThere(hash);
+        }
+        require(replacements.size()==missing.size(),"IO3 needs the missing individual conversion JSON files beside the selected full conversion JSON.");
+    }
+    Array<var> merged;
+    for(const auto& row:*rows){
+        const auto it=replacements.find(sourceKey(row));
+        merged.add(it==replacements.end()?row:it->second);
+    }
+    auto document=var(new DynamicObject());
+    document.getDynamicObject()->setProperty("operation","convert");
+    document.getDynamicObject()->setProperty("cancelled",false);
+    document.getDynamicObject()->setProperty("recordings",var(merged));
+    return readReportDocument(document);
 }
 struct Verified { File file; int64 bytes=0; Time time; };
 inline Verified verifyRecording(const File& root,const Recording& rec,const std::atomic<bool>& cancelled){
@@ -340,17 +419,17 @@ inline Result prepareReviewedConcertD(sfz::Document& d,int layers=9)
     }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
 }
 struct Program { File bank,definition; recovery::BankProgram entry; String bankHash,problem; };
-inline std::vector<Program> programs(const File& root,const std::atomic<bool>& cancelled,int& bankCount,bool gpo5=false,bool gos=false){
+inline std::vector<Program> programs(const File& root,const std::atomic<bool>& cancelled,int& bankCount,bool gpo5=false,bool gos=false,bool io=false){
     const auto definitions=canonicalDirectory(root.getChildFile("Instruments"));
     const auto banks=canonicalDirectory(root.getChildFile("Banks").getChildFile("Standard"));
     require(recovery::inside(root,definitions)&&recovery::inside(root,banks),"Bank or Instruments root escapes installation.");
     const auto defs=indexFiles(definitions,cancelled),bankFiles=indexFiles(banks,cancelled);
     std::vector<Program> result;
     for(const auto& [k,file]:bankFiles){
-        if(!k.endsWith(".bank.xml")||(gos&&k!="gos.bank.xml"))continue;
+        if(!k.endsWith(".bank.xml")||(gos&&k!="gos.bank.xml")||(io&&k!="instant orchestra.bank.xml"))continue;
         require(safeFile(banks,file),"Unsafe Standard bank path.");
         ++bankCount;const auto hash=recovery::checksum(file,cancelled);
-        const auto entries=recovery::readBank(file,true,gos?recovery::BankProfile::gosStandard:gpo5?recovery::BankProfile::gpo5Standard:recovery::BankProfile::legacy);
+        const auto entries=recovery::readBank(file,true,io?recovery::BankProfile::ioStandard:gos?recovery::BankProfile::gosStandard:gpo5?recovery::BankProfile::gpo5Standard:recovery::BankProfile::legacy);
         require(!entries.empty(),"Empty or invalid Standard bank.");
         require(recovery::checksum(file,cancelled)==hash,"Bank changed during enumeration.");
         for(const auto& entry:entries){
@@ -398,8 +477,8 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         require(recovery::separateDestination(in.installation,in.outputParent)&&recovery::separateDestination(in.wavs,in.outputParent),"Choose an output directory separate from both source trees.");
         const bool gos=in.gos;
         require(!in.gosPilot||gos,"GOS pilot requires standalone GOS mode.");
-        bool gpo5=false;
-        String reportHash;
+        bool gpo5=false,io=false;
+        String reportHash;StringArray individualReceiptHashes;
         Recordings recordings;
         Index gosWavs;
         if(gos){
@@ -408,21 +487,29 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         }else{
             require(in.conversionReport.existsAsFile()&&!in.conversionReport.isSymbolicLink()&&in.conversionReport.getSize()>0&&in.conversionReport.getSize()<=32*1024*1024,"Invalid conversion report size or path.");
             reportHash=recovery::checksum(in.conversionReport,cancelled);
-            recordings=readReport(in.conversionReport,&gpo5);
+            const auto document=conversionDocument(in.conversionReport);
+            io=document.getProperty("library_profile",{}).toString()=="IO";
+            recordings=io?readIoReport(in.conversionReport,document,cancelled,individualReceiptHashes)
+                :readReportDocument(document,&gpo5);
             require(recovery::checksum(in.conversionReport,cancelled)==reportHash,"Conversion report changed during read.");
         }
-        auto list=programs(in.installation,cancelled,summary.banks,gpo5,gos);
+        auto list=programs(in.installation,cancelled,summary.banks,gpo5,gos,io);
+        if(io)require(summary.banks==1&&list.size()==259,"IO3 requires the audited 259-program Instant Orchestra Standard bank.");
         const auto bankProgramCount=int(list.size());
         if(in.gosPilot)list=selectGosPilot(list);
         summary.programs=int(list.size());
         const auto defs=in.installation.getChildFile("Instruments");
         const auto definitionIndex=indexFiles(defs,cancelled);
         require(!cancelled.load(),"Cancelled before creating output.");
-        summary.directory=in.outputParent.getChildFile(String(in.gosPilot?"GOS4.5 Pilot ":gos?"GOS4.6 Full Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
+        summary.directory=in.outputParent.getChildFile(String(in.gosPilot?"GOS4.5 Pilot ":gos?"GOS4.6 Full Review ":io?"IO3 Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
-        XmlElement report(gos?"STUDIO_GOS4_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.gosPilot?"GOS4.5 seven-program pilot":gos?"GOS4.6 full Standard bank review":"Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.4"):gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
+        XmlElement report(gos?"STUDIO_GOS4_REPORT":io?"STUDIO_IO3_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.gosPilot?"GOS4.5 seven-program pilot":gos?"GOS4.6 full Standard bank review":io?"IO3 full Standard bank review":"Standard only");
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.4"):io?"IO3":gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
+        if(io){
+            auto* receipts=report.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
+            for(const auto& hash:individualReceiptHashes)receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",hash);
+        }
         report.setAttribute("sourceRoot",in.installation.getFullPathName());report.setAttribute("wavRoot",in.wavs.getFullPathName());
         report.setAttribute("bankCount",summary.banks);report.setAttribute("programCount",summary.programs);
         if(gos){report.setAttribute("bankProgramCount",bankProgramCount);report.setAttribute("pilot",in.gosPilot);}
@@ -465,6 +552,14 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                     recovery.gosExpression=true;
                     // No GPO5 virtual controller or product-specific repair assumptions.
                 }
+                if(io){
+                    syntax.includeFiles=512;
+                    syntax.allowEntryRelativeFallback=true;
+                    syntax.ioReviewedHeaderComments=p.bankHash=="3d092ef4ac8d825387f53f712b2400f29d28d95a4aa3905005744d9b6f735107";
+                    recovery.sourceSyntax=&syntax;
+                    recovery.controllerOffsets=true;
+                    recovery.extendedSourceVolume=true;
+                }
                 if(gpo5){
                     // Only the filename stem convention actually observed in GPO5.
                     // Body-effect paths are audit metadata; no vendor DSP is executed.
@@ -479,7 +574,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 }
                 // Owner-approved review-only repair. Both exact original
                 // definition and bank must match; never override a binding.
-                const bool choirFallback=!gos&&!gpo5&&allowReviewCandidates&&!macros.count("$legato_cc")
+                const bool choirFallback=!gos&&!gpo5&&!io&&allowReviewCandidates&&!macros.count("$legato_cc")
                     &&id=="Banks/Standard/GPO.CHR.bank.xml:000"
                     &&p.entry.name=="Standard/9. Choir/Full Choir Lite KS"
                     &&p.bankHash=="5a8f1e80d00e36c74688cd2a9964b510ddcc6a189180a550d5b07e69e7b388d1"
@@ -597,14 +692,14 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                     };
                 }
                 recovery.installationMacros=macros;
-                recovery.fluteDynamicsFallback=!gos&&!gpo5&&p.entry.name=="Standard/1. Woodwinds/1. Flutes/Flute Solo Vib"&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")&&p.definition.getFileName().equalsIgnoreCase("Flute Solo V.sfz");
+                recovery.fluteDynamicsFallback=!gos&&!gpo5&&!io&&p.entry.name=="Standard/1. Woodwinds/1. Flutes/Flute Solo Vib"&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")&&p.definition.getFileName().equalsIgnoreCase("Flute Solo V.sfz");
                 std::map<File,String> dependencies;
                 recovery.permits=[&](const File& f){
                     if(!safeFile(defs,f))return false;
                     dependencies.emplace(f,studio::recovery::checksum(f,cancelled));return true;
                 };
                 recovery.resolveDefinition=[&](const File& f){
-                    if(!gos&&!gpo5)return resolve(defs,definitionIndex,studio::recovery::localPath(f));
+                    if(!gos&&!gpo5&&!io)return resolve(defs,definitionIndex,studio::recovery::localPath(f));
                     // Mixed include roots need a nonthrowing *missing* result,
                     // but traversal, collisions and unsafe entries still fail closed.
                     const auto rel=studio::recovery::localPath(f).lexically_normal().lexically_relative(studio::recovery::localPath(defs));
@@ -620,7 +715,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 const bool altoMissingCurve=
                     (definitionHash=="b60fec3a3c931eacf42f830507f59c621d781038b2ce26e2254f38cb56cd6602"&&p.definition.getFileName()=="Alto Flute Plr2.sfz")
                     ||(definitionHash=="c78d14247bb8631b9ea22b1a5502af9aec6b0780ea3b6b547663e94c05c83224"&&p.definition.getFileName()=="Alto Flute Solo.sfz");
-                if(!gos&&!gpo5&&allowReviewCandidates&&altoMissingCurve&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")){
+                if(!gos&&!gpo5&&!io&&allowReviewCandidates&&altoMissingCurve&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")){
                     recovery.reviewSourceRepair=[&](sfz::Document& d)->Result{
                         try{
                             require(!d.curves.count(12)&&!d.ambiguousCurves.count(12),"Expected missing alto flute curve, not a conflicting curve.");
@@ -850,7 +945,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 for(const auto& [file,hash]:dependencies)require(studio::recovery::checksum(file,cancelled)==hash,"SFZ dependency changed during translation.");
                 require(studio::recovery::checksum(p.bank,cancelled)==p.bankHash,"Bank changed during translation.");
                 instrument.name=p.entry.name.fromLastOccurrenceOf("/",false,false).substring(0,120);
-                instrument.sourceInstrument=id;instrument.sourceLibrary=gos?"GOS - GOS4 review":gpo5?"GPO5 Standard - NL7.4 review":"GPO4 Standard - NL4.3 review";
+                instrument.sourceInstrument=id;instrument.sourceLibrary=gos?"GOS - GOS4 review":io?"Instant Orchestra - IO3 review":gpo5?"GPO5 Standard - NL7.4 review":"GPO4 Standard - NL4.3 review";
                 const auto target=summary.directory.getChildFile(studio::recovery::digest(id).substring(0,16)+".studiosampler");
                 const auto saved=sampler::Plugin::writeConvertedPreset(instrument,target);
                 if(saved.failed())throw std::runtime_error(saved.getErrorMessage().toStdString());
@@ -864,7 +959,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 row->setAttribute("presetSha256",studio::recovery::checksum(target,cancelled));
                 row->setAttribute("regions",int(instrument.zones.size()));row->setAttribute("groups",int(instrument.groups.size()));
                 row->setAttribute("recordings",int(programRecordings.size()));
-                if(gos){
+                if(gos||io){
                     row->setAttribute("auditionStatus","pending-owner");
                     // Readable names are report metadata; hash-based filenames remain stable.
                 }
