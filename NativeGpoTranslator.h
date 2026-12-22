@@ -501,11 +501,11 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         const auto defs=in.installation.getChildFile("Instruments");
         const auto definitionIndex=indexFiles(defs,cancelled);
         require(!cancelled.load(),"Cancelled before creating output.");
-        summary.directory=in.outputParent.getChildFile(String(in.gosPilot?"GOS4.5 Pilot ":gos?"GOS4.6 Full Review ":io?"IO3.1 Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
+        summary.directory=in.outputParent.getChildFile(String(in.gosPilot?"GOS4.5 Pilot ":gos?"GOS4.6 Full Review ":io?"IO3.2 Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
         XmlElement report(gos?"STUDIO_GOS4_REPORT":io?"STUDIO_IO3_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.gosPilot?"GOS4.5 seven-program pilot":gos?"GOS4.6 full Standard bank review":io?"IO3 full Standard bank review":"Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.4"):io?"IO3.1":gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.4"):io?"IO3.2":gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
         if(io){
             auto* receipts=report.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
             for(const auto& hash:individualReceiptHashes)receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",hash);
@@ -560,9 +560,37 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                     recovery.controllerOffsets=true;
                     recovery.extendedSourceVolume=true;
                     if(syntax.ioReviewedHeaderComments && allowReviewCandidates){
-                        recovery.reviewSourceRepair=[](sfz::Document& d)->Result{
+                        recovery.reviewSourceRepair=[definitionHash](sfz::Document& d)->Result{
+                            const bool harp=definitionHash=="c9e4f6d0f52efb344915fba9c275618346c28dbf096564af09098f5c1c8dfed3" || definitionHash=="0b646fc361ec0b5b30378cfc3f44e18ade640ee6cef0051681b96eee74c8f517";
+                            const bool organ=definitionHash=="ecceb2d5b73737cef1855fa7e0108c625ffd4b586294723de198d6b7cadd6e3f";
+                            const bool deep=definitionHash=="ec8c1f61e8e927f16bffea0429b178c5c73c3f87a50ae9332099dcac32e31b53";
+                            const bool pizz=definitionHash=="913b35ccdc400aea62d5cf7793846ca8ded575be59fb9f97871a998de21e46ca";
+                            const bool strings=definitionHash=="037afc3a6aedf3a8e0ed3160e063bec9d612c385484fe8c6f0a3ba255c47cb77" || definitionHash=="8348234f726b9990798095dfa5b3c8dc81fdf52f596e6872b1d7572513d953a8" || definitionHash=="3f52bd893d358ed2c28376f9b4ec0d9801ad848ef1a95c18770c8cd12cdb2433" || definitionHash=="4660c3128c60cf4bcd5698cb85096c2f3917c723cf033152b27c744d307f1220" || definitionHash=="1b67679787ac95d118be23ce4a69a888ca2273d2732120c2840d75729f162cba";
                             for(auto& region:d.regions){
                                 auto& o=region.ops;
+                                auto fix=[&](const char* key,const char* before,const char* after){
+                                    auto it=o.find(key);
+                                    if(it!=o.end() && it->second==before){
+                                        it->second=after;
+                                        d.warnings.insert(std::string("IO3.2 review repair: ")+key+"="+before+" -> "+after);
+                                    }
+                                };
+                                if(harp) fix("pitch_keycenter","e4 k","e4");
+                                if(organ) fix("hikey","c","c6");
+                                if(deep && o.count("hikey") && o.at("hikey")=="f5") fix("lokey","b5","b4");
+                                if(pizz) fix("tune","=8","8");
+                                if(strings){
+                                    fix("pan","o","0");
+                                    for(const auto* amount:{"75","85","90"}){
+                                        const auto malformed=std::string("0 pan_oncc33-")+amount;
+                                        auto it=o.find("pan");
+                                        if(it!=o.end() && it->second==malformed && !o.count("pan_oncc33")){
+                                            it->second="0";
+                                            o["pan_oncc33"]=std::string("-")+amount;
+                                            d.warnings.insert("IO3.2 review repair: restored missing pan_oncc33 assignment.");
+                                        }
+                                    }
+                                }
                                 if(!o.count("ampeg_release_oncc21") && o.erase("ampeg_release_curvecc21"))
                                     d.warnings.insert("IO3.1: inactive CC21 release curve ignored because no modulation depth is authored; base release retained.");
                             }
