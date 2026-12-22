@@ -501,11 +501,11 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         const auto defs=in.installation.getChildFile("Instruments");
         const auto definitionIndex=indexFiles(defs,cancelled);
         require(!cancelled.load(),"Cancelled before creating output.");
-        summary.directory=in.outputParent.getChildFile(String(in.gosPilot?"GOS4.5 Pilot ":gos?"GOS4.6 Full Review ":io?"IO3.2 Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
+        summary.directory=in.outputParent.getChildFile(String(in.gosPilot?"GOS4.5 Pilot ":gos?"GOS4.6 Full Review ":io?"IO3.3 Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
         XmlElement report(gos?"STUDIO_GOS4_REPORT":io?"STUDIO_IO3_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.gosPilot?"GOS4.5 seven-program pilot":gos?"GOS4.6 full Standard bank review":io?"IO3 full Standard bank review":"Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.4"):io?"IO3.2":gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.4"):io?"IO3.3":gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
         if(io){
             auto* receipts=report.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
             for(const auto& hash:individualReceiptHashes)receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",hash);
@@ -560,7 +560,9 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                     recovery.controllerOffsets=true;
                     recovery.extendedSourceVolume=true;
                     if(syntax.ioReviewedHeaderComments && allowReviewCandidates){
-                        recovery.reviewSourceRepair=[definitionHash](sfz::Document& d)->Result{
+                        const bool ioPercussion=definitionHash=="9113993ef4a724fa534bd505b61cbf06781d469a0424320552c1ad6b852f819f" || definitionHash=="ba99af373093dbdbc8b88b4d1f28ffba1d1f0ec6be83077867641a864615e52a";
+                        if(ioPercussion) recovery.planOffsetPreloads=true;
+                        recovery.reviewSourceRepair=[definitionHash,ioPercussion](sfz::Document& d)->Result{
                             const bool harp=definitionHash=="c9e4f6d0f52efb344915fba9c275618346c28dbf096564af09098f5c1c8dfed3" || definitionHash=="0b646fc361ec0b5b30378cfc3f44e18ade640ee6cef0051681b96eee74c8f517";
                             const bool organ=definitionHash=="ecceb2d5b73737cef1855fa7e0108c625ffd4b586294723de198d6b7cadd6e3f";
                             const bool deep=definitionHash=="ec8c1f61e8e927f16bffea0429b178c5c73c3f87a50ae9332099dcac32e31b53";
@@ -575,6 +577,17 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                                         d.warnings.insert(std::string("IO3.2 review repair: ")+key+"="+before+" -> "+after);
                                     }
                                 };
+                                // IO3.3: preserve the live CC1 crescendo route,
+                                // freeze conflicting CC34 at its authored zero default.
+                                // Other regions retain CC34.
+                                if(ioPercussion && sfz::get(o,"offset_cc34")=="5000"
+                                    && sfz::get(o,"offset_oncc1")=="120000"
+                                    && sfz::get(o,"set_cc34")=="0"
+                                    && !o.count("offset_curvecc34") && !o.count("offset_stepcc34")
+                                    && !o.count("offset_smoothcc34")){
+                                    o.erase("offset_cc34");
+                                    d.warnings.insert("IO3.3 review: conflicting CC34 sample offset fixed at authored default zero on crescendo regions; CC1 offset remains live. Audition crescendo response; CC34 is still live on other regions.");
+                                }
                                 if(harp) fix("pitch_keycenter","e4 k","e4");
                                 if(organ) fix("hikey","c","c6");
                                 if(deep && o.count("hikey") && o.at("hikey")=="f5") fix("lokey","b5","b4");
@@ -643,7 +656,14 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 const bool gosDetache=gos&&allowReviewCandidates
                     &&p.entry.name=="Basses/Basses Short Bows/Basses Grand Detache Alt"
                     &&definitionHash=="2ce4eccee13feba16a426cd2ce59b1e830a995f0d67504e26360974a8d02bfac";
-                recovery.mergeCompleteSequenceScopes=gosDetache||denseKS||(nl744&&(
+                // IO3.3: parsed full note/velocity unions agree for both alternates
+                // in both CC104 modes. Reuse the existing coverage proof and
+                // original regions; never waive incomplete sequence coverage.
+                const bool ioRoundRobin=io&&allowReviewCandidates
+                    && p.bankHash=="3d092ef4ac8d825387f53f712b2400f29d28d95a4aa3905005744d9b6f735107"
+                    && (definitionHash=="3f52bd893d358ed2c28376f9b4ec0d9801ad848ef1a95c18770c8cd12cdb2433"
+                        ||definitionHash=="4660c3128c60cf4bcd5698cb85096c2f3917c723cf033152b27c744d307f1220");
+                recovery.mergeCompleteSequenceScopes=ioRoundRobin||gosDetache||denseKS||(nl744&&(
                     definitionHash=="4d0fea9a4bea62bbaa2812b94ee3faff7e2262690c40b48c063e3c4992d4cc45"
                     ||definitionHash=="d49cfd0e4ce20061c6c90139be1699d9226e188285baffe482a0e307fcb2bf29"));
                 // GOS4.6.2: exact reviewed definitions contain sampleless C4
