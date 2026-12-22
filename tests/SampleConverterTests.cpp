@@ -44,6 +44,17 @@ int main(){
     assert(proposedLayout("Tone_0001102c.audio",profiles[1])->channels==1);
     assert(familyKey("  _0001102C 	")=="0001102c");
     assert(!proposedLayout("Tone_0001102c.audio",profiles[2]));
+    // IO suffixes are separately scoped proposals, not verified raw layouts.
+    const auto& io=profiles[3];
+    assert(std::string_view(io.id)=="IO"&&requiresRawFamily(io));
+    assert(!requiresRawFamily(profiles[2]));
+    assert(proposedLayout("Tone_0001102C.audio",io)->channels==1);
+    assert(proposedLayout("Tone_0002102C.audio",io)->channels==2);
+    assert(proposedLayout("Tone_0002182C.audio",io)->bits==24);
+    assert(!proposedLayout("Tone_0001182C.audio",io));
+    assert(!proposedLayout("Tone_unknown.audio",io));
+    assert(inventory(source,dest,cancel,io).size()==2);
+
     assert(garritanSuffix("Tone_abc123ff.audio")=="abc123ff");
     assert(!proposedLayout("Tone_abc123ff.audio",profiles[0]));
     verifyHashes(source,dest,"Woodwinds/Flute.audio","Woodwinds/Flute.wav",b.sourceHash,b.outputHash,hash);
@@ -139,3 +150,4 @@ int main(){
     cancel.store(true);assert(fails([&]{convertOne(items[0],pcm,hash,cancel);}));
     std::cout<<"NL1: verified WAV copy, raw PCM, byte equality, non-overwrite, collision, symlink and cancellation checks passed.\n";
 }
+

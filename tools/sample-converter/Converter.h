@@ -47,10 +47,11 @@ inline void checkRoots(const fs::path& source,const fs::path& destination) {
 // Filename families are inventory labels. Only profiles with independently
 // established proposals may supply a candidate layout for audition.
 struct LibraryProfile { const char* id; const char* name; bool gpo4Proposals, bodyAssets; };
-inline constexpr std::array<LibraryProfile, 3> profiles{{
+inline constexpr std::array<LibraryProfile, 4> profiles{{
     {"GPO4", "Personal Orchestra 4", true, false},
     {"GPO5", "Personal Orchestra 5", true, true},
-    {"CUSTOM", "Custom PCM library", false, false}
+    {"CUSTOM", "Custom PCM library", false, false},
+    {"IO", "Garritan Instant Orchestra", true, false}
 }};
 inline std::vector<Item> inventory(const fs::path& source,const fs::path& dest,const std::atomic<bool>& cancelled,
                                    const LibraryProfile& profile=profiles.front()) {
@@ -81,9 +82,15 @@ inline std::string garritanSuffix(const fs::path& file){
     const auto suffix=stem.substr(stem.size()-8);
     return suffix.find_first_not_of("0123456789abcdef")==std::string::npos?suffix:std::string{};
 }
+inline bool requiresRawFamily(const LibraryProfile& profile){
+    return std::string_view(profile.id)=="GPO5"||std::string_view(profile.id)=="IO";
+}
 inline std::optional<Pcm> proposedLayout(const fs::path& file,const LibraryProfile& profile=profiles.front()){
     if(!profile.gpo4Proposals)return {};
     const auto s=garritanSuffix(file);
+    // IO definition audit observed only these three families. The layout
+    // remains a proposal until the owner auditions the actual recording.
+    if(std::string_view(profile.id)=="IO"&&s=="0001182c")return {};
     if(s!="0001102c"&&s!="0002102c"&&s!="0001182c"&&s!="0002182c")return {};
     return Pcm{s.substr(4,2)=="10"?16u:24u,s[3]=='1'?1u:2u,44100,0,0,false};
 }
@@ -258,3 +265,4 @@ inline Result convertOne(const Item& item,std::optional<Pcm> approved,const Dige
     return {format,sourceHash,outputHash,false};
 }
 }
+
