@@ -78,7 +78,7 @@ private:
     juce::TextButton choose { "Import Library Folder" }, recoverGarritan { "Import Garritan Library" }, chooseInstrument { "Import Instrument" },
         builder { "Build from Samples" }, resume { "Rescan / Resume" }, locate { "Locate Missing Samples" },
         relink { "Relink Studio Preset" }, convertOne { "Convert Selected" }, batchConvert { "Batch Convert" },
-        nativeGpo { "GPO4 / GPO5 / GOS / IO Native Translator" }, nativeAssembly { "Assemble GPO4 / GPO5 / GOS Library" }, cancel { "Cancel" }, reveal { "View Compatibility Report" }, contentFolder { "Content Folder" };
+        nativeGpo { "GPO4 / GPO5 / GOS / IO Native Translator" }, nativeAssembly { "Assemble Native Garritan Library" }, cancel { "Cancel" }, reveal { "View Compatibility Report" }, contentFolder { "Content Folder" };
     juce::ToggleButton partial { "Approve partial mappings" };
     juce::ComboBox libraryProfile;
     juce::Label definitionPath,recordingPath,destinationPath;

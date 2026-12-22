@@ -14,10 +14,14 @@ struct Profile
     int banks, programs, regions, recordings;
     bool isGpo5=false;
     bool isGos=false;
+    bool isIo=false;
 };
 inline constexpr Profile gpo4{"studio.garritan.gpo4.standard", "GPO4 Standard", 27, 295, 25568, 3282};
 inline constexpr Profile gpo5{"studio.garritan.gpo5.standard", "GPO5 Standard", 1, 507, 60777, 14342, true};
 inline constexpr Profile gos{"studio.garritan.gos.standard", "Garritan Orchestral Strings", 1, 261, 13765, 7262, false, true};
+inline constexpr Profile io{"studio.garritan.io.standard", "Garritan Instant Orchestra", 1, 259, 14441, 2156, false, false, true};
+inline constexpr const char* ioBank="Banks/Standard/Instant Orchestra.bank.xml";
+inline constexpr const char* ioBankHash="3d092ef4ac8d825387f53f712b2400f29d28d95a4aa3905005744d9b6f735107";
 inline constexpr const char* gosBankHash="a5b94783c7459c9925f9d95ef2017773a2f6320920f31a932ba55d8c2012d1d0";
 inline constexpr int gpo5UniqueRecordings=14193;
 inline constexpr const char* gpo5BankHash="5d2220afc7aa1ded9a1052edddf799ed85d42a53d4b37d0eb467abe3025e65f5";
@@ -76,6 +80,32 @@ inline String gpo5Family(const String& name,const String& category)
     return familyFor(name,category);
 }
 
+// Keep the authored Instant Orchestra hierarchy while exposing familiar families.
+inline String ioFamily(const String& name)
+{
+    const auto folder=name.upToFirstOccurrenceOf("/",false,false);
+    if(folder=="Wind Patches")return "Woodwinds";
+    if(folder=="Brass Patches")return "Brass";
+    if(folder=="String Patches")return "Strings";
+    if(folder=="Choir Patches")return "Choir";
+    if(folder=="Harps and FX")return "Harps";
+    if(folder=="Percussion Patches")return "Unpitched Percussion";
+    if(folder=="Pitched Percussion Patches")return "Pitched Percussion";
+    if(folder=="Keyboards"||folder=="Blending Textures"||folder=="Mixtures"||folder=="Effects Patches")return folder;
+    return "Unclassified";
+}
+inline std::set<String> ioReceiptHashes(const XmlElement& report)
+{
+    const auto* receipts=report.getChildByName("INDIVIDUAL_CONVERSION_RECEIPTS");
+    require(receipts&&receipts->getNumChildElements()==6,"IO4 requires the six reviewed individual conversion receipts.");
+    std::set<String> hashes;
+    for(auto* row:receipts->getChildIterator()){
+        const auto hash=row->getStringAttribute("sha256");
+        require(row->hasTagName("RECEIPT")&&sha(hash)&&hashes.insert(hash).second,"Invalid or duplicate IO receipt fingerprint.");
+    }
+    return hashes;
+}
+
 // macOS may expose a real selected directory via an ancestor alias
 // (e.g. /var versus /private/var). Rebase the approved relative report
 // path onto its canonical directory; never follow a symlink inside it.
@@ -99,21 +129,21 @@ inline void validateReviewHeader(const XmlElement& report,const Profile& profile
     const auto expect=[&](const String& field,const String& expected,const String& actual){
         if(actual!=expected)differences.add(field+": expected "+expected+", found "+(actual.isEmpty()?String("(missing)"):actual));
     };
-    expect("report type",profile.isGos?"STUDIO_GOS4_REPORT":profile.isGpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT",report.getTagName());
+    expect("report type",profile.isIo?"STUDIO_IO3_REPORT":profile.isGos?"STUDIO_GOS4_REPORT":profile.isGpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT",report.getTagName());
     for(const auto& [field,value]:std::initializer_list<std::pair<const char*,String>>{
-        {"version","1"},{"translatorRevision",profile.isGos?"GOS4.6.4":profile.isGpo5?"NL7.4.8.1":"NL4.3"},
-        {"scope",profile.isGos?"GOS4.6 full Standard bank review":"Standard only"},{"state","review-complete"},{"bankCount",String(profile.banks)},
+        {"version","1"},{"translatorRevision",profile.isIo?"IO3.3":profile.isGos?"GOS4.6.4":profile.isGpo5?"NL7.4.8.1":"NL4.3"},
+        {"scope",profile.isIo?"IO3 full Standard bank review":profile.isGos?"GOS4.6 full Standard bank review":"Standard only"},{"state","review-complete"},{"bankCount",String(profile.banks)},
         {"programCount",String(profile.programs)},{"candidates",String(profile.programs)},
         {"blocked","0"},{"unprocessed","0"},{"verifiedRecordings",String(profile.recordings)}})
         expect(field,value,report.getStringAttribute(field));
-    if(profile.isGpo5||profile.isGos)expect("reviewCandidatesApproved","1",report.getStringAttribute("reviewCandidatesApproved"));
+    if(profile.isGpo5||profile.isGos||profile.isIo)expect("reviewCandidatesApproved","1",report.getStringAttribute("reviewCandidatesApproved"));
     if(profile.isGos){
         expect("pilot","0",report.getStringAttribute("pilot"));
         expect("bankProgramCount",String(profile.programs),report.getStringAttribute("bankProgramCount"));
     }
     if(!differences.isEmpty()){
         const auto message=String("Selected report: ")+file.getFullPathName()
-            +"\n\nA complete "+(profile.isGos?String("GOS4.6.4 GOS"):profile.isGpo5?String("NL7.4.8.1 GPO5"):String("NL4.3 GPO4"))
+            +"\n\nA complete "+(profile.isIo?String("IO3.3 Instant Orchestra"):profile.isGos?String("GOS4.6.4 GOS"):profile.isGpo5?String("NL7.4.8.1 GPO5"):String("NL4.3 GPO4"))
             +" Standard review report is required.\n"+differences.joinIntoString("\n")
             +"\n\nSelect the successful review's original Translation Report.xml, alongside its native presets.";
         throw std::runtime_error(message.toStdString());
@@ -121,10 +151,11 @@ inline void validateReviewHeader(const XmlElement& report,const Profile& profile
 }
 inline const Profile& reviewProfile(const XmlElement& report)
 {
+    if(report.hasTagName("STUDIO_IO3_REPORT"))return io;
     if(report.hasTagName("STUDIO_GOS4_REPORT"))return gos;
     if(report.hasTagName("STUDIO_NL74_REPORT"))return gpo5;
     if(report.hasTagName("STUDIO_NL4_REPORT"))return gpo4;
-    throw std::runtime_error("Select the original GPO4, GPO5 or GOS Translation Report.xml, not a conversion receipt or library manifest.");
+    throw std::runtime_error("Select the original GPO4, GPO5, GOS or Instant Orchestra Translation Report.xml, not a conversion receipt or library manifest.");
 }
 // Cheap, read-only preflight before asking for any other folders.
 // Full checksums, media and preset validation remain in assemble().
@@ -147,6 +178,7 @@ inline Result preflightReport(const File& file,String& description,bool* isGos=n
                 &&preset.endsWith(".studiosampler")&&safeFile(in.review,in.review.getChildFile(preset))))
                 throw std::runtime_error((String("Candidate preset missing or unsafe beside the report: ")+preset).toStdString());
         }
+        if(profile.isIo)(void)ioReceiptHashes(*report);
         if(isGos)*isGos=profile.isGos;
         description=String(profile.name)+" | "+report->getStringAttribute("translatorRevision")
             +" | "+String(profile.programs)+" / "+String(profile.programs)+" instruments | "
@@ -243,7 +275,18 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         require(rows && verified && rows->getNumChildElements() == profile.programs
                 && verified->getNumChildElements() == profile.recordings, "Incomplete program or recording inventory.");
         Recordings conversion;
-        if(profile.isGos)conversion=readGosRecordings(*verified);
+        const bool separate=profile.isGos||profile.isIo;
+        if(profile.isIo){
+            require(sha(conversionHash)&&recovery::checksum(in.conversion,cancel)==conversionHash,
+                "IO main conversion JSON differs from IO3.3 review.");
+            StringArray actual;
+            conversion=readIoReport(in.conversion,conversionDocument(in.conversion),cancel,actual);
+            std::set<String> actualHashes;
+            for(const auto& hash:actual)actualHashes.insert(hash);
+            require(actualHashes==ioReceiptHashes(*report),"IO individual conversion receipts differ from IO3.3 review.");
+            require(recovery::checksum(in.conversion,cancel)==conversionHash,"IO main conversion JSON changed during read.");
+        }
+        else if(profile.isGos)conversion=readGosRecordings(*verified);
         else {
             bool conversionIsGpo5=false;
             conversion=readReport(in.conversion,&conversionIsGpo5);
@@ -272,6 +315,10 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         manifest.setAttribute("translatorRevision",report->getStringAttribute("translatorRevision"));
         if(profile.isGos)manifest.setAttribute("sampleStorage","per-source");
         else manifest.setAttribute("conversionReportSha256", conversionHash);
+        if(profile.isIo){
+            manifest.setAttribute("sampleStorage","per-source-converted");
+            manifest.addChildElement(new XmlElement(*report->getChildByName("INDIVIDUAL_CONVERSION_RECEIPTS")));
+        }
         manifest.setAttribute("translationReportSha256", recovery::checksum(in.report, cancel));
         auto* media = manifest.createNewChildElement("RECORDINGS");
         auto* instruments = manifest.createNewChildElement("INSTRUMENTS");
@@ -295,7 +342,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             const auto wav = profile.isGos?verifyGosRecording(in.wavs,rec,cancel):verifyRecording(in.wavs, rec, cancel);
             require(outputs.emplace(key(rec.output), source).second,"Duplicate recording output path.");
             summary.before += wav.bytes;
-            const auto storageKey=recordingKey(profile.isGos,source,rec.wavSha);
+            const auto storageKey=recordingKey(separate,source,rec.wavSha);
             if (unique.emplace(storageKey, wav.file).second) summary.after += wav.bytes;
             contentHashes.emplace(storageKey,rec.wavSha);
             auto* entry = media->createNewChildElement("RECORDING");
@@ -303,7 +350,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             entry->setAttribute("output", key(rec.output));
             entry->setAttribute("sourceSha256", rec.sourceSha);
             entry->setAttribute("sha256", rec.wavSha);
-            if(profile.isGos){
+            if(separate){
                 entry->setAttribute("storageKey",storageKey);
                 entry->setAttribute("floatingPoint",rec.pcm.floatingPoint);
             }
@@ -314,7 +361,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             ++progress;
         }
         summary.recordings = static_cast<int>(unique.size());
-        if(profile.isGos)require(summary.recordings==profile.recordings&&summary.before==summary.after,"GOS recording separation failed.");
+        if(separate)require(summary.recordings==profile.recordings&&summary.before==summary.after,"Per-source recording separation failed.");
         if(String(profile.id)==gpo5.id)
             require(summary.recordings==gpo5UniqueRecordings,"GPO5 unique WAV inventory differs from accepted review.");
 
@@ -334,7 +381,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             const auto sourceDefinition = row->getStringAttribute("resolvedDefinition");
             require(row->hasTagName("PROGRAM") && id.startsWith("Banks/Standard/")
                     && bank.endsWith(".bank.xml") && safeRelative(path(bank.toStdString()))
-                    && (profile.isGos?(id==bank+":"+name&&safeRelative(path(name.toStdString()))):name.startsWith("Standard/")) && ids.insert(id).second
+                    && ((profile.isGos||profile.isIo)?(id==bank+":"+name&&safeRelative(path(name.toStdString()))):name.startsWith("Standard/")) && ids.insert(id).second
                     && safeRelative(path(sourceDefinition.toStdString()))
                     && sha(row->getStringAttribute("bankSha256")) && sha(row->getStringAttribute("definitionSha256"))
                     && row->getStringAttribute("status") == "review-candidate"
@@ -346,6 +393,9 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             if(String(profile.id)==gos.id)
                 require(bank=="Banks/Standard/GOS.bank.xml"&&row->getStringAttribute("bankSha256")==gosBankHash,
                         "GOS Standard bank identity differs from accepted review.");
+            if(profile.isIo)
+                require(bank==ioBank&&row->getStringAttribute("bankSha256")==ioBankHash&&ioFamily(name)!="Unclassified",
+                        "Instant Orchestra Standard bank identity or hierarchy differs from accepted review.");
             const auto input = in.review.getChildFile(preset);
             verifyCandidate(in.review,input,name,hash,cancel);
             auto xml = readPresetXml(input);
@@ -401,8 +451,8 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             entry->setAttribute("id", String(profile.id) + ":" + id);
             entry->setAttribute("sourceId", id);
             entry->setAttribute("name", name.fromLastOccurrenceOf("/", false, false));
-            entry->setAttribute("hierarchy", profile.isGos?name:name.fromFirstOccurrenceOf("/", false, false));
-            entry->setAttribute("family", profile.isGos?String("Garritan Orchestral Strings"):profile.isGpo5?gpo5Family(name,row->getStringAttribute("category")):familyFor(name,row->getStringAttribute("category")));
+            entry->setAttribute("hierarchy", (profile.isGos||profile.isIo)?name:name.fromFirstOccurrenceOf("/", false, false));
+            entry->setAttribute("family", profile.isIo?ioFamily(name):profile.isGos?String("Garritan Orchestral Strings"):profile.isGpo5?gpo5Family(name,row->getStringAttribute("category")):familyFor(name,row->getStringAttribute("category")));
             entry->setAttribute("path", relative);
             entry->setAttribute("regions", count);
             entry->setAttribute("reviewPresetSha256", hash);
@@ -446,7 +496,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
                 if (!zone->hasTagName("ZONE")) continue;
                 const auto absolute = path(zone->getStringAttribute("file").toStdString());
                 const auto source=outputs.at(key(absolute.lexically_relative(originalWavs)));
-                const auto hash=recordingKey(profile.isGos,source,conversion.at(source).wavSha);
+                const auto hash=recordingKey(separate,source,conversion.at(source).wavSha);
                 const auto relative = "Samples/" + hash + ".wav";
                 zone->removeAttribute("file");
                 zone->setAttribute("relative", relative);
@@ -532,10 +582,22 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
             &&manifest->getStringAttribute("translatorRevision")=="NL7.4.8.1",
             "GPO5 package is missing part of its accepted Standard inventory.");
     const auto storage=manifest->getStringAttribute("sampleStorage");
-    const bool separate=storage=="per-source";
+    const bool originalMedia=storage=="per-source";
+    const bool convertedSeparate=storage=="per-source-converted";
+    const bool separate=originalMedia||convertedSeparate;
     require(storage.isEmpty()||separate,"Unknown library recording storage policy.");
+    if(id==io.id){
+        require(convertedSeparate&&media->getNumChildElements()==io.recordings&&programs->getNumChildElements()==io.programs
+            &&manifest->getIntAttribute("regions")==io.regions
+            &&manifest->getIntAttribute("uniqueRecordings")==io.recordings
+            &&manifest->getStringAttribute("translatorRevision")=="IO3.3"
+            &&sha(manifest->getStringAttribute("conversionReportSha256"))
+            &&sha(manifest->getStringAttribute("translationReportSha256")),
+            "Instant Orchestra package is missing part of its accepted Standard inventory.");
+        (void)ioReceiptHashes(*manifest);
+    }
     if(id==gos.id)
-        require(separate&&media->getNumChildElements()==gos.recordings&&programs->getNumChildElements()==gos.programs
+        require(originalMedia&&media->getNumChildElements()==gos.recordings&&programs->getNumChildElements()==gos.programs
             &&manifest->getIntAttribute("regions")==gos.regions
             &&manifest->getIntAttribute("uniqueRecordings")==gos.recordings
             &&manifest->getStringAttribute("translatorRevision")=="GOS4.6.4",
@@ -550,7 +612,7 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
         const auto hash = row->getStringAttribute("sha256");
         const auto source = row->getStringAttribute("source");
         const auto storageKey=recordingKey(separate,source,hash);
-        if(separate)require(row->getStringAttribute("storageKey")==storageKey&&row->getStringAttribute("sourceSha256")==hash,
+        if(separate)require(row->getStringAttribute("storageKey")==storageKey&&(!originalMedia||row->getStringAttribute("sourceSha256")==hash),
             "Invalid per-source recording identity.");
         require(row->hasTagName("RECORDING") && sha(hash) && sha(row->getStringAttribute("sourceSha256"))
                 && safeRelative(path(source.toStdString())) && recordings.emplace(source, storageKey).second,
@@ -559,11 +621,11 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
         require(safeFile(canonical, sample), "A shared library recording is missing.");
         const auto size = sample.getSize();
         std::ifstream stream(recovery::localPath(sample), std::ios::binary);
-        const auto pcm = recovery::inspect(stream, std::uint64_t(size),{},separate?recovery::WavePolicy::gosNative:recovery::WavePolicy::legacyInteger);
+        const auto pcm = recovery::inspect(stream, std::uint64_t(size),{},originalMedia?recovery::WavePolicy::gosNative:recovery::WavePolicy::legacyInteger);
         require(int(pcm.bits) == row->getIntAttribute("bits") && int(pcm.channels) == row->getIntAttribute("channels")
                 && int(pcm.rate) == row->getIntAttribute("rate")
                 && int64(pcm.frames) == row->getStringAttribute("frames").getLargeIntValue(), "Shared recording format changed.");
-        if(separate)require(row->getStringAttribute("floatingPoint")==String(int(pcm.floatingPoint)),"GOS WAV encoding changed.");
+        if(separate)require(row->getStringAttribute("floatingPoint")==String(int(pcm.floatingPoint)),"Per-source WAV encoding changed.");
         if (hashes.insert(storageKey).second)
         {
             require(recovery::checksum(sample, cancel) == hash, "A shared library recording has changed.");
@@ -584,6 +646,10 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
                 "Invalid library instrument identity or path.");
         if(id==gos.id)require(sourceId=="Banks/Standard/GOS.bank.xml:"+row->getStringAttribute("hierarchy")
             &&row->getStringAttribute("bankSha256")==gosBankHash,"GOS bank identity mismatch.");
+        if(id==io.id)require(sourceId==String(ioBank)+":"+row->getStringAttribute("hierarchy")
+            &&row->getStringAttribute("bankSha256")==ioBankHash
+            &&ioFamily(row->getStringAttribute("hierarchy"))==row->getStringAttribute("family")
+            &&row->getStringAttribute("family")!="Unclassified","Instant Orchestra bank identity or hierarchy mismatch.");
         const auto preset = canonical.getChildFile(rel);
         require(preset.hasFileExtension("studiosampler"),"Invalid native library preset extension.");
         verifyCandidate(canonical,preset,row->getStringAttribute("name"),row->getStringAttribute("sha256"),cancel);

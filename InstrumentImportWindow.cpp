@@ -470,7 +470,7 @@ void ImportWindow::chooseNativeAssembly()
                 });
             };
             if(isGos)chooseDestination(File());
-            else choosePath("Choose the verified Sample Conversion JSON",false,chooseDestination);
+            else choosePath("Choose verified Sample Conversion JSON (IO: six individual receipts alongside)",false,chooseDestination);
         });
     });
 }

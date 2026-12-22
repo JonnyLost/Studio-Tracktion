@@ -81,7 +81,30 @@ int runLibraryTest()
         const auto records=nativegpo::readIoReport(main,nativegpo::conversionDocument(main),stop,fingerprints,1);
         if(records.size()!=1||!records.count("tone.audio")||records.at("tone.audio").wavSha!=hash||fingerprints.size()!=1)
             return fail("IO3 individual receipt reconciliation");
-        std::puts("IO3: scoped bank, source normalization and individual receipt reconciliation.");
+        // IO4 accepts only the complete IO3.3 production review. Preserve
+        // authored categories and separate paths for byte-identical WAVs.
+        XmlElement complete("STUDIO_IO3_REPORT");
+        for(const auto& [k,v]:std::initializer_list<std::pair<const char*,const char*>>{
+            {"version","1"},{"translatorRevision","IO3.3"},{"scope","IO3 full Standard bank review"},
+            {"state","review-complete"},{"bankCount","1"},{"programCount","259"},{"candidates","259"},
+            {"blocked","0"},{"unprocessed","0"},{"verifiedRecordings","2156"},{"reviewCandidatesApproved","1"}})
+            complete.setAttribute(k,v);
+        if(&nativeLibrary::reviewProfile(complete)!=&nativeLibrary::io)return fail("IO4 review profile");
+        nativeLibrary::validateReviewHeader(complete,nativeLibrary::io,main);
+        auto* receipts=complete.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
+        for(int i=0;i<6;++i)receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",recovery::digest(String(i)));
+        if(nativeLibrary::ioReceiptHashes(complete).size()!=6)return fail("IO4 receipt fingerprints");
+        complete.setAttribute("translatorRevision","IO3.2");
+        bool olderRejected=false;
+        try{nativeLibrary::validateReviewHeader(complete,nativeLibrary::io,main);}
+        catch(const std::exception&){olderRejected=true;}
+        if(!olderRejected||nativeLibrary::ioFamily("String Patches/Example")!="Strings"
+            ||nativeLibrary::ioFamily("Mixtures/Example")!="Mixtures"
+            ||library::normalizedFamily(nativeLibrary::ioFamily("Blending Textures/Example"))!="Blending Textures"
+            ||library::packageLabel(nativeLibrary::io.id)!="Instant Orchestra"
+            ||nativeLibrary::recordingKey(true,"one.audio",fingerprints[0])==nativeLibrary::recordingKey(true,"two.audio",fingerprints[0]))
+            return fail("IO4 header, catalog or per-source policy");
+        std::puts("IO3/IO4: scoped bank, source normalization, receipts, assembly header and per-source policy.");
     }
     // NL4 end-to-end fixture uses only synthetic recordings and bank metadata.
     {
