@@ -54,6 +54,17 @@ int main(){
     assert(!proposedLayout("Tone_0001182C.audio",io));
     assert(!proposedLayout("Tone_unknown.audio",io));
     assert(inventory(source,dest,cancel,io).size()==2);
+    // JABB1: independent audited mono/stereo proposals; unknown formats
+    // and non-observed 24-bit suffixes require independent evidence.
+    const auto& jabb=profiles[4];
+    assert(std::string_view(jabb.id)=="JABB"&&requiresRawFamily(jabb));
+    const auto jabbMono=proposedLayout("Tone_0001102C.audio",jabb);
+    const auto jabbStereo=proposedLayout("Tone_0002102C.audio",jabb);
+    assert(jabbMono&&jabbMono->bits==16&&jabbMono->channels==1&&jabbMono->rate==44100&&!jabbMono->bigEndian);
+    assert(jabbStereo&&jabbStereo->bits==16&&jabbStereo->channels==2&&jabbStereo->rate==44100&&!jabbStereo->bigEndian);
+    assert(!proposedLayout("Tone_0001182C.audio",jabb)&&!proposedLayout("Tone_0002182C.audio",jabb));
+    assert(!proposedLayout("Tone_abc123ff.audio",jabb));
+    assert(inventory(source,dest,cancel,jabb).size()==2);
 
     assert(garritanSuffix("Tone_abc123ff.audio")=="abc123ff");
     assert(!proposedLayout("Tone_abc123ff.audio",profiles[0]));
