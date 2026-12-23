@@ -142,12 +142,26 @@ int runLibraryTest()
         legacyRow->setAttribute("sourceId",legacy.sourceInstrument);legacyRow->setAttribute("path",legacyPreset.getFileName());
         legacyRow->setAttribute("bankSha256",nativeLibrary::ioBankHash);legacyRow->setAttribute("regions",1);
         legacyRow->setAttribute("sha256",recovery::checksum(legacyPreset,stop));
-        if(!manifest.writeTo(dir.getChildFile("Library.xml"))
-            ||sampler::Plugin::preparePreset(legacyPreset,{},loaded).failed()
-            ||loaded.zones[0].mapping.sfz.lowpassHz!=0.f||loaded.zones[0].mapping.sfz.timbre.lowpass!=1
-            ||loaded.zones[0].mapping.sfz.mod.routes[0].source!=25
+        if(!manifest.writeTo(dir.getChildFile("Library.xml")))return fail("IO4.1 legacy manifest write");
+        // preparePreset decodes into a fresh output Instrument, as in all
+        // production callers. The first comparison model remains unchanged.
+        sampler::Instrument correctedLegacy;
+        const auto correctedResult=sampler::Plugin::preparePreset(legacyPreset,{},correctedLegacy);
+        if(correctedResult.failed()){
+            std::fprintf(stderr,"%s\n",correctedResult.getErrorMessage().toRawUTF8());
+            return fail("IO4.1 legacy factory load");
+        }
+        if(correctedLegacy.zones.size()!=1||correctedLegacy.zones[0].mapping.sfz.lowpassHz!=0.f
+            ||correctedLegacy.zones[0].mapping.sfz.timbre.lowpass!=1
+            ||correctedLegacy.zones[0].mapping.sfz.mod.routes[0].source!=25
             ||recovery::checksum(legacyPreset,stop)!=legacyRow->getStringAttribute("sha256"))
             return fail("IO4.1 legacy factory recovery in memory");
+        legacyRow->setAttribute("sha256",recovery::digest("different preset bytes"));
+        sampler::Instrument unmatchedLegacy;
+        if(!manifest.writeTo(dir.getChildFile("Library.xml"))
+            ||sampler::Plugin::preparePreset(legacyPreset,{},unmatchedLegacy).failed()
+            ||unmatchedLegacy.zones.size()!=1||unmatchedLegacy.zones[0].mapping.sfz.lowpassHz!=77.f)
+            return fail("IO4.1 unmatched factory checksum remains unchanged");
         complete.setAttribute("translatorRevision","IO3.2");
         bool olderRejected=false;
         try{nativeLibrary::validateReviewHeader(complete,nativeLibrary::io,main);}
