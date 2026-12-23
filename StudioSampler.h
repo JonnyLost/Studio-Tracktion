@@ -187,6 +187,7 @@ public:
         bool compactStreaming = false; // Review-only dense sample collection.
         bool planOffsetPreloads = false; // One immutable maximum prefix per recording during import.
         bool mergeCompleteSequenceScopes = false; // Review-only fallback, still require complete equal coverage.
+        bool ioReviewedCutoff = false; // Exact IO Standard bank, restore authored CC25 filter default.
         bool gosExpression = false; // Explicit standalone GOS profile; preserve authored gate defaults.
         bool reviewedPiano = false; // Exact local attack-only piano mapping, native damper policy.
     };

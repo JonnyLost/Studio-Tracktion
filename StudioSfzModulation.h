@@ -38,11 +38,46 @@ struct ModTranslation {
     float legacyLowpassHz=0; // Static legacy one-pole filter remains in original preset field.
     std::set<std::string> consumed, warnings;
 };
-inline ModTranslation translateModulation(const Document& d,const Opcodes& o,bool gos=false){
+// IO's legacy cutoff_cc25 is an additive Hz route, unlike SFZ cutoff_oncc
+// cents. Translate to the existing native cents target with a bounded lookup
+// table; no new DSP or preset schema is needed. Source curve 1 uses Studio's
+// established bipolar approximation. The exact authored open default is retained.
+inline bool appendIoCutoff(sampler::ModProgram& p,sampler::TimbreSpec& t,float base,bool* live=nullptr)
+{
+    using namespace sampler;
+    if(live)*live=false;
+    if((base!=77.f&&base!=150.f&&base!=400.f)||t.lowpass!=0||p.count>modRoutes
+        ||p.count<0||std::any_of(p.routes.begin(),p.routes.begin()+p.count,[](const auto& r){return r.target==modCutoff||r.target==modCutoffCents;}))
+        return false;
+    // Never displace another authored route or expand native preset capacity.
+    // A fully occupied program retains the original open filter default.
+    if(p.count==modRoutes){
+        p.base[modCutoff]=base+22000.f;p.base[modCutoffCents]=0;
+        p.active=true;t.lowpass=1;return true;
+    }
+    std::array<double,128> cents{};
+    double peak=0;
+    for(int i=0;i<128;++i){
+        const auto hz=std::max(10.,double(base)+22000.*(2.*i/127.-1.));
+        cents[i]=1200.*std::log2(hz/base);
+        peak=std::max(peak,std::abs(cents[i]));
+    }
+    if(peak<=0||peak>14400)return false;
+    auto& route=p.routes[p.count++];
+    route={};
+    route.source=25;route.target=modCutoffCents;route.initial=127;route.depth=float(peak);
+    for(int i=0;i<128;++i)route.curve[i]=static_cast<std::int16_t>(std::lround(cents[i]/peak*32767.));
+    p.base[modCutoff]=base;p.base[modCutoffCents]=0;
+    p.active=true;t.lowpass=1;
+    if(live)*live=true;
+    return true;
+}
+inline ModTranslation translateModulation(const Document& d,const Opcodes& o,bool gos=false,bool ioReviewed=false){
     using namespace sampler;
     ModTranslation out;
     auto& p=out.program;
     auto& t=out.timbre;
+    std::optional<float> ioCutoffBase;
     const auto has=[&](const std::string& k){return o.count(k)!=0;};
     const auto value=[&](const std::string& k,double fallback,double lo,double hi){
         if(!has(k))return fallback;
@@ -123,7 +158,16 @@ inline ModTranslation translateModulation(const Document& d,const Opcodes& o,boo
         const bool dynamic=std::any_of(o.begin(),o.end(),[](const auto& kv){
             return kv.first.starts_with("cutoff_oncc")||kv.first.starts_with("resonance_oncc");
         });
-        if(mode=="lpf_1p"&&!dynamic&&hz&&*hz>=20&&*hz<=20000&&resonance&&*resonance==0){
+        const bool ioRoute=ioReviewed&&mode=="lpf_1p"&&!dynamic&&hz&&resonance&&*resonance==0
+            &&(*hz==77||*hz==150||*hz==400)
+            &&get(o,"cutoff_cc25")=="22000"&&get(o,"cutoff_curvecc25")=="1"&&get(o,"set_cc25")=="127"
+            &&!has("cutoff_stepcc25")&&!has("cutoff_smoothcc25")
+            &&std::none_of(o.begin(),o.end(),[](const auto& kv){return kv.first.starts_with("cutoff_cc")&&kv.first!="cutoff_cc25";});
+        if(ioRoute){
+            ioCutoffBase=float(*hz);
+            for(const auto* key:{"cutoff","fil_type","cutoff_cc25","cutoff_curvecc25","set_cc25","resonance"})
+                if(has(key))out.consumed.insert(key);
+        }else if(mode=="lpf_1p"&&!dynamic&&hz&&*hz>=20&&*hz<=20000&&resonance&&*resonance==0){
             out.legacyLowpassHz=float(value("cutoff",20000,20,20000));
             if(has("fil_type"))out.consumed.insert("fil_type");
             if(has("resonance"))out.consumed.insert("resonance");
@@ -225,6 +269,12 @@ inline ModTranslation translateModulation(const Document& d,const Opcodes& o,boo
         routes(pre+"pitch",egParam(ei,8),9600);routes(pre+"amplitude",egParam(ei,9),400);
         out.warnings.insert("Flexible envelopes use native event-latched segment durations, shaped interpolation and additive amplitude depth; compare ARIA response.");
         p.active=true;++ei;
+    }
+    if(ioCutoffBase){
+        bool live=false;
+        if(!appendIoCutoff(p,t,*ioCutoffBase,&live))throw std::runtime_error("IO4.1 native cutoff mapping conflict.");
+        out.warnings.insert(live?"IO4.1: restored CC25 low-pass modulation with authored open default; native cents-table approximation of additive Hz, cutoff limited by sample rate. CC26 high-pass remains unsupported."
+            :"IO4.1: native modulation capacity full; low-pass fixed at authored open default, other routes retained. CC25 sweep and CC26 high-pass remain unsupported.");
     }
     if(p.active&&!validMod(p))throw std::runtime_error("Invalid native modulation program.");
     return out;

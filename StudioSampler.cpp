@@ -8,6 +8,7 @@
 #include "StudioSoundBank.h"
 #include "StudioExs.h"
 #include "ComposerFiles.h"
+#include <juce_cryptography/juce_cryptography.h>
 #include <algorithm>
 #include <cmath>
 #include <unordered_set>
@@ -1507,7 +1508,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             warn("GOS offset review: authored control offsets shift mapping and root together; explicit transpose remains independent. Confirm pitch and range against ARIA.");
         }
         sfz::ModTranslation modulation;
-        try{modulation=sfz::translateModulation(document,o,recovery&&recovery->gosExpression);}
+        try{modulation=sfz::translateModulation(document,o,recovery&&recovery->gosExpression,recovery&&recovery->ioReviewedCutoff);}
         catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
         for(const auto& message:modulation.warnings){warn(message);limitedHeader=true;}
         const bool mapOffsets=!recovery||recovery->controllerOffsets;
@@ -3165,7 +3166,48 @@ Result Plugin::loadPreset (const File& file)
 Result Plugin::preparePreset (const File& file, const Instrument& cache, Instrument& next, std::atomic<bool>* cancelled)
 {
     if (file.getSize() > maxPresetBytes) return Result::fail ("Studio Sampler preset exceeds the size limit.");
-    if (auto result = readInstrumentDocument (file.loadFileAsString(), file.getParentDirectory(), next); result.failed()) return result;
+    MemoryBlock bytes;
+    if(!file.loadFileAsData(bytes)||bytes.getSize()>static_cast<std::size_t>(maxPresetBytes))
+        return Result::fail("Cannot read Studio Sampler preset.");
+    if (auto result = readInstrumentDocument (String::createStringFromData(bytes.getData(),static_cast<int>(bytes.getSize())), file.getParentDirectory(), next); result.failed()) return result;
+    // IO4.1 compatibility: repair an already assembled IO3.3 FACTORY preset
+    // in memory, only when its exact bytes match its original library
+    // manifest. No files, sample bytes, user-edited presets or other libraries
+    // are changed. Saving the corrected instrument persists ordinary native
+    // modulation fields; there is no new preset schema.
+    if(next.sourceLibrary=="studio.garritan.io.standard"
+        &&next.sourceInstrument.startsWith("Banks/Standard/Instant Orchestra.bank.xml:")){
+        const auto manifestFile=file.getSiblingFile("Library.xml");
+        if(manifestFile.existsAsFile()&&!manifestFile.isSymbolicLink()
+            &&manifestFile.getSize()>0&&manifestFile.getSize()<=64ll*1024*1024){
+            const auto manifestText=manifestFile.loadFileAsString();
+            auto manifest=manifestText.containsIgnoreCase("<!DOCTYPE")?nullptr:XmlDocument::parse(manifestText);
+            if(manifest&&manifest->hasTagName("STUDIO_NATIVE_LIBRARY")
+                &&manifest->getIntAttribute("version")==1
+                &&manifest->getStringAttribute("id")==next.sourceLibrary
+                &&manifest->getStringAttribute("translatorRevision")=="IO3.3"
+                &&manifest->getStringAttribute("sampleStorage")=="per-source-converted"
+                &&manifest->getIntAttribute("programs")==259&&manifest->getIntAttribute("regions")==14441){
+                if(const auto* programs=manifest->getChildByName("INSTRUMENTS")){
+                    for(auto* row:programs->getChildIterator()){
+                        if(!row->hasTagName("INSTRUMENT")||row->getStringAttribute("sourceId")!=next.sourceInstrument
+                            ||row->getStringAttribute("path")!=file.getFileName()
+                            ||row->getStringAttribute("bankSha256")!="3d092ef4ac8d825387f53f712b2400f29d28d95a4aa3905005744d9b6f735107"
+                            ||row->getStringAttribute("sha256")!=SHA256(bytes.getData(),bytes.getSize()).toHexString())continue;
+                        if(row->getIntAttribute("regions")!=static_cast<int>(next.zones.size()))
+                            return Result::fail("IO4.1: original factory preset region count changed.");
+                        for(auto& zone:next.zones){
+                            auto& f=zone.mapping.sfz;
+                            if(!f.enabled||!sfz::appendIoCutoff(f.mod,f.timbre,f.lowpassHz))
+                                return Result::fail("IO4.1: original factory cutoff mapping differs from reviewed source.");
+                            f.lowpassHz=0;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
     prepareSamples (next, cache, cancelled);
     if (cancelled && cancelled->load()) return Result::fail ("Import cancelled.");
     if (next.preset.isEmpty()) next.preset = file.getFileNameWithoutExtension().substring (0, 120);

@@ -2,6 +2,7 @@
 #include "../InstrumentLibrary.h"
 #include "../GarritanRecovery.h"
 #include "../NativeLibraryAssembly.h"
+#include "../StudioSfzModulation.h"
 #include "../NativeLibraryComparison.h"
 #include "../StudioLibrary.h"
 #include "../InstrumentBrowser.h"
@@ -94,6 +95,59 @@ int runLibraryTest()
         auto* receipts=complete.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
         for(int i=0;i<6;++i)receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",recovery::digest(String(i)));
         if(nativeLibrary::ioReceiptHashes(complete).size()!=6)return fail("IO4 receipt fingerprints");
+        complete.setAttribute("translatorRevision","IO4.1");
+        nativeLibrary::validateReviewHeader(complete,nativeLibrary::io,main);
+        // Exercise live filter endpoints and capacity fallback without replacing
+        // unrelated modulation. Ordinary SFZ imports keep their old behavior.
+        for(const auto base:{"77","150","400"}){
+            const sfz::Opcodes ops{{"fil_type","lpf_1p"},{"cutoff",base},{"cutoff_cc25","22000"},
+                {"cutoff_curvecc25","1"},{"set_cc25","127"}};
+            auto original=sfz::translateModulation({},ops);
+            auto corrected=sfz::translateModulation({},ops,false,true);
+            const auto& p=corrected.program;
+            if(original.legacyLowpassHz!=std::stof(base)||corrected.legacyLowpassHz!=0
+                ||corrected.timbre.lowpass!=1||p.count!=1||p.routes[0].initial!=127
+                ||p.routes[0].source!=25||p.routes[0].target!=sampler::modCutoffCents)
+                return fail("IO4.1 scoped CC25 default");
+            const auto freq=[&](int cc){return p.base[sampler::modCutoff]*std::exp2(p.routes[0].depth*sampler::modCurve(p.routes[0],cc)/1200);};
+            if(freq(127)<22000||freq(0)>10.1f||!sampler::validMod(p))
+                return fail("IO4.1 bright default and closed filter endpoints");
+        }
+        sampler::ModProgram dense;sampler::TimbreSpec denseTimbre;
+        dense.count=sampler::modRoutes;bool live=true;
+        if(!sfz::appendIoCutoff(dense,denseTimbre,77,&live)||live
+            ||dense.count!=sampler::modRoutes||dense.base[sampler::modCutoff]!=22077.f||denseTimbre.lowpass!=1)
+            return fail("IO4.1 dense modulation preserves original routes");
+        // A byte-verified old IO3.3 factory preset is corrected on load;
+        // an unregistered copy / changed preset is not silently modified.
+        const auto legacyDef=dir.getChildFile("Legacy.sfz");
+        if(!sample.copyFileTo(dir.getChildFile("Tone.wav"))
+            ||!legacyDef.replaceWithText("<region> sample=Tone.wav key=60 fil_type=lpf_1p cutoff=77\n"))
+            return fail("IO4.1 legacy fixture");
+        sampler::Instrument legacy;String legacyReport;
+        if(sampler::Plugin::prepareSfz(legacyDef,{},legacy,legacyReport).failed()||legacy.zones.size()!=1
+            ||legacy.zones[0].mapping.sfz.lowpassHz!=77.f)return fail("IO4.1 legacy fixture translation");
+        legacy.sourceLibrary=nativeLibrary::io.id;
+        legacy.sourceInstrument=String(nativeLibrary::ioBank)+":String Patches/Fixture";
+        const auto legacyPreset=dir.getChildFile("Legacy.studiosampler");
+        if(sampler::writeImportedPreset(legacy,legacyPreset,stop).failed())return fail("IO4.1 old preset write");
+        sampler::Instrument loaded;
+        if(sampler::Plugin::preparePreset(legacyPreset,{},loaded).failed()||loaded.zones[0].mapping.sfz.lowpassHz!=77.f)
+            return fail("IO4.1 unregistered copy unchanged");
+        XmlElement manifest("STUDIO_NATIVE_LIBRARY");
+        manifest.setAttribute("version",1);manifest.setAttribute("id",nativeLibrary::io.id);
+        manifest.setAttribute("translatorRevision","IO3.3");manifest.setAttribute("sampleStorage","per-source-converted");
+        manifest.setAttribute("programs",259);manifest.setAttribute("regions",14441);
+        auto* legacyRow=manifest.createNewChildElement("INSTRUMENTS")->createNewChildElement("INSTRUMENT");
+        legacyRow->setAttribute("sourceId",legacy.sourceInstrument);legacyRow->setAttribute("path",legacyPreset.getFileName());
+        legacyRow->setAttribute("bankSha256",nativeLibrary::ioBankHash);legacyRow->setAttribute("regions",1);
+        legacyRow->setAttribute("sha256",recovery::checksum(legacyPreset,stop));
+        if(!manifest.writeTo(dir.getChildFile("Library.xml"))
+            ||sampler::Plugin::preparePreset(legacyPreset,{},loaded).failed()
+            ||loaded.zones[0].mapping.sfz.lowpassHz!=0.f||loaded.zones[0].mapping.sfz.timbre.lowpass!=1
+            ||loaded.zones[0].mapping.sfz.mod.routes[0].source!=25
+            ||recovery::checksum(legacyPreset,stop)!=legacyRow->getStringAttribute("sha256"))
+            return fail("IO4.1 legacy factory recovery in memory");
         complete.setAttribute("translatorRevision","IO3.2");
         bool olderRejected=false;
         try{nativeLibrary::validateReviewHeader(complete,nativeLibrary::io,main);}

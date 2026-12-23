@@ -131,7 +131,7 @@ inline void validateReviewHeader(const XmlElement& report,const Profile& profile
     };
     expect("report type",profile.isIo?"STUDIO_IO3_REPORT":profile.isGos?"STUDIO_GOS4_REPORT":profile.isGpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT",report.getTagName());
     for(const auto& [field,value]:std::initializer_list<std::pair<const char*,String>>{
-        {"version","1"},{"translatorRevision",profile.isIo?"IO3.3":profile.isGos?"GOS4.6.4":profile.isGpo5?"NL7.4.8.1":"NL4.3"},
+        {"version","1"},{"translatorRevision",profile.isIo?(report.getStringAttribute("translatorRevision")=="IO3.3"?"IO3.3":"IO4.1"):profile.isGos?"GOS4.6.4":profile.isGpo5?"NL7.4.8.1":"NL4.3"},
         {"scope",profile.isIo?"IO3 full Standard bank review":profile.isGos?"GOS4.6 full Standard bank review":"Standard only"},{"state","review-complete"},{"bankCount",String(profile.banks)},
         {"programCount",String(profile.programs)},{"candidates",String(profile.programs)},
         {"blocked","0"},{"unprocessed","0"},{"verifiedRecordings",String(profile.recordings)}})
@@ -143,7 +143,7 @@ inline void validateReviewHeader(const XmlElement& report,const Profile& profile
     }
     if(!differences.isEmpty()){
         const auto message=String("Selected report: ")+file.getFullPathName()
-            +"\n\nA complete "+(profile.isIo?String("IO3.3 Instant Orchestra"):profile.isGos?String("GOS4.6.4 GOS"):profile.isGpo5?String("NL7.4.8.1 GPO5"):String("NL4.3 GPO4"))
+            +"\n\nA complete "+(profile.isIo?String("IO4.1 or IO3.3 Instant Orchestra"):profile.isGos?String("GOS4.6.4 GOS"):profile.isGpo5?String("NL7.4.8.1 GPO5"):String("NL4.3 GPO4"))
             +" Standard review report is required.\n"+differences.joinIntoString("\n")
             +"\n\nSelect the successful review's original Translation Report.xml, alongside its native presets.";
         throw std::runtime_error(message.toStdString());
@@ -590,7 +590,7 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
         require(convertedSeparate&&media->getNumChildElements()==io.recordings&&programs->getNumChildElements()==io.programs
             &&manifest->getIntAttribute("regions")==io.regions
             &&manifest->getIntAttribute("uniqueRecordings")==io.recordings
-            &&manifest->getStringAttribute("translatorRevision")=="IO3.3"
+            &&(manifest->getStringAttribute("translatorRevision")=="IO3.3"||manifest->getStringAttribute("translatorRevision")=="IO4.1")
             &&sha(manifest->getStringAttribute("conversionReportSha256"))
             &&sha(manifest->getStringAttribute("translationReportSha256")),
             "Instant Orchestra package is missing part of its accepted Standard inventory.");
