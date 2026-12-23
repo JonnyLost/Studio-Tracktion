@@ -24,6 +24,7 @@ on:
       - integration/studio-unified-u25
       - integration/studio-unified-u26
       - integration/studio-unified-u27
+      - integration/studio-unified-u28
       - fix/studio-p1-piano-streaming
       - fix/studio-p11-piano-fidelity
       - feature/studio-sampler-zone-lasso
@@ -38,6 +39,7 @@ on:
       - feature/studio-sampler-mod-wheel-volume
       - feature/studio-sampler-play-effects
       - feature/studio-native-audio-editor
+      - feature/studio-native-track-automation
       - feature/studio-native-library-gpo5-nl73
       - feature/studio-native-library-gpo5-nl731
       - feature/studio-native-library-gpo5-nl732
@@ -63,6 +65,8 @@ on:
       - feature/studio-native-library-gpo4-nl42
       - feature/studio-native-library-gpo4-nl43
       - feature/studio-native-library-gpo4-nl5
+      - feature/studio-native-library-gos4
+      - feature/studio-native-library-io
       - integration/studio-0.2-complete-stage-instruments
       - feature/studio-stage-designer-usability
       - integration/studio-unified

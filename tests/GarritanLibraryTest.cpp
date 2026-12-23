@@ -41,6 +41,71 @@ int runLibraryTest()
         if (! writer || ! writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()))
             return fail ("write synthetic PCM");
     }
+    // IO3 uses an explicit product profile and a scoped parser repair.
+    {
+        const auto dir=sandbox.getChildFile("IO3 receipts");
+        if(dir.createDirectory().failed())return fail("IO3 receipt directory");
+        const auto bank=dir.getChildFile("Instant Orchestra.bank.xml");
+        if(!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Instant Orchestra">
+<Define name="$layout" value="first"/>
+<AriaProgram name="Textures/First"><AriaElement path="first.sfz"/></AriaProgram>
+<Define name="$layout" value="second"/>
+<AriaProgram name="Textures/Second"><AriaElement path="second.sfz"/></AriaProgram>
+</AriaBank>)xml"))return fail("IO3 bank fixture");
+        const auto programs=recovery::readBank(bank,true,recovery::BankProfile::ioStandard);
+        if(programs.size()!=2||programs[0].id!="Textures/First"||programs[1].macros.at("$layout")!="second")
+            return fail("IO3 ordered Standard bank");
+        const auto source=sfz::path("synthetic.sfz");
+        const sfz::Loader load=[](const sfz::Path&)->std::optional<std::string>{
+            return "--------\nVery cool effects!\n<region> sample=Tone.audio key=C4\n";
+        };
+        const auto strict=sfz::Parser{}.parse(source,load);
+        sfz::SourceSyntax syntax;syntax.ioReviewedHeaderComments=true;
+        const auto reviewed=sfz::Parser{}.parse(source,load,128,true,{}, {},syntax);
+        if(strict.error.empty()||!reviewed.error.empty()||reviewed.regions.size()!=1||reviewed.warnings.empty())
+            return fail("IO3 scoped comment normalization");
+        const auto main=dir.getChildFile("Conversion.json");
+        const auto individual=dir.getChildFile("Studio Sample Individual Conversion synthetic.json");
+        if(!main.replaceWithText(R"json({"operation":"convert","library_profile":"IO","cancelled":false,"recordings":[{"source":"Tone.audio","output":"Tone.wav","status":"skipped"}]})json"))
+            return fail("IO3 main receipt");
+        std::atomic<bool> stop{false};
+        StringArray fingerprints;
+        bool rejected=false;
+        try{(void)nativegpo::readIoReport(main,nativegpo::conversionDocument(main),stop,fingerprints,1);}
+        catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)return fail("IO3 missing individual receipt must fail");
+        const auto hash=recovery::checksum(sample,stop);
+        const auto row=String(R"json({"operation":"convert","library_profile":"IO","cancelled":false,"recordings":[{"source":"Tone.audio","output":"Tone.wav","status":"converted","bits":16,"channels":1,"rate":48000,"frames":4800,"approval_scope":"individual recording","approval_evidence":"synthetic test","source_sha256":")json")
+            +hash+"\",\"wav_sha256\":\""+hash+"\"}]}";
+        if(!individual.replaceWithText(row))return fail("IO3 individual receipt fixture");
+        const auto records=nativegpo::readIoReport(main,nativegpo::conversionDocument(main),stop,fingerprints,1);
+        if(records.size()!=1||!records.count("tone.audio")||records.at("tone.audio").wavSha!=hash||fingerprints.size()!=1)
+            return fail("IO3 individual receipt reconciliation");
+        // IO4 accepts only the complete IO3.3 production review. Preserve
+        // authored categories and separate paths for byte-identical WAVs.
+        XmlElement complete("STUDIO_IO3_REPORT");
+        for(const auto& [k,v]:std::initializer_list<std::pair<const char*,const char*>>{
+            {"version","1"},{"translatorRevision","IO3.3"},{"scope","IO3 full Standard bank review"},
+            {"state","review-complete"},{"bankCount","1"},{"programCount","259"},{"candidates","259"},
+            {"blocked","0"},{"unprocessed","0"},{"verifiedRecordings","2156"},{"reviewCandidatesApproved","1"}})
+            complete.setAttribute(k,v);
+        if(&nativeLibrary::reviewProfile(complete)!=&nativeLibrary::io)return fail("IO4 review profile");
+        nativeLibrary::validateReviewHeader(complete,nativeLibrary::io,main);
+        auto* receipts=complete.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
+        for(int i=0;i<6;++i)receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",recovery::digest(String(i)));
+        if(nativeLibrary::ioReceiptHashes(complete).size()!=6)return fail("IO4 receipt fingerprints");
+        complete.setAttribute("translatorRevision","IO3.2");
+        bool olderRejected=false;
+        try{nativeLibrary::validateReviewHeader(complete,nativeLibrary::io,main);}
+        catch(const std::exception&){olderRejected=true;}
+        if(!olderRejected||nativeLibrary::ioFamily("String Patches/Example")!="Strings"
+            ||nativeLibrary::ioFamily("Mixtures/Example")!="Mixtures"
+            ||library::normalizedFamily(nativeLibrary::ioFamily("Blending Textures/Example"))!="Blending Textures"
+            ||library::packageLabel(nativeLibrary::io.id)!="Instant Orchestra"
+            ||nativeLibrary::recordingKey(true,"one.audio",fingerprints[0])==nativeLibrary::recordingKey(true,"two.audio",fingerprints[0]))
+            return fail("IO4 header, catalog or per-source policy");
+        std::puts("IO3/IO4: scoped bank, source normalization, receipts, assembly header and per-source policy.");
+    }
     // NL4 end-to-end fixture uses only synthetic recordings and bank metadata.
     {
         const auto install=sandbox.getChildFile("NL4 Source");
@@ -581,6 +646,197 @@ int runLibraryTest()
             return fail("NL7.3 ordered bank and override");
     }
     {
+        const auto bank=sandbox.getChildFile("Synthetic GOS bank.xml");
+        const auto xml=String(R"xml(<AriaBank vendor="Garritan" product="Orchestral Strings">
+<Define name="$layout" value="first"/>
+<Define name="$midi_legato" value="<midi> type=synthetic"/>
+<AriaProgram name="Strings/Long & Soft" gui="panel.xml"><AriaElement path="first.sfz"/></AriaProgram>
+<AriaProgram name="Strings/Long &amp; Soft" gui="panel.xml"><AriaElement path="first.sfz"/></AriaProgram>
+<Define name="$layout" value="second"/>
+<AriaProgram name="Strings/Short"><AriaElement path="short.sfz"><Define name="$layout" value="override"/></AriaElement></AriaProgram>
+</AriaBank>)xml");
+        if(!bank.replaceWithText(xml))return fail("GOS4 bank fixture");
+        const auto programs=recovery::readBank(bank,true,recovery::BankProfile::gosStandard);
+        if(programs.size()!=2||programs[0].id!="Strings/Long & Soft"||programs[0].registrations!=2
+            ||programs[0].macros.at("$layout")!="first"||programs[0].macros.at("$midi_legato")!="<midi> type=synthetic"
+            ||programs[1].macros.at("$layout")!="override"||programs[1].registrations!=1)
+            return fail("GOS4 bank normalization and duplicate provenance");
+        bool rejected=false;
+        if(!bank.replaceWithText(xml.replace("path=\"first.sfz\"/></AriaProgram>\n<Define","path=\"different.sfz\"/></AriaProgram>\n<Define")))
+            return fail("GOS4 conflicting bank fixture");
+        try{(void)recovery::readBank(bank,true,recovery::BankProfile::gosStandard);}
+        catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)return fail("GOS4 conflicting duplicate must fail");
+        rejected=false;
+        if(!bank.replaceWithText(xml.replace("Orchestral Strings","Personal Orchestra 5")))return fail("GOS4 wrong product fixture");
+        try{(void)recovery::readBank(bank,true,recovery::BankProfile::gosStandard);}
+        catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)return fail("GOS4 wrong product must fail");
+        std::puts("GOS4: scoped bank normalization, ordered definitions and duplicate provenance.");
+    }
+    {
+        // GOS4.5 pilot selection is tested independently of privately owned WAVs.
+        const std::array<std::pair<const char*,const char*>,7> expected{{
+            {"Violins 1/Violins 1 Long Bows/Violins 1 SusV","../../Instruments/Violins 1/1st Vln SusV.sfz"},
+            {"Violins 1/Violins 1 Additional Techniques/Violins 1 Trills Half","../../Instruments/Violins 1/1st Vln Trills_Half.sfz"},
+            {"Violins 1/Violins 1 Additional Techniques/Violins 1 Trills Whole","../../Instruments/Violins 1/1st Vln Trills_Whole.sfz"},
+            {"Basses/Basses Lite/Basses Sus Lite Looped","../../Instruments/Basses/Basses Lite Sus.sfz"},
+            {"Violins 1/Violins 1 Short Bows/Violins 1 Sul Tasto Alt 9","../../Instruments/Violins 1/Violins 1 Round Robin alt bow emulation 9 robins.sfz"},
+            {"Full Strings/Full Strings Long/Full Strings Gentle 2","../../Instruments/Ashif Hollywood Strings/Full Strings Gentle 2.sfz"},
+            {"Combos/Violins and Cellos Rich","../../Instruments/Combos/Violins and Cellos.sfz"}
+        }};
+        std::vector<nativegpo::Program> entries;
+        for(const auto& [name,path]:expected){
+            nativegpo::Program p;p.entry.name=name;p.entry.path=path;entries.push_back(p);
+        }
+        nativegpo::Program other;other.entry.name="Unselected";entries.push_back(other);
+        std::reverse(entries.begin(),entries.end());
+        const auto pilot=nativegpo::selectGosPilot(entries);
+        if(pilot.size()!=expected.size())return fail("GOS4.5 exact pilot count");
+        for(std::size_t i=0;i<pilot.size();++i)
+            if(pilot[i].entry.name!=expected[i].first)return fail("GOS4.5 deterministic pilot order");
+        auto rejects=[](const auto& rows){
+            try{(void)nativegpo::selectGosPilot(rows);return false;}
+            catch(const std::exception&){return true;}
+        };
+        auto missing=entries;missing.pop_back();
+        auto duplicate=entries;duplicate.push_back(entries.back());
+        auto wrong=entries;wrong.back().entry.path="../../Instruments/Wrong.sfz";
+        if(!rejects(missing)||!rejects(duplicate)||!rejects(wrong))
+            return fail("GOS4.5 missing, duplicate or changed pilot identity rejection");
+        std::puts("GOS4.5: seven exact pilot identities, deterministic ordering and fail-closed selection.");
+    }
+    {
+        const auto install=sandbox.getChildFile("Synthetic standalone GOS");
+        const auto defs=install.getChildFile("Instruments");
+        const auto banks=install.getChildFile("Banks").getChildFile("Standard");
+        const auto wavs=sandbox.getChildFile("Synthetic GOS WAVs");
+        const auto output=sandbox.getChildFile("Synthetic GOS Review");
+        if(defs.createDirectory().failed()||banks.createDirectory().failed()||wavs.createDirectory().failed()
+            ||output.createDirectory().failed()||!sample.copyFileTo(wavs.getChildFile("Tone.wav"))
+            ||!defs.getChildFile("Good.sfz").replaceWithText("<control> default_path=$sample_dir set_cc104=127 set_cc17=64 set_cc20=10\n<region> key=60 sample=tone.WAV sw_lokey=24 sw_hikey=24 sw_default=24 sw_lolast=24 sw_hilast=24 sw_last=24 locc104=64 hicc104=127 pan_law=balance ampeg_attack_oncc20=1 lfo06_wave=1 lfo06_freq=5 lfo06_freq_oncc17=6.3 lfo06_pitch_oncc129=3\n")
+            ||!defs.getChildFile("Missing.sfz").replaceWithText("<control> default_path=$sample_dir\n<region> key=60 sample=absent.wav\n")
+            ||!banks.getChildFile("GOS.bank.xml").replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Orchestral Strings">
+<AriaProgram name="Strings/Good"><AriaElement path="../../Instruments/Good.sfz"/></AriaProgram>
+<AriaProgram name="Strings/Good"><AriaElement path="../../Instruments/Good.sfz"/></AriaProgram>
+<AriaProgram name="Strings/Missing"><AriaElement path="../../Instruments/Missing.sfz"/></AriaProgram>
+</AriaBank>)xml"))return fail("GOS4.3 review fixture");
+        std::atomic<bool> abort{false};std::atomic<int> processed{0},pct{0};
+        nativegpo::Summary result;
+        const auto converted=nativegpo::run({install,wavs,File(),output,true},true,abort,processed,pct,result);
+        if(converted.failed()||result.programs!=2||result.candidates!=1||result.blocked!=1||result.verified!=1){
+            std::fprintf(stderr,"GOS4.3: %s\n%s\n",converted.getErrorMessage().toRawUTF8(),result.report.loadFileAsString().toRawUTF8());
+            return fail("GOS4.3 review conversion");
+        }
+        const auto report=XmlDocument::parse(result.report);
+        const auto presets=result.directory.findChildFiles(File::findFiles,false,"*.studiosampler");
+        sampler::Instrument reopened;
+        if(!report||!report->hasTagName("STUDIO_GOS4_REPORT")||presets.size()!=1)
+            return fail("GOS4.3 review report schema or preset count");
+        const auto loaded=sampler::Plugin::preparePreset(presets[0],{},reopened);
+        if(loaded.failed()){
+            std::fprintf(stderr,"GOS4.3 preset reload: %s\n",loaded.getErrorMessage().toRawUTF8());
+            return fail("GOS4.3 native preset reload");
+        }
+        if(reopened.zones.size()!=1||reopened.sourceLibrary!="GOS - GOS4 review"
+            ||!reopened.sourceInstrument.endsWith(":Strings/Good"))
+            return fail("GOS4.3 reopened zone count or source identity");
+        const auto& zone=reopened.zones[0];
+        const auto xml=XmlDocument::parse(presets[0]);
+        if(!xml||xml->getIntAttribute("version")!=21||reopened.groups.size()!=1)
+            return fail("GOS4.4 authored gate schema");
+        const auto& g=reopened.groups[0].playback;
+        if(g.trigger!=sampler::GroupTrigger::keyswitch||g.key!=24||g.keyHigh!=24
+            ||g.extraCcCount!=1||g.extraCc[0].controller!=104||g.extraCc[0].initial!=127)
+            return fail("GOS4.4 redundant switch and CC104 default roundtrip");
+        const auto& mod=zone.mapping.sfz.mod;
+        const auto route=[&](int source,int target,float depth,int initial){
+            return std::any_of(mod.routes.begin(),mod.routes.begin()+mod.count,[&](const auto& r){
+                return r.source==source&&r.target==target&&std::abs(r.depth-depth)<.0001f&&r.initial==initial;
+            });
+        };
+        if(!mod.active||!mod.lfos[0].enabled||!route(20,sampler::modAttack,1,10)
+            ||!route(17,sampler::lfoParam(0,0),6.3f,64)||!route(129,sampler::lfoParam(0,1),3,0))
+            return fail("GOS4.4 envelope and pressure vibrato routes roundtrip");
+        // The translator canonicalizes roots. macOS temporary paths may have
+        // /var versus /private/var spellings for the same original recording.
+        std::error_code pathError;
+        if(!std::filesystem::equivalent(recovery::localPath(zone.file),
+                recovery::localPath(wavs.getChildFile("Tone.wav")),pathError)||pathError){
+            std::fprintf(stderr,"GOS4.3 reopened path: %s; expected: %s\n",
+                zone.file.getFullPathName().toRawUTF8(),wavs.getChildFile("Tone.wav").getFullPathName().toRawUTF8());
+            return fail("GOS4.3 reopened original recording identity");
+        }
+        if(!zone.mapping.sample||zone.problem.isNotEmpty()||zone.mapping.sample->frameCount()!=4800
+            ||zone.mapping.sample->rate!=48000||zone.mapping.sample->left.empty()
+            ||std::abs(zone.mapping.sample->left.front()-0.25f)>0.0001f)
+            return fail("GOS4.3 reopened decoded sample, length, rate or signal");
+        std::puts("GOS4.3: standalone bank, local verified WAV, case resolution, blocked missing sample and native preset roundtrip.");
+        // U2.8: original GOS gate defaults must survive new sampler authoring.
+        {
+            auto combined = reopened;
+            combined.settings.modWheelDepthDb = 18.f;
+            const auto combinedFile = sandbox.getChildFile("GOS gate and sampler dynamics.studiosampler");
+            sampler::Instrument combinedReopened;
+            if (sampler::Plugin::writeConvertedPreset(combined, combinedFile).failed()
+                || sampler::Plugin::preparePreset(combinedFile, {}, combinedReopened).failed()
+                || combinedReopened.groups.size()!=1
+                || combinedReopened.groups[0].playback.extraCc[0].initial!=127
+                || combinedReopened.settings.modWheelDepthDb!=18.f)
+                return fail("U2.8 native gate defaults and sampler dynamics coexist");
+        }
+        // GOS7/8 use the existing sampler and preserve two authored source
+        // paths even when both WAVs are byte-identical.
+        const auto dest=sandbox.getChildFile("GOS portable destination");
+        if(dest.createDirectory().failed()||!sample.copyFileTo(wavs.getChildFile("Alias.wav"))
+            ||!defs.getChildFile("Good.sfz").replaceWithText("<control> default_path=$sample_dir\n<region> key=60 sample=tone.WAV\n<region> key=61 sample=Alias.wav\n")
+            ||!banks.getChildFile("GOS.bank.xml").replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Orchestral Strings">
+<AriaProgram name="Violins 1/Sustains/Good"><AriaElement path="../../Instruments/Good.sfz"/></AriaProgram>
+</AriaBank>)xml"))return fail("GOS7 assembly fixture");
+        nativegpo::Summary full;
+        const auto rerun=nativegpo::run({install,wavs,File(),output,true},true,abort,processed,pct,full);
+        if(rerun.failed()||full.candidates!=1||full.blocked!=0||full.verified!=2)return fail("GOS7 complete review fixture");
+        const nativeLibrary::Profile fixture{"studio.synthetic.gos","Portable GOS test",1,1,2,2,false,true};
+        const nativeLibrary::AssemblyInputs inputs{full.directory,full.report,wavs,File(),dest};
+        nativeLibrary::AssemblyResult assembled;
+        if(nativeLibrary::assembleSelected(inputs,abort,processed,assembled).wasOk())
+            return fail("GOS7 rejects partial production inventory");
+        const auto assembledResult=nativeLibrary::assemble(inputs,fixture,abort,processed,assembled);
+        if(assembledResult.failed()){
+            std::fprintf(stderr,"%s\n",assembledResult.getErrorMessage().toRawUTF8());
+            return fail("GOS7 portable assembly");
+        }
+        if(assembled.recordings!=2||assembled.before!=assembled.after||assembled.after!=2*sample.getSize()
+            ||assembled.root.getChildFile("Samples").getNumberOfChildFiles(File::findFiles)!=2)
+            return fail("GOS7 preserves distinct source WAVs");
+        library::Catalog registrations;
+        registrations.roots.add(assembled.root.getFullPathName());
+        String message;
+        if(library::scan(registrations,abort,processed,message).failed()||registrations.entries.size()!=1
+            ||registrations.entries[0].hierarchy!="Violins 1/Sustains/Good"
+            ||registrations.entries[0].family!="Garritan Orchestral Strings"
+            ||library::packageLabel(nativeLibrary::gos.id)!="GOS")
+            return fail("GOS8 verified registration and bank hierarchy");
+        sampler::Instrument portable;
+        if(sampler::Plugin::preparePreset(registrations.entries[0].source,{},portable).failed()
+            ||portable.zones.size()!=2||portable.zones[0].file==portable.zones[1].file
+            ||!portable.zones[0].mapping.sample||!portable.zones[1].mapping.sample
+            ||!library::isPoolRecording(portable.zones[0].file))
+            return fail("GOS8 separate portable sampler paths");
+        const auto moved=sandbox.getChildFile("Relocated GOS fixture");
+        const auto original=portable.zones[0].file;
+        if(!assembled.root.moveFileTo(moved)||library::relocatedRecording(moved,original)==File())
+            return fail("GOS8 relocation");
+        registrations.roots.add(moved.getFullPathName());
+        if(library::scan(registrations,abort,processed,message).failed()||registrations.entries.size()!=1
+            ||!registrations.entries[0].available)
+            return fail("GOS8 relocated registration");
+        if(!library::relocatedRecording(moved,original).appendText("changed")
+            ||library::scan(registrations,abort,processed,message).wasOk())
+            return fail("GOS8 altered recording rejected");
+        std::puts("GOS7/8: distinct source paths, portable assembly, registration and relocation.");
+    }
+    {
         const auto offsetSource=sandbox.getChildFile("Offset.sfz");
         const auto region=String("<region> key=60 offset=16 offset_oncc64=128 sample=")
             +sample.getRelativePathFrom(sandbox)+"\n";
@@ -1034,7 +1290,8 @@ int runLibraryTest()
         };
         if(!hasSource(1,"Native Studio")||!hasSource(5,"All Sources (Legacy)")
             ||!hasSource(6,"GPO4 Standard")||!hasSource(7,"GPO5 Standard")
-            ||!hasSource(8,"Other Native Libraries")||!hasSource(9,"All Native Versions"))
+            ||!hasSource(8,"Other Native Libraries")||!hasSource(9,"All Native Versions")
+            ||!hasSource(10,"Garritan Orchestral Strings (GOS)")||!hasSource(11,"Garritan Instant Orchestra"))
             return fail("Native library source IDs and labels");
         const auto contains = [&] (const String& name)
         {
@@ -1491,3 +1748,4 @@ int runLibraryTest()
     return 0;
 }
 }
+

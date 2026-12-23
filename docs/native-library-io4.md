@@ -1,0 +1,3 @@
+# IO4 — Instant Orchestra portable library assembly
+
+Use the IO3.3 complete review's original Translation Report.xml alongside all 259 candidate presets. Select the IO Converted WAV root and the exact full conversion JSON, with the six reviewed individual JSON receipts alongside it. Choose a separate destination parent. IO4 checks all 14,441 regions, 2,156 referenced recording paths, bank identity, preset and recording hashes, and receipt fingerprints. It preserves distinct authored recording paths (no content deduplication) and rewrites portable relative paths without changing programming. After successful assembly add the Garritan Instant Orchestra folder in Sample Library Manager. Musical review remains pending; per-source WAV copies require extra disk space.

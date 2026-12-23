@@ -11,7 +11,7 @@ inline File directory()
     return File::getSpecialLocation(File::userMusicDirectory).getChildFile("Studio").getChildFile("Instrument Library");
 }
 
-// Saved projects retain the edited mapping. Only an offline content-addressed
+// Saved projects retain the edited mapping. Only an offline checksum-addressed
 // sample may be resolved against a relocated registration for that program.
 inline File registeredInstrumentRoot(const String& package, const String& instrument,
                                      const File& catalog = directory().getChildFile("Catalog.xml"))
@@ -52,3 +52,4 @@ inline File relocatedRecording(const File& root, const File& old)
     return !pool.isSymbolicLink() && !candidate.isSymbolicLink() && candidate.existsAsFile() ? candidate : File();
 }
 }
+

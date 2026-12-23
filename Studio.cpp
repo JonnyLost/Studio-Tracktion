@@ -7,6 +7,9 @@
 #include <limits>
 #include <optional>
 #include <thread>
+#if JUCE_MAC || JUCE_LINUX
+ #include <sys/resource.h>
+#endif
 using namespace juce;
 using namespace tracktion::literals;
 
@@ -16,6 +19,7 @@ using namespace tracktion::literals;
 #include "MidiMonitor.h"
 #include "PianoRoll.h"
 #include "AudioEditor.h"
+#include "StudioTrackAutomation.h"
 #include "MusicalRuler.h"
 #include "MusicalTransport.h"
 #include "ComposerMidi.h"
@@ -650,6 +654,7 @@ public:
     int runInstrumentWorkspaceReview (const File& output);
     int runAdaptiveWorkspaceReview (const File& output);
     int runSeatingProjectReview (const File& output);
+    int runTrackAutomationReview();
     int runUnifiedStageReview (const File& output);
     int runFilmScoringReview (const File& output);
    #if JUCE_MAC
@@ -840,6 +845,10 @@ public:
         regionActions.setTooltip ("Split, duplicate, copy or paste selected arrangement regions");
         regionActions.onClick = [this] { showRegionActions(); };
 
+        addAndMakeVisible (automationButton);
+        automationButton.setTooltip ("Show automation (A). Shift-drag to draw, Alt for free positioning.");
+        automationButton.setTitle ("Show automation");
+        automationButton.onClick = [this] { showAutomation (! automationButton.getToggleState()); };
         addAndMakeVisible (arrangementZoomOut);
         addAndMakeVisible (arrangementZoomIn);
         arrangementZoomOut.setTooltip ("Zoom out in the arrangement timeline");
@@ -1682,6 +1691,15 @@ public:
             else play.onClick();
             return true;
         }
+        if (key.getModifiers().getRawFlags() == 0 && (key.getKeyCode() == 'A' || key.getKeyCode() == 'a')
+            && automationButton.isEnabled())
+        {
+            auto* focus = Component::getCurrentlyFocusedComponent();
+            if (focus && (dynamic_cast<TextEditor*> (focus) || focus->findParentComponentOfClass<TextEditor>()))
+                return false;
+            automationButton.onClick();
+            return true;
+        }
         // Dedicated composition shortcuts, independent of fragile button order.
         const auto mods = key.getModifiers();
         if (mods.isCommandDown() && mods.isShiftDown() && ! mods.isAltDown()
@@ -1985,6 +2003,7 @@ public:
         zoom.setBounds (tools.removeFromRight (m.span (107)).reduced (m.px (2), 0));
         const int zoomButtonWidth = m.span (32);
         arrangementZoomIn.setBounds (tools.removeFromRight (zoomButtonWidth).reduced (m.px (1), 0));
+        automationButton.setBounds (tools.removeFromRight (zoomButtonWidth).reduced (m.px (1), 0));
         arrangementZoomOut.setBounds (tools.removeFromRight (zoomButtonWidth).reduced (m.px (1), 0));
        #if JUCE_MAC
         // Native Track menu contains creation commands; right-click edits a track.
@@ -3081,6 +3100,7 @@ private:
     studio::TransportReadout bars { "Bars / Beats" }, position { "Elapsed" }, tempo { "BPM", true }, meter { "Meter", true };
     ComboBox zoom;
     StringArray trackNames;
+    TextButton automationButton { "A" };
     TextButton arrangementZoomOut { "-" }, arrangementZoomIn { "+" };
     studio::RailButton instrumentsButton { "Instruments", studio::RailIcon::instruments },
                        pictureButton { "Picture", studio::RailIcon::picture },
@@ -4429,6 +4449,16 @@ private:
         return dynamic_cast<te::FolderTrack*> (selection.getSelectedObject (0));
     }
 
+    void showAutomation (bool visible)
+    {
+        if (! editor) return;
+        if (! visible) studio::automation::disarm (*edit);
+        automationButton.setToggleState (visible, dontSendNotification);
+        auto& view = editor->getEditViewState();
+        view.automationVisible = visible;
+        view.layoutAutomation();
+    }
+
     void sizeEditor()
     {
         if (editor != nullptr)
@@ -4896,6 +4926,14 @@ private:
         const auto id = track.itemID;
         PopupMenu subMenu;
         PopupMenu& tracks = nested ? subMenu : parent;
+        tracks.addItem ("Show Automation Lane", trackMenuAction (id,
+            [] (StudioView& owner, te::AudioTrack& target)
+            {
+                if (! owner.editor) return;
+                owner.showAutomation (true);
+                auto& view = owner.editor->getEditViewState();
+                if (! view.lanesFor (&target)) view.setLanes (target.itemID, 1);
+            }));
         if (studio::findInstrument (track) != nullptr)
         {
             tracks.addItem ("Open Instrument Editor", trackMenuAction (id,
@@ -5196,6 +5234,7 @@ private:
         record.setEnabled (ready && (recording || (transportReady && ! edit->getTransport().looping)));
         record.setToggleState (recording, dontSendNotification);
         zoom.setEnabled (ready);
+        automationButton.setEnabled (ready);
         arrangementZoomOut.setEnabled (ready);
         arrangementZoomIn.setEnabled (ready);
         retryAriaButton.setEnabled (ready && ! recording && ariaReviewPending);
@@ -6848,6 +6887,7 @@ private:
         workflowTiming("Open detail: detach old project and views",detachStarted);
         const auto replacementStarted=Time::getMillisecondCounterHiRes();
         edit = std::move (next);
+        studio::automation::disarm (*edit);
         lastSuccessfulSave=File();
         workflowTiming("Open: replace old edit",replacementStarted);
         const auto graphStarted=Time::getMillisecondCounterHiRes();
@@ -6902,6 +6942,12 @@ private:
 
         editor = std::make_unique<EditComponent> (*edit, selection);
         auto& view = editor->getEditViewState();
+        view.automationVisible = automationButton.getToggleState();
+        view.layoutAutomation = [this]
+        {
+            sizeEditor();
+            editor->refreshStudioLayout();
+        };
         // The FX menu now lives in the left-hand track header. Retain the
         // actual plug-in chain but reclaim the old Tracktion footer column.
         view.showFooters = false;
@@ -10222,6 +10268,347 @@ int StudioView::runUnifiedStageReview (const File& output)
     return 0;
 }
 
+#include "tests/AutomationStreamReview.inc"
+
+int StudioView::runTrackAutomationReview()
+{
+    stopTimer();
+    environmentWelcome.dismiss();
+    auto& devices = engine.getDeviceManager();
+    devices.setCpuLimitBeforeMuting (1000);
+    auto& hosted = devices.getHostedAudioDeviceInterface();
+    hosted.initialise ({ .sampleRate = 48000, .blockSize = 256, .inputChannels = 0, .outputChannels = 2 });
+    hosted.prepareToPlay (48000, 256);
+    devices.dispatchPendingUpdates();
+    const ScopeGuard resetDevice { [&]
+    {
+        detachProject ({});
+        edit.reset();
+        devices.deviceManager.closeAudioDevice();
+        devices.removeHostedAudioDeviceInterface();
+    } };
+    TemporaryFile fixture (".tracktionedit");
+    loadProject (fixture.getFile(), true);
+    const auto fail = [] (const char* reason) { std::fprintf (stderr, "Track automation: %s\n", reason); return 1; };
+    if (! edit) return fail ("create edit");
+    auto tracks = te::getAudioTracks (*edit);
+    if (tracks.isEmpty()) return fail ("missing track");
+    auto* track = tracks.getFirst();
+    using studio::automation::MixerTarget;
+    using studio::automation::putPoint;
+    using studio::automation::resolve;
+    auto* volume = resolve (*track, MixerTarget::volume);
+    auto* pan = resolve (*track, MixerTarget::pan);
+    if (! volume || ! pan || volume == pan || volume->paramID == pan->paramID)
+        return fail ("parameter binding");
+    using te::AutomationMode;
+    auto& manager = edit->getAutomationRecordManager();
+    if (manager.isWritingAutomation()) return fail ("unsafe default arm");
+    for (auto mode : { AutomationMode::touch, AutomationMode::latch, AutomationMode::write })
+    {
+        if (! studio::automation::arm (*track, MixerTarget::volume, mode)
+            || ! manager.isWritingAutomation() || te::getAutomationMode (*volume) != mode
+            || te::getAutomationMode (*pan) != AutomationMode::read)
+            return fail ("isolated recording mode");
+    }
+    studio::automation::disarm (*edit);
+    if (manager.isWritingAutomation() || te::getAutomationMode (*volume) != AutomationMode::read)
+        return fail ("return to read");
+    if (! editor) return fail ("arrangement missing");
+    for (int attempt = 0; attempt < 20 && ! editor->isStudioTrackVisible (track->itemID); ++attempt)
+        MessageManager::getInstance()->runDispatchLoopUntil (25);
+    if (! editor->isStudioTrackVisible (track->itemID)) return fail ("missing arrangement row");
+    showAutomation (false);
+    const int collapsed = editor->getStudioContentHeight();
+    automationButton.onClick();
+    const int expanded = editor->getStudioContentHeight();
+    auto& laneView = editor->getEditViewState();
+    laneView.setLanes (track->itemID, 3);
+    if (expanded <= collapsed || editor->getStudioContentHeight() != expanded + studio::automation::Lane::height())
+        return fail ("two automation lanes");
+    showAutomation (false);
+    if (editor->getStudioContentHeight() != collapsed) return fail ("restore row geometry");
+    const auto near = [] (float a, float b) { return std::abs (a-b) < 0.001f; };
+    if (! putPoint (*track, MixerTarget::volume, 0.0, 0.2f)
+        || ! putPoint (*track, MixerTarget::volume, 2.0, 0.8f)
+        || ! putPoint (*track, MixerTarget::pan, 0.0, 0.0f)
+        || ! putPoint (*track, MixerTarget::pan, 2.0, 1.0f)
+        || putPoint (*track, MixerTarget::pan, -1.0, 0.5f))
+        return fail ("point validation");
+    auto& vc = volume->getCurve();
+    auto& pc = pan->getCurve();
+    const auto mid = te::TimePosition::fromSeconds (1.0);
+    if (vc.getNumPoints() != 2 || pc.getNumPoints() != 2
+        || ! near (vc.getValueAt (mid, 0.0f), 0.5f)
+        || ! near (pc.getValueAt (mid, 0.0f), 0.0f))
+        return fail ("independent linear curves");
+    if (! putPoint (*track, MixerTarget::pan, 2.0, 0.75f)
+        || pc.getNumPoints() != 2 || ! near (pc.getPointValue (1), 0.5f))
+        return fail ("replace existing point");
+    auto& undo = edit->getUndoManager();
+    if (! undo.undo() || ! near (pc.getPointValue (1), 1.0f)
+        || ! undo.redo() || ! near (pc.getPointValue (1), 0.5f))
+        return fail ("undo redo");
+    const auto binding = studio::automation::ParameterBinding::capture (*track, MixerTarget::pan);
+    if (! binding || binding->lookup (*edit) != pan) return fail ("capture mixer identity");
+    auto stale = *binding;
+    stale.parameterID = volume->paramID;
+    if (stale.lookup (*edit)) return fail ("unrelated parameter accepted");
+
+    using studio::automation::movePoint;
+    using studio::automation::deletePoint;
+    if (putPoint (*track, MixerTarget::pan, 1, 1.1f)
+        || putPoint (*track, MixerTarget::pan, 1, 0.5f, -1.1f)
+        || ! putPoint (*track, MixerTarget::pan, 1, 0.5f, 0.4f)
+        || movePoint (*track, MixerTarget::pan, 1, 2, 0.5f)
+        || ! movePoint (*track, MixerTarget::pan, 1, 0.75, 0.6f)
+        || pc.getPointTime (1) != 0.75_tp || ! near (pc.getPointValue (1), 0.2f)
+        || ! near (pc.getPointCurve (1), 0.4f)
+        || deletePoint (*track, MixerTarget::pan, -1)
+        || ! deletePoint (*track, MixerTarget::pan, 1)
+        || pc.getNumPoints() != 2 || ! undo.undo() || pc.getNumPoints() != 3
+        || ! undo.redo() || pc.getNumPoints() != 2)
+        return fail ("move, delete and restore");
+    if (! putPoint (*track, MixerTarget::volume, 0, 0.2f, 0.4f)
+        || ! (vc.getValueAt (mid, 0.0f) > 0.2f && vc.getValueAt (mid, 0.0f) < 0.5f)
+        || ! putPoint (*track, MixerTarget::volume, 0, 0.2f, 1.0f)
+        || ! near (vc.getValueAt (1.99_tp, 0.0f), 0.2f)
+        || ! near (vc.getValueAt (2.01_tp, 0.0f), 0.8f)
+        || ! putPoint (*track, MixerTarget::volume, 0, 0.2f))
+        return fail ("smooth and stepped interpolation");
+    if (! te::EditFileOperations (*edit).writeToFile (fixture.getFile(), false))
+        return fail ("save");
+    loadProject (fixture.getFile(), false);
+    if (! edit) return fail ("reopen");
+    tracks = te::getAudioTracks (*edit);
+    if (tracks.isEmpty()) return fail ("reopen track");
+    volume = resolve (*tracks.getFirst(), MixerTarget::volume);
+    pan = resolve (*tracks.getFirst(), MixerTarget::pan);
+    if (! volume || ! pan || volume->getCurve().getNumPoints() != 2
+        || pan->getCurve().getNumPoints() != 2
+        || ! near (volume->getCurve().getValueAt (mid, 0.0f), 0.5f)
+        || ! near (pan->getCurve().getPointValue (1), 0.5f))
+        return fail ("persistent curves");
+    if (binding->lookup (*edit) != pan) return fail ("mixer identity after reopen");
+    auto& sequence = edit->tempoSequence;
+    const auto beat = sequence.toBeats (2_tp);
+    const auto start = sequence.toBeats (0_tp);
+    const double bpm = sequence.getTempoAt (start).getBpm();
+    if (! studio::setTempoEvent (*edit, start, bpm > 100 ? 80 : 120))
+        return fail ("change tempo");
+    const auto remapped = sequence.toTime (beat).inSeconds();
+    if (std::abs (remapped - 2.0) < 0.01
+        || std::abs (volume->getCurve().getPointTime (1).inSeconds() - remapped) > 1e-6
+        || std::abs (pan->getCurve().getPointTime (1).inSeconds() - remapped) > 1e-6)
+        return fail ("tempo remapping");
+    const auto between = te::BeatPosition::fromBeats (beat.inBeats() * 0.5);
+    if (! studio::setTempoEvent (*edit, between, 150.0))
+        return fail ("insert tempo event");
+    const auto mappedEnd = sequence.toTime (beat).inSeconds();
+    if (std::abs (mappedEnd - remapped) < 0.01
+        || std::abs (volume->getCurve().getPointTime (1).inSeconds() - mappedEnd) > 1e-6
+        || std::abs (pan->getCurve().getPointTime (1).inSeconds() - mappedEnd) > 1e-6)
+        return fail ("tempo map insertion moved automation off beat");
+
+    // Separate dry track, with wide plateaus clear of the native smoothing ramps.
+    TemporaryFile source (".wav"), output (".wav");
+    WavAudioFormat wav;
+    {
+        std::unique_ptr<OutputStream> stream = source.getFile().createOutputStream();
+        auto writer = wav.createWriterFor (stream, AudioFormatWriterOptions().withSampleRate (48000)
+                                                 .withNumChannels (1).withBitsPerSample (16));
+        AudioBuffer<float> tone (1, 144000);
+        for (int i = 0; i < tone.getNumSamples(); ++i)
+            tone.setSample (0, i, 0.25f * std::sin (MathConstants<float>::twoPi * i / 120.0f));
+        if (! writer || ! writer->writeFromAudioSampleBuffer (tone, 0, tone.getNumSamples()))
+            return fail ("write tone");
+    }
+    auto dry = edit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr);
+    if (! dry || ! dry->insertWaveClip ("Tone", source.getFile(), { { 0_tp, 3_tp }, {} }, false)
+        || ! putPoint (*dry, MixerTarget::pan, 0, 0, 1)
+        || ! putPoint (*dry, MixerTarget::pan, 1, 1)
+        || ! putPoint (*dry, MixerTarget::volume, 0, 0.75f, 1)
+        || ! putPoint (*dry, MixerTarget::volume, 2, 0))
+        return fail ("prepare automated tone");
+    // The synchronous fixture does not pump Tracktion's deferred stream update.
+    auto* dryPan = resolve (*dry, MixerTarget::pan);
+    dryPan->updateStream();
+    resolve (*dry, MixerTarget::volume)->updateStream();
+    for (auto position : { 1.5_tp, 0.5_tp, 1.5_tp, 0.5_tp })
+    {
+        dryPan->updateFromAutomationSources (position);
+        if (! near (dryPan->getCurrentValue(), position < 1_tp ? -1.0f : 1.0f))
+            return fail ("automation stream repositioning");
+    }
+    BigInteger mask;
+    mask.setBit (te::getAllTracks (*edit).indexOf (dry.get()));
+    if (! te::Renderer::renderToFile ("Automation", output.getFile(), *edit, { 0_tp, 3_tp },
+                                      mask, true, false, {}, false))
+        return fail ("offline render");
+    std::unique_ptr<AudioFormatReader> reader (wav.createReaderFor (output.getFile().createInputStream().release(), true));
+    if (! reader || reader->numChannels != 2 || reader->lengthInSamples < reader->sampleRate * 2.8)
+        return fail ("stereo render format");
+    AudioBuffer<float> samples (2, 4096);
+    for (int section = 0; section < 3; ++section)
+    {
+        if (! reader->read (&samples, 0, 4096, juce::roundToInt ((section + 0.5) * reader->sampleRate), true, true))
+            return fail ("read render");
+        for (int channel = 0; channel < 2; ++channel)
+        {
+            const auto rms = samples.getRMSLevel (channel, 0, 4096);
+            if (! std::isfinite (rms) || (channel == section ? rms < 0.01f : rms > 0.001f))
+                return fail ("expected left, right, then silence");
+        }
+    }
+    // Run the real playback graph on Studio's hosted device. The channel
+    // checks are taken well inside each plateau, away from seek crossfades.
+    auto& transport = edit->getTransport();
+    edit->dispatchPendingUpdatesSynchronously();
+    transport.ensureContextAllocated (true);
+    AudioBuffer<float> block (2, 256);
+    MidiBuffer midi;
+    const auto process = [&] (int blocks)
+    {
+        for (int i = 0; i < blocks; ++i)
+        {
+            block.clear();
+            midi.clear();
+            hosted.processBlock (block, midi);
+        }
+    };
+    const auto audible = [&] (int channel)
+    {
+        return block.getRMSLevel (channel, 0, 256) > 0.01f
+            && block.getRMSLevel (1 - channel, 0, 256) < 0.001f;
+    };
+    transport.setLoopRange ({ 0.25_tp, 1.75_tp });
+    transport.looping = true;
+    transport.setPosition (0.3_tp);
+    transport.play (false);
+    process (40);
+    if (! audible (0)) return fail ("live left channel");
+    transport.setPosition (1.3_tp, 1.3_tp);
+    process (40);
+    if (! audible (1)) return fail ("seek right channel");
+    process (90);
+    if (! audible (0)) return fail ("loop back to left channel");
+    transport.stop (false, false);
+    process (4);
+    transport.looping = false;
+    auto& recorder = edit->getAutomationRecordManager();
+    const auto pump = [&] { MessageManager::getInstance()->runDispatchLoopUntil (30); };
+    pump();
+    auto* level = resolve (*dry, MixerTarget::volume);
+    for (auto mode : { AutomationMode::touch, AutomationMode::latch, AutomationMode::write })
+    {
+        if (! studio::automation::arm (*dry, MixerTarget::volume, mode)) return fail ("arm mixer");
+        edit->getUndoManager().beginNewTransaction ("Record volume");
+        transport.setPosition (0.25_tp);
+        transport.play (false);
+        process (12);
+        pump();
+        if (recorder.isParameterRecording (level) != (mode == AutomationMode::write))
+            return fail ("Write should start at play, Touch and Latch should wait");
+        level->parameterChangeGestureBegin();
+        level->setParameter (0.35f, sendNotification);
+        if (mode == AutomationMode::latch)
+        {
+            level->midiControllerMoved (0.45f);
+            if (! near (level->getCurrentValue(), 0.45f)) return fail ("native controller gesture");
+        }
+        process (24);
+        if (! recorder.isParameterRecording (level) || recorder.isParameterRecording (dryPan))
+            return fail ("gesture capture");
+        level->parameterChangeGestureEnd();
+        if (recorder.isParameterRecording (level) != (mode != AutomationMode::touch))
+            return fail ("gesture termination");
+        process (12);
+        transport.stop (false, false);
+        process (4);
+        pump();
+        if (recorder.isRecordingAutomation() || level->getCurve().getNumPoints() <= 2
+            || dryPan->getCurve().getNumPoints() != 2)
+            return fail ("stop and preserve pan");
+        studio::automation::disarm (*edit);
+        if (! edit->getUndoManager().undo() || level->getCurve().getNumPoints() != 2)
+            return fail ("undo recorded pass");
+        level->updateStream();
+    }
+    auto phrase = dry->insertMIDIClip ("Expression", { 0_tp, 2_tp }, nullptr);
+    if (! phrase) return fail ("MIDI independence fixture");
+    auto& events = phrase->getSequence();
+    for (int cc : { 1, 7, 11, 64, (int) te::MidiControllerEvent::pitchWheelType })
+        if (! events.addControllerEvent (te::BeatPosition::fromBeats (0.5), cc, 96 << 7, nullptr))
+            return fail ("MIDI expression fixture");
+    const auto before = events.state.createCopy();
+    if (! putPoint (*dry, MixerTarget::volume, 0, 0.65f, 1)
+        || ! putPoint (*dry, MixerTarget::pan, 1, 0.8f)
+        || ! before.isEquivalentTo (events.state))
+        return fail ("mixer altered MIDI expression");
+    const auto insertCompressor = [&]
+    {
+        auto plugin = edit->getPluginCache().createNewPlugin (studio::fx::id (studio::fx::Kind::compressor), {});
+        if (plugin) dry->pluginList.insertPlugin (plugin, 0, nullptr);
+        return plugin;
+    };
+    auto compressor = insertCompressor();
+    if (! compressor) return fail ("create FX1 compressor");
+    auto threshold = compressor->getAutomatableParameterByID ("threshold");
+    if (! threshold) return fail ("find FX1 threshold");
+    const auto fx = studio::automation::ParameterBinding::capture (*dry, *threshold);
+    if (! fx || ! putPoint (*dry, *fx, 0.25, 0.5f)
+        || ! near (threshold->getCurve().getPointValue (0), -30.0f)
+        || dryPan->getCurve().getNumPoints() != 2 || level->getCurve().getNumPoints() != 2)
+        return fail ("independent native FX range");
+    threshold = nullptr;
+    compressor->deleteFromParent();
+    auto replacement = insertCompressor();
+    if (! replacement || fx->lookup (*edit) || putPoint (*dry, *fx, 0.5, 0.3f))
+        return fail ("stale FX binding after replacement");
+    if (! before.isEquivalentTo (events.state)) return fail ("FX altered MIDI expression");
+    {
+        auto removed = edit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr);
+        if (! removed) return fail ("deletion fixture");
+        const auto old = studio::automation::ParameterBinding::capture (*removed, MixerTarget::pan);
+        if (! old || ! old->lookup (*edit)) return fail ("bind before track deletion");
+        edit->deleteTrack (removed.get());
+        removed = nullptr;
+        edit->dispatchPendingUpdatesSynchronously();
+        if (old->lookup (*edit)) return fail ("stale deleted track");
+    }
+    if (! measureAutomationStreams (*edit)) return fail ("stream benchmark");
+    const auto screenshots = SystemStats::getEnvironmentVariable ("STUDIO_INTERFACE_SCREENSHOTS", {});
+    if (screenshots.isNotEmpty())
+    {
+        const File folder (screenshots);
+        if (folder.createDirectory().failed()) return fail ("automation review directory");
+        auto* first = tracks.getFirst();
+        if (! putPoint (*first, MixerTarget::volume, 4.0, 0.45f, 0.4f)
+            || ! putPoint (*first, MixerTarget::volume, 6.0, 0.8f)
+            || ! putPoint (*first, MixerTarget::volume, 9.0, 0.3f)
+            || ! putPoint (*first, MixerTarget::pan, 5.0, 0.25f, 1.0f)
+            || ! putPoint (*first, MixerTarget::pan, 7.5, 0.5f))
+            return fail ("automation review points");
+        edit->dispatchPendingUpdatesSynchronously();
+        pump();
+        showAutomation (true);
+        editor->getEditViewState().setLanes (first->itemID, 3);
+        zoom.setSelectedId (1, sendNotificationSync);
+        for (auto size : { Point<int> (1024, 640), Point<int> (1366, 768) })
+        {
+            setSize (size.x, size.y);
+            sizeEditor();
+            editor->refreshStudioLayout();
+            FileOutputStream file (folder.getChildFile ("composer-automation-" + String (size.x) + ".png"));
+            if (! file.openedOk() || ! file.setPosition (0) || file.truncate().failed()
+                || ! PNGImageFormat().writeImageToStream (createComponentSnapshot (getLocalBounds()), file))
+                return fail ("capture automation editor");
+        }
+    }
+    std::puts ("Studio track automation regression passed.");
+    return 0;
+}
+
 int StudioView::runSeatingProjectReview (const File& output)
 {
     stopTimer();
@@ -12145,6 +12532,13 @@ public:
             StudioView view;
             const auto path = SystemStats::getEnvironmentVariable ("STUDIO_UNIFIED_STAGE_SCREENSHOTS", {});
             setApplicationReturnValue (view.runUnifiedStageReview (path.isEmpty() ? File() : File (path)));
+            quit();
+            return;
+        }
+        if (commandLine == "--studio-test-track-automation")
+        {
+            StudioView view;
+            setApplicationReturnValue (view.runTrackAutomationReview());
             quit();
             return;
         }

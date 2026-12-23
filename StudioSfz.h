@@ -434,6 +434,7 @@ struct SourceSyntax
     int includeFiles = 64;
     bool allowEntryRelativeFallback = false;
     std::set<std::string> filenamePrefixes;
+    bool ioReviewedHeaderComments = false;
 };
 
 class Parser
@@ -554,6 +555,13 @@ private:
             if (end == std::string::npos) end = clean.size();
             auto row = trim (std::string_view (clean).substr (pos, end - pos));
             pos = end == clean.size() ? end : end + 1;
+            if (syntax.ioReviewedHeaderComments &&
+                ((row.size() >= 3 && row.find_first_not_of('-') == std::string::npos)
+                    || row == "Very cool effects!"))
+            {
+                doc.warnings.insert("IO3: ignored audited non-opcode source separator or comment.");
+                continue;
+            }
             if (row.rfind ("#define", 0) == 0 && row.size() > 7 && space (row[7]))
             {
                 auto body = trim (std::string_view (row).substr (7));

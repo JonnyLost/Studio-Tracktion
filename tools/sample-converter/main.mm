@@ -232,8 +232,8 @@ static void writeReport(NSDictionary* report,const fs::path& dest,NSString* labe
         const auto family=familyKey(familyFilter.stringValue.UTF8String);
         if(!automatic&&!family.empty()&&garritanSuffix(f)!=family)
             throw std::runtime_error("Analyze the selected filename family before auditioning.");
-        if(profileMenu.indexOfSelectedItem==1&&(family.empty()||garritanSuffix(f)!=family))
-            throw std::runtime_error("Select and analyze one GPO5 raw filename family.");
+        if(!automatic&&requiresRawFamily(profiles[(std::size_t)profileMenu.indexOfSelectedItem])&&(family.empty()||garritanSuffix(f)!=family))
+            throw std::runtime_error("Select and analyze one raw filename family.");
         auto pcm=automatic?proposedLayout(f,profiles[(std::size_t)profileMenu.indexOfSelectedItem]):std::optional<Pcm>([self layout]);std::atomic<bool> stop{false};const auto fmt=studio::sampleconverter::analyze(f,pcm,stop);
         if(!fmt.raw)throw std::runtime_error("This is already a WAV container. Select a headerless .audio recording.");
         preview=std::make_unique<TempDirectory>(fs::canonical(path(NSTemporaryDirectory())));
@@ -555,7 +555,7 @@ static void writeReport(NSDictionary* report,const fs::path& dest,NSString* labe
                         if(lower(item.source.extension().string())==".pwav")row[@"asset_kind"]=@"body impulse response";
                         auto proposed=automatic?proposedLayout(item.source,profile):layout;
                         if(!writing&&automatic&&!key.empty())detected[key].push_back(item.source);
-                        if(!automatic&&profile.id==std::string_view("GPO5")&&(family.empty()||family!=key))proposed.reset();
+                        if(!automatic&&requiresRawFamily(profile)&&(family.empty()||family!=key))proposed.reset();
                         if(!automatic&&!family.empty()&&family!=key)proposed.reset();
                         if(automatic&&writing&&!allowed.count(item.source))proposed.reset();
                         if(proposed){row[@"proposed_bits"]=@(proposed->bits);row[@"proposed_channels"]=@(proposed->channels);row[@"proposed_rate"]=@(proposed->rate);}
@@ -634,3 +634,4 @@ int main(int argc,const char* argv[]){
     }
     return 0;
 }
+

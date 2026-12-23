@@ -169,14 +169,25 @@ MixControls::MixControls (bool fader) : vertical (fader)
     volume.setDoubleClickReturnValue (true, 0.0);
     pan.setRange (-1.0, 1.0, 0.01);
     pan.setDoubleClickReturnValue (true, 0.0);
-    const auto startGesture = [this]
+    const auto startGesture = [this] (bool level)
     {
+        endGesture (level);
         if (resolveVolume)
             if (auto p = resolveVolume())
+            {
                 p->edit.getUndoManager().beginNewTransaction ("Adjust channel");
+                auto* param = level ? p->volParam.get() : p->panParam.get();
+                if (te::getAutomationMode (*param) != te::AutomationMode::read)
+                {
+                    (level ? levelGesture : panGesture) = p.get();
+                    param->parameterChangeGestureBegin();
+                }
+            }
     };
-    volume.onDragStart = startGesture;
-    pan.onDragStart = startGesture;
+    volume.onDragStart = [startGesture] { startGesture (true); };
+    pan.onDragStart = [startGesture] { startGesture (false); };
+    volume.onDragEnd = [this] { endGesture (true); };
+    pan.onDragEnd = [this] { endGesture (false); };
     volume.onValueChange = [this]
     {
         if (resolveVolume)
@@ -189,6 +200,22 @@ MixControls::MixControls (bool fader) : vertical (fader)
             if (auto p = resolveVolume())
                 p->setPan ((float) pan.getValue());
     };
+}
+
+MixControls::~MixControls()
+{
+    endGesture (true);
+    endGesture (false);
+}
+
+void MixControls::endGesture (bool level)
+{
+    auto& gesture = level ? levelGesture : panGesture;
+    if (auto* p = gesture.get())
+    {
+        gesture = nullptr;
+        (level ? p->volParam.get() : p->panParam.get())->parameterChangeGestureEnd();
+    }
 }
 
 void MixControls::refresh (te::VolumeAndPanPlugin* plugin, bool enabled)

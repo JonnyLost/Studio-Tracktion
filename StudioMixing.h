@@ -38,11 +38,14 @@ class MixControls final : public juce::Component
 {
 public:
     explicit MixControls (bool vertical);
+    ~MixControls() override;
     std::function<tracktion::VolumeAndPanPlugin::Ptr()> resolveVolume;
     void refresh (tracktion::VolumeAndPanPlugin*, bool enabled);
     void resized() override;
 
 private:
+    void endGesture (bool level);
+    tracktion::SafeSelectable<tracktion::VolumeAndPanPlugin> levelGesture, panGesture;
     juce::Slider volume, pan;
     juce::Label volumeLabel, panLabel;
     bool vertical;

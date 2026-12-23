@@ -12,6 +12,8 @@ on:
       - integration/studio-unified-u25
       - integration/studio-unified-u26
       - integration/studio-unified-u27
+      - integration/studio-unified-u28
+      - feature/studio-native-library-io
 permissions:
   contents: read
 concurrency:
@@ -48,9 +50,9 @@ jobs:
           test "$(lipo -archs "$app/Contents/MacOS/StudioSampleConverter")" = x86_64
           codesign --force --sign - "$app"
           codesign --verify --strict "$app"
-          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/Studio-Sample-Converter-NL72-Intel.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/Studio-Sample-Converter-Intel.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: Studio-Sample-Converter-NL72-Intel
-          path: ${{ runner.temp }}/Studio-Sample-Converter-NL72-Intel.zip
+          name: Studio-Sample-Converter-Intel
+          path: ${{ runner.temp }}/Studio-Sample-Converter-Intel.zip
           if-no-files-found: error

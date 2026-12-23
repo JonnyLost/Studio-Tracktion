@@ -6,6 +6,8 @@
 #include <atomic>
 #include <cstdint>
 #include <cmath>
+#include <bit>
+#include <limits>
 #include <vector>
 #include <numeric>
 #include <istream>
@@ -21,7 +23,9 @@ struct Pcm
     unsigned bits = 0, channels = 0, rate = 0;
     std::uint64_t offset = 0, frames = 0;
     bool bigEndian = false;
+    bool floatingPoint = false; // Explicit RIFF IEEE float only; never inferred for raw PCM.
 };
+enum class WavePolicy { legacyInteger, gosNative };
 
 inline std::uint32_t little (const char* bytes, unsigned count)
 {
@@ -36,7 +40,8 @@ inline void read (std::istream& input, char* bytes, std::streamsize count)
     if (! input.read (bytes, count)) throw std::runtime_error ("Truncated recording or read failure.");
 }
 
-inline Pcm inspect (std::istream& input, std::uint64_t size, std::optional<Pcm> verified = {})
+inline Pcm inspect (std::istream& input, std::uint64_t size, std::optional<Pcm> verified = {},
+                    WavePolicy policy = WavePolicy::legacyInteger)
 {
     input.seekg (0);
     char header[12]{};
@@ -48,7 +53,7 @@ inline Pcm inspect (std::istream& input, std::uint64_t size, std::optional<Pcm> 
             throw std::runtime_error ("Unsupported recording container.");
         if (! verified) throw std::runtime_error ("Unidentified recording. Raw PCM requires verified format evidence.");
         const auto p = *verified;
-        if ((p.bits != 16 && p.bits != 24) || (p.channels != 1 && p.channels != 2)
+        if (p.floatingPoint || (p.bits != 16 && p.bits != 24) || (p.channels != 1 && p.channels != 2)
             || p.rate < 8000 || p.rate > 384000 || p.frames == 0 || p.offset >= size)
             throw std::runtime_error ("Invalid verified PCM parameters.");
         const auto width = p.channels * (p.bits / 8);
@@ -80,9 +85,12 @@ inline Pcm inspect (std::istream& input, std::uint64_t size, std::optional<Pcm> 
             p.rate = little (fmt + 4, 4);
             p.bits = little (fmt + 14, 2);
             width = p.channels * (p.bits / 8);
-            if (little (fmt, 2) != 1 || (p.bits != 16 && p.bits != 24)
+            const auto encoding = little (fmt, 2);
+            p.floatingPoint = encoding == 3 && p.bits == 32 && policy == WavePolicy::gosNative;
+            const bool integer = encoding == 1 && (p.bits == 16 || p.bits == 24);
+            if ((!integer && !p.floatingPoint)
                 || (p.channels != 1 && p.channels != 2) || p.rate < 8000 || p.rate > 384000)
-                throw std::runtime_error ("Unsupported WAV encoding. Expected 16- or 24-bit mono/stereo PCM.");
+                throw std::runtime_error ("Unsupported WAV encoding for the selected profile.");
             if (little (fmt + 12, 2) != width || little (fmt + 8, 4) != width * p.rate)
                 throw std::runtime_error ("Inconsistent WAV frame layout.");
         }
@@ -149,6 +157,84 @@ inline double auditionSample(const char* bytes,unsigned bits,bool big)
     const auto value=(u&(std::uint32_t(1)<<(bits-1)))?std::int64_t(u)-full:std::int64_t(u);
     return double(value)/double(full/2);
 }
+// GOS4.2: read-only, explicitly scoped WAV verification. No normalization,
+// quantization, sample-rate conversion, or inferred raw/opaque format.
+struct WaveLoop
+{
+    std::uint32_t cueId=0,type=0,start=0,end=0,fraction=0,playCount=0;
+};
+struct GosWave
+{
+    Pcm pcm;
+    std::optional<std::uint32_t> unityNote,pitchFraction;
+    std::vector<WaveLoop> loops;
+    double peak=0;
+    std::uint64_t overUnity=0; // Samples the current playback clamp would change.
+};
+inline GosWave verifyGosWave(std::istream& input,std::uint64_t size,const std::atomic<bool>& cancelled)
+{
+    if(cancelled.load())throw std::runtime_error("GOS verification cancelled.");
+    input.clear();
+    GosWave result;
+    result.pcm=inspect(input,size,{},WavePolicy::gosNative);
+    const auto& p=result.pcm;
+    bool seenSampler=false;
+    // inspect already bounded every chunk against the exact RIFF size.
+    for(std::uint64_t pos=12;pos<size;){
+        if(cancelled.load())throw std::runtime_error("GOS verification cancelled.");
+        input.seekg(std::streamoff(pos));
+        char chunk[8];read(input,chunk,sizeof chunk);
+        const auto bytes=std::uint64_t(little(chunk+4,4));
+        pos+=8;
+        if(std::string_view(chunk,4)=="smpl"){
+            if(seenSampler||bytes<36)throw std::runtime_error("Invalid or duplicate WAV sampler chunk.");
+            seenSampler=true;
+            char metadata[36];read(input,metadata,sizeof metadata);
+            const auto count=little(metadata+28,4),extra=little(metadata+32,4);
+            if(count>4096||36+std::uint64_t(count)*24+extra>bytes)
+                throw std::runtime_error("Invalid WAV sampler metadata size.");
+            result.unityNote=little(metadata+12,4);
+            result.pitchFraction=little(metadata+16,4);
+            for(std::uint32_t i=0;i<count;++i){
+                char loop[24];read(input,loop,sizeof loop);
+                WaveLoop l{little(loop,4),little(loop+4,4),little(loop+8,4),
+                           little(loop+12,4),little(loop+16,4),little(loop+20,4)};
+                // RIFF smpl end positions are inclusive. Retain the original
+                // type/fraction/count for later translation; never assume forward.
+                if(l.start>l.end||l.end>=p.frames)
+                    throw std::runtime_error("WAV sampler loop outside verified frames.");
+                result.loops.push_back(l);
+            }
+        }
+        pos+=bytes+(bytes&1);
+    }
+    input.seekg(std::streamoff(p.offset));
+    const auto width=p.bits/8;
+    const auto total=p.frames*p.channels*width;
+    std::array<char,65520> buffer{};
+    static_assert(sizeof(float)==4&&std::numeric_limits<float>::is_iec559);
+    for(std::uint64_t remaining=total;remaining;){
+        if(cancelled.load())throw std::runtime_error("GOS verification cancelled.");
+        const auto n=std::size_t(std::min<std::uint64_t>(remaining,buffer.size()));
+        read(input,buffer.data(),std::streamsize(n));
+        for(std::size_t i=0;i<n;i+=width){
+            double value;
+            if(p.floatingPoint){
+                const auto bits=little(buffer.data()+i,4);
+                // Reject NaN and infinities before passing audio to the engine.
+                if((bits&0x7f800000u)==0x7f800000u)
+                    throw std::runtime_error("Non-finite IEEE float WAV sample.");
+                value=std::bit_cast<float>(bits);
+            }else value=auditionSample(buffer.data()+i,p.bits,false);
+            const auto magnitude=std::abs(value);
+            result.peak=std::max(result.peak,magnitude);
+            if(magnitude>1.0)++result.overUnity;
+        }
+        remaining-=n;
+    }
+    return result;
+}
+
 inline std::optional<Pcm> auditionLayout(std::istream& input,std::uint64_t size,Pcm layout)
 {
     if((layout.bits!=16&&layout.bits!=24)||(layout.channels!=1&&layout.channels!=2)

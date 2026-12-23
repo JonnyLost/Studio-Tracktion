@@ -356,9 +356,59 @@ void ImportWindow::startVerification(const File& raw,const File& wav,String suff
 void ImportWindow::chooseNativeGpo()
 {
     if(task||chooser)return;
-    choosePath("Choose GPO4 or GPO5 folder containing Banks and Instruments",true,[this](File installation){
+    const auto safe=Component::SafePointer<ImportWindow>(this);
+    auto* dialog=new AlertWindow("Choose native Garritan library",
+        "Standalone GOS reads original WAVs directly and does not need a conversion JSON. GPO4, GPO5 and Instant Orchestra use the existing verified conversion receipt workflow.",
+        MessageBoxIconType::NoIcon,this);
+    dialog->addButton("GOS — seven-program pilot",1);
+    dialog->addButton("GPO4 / GPO5 / Instant Orchestra",2);
+    dialog->addButton("GOS — full Standard bank",3);
+    dialog->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));
+    dialog->enterModalState(true,ModalCallbackFunction::create([safe](int answer){
+        if(safe!=nullptr&&answer>0)safe->chooseNativeGpoSource(answer!=2,answer==1);
+    }),true);
+    dialog->setVisible(true);
+}
+
+void ImportWindow::chooseNativeGpoSource(bool gos,bool pilot)
+{
+    if(task||chooser)return;
+    choosePath(gos?"Choose GOS installation root containing Banks and Instruments":"Choose GPO4, GPO5 or Instant Orchestra installation root containing Banks and Instruments",true,[this,gos,pilot](File installation){
+        const auto gosBank=installation.getChildFile("Banks/Standard/GOS.bank.xml");
+        if(gos){
+            if(!gosBank.existsAsFile()||!installation.getChildFile("Instruments").isDirectory()){
+                status.setText("GOS source folder not recognized — no conversion started.",dontSendNotification);
+                results.setText("Selected: "+installation.getFullPathName()
+                    +"\nExpected bank: "+gosBank.getFullPathName()
+                    +"\nBanks/Standard/GOS.bank.xml and Instruments must be present under the selected folder."
+                    +"\nChoose the parent installation folder, not GOS_Samples, Banks, or Instruments. GOS does not need a JSON receipt.",false);
+                return;
+            }
+            choosePath("Choose original GOS_Samples folder (WAV hierarchy)",true,[this,installation,pilot](File wavs){
+                choosePath("Choose separate GOS native review output parent",true,[this,installation,wavs,pilot](File output){
+                    const auto safe=Component::SafePointer<ImportWindow>(this);
+                    auto* dialog=new AlertWindow(pilot?"GOS4.5 — representative instrument pilot":"GOS4.6 — full Standard bank review",
+                        String(pilot?"Convert seven registered test programs (both violin trills included). ":"Convert every distinct registered Standard bank program. This may take considerable time. ")+"Original recordings will be verified directly. This creates review presets only, not a registered library. "
+                        "Unsupported mappings may be blocked; review candidates can have documented approximations. Original files remain unchanged.",
+                        MessageBoxIconType::NoIcon);
+                    dialog->addButton(pilot?"Generate pilot review presets":"Generate full review presets",1);
+                    dialog->addButton("Strict mappings only",2);
+                    dialog->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));
+                    dialog->enterModalState(true,ModalCallbackFunction::create([safe,installation,wavs,output,pilot](int result){
+                        if(safe!=nullptr&&result>0)safe->startNativeGpo(installation,wavs,File(),output,result==1,true,pilot);
+                    }),true);
+                    dialog->setVisible(true);
+                });
+            });
+            return;
+        }
+        if(gosBank.existsAsFile()){
+            status.setText("Standalone GOS detected — select the GOS pilot instead.",dontSendNotification);
+            results.setText("This installation contains GOS.bank.xml. Use the GOS pilot choice; no GPO conversion JSON is required.",false);
+            return;
+        }
         choosePath("Choose converted WAV folder (full original hierarchy)",true,[this,installation](File wavs){
-            choosePath("Choose GPO4 conversion JSON or reconciled GPO5 NL7.2 JSON",false,[this,installation,wavs](File conversionReport){
+            choosePath("Choose full IO conversion JSON (individual receipts alongside), GPO4 JSON or GPO5 aggregate",false,[this,installation,wavs](File conversionReport){
                 choosePath("Choose separate native translation review output parent",true,[this,installation,wavs,conversionReport](File output){
                     const auto safe=Component::SafePointer<ImportWindow>(this);
                     auto* dialog=new AlertWindow("Garritan Standard native translation",
@@ -370,7 +420,7 @@ void ImportWindow::chooseNativeGpo()
                     dialog->addButton("Concert piano envelope review",3);
                     dialog->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));
                     dialog->enterModalState(true,ModalCallbackFunction::create([safe,installation,wavs,conversionReport,output](int result){
-                        if(safe!=nullptr&&result>0)safe->startNativeGpo(installation,wavs,conversionReport,output,result!=2,result==3);
+                        if(safe!=nullptr&&result>0)safe->startNativeGpo(installation,wavs,conversionReport,output,result!=2,false,false,result==3);
                     }),true);
                 });
             });
@@ -383,7 +433,8 @@ void ImportWindow::chooseNativeAssembly()
     if(task||chooser)return;
     choosePath("Choose the successful review's Translation Report.xml",false,[this](File selectedReport){
         String description;
-        const auto preflight=nativeLibrary::preflightReport(selectedReport,description);
+        bool isGos=false;
+        const auto preflight=nativeLibrary::preflightReport(selectedReport,description,&isGos);
         if(preflight.failed()){
             status.setText("Review report rejected before assembly.",dontSendNotification);
             results.setText(preflight.getErrorMessage(),false);refreshButtons();return;
@@ -391,8 +442,8 @@ void ImportWindow::chooseNativeAssembly()
         const auto review=selectedReport.getParentDirectory();
         status.setText("Review accepted. Choose the verified sample folder.",dontSendNotification);
         results.setText(description,false);
-        choosePath("Choose recovered or converted WAV folder",true,[this,review,selectedReport](File wavs){
-            choosePath("Choose the verified Sample Conversion JSON",false,[this,review,selectedReport,wavs](File conversion){
+        choosePath(isGos?"Choose original GOS_Samples folder":"Choose recovered or converted WAV folder",true,[this,review,selectedReport,isGos](File wavs){
+            const auto chooseDestination=[this,review,selectedReport,wavs](File conversion){
                 choosePath("Choose a separate parent folder for the native library",true,[this,review,selectedReport,wavs,conversion](File destination){
                     if(task)return;
                     inventory={};instruments.clear(dontSendNotification);report=File();results.clear();
@@ -407,7 +458,7 @@ void ImportWindow::chooseNativeAssembly()
                         {
                             job->report=summary.root.getChildFile("Library.xml");
                             job->installed.add(summary.root.getFullPathName()
-                                +"\n"+String(summary.programs)+" instruments | "+String(summary.regions)+" regions | "+String(summary.sourceRecordings)+" recording paths | "+String(summary.recordings)+" unique WAV contents"
+                                +"\n"+String(summary.programs)+" instruments | "+String(summary.regions)+" regions | "+String(summary.sourceRecordings)+" recording paths | "+String(summary.recordings)+" stored WAV files"
                                 +"\nRecording pool: "+String(summary.after)+" bytes | Savings: "+String(summary.before-summary.after)+" bytes"
                                 +"\nTotal library: "+String(summary.packageBytes)+" bytes"
                                 +"\nElapsed: "+String((Time::getMillisecondCounterHiRes()-start)*.001,1)+" seconds"
@@ -418,12 +469,14 @@ void ImportWindow::chooseNativeAssembly()
                     status.setText("Validating Standard review and recording inventory…",dontSendNotification);
                     refreshButtons();startTimer(100);
                 });
-            });
+            };
+            if(isGos)chooseDestination(File());
+            else choosePath("Choose verified Sample Conversion JSON (IO: six individual receipts alongside)",false,chooseDestination);
         });
     });
 }
 
-void ImportWindow::startNativeGpo(File installation,File wavs,File conversionReport,File output,bool candidates,bool pianoEnvelopesOnly)
+void ImportWindow::startNativeGpo(File installation,File wavs,File conversionReport,File output,bool candidates,bool gos,bool pilot,bool pianoEnvelopesOnly)
 {
     if(task)return;
     // NL5 owns library registration; do not write into active catalog/content roots.
@@ -432,9 +485,9 @@ void ImportWindow::startNativeGpo(File installation,File wavs,File conversionRep
     }
     inventory={};instruments.clear(dontSendNotification);report=File();results.clear();
     task=std::make_unique<Task>();auto* job=task.get();job->kind=Task::Kind::nativeGpo;
-    job->worker=std::thread([job,installation,wavs,conversionReport,output,candidates,pianoEnvelopesOnly]{
+    job->worker=std::thread([job,installation,wavs,conversionReport,output,candidates,gos,pilot,pianoEnvelopesOnly]{
         nativegpo::Summary summary;
-        const auto result=nativegpo::run({installation,wavs,conversionReport,output,pianoEnvelopesOnly},candidates,
+        const auto result=nativegpo::run({installation,wavs,conversionReport,output,gos,gos&&pilot,pianoEnvelopesOnly},candidates,
             job->progress.cancelled,job->progress.completed,job->progress.instrumentPercent,summary);
         job->report=summary.report;job->imported=summary.candidates;job->total=summary.programs;
         job->error=result.getErrorMessage();
@@ -444,9 +497,22 @@ void ImportWindow::startNativeGpo(File installation,File wavs,File conversionRep
             +"\nUnprocessed: "+String(summary.programs-summary.candidates-summary.blocked)
             +"\nOutput: "+summary.directory.getFullPathName()
             +(pianoEnvelopesOnly ? "\nOpen a reviewed preset separately to audition, or use the piano preset repair tool.": "\nReview the compatibility report before library assembly. No factory registration performed."));
+        if(gos&&pilot&&summary.report.existsAsFile()){
+            if(const auto report=XmlDocument::parse(summary.report)){
+                if(const auto* rows=report->getChildByName("PROGRAMS")){
+                    for(const auto* row:rows->getChildIterator()){
+                        const auto name=row->getStringAttribute("name");
+                        if(row->getStringAttribute("status")=="review-candidate")
+                            job->installed.add(name+"\n"+summary.directory.getChildFile(row->getStringAttribute("preset")).getFullPathName());
+                        else if(const auto* error=row->getChildByName("ERROR"))
+                            job->installed.add(name+" — BLOCKED\n"+error->getAllSubText());
+                    }
+                }
+            }
+        }
         job->done.store(true,std::memory_order_release);
     });
-    status.setText("Translating Garritan Standard bank programs...",dontSendNotification);
+    status.setText(pianoEnvelopesOnly?"Reviewing three GPO5 concert piano envelopes...":gos?(pilot?"Translating seven GOS4.5 pilot programs...":"Translating full GOS4.6 Standard bank..."):"Translating Garritan Standard bank programs...",dontSendNotification);
     refreshButtons();startTimer(100);
 }
 

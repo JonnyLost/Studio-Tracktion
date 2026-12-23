@@ -10,6 +10,7 @@ on:
       - integration/studio-unified-u25
       - integration/studio-unified-u26
       - integration/studio-unified-u27
+      - integration/studio-unified-u28
 
 permissions:
   contents: read

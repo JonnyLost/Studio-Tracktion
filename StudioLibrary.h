@@ -27,6 +27,8 @@ inline String packageLabel(const String& id)
 {
     if(id==nativeLibrary::gpo4.id)return "GPO4";
     if(id==nativeLibrary::gpo5.id)return "GPO5";
+    if(id==nativeLibrary::gos.id)return "GOS";
+    if(id==nativeLibrary::io.id)return "Instant Orchestra";
     return id;
 }
 // Equality key is deliberately scoped to the same name and family.
@@ -37,7 +39,7 @@ inline String nativeDuplicateKey(const String& signature,const String& name,cons
 }
 inline StringArray families()
 {
-    return {"Strings","Woodwinds","Brass","Percussion","Keyboards","Guitars & plucked","Voices","Electronic","Other","Unclassified","Solo Strings","Section Strings","Harps","Pitched Percussion","Unpitched Percussion","Pipe Organs","Choir","Garritan Orchestral Strings"};
+    return {"Strings","Woodwinds","Brass","Percussion","Keyboards","Guitars & plucked","Voices","Electronic","Other","Unclassified","Solo Strings","Section Strings","Harps","Pitched Percussion","Unpitched Percussion","Pipe Organs","Choir","Garritan Orchestral Strings","Blending Textures","Mixtures","Effects Patches"};
 }
 inline String normalizedFamily(const String& name)
 {
@@ -379,3 +381,4 @@ inline Result repair(Entry& e,const File& root,const File& sampleRoot,std::atomi
 }
 
 }
+

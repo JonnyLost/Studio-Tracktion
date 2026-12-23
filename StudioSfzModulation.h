@@ -38,7 +38,7 @@ struct ModTranslation {
     float legacyLowpassHz=0; // Static legacy one-pole filter remains in original preset field.
     std::set<std::string> consumed, warnings;
 };
-inline ModTranslation translateModulation(const Document& d,const Opcodes& o){
+inline ModTranslation translateModulation(const Document& d,const Opcodes& o,bool gos=false){
     using namespace sampler;
     ModTranslation out;
     auto& p=out.program;
@@ -139,6 +139,10 @@ inline ModTranslation translateModulation(const Document& d,const Opcodes& o){
         }
     }
     if(has("pan_law")&&lower(get(o,"pan_law"))=="no_law")out.consumed.insert("pan_law");
+    if(gos&&has("pan_law")&&lower(get(o,"pan_law"))=="balance"){
+        out.consumed.insert("pan_law");
+        out.warnings.insert("GOS authored balance law uses native linear stereo balance; compare original player panning.");
+    }
     if(present("width")||std::any_of(o.begin(),o.end(),[](const auto& kv){return kv.first.starts_with("pan_oncc");})){
         t.panWidth=true;p.base[modPan]=float(value("pan",0,-100,100));p.base[modWidth]=float(value("width",100,0,200));
         routes("pan",modPan,100);routes("width",modWidth,200);p.active=true;

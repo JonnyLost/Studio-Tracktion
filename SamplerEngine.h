@@ -140,6 +140,7 @@ constexpr int maxAdditionalConditions = 8;
 struct CcCondition
 {
     int controller = 0, low = 0, high = 127;
+    int initial = -1; // Authored set_cc default before first received MIDI; -1 retains legacy state.
     bool operator== (const CcCondition&) const = default;
 };
 using GroupMask = std::bitset<maxGroups>;
@@ -156,6 +157,7 @@ struct Group
     bool releaseKey = false; // Physical key-up, independent of sustain.
     std::array<CcCondition,maxAdditionalConditions> extraCc {};
     int extraCcCount = 0;
+    int ccInitial = -1;
 };
 bool validGroup (const Group&) noexcept;
 float velocityWeight (const Zone&, int velocity) noexcept;
