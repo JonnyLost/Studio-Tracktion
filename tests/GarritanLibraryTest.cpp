@@ -42,6 +42,52 @@ int runLibraryTest()
         if (! writer || ! writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()))
             return fail ("write synthetic PCM");
     }
+    // JABB2: explicitly scoped primary bank, two batches and the short-click
+    // receipts that were originally relative to Basses rather than JABB_Samples.
+    {
+        const auto dir=sandbox.getChildFile("JABB2 receipts");
+        if(dir.createDirectory().failed())return fail("JABB2 receipt directory");
+        const auto bank=dir.getChildFile("JABB_STD.bank.xml");
+        if(!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Jazz and Big Band 3">
+<Define name="$layout" value="first"/>
+<AriaProgram name="Standard/Bass"><AriaElement path="bass.sfz"/></AriaProgram>
+<Define name="$layout" value="second"/>
+<AriaProgram name="Standard/Drums"><AriaElement path="drums.sfz"/></AriaProgram>
+</AriaBank>)xml"))return fail("JABB2 bank fixture");
+        const auto programs=recovery::readBank(bank,true,recovery::BankProfile::jabbStandard);
+        if(programs.size()!=2||programs[0].id!="Standard/Bass"||programs[1].macros.at("$layout")!="second")
+            return fail("JABB2 ordered bank");
+        const auto main=dir.getChildFile("Studio Sample Conversion mono.json");
+        const auto stereo=dir.getChildFile("Studio Sample Conversion stereo.json");
+        const auto individual=dir.getChildFile("Studio Sample Individual Conversion click.json");
+        std::atomic<bool> stop{false};StringArray hashes;
+        const auto hash=recovery::checksum(sample,stop);
+        const auto header=String(R"json({"operation":"convert","library_profile":"JABB","cancelled":false,"source_root":"/original","destination_root":"/converted","recordings":[)json");
+        const auto full=[&](String source,int channels){
+            auto output=source.upToLastOccurrenceOf(".audio",false,false)+".wav";
+            auto row=var(new DynamicObject());auto* o=row.getDynamicObject();
+            o->setProperty("source",source);o->setProperty("output",output);o->setProperty("status","converted");
+            o->setProperty("bits",16);o->setProperty("channels",channels);o->setProperty("rate",44100);o->setProperty("frames",184);
+            o->setProperty("byte_order","little");o->setProperty("source_sha256",hash);o->setProperty("wav_sha256",hash);
+            o->setProperty("approval_scope","individual recording");o->setProperty("approval_evidence","fixture");
+            return JSON::toString(row,true);
+        };
+        const auto skip=String(R"json({"source":"Basses/BsClick 4_0001102C.audio","output":"Basses/BsClick 4_0001102C.wav","status":"skipped"})json");
+        const auto outside=String(R"json({"source":"Tone_0002102C.audio","output":"Tone_0002102C.wav","status":"outside_batch"})json");
+        if(!main.replaceWithText(header+skip+","+outside+"]}"))return fail("JABB2 mono fixture");
+        if(!stereo.replaceWithText(header+skip+","+full("Tone_0002102C.audio",2)+"]}"))return fail("JABB2 stereo fixture");
+        bool rejected=false;
+        try{(void)nativegpo::readJabbReport(main,nativegpo::conversionDocument(main),stop,hashes,2);}
+        catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)return fail("JABB2 missing receipt must fail");
+        if(!individual.replaceWithText(header+full("BsClick 4_0001102C.audio",1)+"]}"))return fail("JABB2 click fixture");
+        hashes.clear();
+        const auto records=nativegpo::readJabbReport(main,nativegpo::conversionDocument(main),stop,hashes,2);
+        if(records.size()!=2||records.at("basses/bsclick 4_0001102c.audio").pcm.frames!=184
+            ||records.at("tone_0002102c.audio").pcm.channels!=2||hashes.size()!=2)
+            return fail("JABB2 reconcile receipts");
+        std::puts("JABB2: scoped bank and mixed-batch receipt reconciliation passed.");
+    }
     // IO3 uses an explicit product profile and a scoped parser repair.
     {
         const auto dir=sandbox.getChildFile("IO3 receipts");

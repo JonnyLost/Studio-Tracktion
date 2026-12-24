@@ -35,6 +35,7 @@ on:
       - feature/studio-native-library-gpo5-nl75
       - feature/studio-native-library-gos4
       - feature/studio-native-library-io
+      - feature/studio-native-library-jabb
       - integration/studio-0.2-complete-stage-instruments
       - feature/studio-stage-designer-usability
       - integration/studio-unified
@@ -439,6 +440,8 @@ jobs:
             name=Studio-G112-Intel
           elif [[ "$GITHUB_REF_NAME" == "feature/studio-native-library-io" || "$GITHUB_HEAD_REF" == "feature/studio-native-library-io" ]]; then
             name=Studio-IO3-Intel
+          elif [[ "$GITHUB_REF_NAME" == "feature/studio-native-library-jabb" || "$GITHUB_HEAD_REF" == "feature/studio-native-library-jabb" ]]; then
+            name=Studio-JABB2-Intel
           elif [[ "$GITHUB_REF_NAME" == "feature/studio-native-library-gpo4-nl0" || "$GITHUB_HEAD_REF" == "feature/studio-native-library-gpo4-nl0" ]]; then
             name=Studio-NL0-Intel
           elif [[ "$GITHUB_REF_NAME" == "feature/studio-native-library-gpo4-nl31" || "$GITHUB_HEAD_REF" == "feature/studio-native-library-gpo4-nl31" ]]; then
