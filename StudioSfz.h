@@ -222,7 +222,7 @@ inline bool neutralChoke(const Document& d)
              values[i]=lo->second+(hi->second-lo->second)*double(i-lo->first)/double(hi->first-lo->first);
      return values;
  }
- inline Cc1Gain cc1Gain(const Document& d,const Opcodes& o,bool fallback,bool musicalDynamics=false,bool garritanFluteExpression=false)
+ inline Cc1Gain cc1Gain(const Document& d,const Opcodes& o,bool fallback,bool musicalDynamics=false,bool garritanFluteExpression=false,bool jabbReviewed=false)
  {
      Cc1Gain result;
      result.active=hasCc1Gain(o)||fallback;
@@ -263,7 +263,7 @@ inline bool neutralChoke(const Document& d)
          for(int i=0;i<128;++i)result.gain[i]=float(std::max(1,i)+1)/128.f;
          return result;
      }
-     const auto amp=depth({"amplitude_oncc1","amplitude_cc1"},-100,100);
+     const auto amp=depth({"amplitude_oncc1","amplitude_cc1"},-100,jabbReviewed?127:100);
      const auto db=depth({"volume_oncc1","volume_cc1","gain_oncc1","gain_cc1"},-144,48);
      result.amplitudeMapped=amp.has_value();
      const auto ac=cc1Curve(d,amp?whole("amplitude_curvecc1",0,0,254):0,result.approximate);
@@ -387,6 +387,18 @@ inline bool timedChokeOpcode(const std::string& key,const std::string& value)
     if(key=="off_shape")return number(value)==std::optional<double>(0.0);
     if(key=="off_curve")return integer(value)==std::optional<int>(10);
     return false;
+}
+// Source random gates use one common draw per event. Audited JABB upper
+// endpoints are rounded down to six decimals; close only that tiny gap.
+inline std::pair<double,double> jabbRandomGate(const Opcodes& o)
+{
+    const auto lo=number(get(o,"lorand","0")),hi=number(get(o,"hirand","1"));
+    if(!lo||!hi||*lo<0||*hi>1||*lo>*hi)throw std::runtime_error("Invalid source random gate.");
+    return {*lo,std::min(1.,*hi+(*hi<1?0.000001:0.))};
+}
+inline bool jabbChokeOpcode(const std::string& key,const std::string& value)
+{
+    return timedChokeOpcode(key,value)||(key=="off_mode"&&(value=="fast"||value=="normal"));
 }
 inline bool recoveryOpcode(const std::string& key,const std::string& value,bool neutral)
 {

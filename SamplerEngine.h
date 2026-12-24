@@ -104,6 +104,7 @@ struct Zone
     int sourceOffsetDepth = 0, sourceOffsetDefault = 64; // GPO5 GUI Offset (260); not an external MIDI CC.
     int chokeGroup=0, offBy=0; // Independent of articulation folder and sequence.
     float chokeSeconds=.01f; // Native timed linear fade; zero uses a one-frame cutoff.
+    double randomLow=0,randomHigh=1; // Shared event random gate; defaults are inert.
     std::shared_ptr<const Sample> sample;
     SfzRegion sfz;
 };
@@ -246,7 +247,7 @@ private:
     std::atomic<unsigned> active { 0 };
     const Bank* bank = nullptr; // Borrowed only during the current render call.
     std::uint64_t age = 0, revision = 0;
-    std::uint32_t offsetRng = 0x9e3779b9u;
+    std::uint32_t offsetRng = 0x9e3779b9u, gateRng = 0x85ebca6bu;
     double outputRate = 44100, vibratoPhase = 0, renderedSeconds = 0;
     float instrumentGain = 0;
     Settings settings;

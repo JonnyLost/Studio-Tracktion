@@ -72,7 +72,7 @@ inline bool appendIoCutoff(sampler::ModProgram& p,sampler::TimbreSpec& t,float b
     if(live)*live=true;
     return true;
 }
-inline ModTranslation translateModulation(const Document& d,const Opcodes& o,bool gos=false,bool ioReviewed=false){
+inline ModTranslation translateModulation(const Document& d,const Opcodes& o,bool gos=false,bool ioReviewed=false,bool jabbReviewed=false){
     using namespace sampler;
     ModTranslation out;
     auto& p=out.program;
@@ -129,7 +129,8 @@ inline ModTranslation translateModulation(const Document& d,const Opcodes& o,boo
     routes("pitch",modPitch,9600);
     // Existing source CC1 volume routes are handled separately; do not double count.
     routes("volume",modVolume,60,1);
-    routes("amplitude",modAmplitude,400,1);
+    routes("amplitude",modAmplitude,jabbReviewed?500:400,1);
+    if(jabbReviewed&&has("amplitude_oncc129")&&number(get(o,"amplitude_oncc129")).value_or(0)>400)out.warnings.insert("JABB source amplitude depth retained; native gain ceiling remains 4x for headroom.");
     if(std::any_of(p.routes.begin(),p.routes.begin()+p.count,[](const auto& r){return r.target==modAmplitude;}))out.warnings.insert("Additional CC amplitude routes use a native relative linear gain approximation.");
     // Source EQ frequency modulation defaults to Hertz; cutoff modulation is cents.
     const auto present=[&](const std::string& name){
@@ -146,8 +147,9 @@ inline ModTranslation translateModulation(const Document& d,const Opcodes& o,boo
         }
         p.base[eqParam(i,0)]=float(value(pre+"freq",i==0?50:i==1?500:5000,0,30000));
         p.base[eqParam(i,1)]=float(value(pre+"bw",1,.001,6));
-        p.base[eqParam(i,2)]=float(value(pre+"gain",0,-96,24));
-        routes(pre+"freq",eqOffsetParam(i),30000);routes(pre+"bw",eqParam(i,1),6);routes(pre+"gain",eqParam(i,2),96);
+        p.base[eqParam(i,2)]=float(value(pre+"gain",0,-96,jabbReviewed?27:24));
+        if(jabbReviewed&&p.base[eqParam(i,2)]>24)out.warnings.insert("JABB EQ boost above 24 dB retained in preset; native EQ playback bounded to 24 dB.");
+        routes(pre+"freq",eqOffsetParam(i),jabbReviewed?53000:30000);routes(pre+"bw",eqParam(i,1),6);routes(pre+"gain",eqParam(i,2),96);
         p.active=true;
     }
     if(present("cutoff")){

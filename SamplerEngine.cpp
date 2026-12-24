@@ -90,7 +90,7 @@ void Bank::buildIndex()
     for(const auto& z:zones){
         if(z.folder<0||z.folder>=maxGroups)continue;
         if(!validMapping(z)||!z.sample||z.sample->frameCount()<2||z.oneShot
-            ||z.group||z.chokeGroup||z.offBy||z.sfz.sourcePolyphony||z.sfz.sourceNotePolyphony)
+            ||z.group||z.chokeGroup||z.offBy||z.randomLow!=0||z.randomHigh!=1||z.sfz.sourcePolyphony||z.sfz.sourceNotePolyphony)
             liveLayerGroups.reset(static_cast<std::size_t>(z.folder));
     }
     for(const auto& g:groups){
@@ -302,6 +302,7 @@ bool validMapping (const Zone& z) noexcept
         && ((z.sequenceLength==0&&z.sequencePosition==0)||(z.group>0&&z.sequenceLength>=2&&z.sequenceLength<=100&&z.sequencePosition>=1&&z.sequencePosition<=z.sequenceLength))
         && z.folder >= 0 && z.folder < maxGroups && z.loopCrossfade >= -1 && z.loopCrossfade <= 1000000
         && z.fadeIn >= 0 && z.fadeIn <= 127 && z.fadeOut >= 0 && z.fadeOut <= 127
+        && std::isfinite(z.randomLow)&&std::isfinite(z.randomHigh)&&z.randomLow>=0&&z.randomHigh<=1&&z.randomLow<=z.randomHigh
         && z.chokeGroup>=0&&z.offBy>=0&&std::isfinite(z.chokeSeconds)&&z.chokeSeconds>=0&&z.chokeSeconds<=100
         && (! z.sfz.enabled || (validMod(z.sfz.mod) && validTimbre(z.sfz.timbre) && (!z.sfz.timbre.active()||z.sfz.mod.active) && z.sfz.sourcePolyGroup>=0&&z.sfz.sourcePolyphony>=0&&z.sfz.sourcePolyphony<=maxVoices&&z.sfz.sourceNotePolyphony>=0&&z.sfz.sourceNotePolyphony<=maxVoices && (!z.sfz.sourcePolyphony||z.sfz.sourcePolyGroup>0) && z.sfz.bendUpCents>=0&&z.sfz.bendUpCents<=2400&&z.sfz.bendDownCents>=-2400&&z.sfz.bendDownCents<=0 && std::isfinite(z.sfz.sourceGainDb)&&z.sfz.sourceGainDb>=0&&z.sfz.sourceGainDb<=48 && std::isfinite (z.sfz.attack) && z.sfz.attack >= 0 && z.sfz.attack <= 100
             && std::isfinite (z.sfz.decay) && z.sfz.decay >= 0 && z.sfz.decay <= 100
@@ -330,7 +331,7 @@ void Engine::prepare (double rate) noexcept
 {
     outputRate = rate > 0 ? rate : 44100;
     revision = 0;
-    offsetRng = 0x9e3779b9u;
+    offsetRng = 0x9e3779b9u; gateRng = 0x85ebca6bu;
     panic();
     publishMeters();
 }
@@ -649,8 +650,12 @@ void Engine::playZones (int source, int channel, int note, int velocity, bool re
     std::array<unsigned, maxSequences + 1> count {}, index {};
     // Cache the articulation decision for each folder during this one event.
     GroupMask checked, enabled;
+    // One draw shared by all visits, including the choke prepass.
+    gateRng ^= gateRng << 13; gateRng ^= gateRng >> 17; gateRng ^= gateRng << 5;
+    const double draw=double(gateRng)/4294967296.0;
     const auto matches = [&](const Zone& z)
     {
+        if(draw<z.randomLow||draw>=z.randomHigh)return false;
         if (velocity < z.soft || velocity > z.hard) return false;
         const auto* g = groupFor(z.folder);
         if (g)

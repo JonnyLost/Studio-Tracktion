@@ -21,7 +21,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 22;
+constexpr int version = 23;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -71,7 +71,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         return false;
     });
     const bool expandedModulation=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.mod.active&&expandedMod(e.mapping.sfz.mod);});
-    xml.setAttribute ("version", expandedModulation?22:gateInitials?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool randomGates=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.randomLow!=0||e.mapping.randomHigh!=1;});
+    xml.setAttribute ("version", randomGates?23:expandedModulation?22:gateInitials?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -157,6 +158,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         if(z.chokeGroup||z.offBy){
             node.setAttribute("chokeGroup",z.chokeGroup);node.setAttribute("offBy",z.offBy);node.setAttribute("chokeSeconds",z.chokeSeconds);
         }
+        if(z.randomLow!=0||z.randomHigh!=1){node.setAttribute("randomLow",z.randomLow);node.setAttribute("randomHigh",z.randomHigh);}
         node.setAttribute ("loopCrossfade", z.loopCrossfade);
         node.setAttribute ("fadeIn", z.fadeIn); node.setAttribute ("fadeOut", z.fadeOut);
         if (z.sfz.enabled)
@@ -363,6 +365,11 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
             const auto duration=sfz::number(child->getStringAttribute("chokeSeconds","0.01").toStdString());
             if(!group||!off||!duration||*group<0||*off<0||*duration<0||*duration>100)return Result::fail("Invalid timed choke mapping.");
             z.chokeGroup=*group;z.offBy=*off;z.chokeSeconds=float(*duration);
+        }
+        if(child->hasAttribute("randomLow")||child->hasAttribute("randomHigh")){
+            const auto lo=sfz::number(child->getStringAttribute("randomLow").toStdString()),hi=sfz::number(child->getStringAttribute("randomHigh").toStdString());
+            if(xml->getIntAttribute("version")<23||!lo||!hi||*lo<0||*hi>1||*lo>*hi)return Result::fail("Invalid native random gate.");
+            z.randomLow=*lo;z.randomHigh=*hi;
         }
         z.loopCrossfade = child->getIntAttribute ("loopCrossfade", -1);
         z.fadeIn = child->getIntAttribute ("fadeIn"); z.fadeOut = child->getIntAttribute ("fadeOut");
@@ -1510,7 +1517,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             warn("GOS offset review: authored control offsets shift mapping and root together; explicit transpose remains independent. Confirm pitch and range against ARIA.");
         }
         sfz::ModTranslation modulation;
-        try{modulation=sfz::translateModulation(document,o,recovery&&recovery->gosExpression,recovery&&recovery->ioReviewedCutoff);}
+        try{modulation=sfz::translateModulation(document,o,recovery&&recovery->gosExpression,recovery&&recovery->ioReviewedCutoff,recovery&&recovery->jabbReviewed);}
         catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
         for(const auto& message:modulation.warnings){warn(message);limitedHeader=true;}
         const bool mapOffsets=!recovery||recovery->controllerOffsets;
@@ -1594,7 +1601,10 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 }
                 continue;
             }
-            if(recovery&&!neutralChoke&&sfz::timedChokeOpcode(key,value)){
+            if(recovery&&recovery->jabbReviewed&&(key=="lorand"||key=="hirand")){
+                classifications[key]="native event-shared random gate; rounded source endpoints";continue;
+            }
+            if(recovery&&!neutralChoke&&(sfz::timedChokeOpcode(key,value)||(recovery->jabbReviewed&&sfz::jabbChokeOpcode(key,value)))){
                 classifications[key]="native timed choke approximation";
                 continue;
             }
@@ -1631,7 +1641,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             if (recovery) classifications[key] = "unsupported or requires investigation";
         }
         const auto trigger = sfz::lower (get ("trigger", "attack"));
-        if(recovery&&!neutralChoke&&(has("off_by")||has("group"))&&get("off_mode")!="time")unsupportedCondition=true;
+        if(recovery&&!neutralChoke&&(has("off_by")||has("group"))&&get("off_mode")!="time"&&!(recovery->jabbReviewed&&sfz::jabbChokeOpcode("off_mode",get("off_mode"))))unsupportedCondition=true;
         if (unsupportedCondition || (trigger != "attack" && trigger != "release" && trigger != "release_key")
             || controllers.size() > maxAdditionalConditions)
         {
@@ -1647,10 +1657,20 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         SampleZone entry;
         auto& z = entry.mapping;
         z.sfz.enabled = true;
+        if(recovery&&recovery->jabbReviewed&&(has("lorand")||has("hirand"))){
+            try{const auto gate=sfz::jabbRandomGate(o);z.randomLow=gate.first;z.randomHigh=gate.second;}
+            catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
+            warn("JABB random ranges use a shared event draw; vendor random sequence is not reproduced.");
+        }
         if(recovery&&!neutralChoke){
             z.chokeGroup=integer("group",0,0,std::numeric_limits<int>::max());
             z.offBy=integer("off_by",0,0,std::numeric_limits<int>::max());
             z.chokeSeconds=number("off_time",.01,0,100);
+            if(recovery->jabbReviewed&&get("off_mode")=="fast")z.chokeSeconds=.01f;
+            if(recovery->jabbReviewed&&get("off_mode")=="normal"){
+                z.chokeSeconds=number("ampeg_release",.001,0,100);
+                warn("JABB normal choke uses the authored static release duration as a linear fade.");
+            }
             if(z.chokeGroup||z.offBy){
                 limitedHeader=true;
                 warn("Source timed choke mapped to a linear native fade; original shape/curve is approximate.");
@@ -1697,7 +1717,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 bend=up;++bendRegions;x.sourceBend=true;x.bendUpCents=up;x.bendDownCents=down;
             }
             sfz::Cc1Gain cc1;
-            try{cc1=sfz::cc1Gain(document,o,fluteFallback,true,recovery->fluteDynamicsFallback);}
+            try{cc1=sfz::cc1Gain(document,o,fluteFallback,true,recovery->fluteDynamicsFallback,recovery->jabbReviewed);}
             catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
             if(cc1.active){
                 x.cc1GainEnabled=true;x.cc1Default=cc1.initial;x.cc1Gain=cc1.gain;x.cc1SmoothMs=cc1.smoothMs;

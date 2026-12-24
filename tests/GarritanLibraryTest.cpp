@@ -1261,6 +1261,24 @@ int runLibraryTest()
         if(sampler::readInstrumentDocument(xml->toString(),{},reopened).wasOk())
             return fail("JABB3 reject expanded modulation schema downgrade");
     }
+    // JABB4 event random gates survive save/load and cannot be downgraded.
+    {
+        sampler::Instrument model;
+        sampler::SampleZone zone;zone.file=sample;zone.mapping.sfz.enabled=true;
+        zone.mapping.randomLow=.333333;zone.mapping.randomHigh=.666667;
+        model.zones.push_back(zone);
+        auto xml=XmlDocument::parse(sampler::instrumentDocument(model,{}));
+        sampler::Instrument reopened;
+        if(!xml||xml->getIntAttribute("version")!=23
+            ||sampler::readInstrumentDocument(xml->toString(),{},reopened).failed()
+            ||reopened.zones.size()!=1
+            ||std::abs(reopened.zones[0].mapping.randomLow-.333333)>1e-8
+            ||std::abs(reopened.zones[0].mapping.randomHigh-.666667)>1e-8)
+            return fail("JABB4 random gate preset roundtrip");
+        xml->setAttribute("version",22);
+        if(sampler::readInstrumentDocument(xml->toString(),{},reopened).wasOk())
+            return fail("JABB4 reject random gate schema downgrade");
+    }
     // Exercise expanded presets at both representative source region counts.
     for(const int count : {2223,6916})
     {

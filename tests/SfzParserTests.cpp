@@ -275,5 +275,20 @@ lfo07_wave=-1 lfo07_freq=.02 lfo07_eq1freq_oncc23=195000
             ||get(advanced.regions[0].ops,"sample")!="Prefix_file.audio")return 1;
         if(parser.parse(entry,loader,8192,true,resolver).error.empty())return 1;
     }
+    {
+        Opcodes o{{"lorand","0.333333"},{"hirand","0.666666"}};
+        const auto bounds=jabbRandomGate(o);
+        assert(std::abs(bounds.first-.333333)<1e-9&&std::abs(bounds.second-.666667)<1e-9);
+        assert(jabbChokeOpcode("off_mode","fast")&&jabbChokeOpcode("off_mode","normal")&&!jabbChokeOpcode("off_mode","bad"));
+        assert(!timedChokeOpcode("off_mode","fast"));
+        Opcodes amp{{"amplitude_oncc1","127"}};
+        assert(cc1Gain(d,amp,false,false,false,true).gain[127]>2);
+        bool rejected=false;try{cc1Gain(d,amp,false);}catch(...){rejected=true;}assert(rejected);
+        Opcodes wide{{"eq3_gain","25.142"},{"eq2_freq_oncc27","52340.2"},{"amplitude_oncc129","500"}};
+        auto mod=translateModulation(d,wide,false,false,true);
+        assert(mod.program.active&&mod.consumed.count("eq3_gain")&&mod.consumed.count("eq2_freq_oncc27")&&mod.consumed.count("amplitude_oncc129"));
+        rejected=false;try{translateModulation(d,wide);}catch(...){rejected=true;}assert(rejected);
+        rejected=false;try{jabbRandomGate({{"lorand","0.9"},{"hirand","0.1"}});}catch(...){rejected=true;}assert(rejected);
+    }
     std::puts ("SFZ parser: inheritance, includes, macros, spaces, MIDI notes, aliases and malformed input passed.");
 }

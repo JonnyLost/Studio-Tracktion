@@ -508,5 +508,19 @@ int main()
         auto invalid=high;invalid.extraCc[0].initial=128;
         require(!validGroup(invalid),"invalid GOS gate default rejected");
     }
+    {
+        Harness h;Zone a,b;a.sample=tone(.25f);b.sample=tone(.5f);
+        a.randomHigh=.5;b.randomLow=.5;
+        h.bank.zones={a,b};h.use();
+        bool low=false,high=false;
+        for(int i=0;i<80;++i){
+            h.on();const auto value=h.render(32).back();
+            require(std::abs(value-.25f)<1.e-6f||std::abs(value-.5f)<1.e-6f,"JABB random layers mutually exclusive");
+            low|=value<.3f;high|=value>.3f;
+            h.off();h.render(600);
+        }
+        require(low&&high,"JABB event random reaches both layers");
+        a.randomLow=.6;require(!validMapping(a),"JABB invalid random range rejected");
+    }
     std::cout << "Sampler playback, expression, mapping and offline render passed.\n";
 }
