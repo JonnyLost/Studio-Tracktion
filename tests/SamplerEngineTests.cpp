@@ -522,5 +522,18 @@ int main()
         require(low&&high,"JABB event random reaches both layers");
         a.randomLow=.6;require(!validMapping(a),"JABB invalid random range rejected");
     }
+    {
+        Harness h;Zone cymbal,choke;
+        cymbal.low=cymbal.high=60;cymbal.sample=tone(.5f);
+        cymbal.oneShot=true;cymbal.chokeGroup=2;cymbal.offBy=3;cymbal.chokeSeconds=.01f;
+        choke.low=choke.high=61;choke.sample=tone(1.f);
+        choke.chokeGroup=3;choke.offBy=2;choke.silentTrigger=true;
+        h.bank.zones={cymbal,choke};h.use();
+        h.on(60);require(std::abs(h.render(64).back()-.5f)<1.e-6f,"JABB cymbal starts");
+        h.on(61,127,1);require(std::abs(h.render(600).back()-.5f)<1.e-6f,"silent choke isolated by channel");
+        h.on(61);require(std::abs(h.render(600).back())<1.e-6f,"silent choke ends cymbal without sounding sample");
+        h.on(61);require(std::abs(h.render(64).back())<1.e-6f,"standalone choke remains silent");
+        choke.chokeGroup=0;require(!validMapping(choke),"silent trigger must have a choke identity");
+    }
     std::cout << "Sampler playback, expression, mapping and offline render passed.\n";
 }

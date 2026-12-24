@@ -21,7 +21,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 23;
+constexpr int version = 24;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -72,7 +72,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     });
     const bool expandedModulation=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.mod.active&&expandedMod(e.mapping.sfz.mod);});
     const bool randomGates=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.randomLow!=0||e.mapping.randomHigh!=1;});
-    xml.setAttribute ("version", randomGates?23:expandedModulation?22:gateInitials?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool silentTriggers=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.silentTrigger;});
+    xml.setAttribute ("version", silentTriggers?24:randomGates?23:expandedModulation?22:gateInitials?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -158,6 +159,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         if(z.chokeGroup||z.offBy){
             node.setAttribute("chokeGroup",z.chokeGroup);node.setAttribute("offBy",z.offBy);node.setAttribute("chokeSeconds",z.chokeSeconds);
         }
+        if(z.silentTrigger)node.setAttribute("silentTrigger",1);
         if(z.randomLow!=0||z.randomHigh!=1){node.setAttribute("randomLow",z.randomLow);node.setAttribute("randomHigh",z.randomHigh);}
         node.setAttribute ("loopCrossfade", z.loopCrossfade);
         node.setAttribute ("fadeIn", z.fadeIn); node.setAttribute ("fadeOut", z.fadeOut);
@@ -365,6 +367,11 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
             const auto duration=sfz::number(child->getStringAttribute("chokeSeconds","0.01").toStdString());
             if(!group||!off||!duration||*group<0||*off<0||*duration<0||*duration>100)return Result::fail("Invalid timed choke mapping.");
             z.chokeGroup=*group;z.offBy=*off;z.chokeSeconds=float(*duration);
+        }
+        if(child->hasAttribute("silentTrigger")){
+            if(xml->getIntAttribute("version")<24||child->getStringAttribute("silentTrigger")!="1"||z.chokeGroup<=0)
+                return Result::fail("Invalid native silent choke trigger.");
+            z.silentTrigger=true;
         }
         if(child->hasAttribute("randomLow")||child->hasAttribute("randomHigh")){
             const auto lo=sfz::number(child->getStringAttribute("randomLow").toStdString()),hi=sfz::number(child->getStringAttribute("randomHigh").toStdString());
@@ -1739,7 +1746,15 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 }
             }catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
             const float a=cc1.amplitudeMapped?1.f:number("amplitude",100,.1,2000)*.01f;
-            const float groupA=number("group_amplitude",100,.1,2000)*.01f;
+            const bool silentChoke=recovery->jabbReviewed&&sfz::number(get("group_amplitude"))==std::optional<double>(0)
+                &&z.chokeGroup==3&&z.offBy==2&&trigger=="attack"&&get("off_mode")=="normal";
+            const float groupA=silentChoke?1.f:number("group_amplitude",100,.1,2000)*.01f;
+            z.silentTrigger=silentChoke;
+            if(silentChoke){
+                limitedHeader=true;
+                warn("JABB zero-amplitude source choke is an event-only region: verified recording retained, no audible voice or quota consumed.");
+                classifications["group_amplitude"]="native silent choke event; source sample preserved for direct audition";
+            }
             const float authored=z.gainDb+20.f*std::log10(a*groupA);
             z.gainDb=std::clamp(authored,-60.f,12.f);
             x.sourceGainDb=std::max(0.f,authored-12.f);
@@ -2085,7 +2100,14 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         classifications["group"]="source-group polyphony identity, separate from native articulation and choke mapping";
         warnings.insert("Source group and note polyphony translated as native voice quotas: oldest matching live voice fades within 5 ms; channel/source isolated, attack and recorded release cohorts separate, natural tails excluded until global pool exhaustion. Vendor stealing behavior requires A/B.");
         for(const auto& [group,limit]:sourceGroupLimits)
-            if(polyphony&&limit>*polyphony)return Result::fail("Source group quota exceeds global instrument voice limit.");
+            if(polyphony&&limit>*polyphony){
+                // Lite JABB drum kits explicitly author a twelve-voice
+                // global pool with a sixteen-voice cymbal group ceiling.
+                if(recovery&&recovery->jabbReviewed&&*polyphony==12&&group==2&&limit==16
+                   &&std::any_of(converted.zones.begin(),converted.zones.end(),[](const auto& e){return e.mapping.silentTrigger;}))
+                    warnings.insert("JABB Lite drum kit: source global voice limit 12 takes precedence over group 2 ceiling 16; both authored limits retained.");
+                else return Result::fail("Source group quota exceeds global instrument voice limit.");
+            }
     }else for(auto& e:converted.zones)e.mapping.sfz.sourcePolyGroup=0;
     if(extraHeadroom>0){
         converted.settings.gainDb=-extraHeadroom;

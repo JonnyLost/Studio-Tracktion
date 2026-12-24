@@ -290,5 +290,18 @@ lfo07_wave=-1 lfo07_freq=.02 lfo07_eq1freq_oncc23=195000
         rejected=false;try{translateModulation(d,wide);}catch(...){rejected=true;}assert(rejected);
         rejected=false;try{jabbRandomGate({{"lorand","0.9"},{"hirand","0.1"}});}catch(...){rejected=true;}assert(rejected);
     }
+    {
+        Document combo,donor;
+        for(int id:{9,10}){
+            auto& c=donor.curves[id];c["curve_index"]=std::to_string(id);
+            for(int i=0;i<128;++i)c["v"+std::to_string(i)]=std::to_string(double(i)/127);
+        }
+        Opcodes region{{"sample","fixture.wav"},{"ampeg_attack_curvecc131","10"},{"eg06_level1_curvecc131","9"}};
+        for(int i=0;i<28;++i){combo.regions.push_back({region,0});donor.regions.push_back({region,0});}
+        auto bad=combo;bad.regions[0].ops["sample"]="unmatched.wav";
+        bool rejected=false;try{repairJabbAccordionCurves(bad,donor);}catch(...){rejected=true;}assert(rejected);
+        repairJabbAccordionCurves(combo,donor);
+        assert(combo.curves.at(9)==donor.curves.at(9)&&combo.curves.at(10)==donor.curves.at(10));
+    }
     std::puts ("SFZ parser: inheritance, includes, macros, spaces, MIDI notes, aliases and malformed input passed.");
 }

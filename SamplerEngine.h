@@ -104,6 +104,7 @@ struct Zone
     int sourceOffsetDepth = 0, sourceOffsetDefault = 64; // GPO5 GUI Offset (260); not an external MIDI CC.
     int chokeGroup=0, offBy=0; // Independent of articulation folder and sequence.
     float chokeSeconds=.01f; // Native timed linear fade; zero uses a one-frame cutoff.
+    bool silentTrigger=false; // Source zero-amplitude choke: event only, no allocated voice.
     double randomLow=0,randomHigh=1; // Shared event random gate; defaults are inert.
     std::shared_ptr<const Sample> sample;
     SfzRegion sfz;

@@ -1279,6 +1279,23 @@ int runLibraryTest()
         if(sampler::readInstrumentDocument(xml->toString(),{},reopened).wasOk())
             return fail("JABB4 reject random gate schema downgrade");
     }
+    // JABB5 silent choke must retain the source mapping but not downgrade.
+    {
+        sampler::Instrument model;
+        sampler::SampleZone zone;zone.file=sample;zone.mapping.sfz.enabled=true;
+        zone.mapping.silentTrigger=true;zone.mapping.chokeGroup=3;zone.mapping.offBy=2;
+        model.zones.push_back(zone);
+        auto xml=XmlDocument::parse(sampler::instrumentDocument(model,{}));
+        sampler::Instrument reopened;
+        if(!xml||xml->getIntAttribute("version")!=24
+            ||sampler::readInstrumentDocument(xml->toString(),{},reopened).failed()
+            ||reopened.zones.size()!=1||!reopened.zones[0].mapping.silentTrigger
+            ||reopened.zones[0].mapping.chokeGroup!=3)
+            return fail("JABB5 silent trigger preset roundtrip");
+        xml->setAttribute("version",23);
+        if(sampler::readInstrumentDocument(xml->toString(),{},reopened).wasOk())
+            return fail("JABB5 reject silent trigger schema downgrade");
+    }
     // Exercise expanded presets at both representative source region counts.
     for(const int count : {2223,6916})
     {

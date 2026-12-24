@@ -396,6 +396,35 @@ inline std::pair<double,double> jabbRandomGate(const Opcodes& o)
     if(!lo||!hi||*lo<0||*hi>1||*lo>*hi)throw std::runtime_error("Invalid source random gate.");
     return {*lo,std::min(1.,*hi+(*hi<1?0.000001:0.))};
 }
+inline void repairJabbAccordionCurves(Document& combo,const Document& donor)
+{
+    for(int id:{9,10}){
+        if(combo.curves.count(id)||combo.ambiguousCurves.count(id)||donor.ambiguousCurves.count(id)
+           ||!donor.curves.count(id)||donor.curves.at(id).size()!=129)
+            throw std::runtime_error("JABB Accordion companion curve differs from audited missing-curve case.");
+        bool approx=false;(void)cc1Curve(donor,id,approx);
+        if(approx)throw std::runtime_error("JABB Accordion companion curve is approximate.");
+    }
+    int matches=0;
+    for(const auto& region:combo.regions){
+        const auto& o=region.ops;
+        if(get(o,"ampeg_attack_curvecc131")!="10"&&get(o,"eg06_level1_curvecc131")!="9")continue;
+        if(get(o,"ampeg_attack_curvecc131")!="10"||get(o,"eg06_level1_curvecc131")!="9")
+            throw std::runtime_error("JABB Accordion unexpected route combination.");
+        const auto found=std::any_of(donor.regions.begin(),donor.regions.end(),[&](const auto& r){
+            const auto& c=r.ops;
+            for(auto k:{"sample","offset","lokey","hikey","pitch_keycenter","loop_start","loop_end",
+                       "ampeg_attack_oncc131","ampeg_attack_curvecc131","eg06_level1_oncc131","eg06_level1_curvecc131"})
+                if(get(o,k)!=get(c,k))return false;
+            return true;
+        });
+        if(!found)throw std::runtime_error("JABB Accordion companion recording or route does not match.");
+        ++matches;
+    }
+    if(matches!=28)throw std::runtime_error("JABB Accordion companion region count differs from audit.");
+    for(int id:{9,10})combo.curves.emplace(id,donor.curves.at(id));
+    combo.warnings.insert("JABB5 review: missing keyboard-combination curves 9 and 10 recovered from matching local standalone Accordion recordings and modulation routes. Verify articulation response.");
+}
 inline bool jabbChokeOpcode(const std::string& key,const std::string& value)
 {
     return timedChokeOpcode(key,value)||(key=="off_mode"&&(value=="fast"||value=="normal"));

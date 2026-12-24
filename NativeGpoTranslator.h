@@ -582,11 +582,11 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         const auto defs=in.installation.getChildFile("Instruments");
         const auto definitionIndex=indexFiles(defs,cancelled);
         require(!cancelled.load(),"Cancelled before creating output.");
-        summary.directory=in.outputParent.getChildFile(String(in.gosPilot?"GOS4.5 Pilot ":gos?"GOS4.6 Full Review ":jabb?"JABB4 Review ":io?"IO4.1 Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
+        summary.directory=in.outputParent.getChildFile(String(in.gosPilot?"GOS4.5 Pilot ":gos?"GOS4.6 Full Review ":jabb?"JABB5 Review ":io?"IO4.1 Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
-        XmlElement report(gos?"STUDIO_GOS4_REPORT":jabb?"STUDIO_JABB2_REPORT":io?"STUDIO_IO3_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.gosPilot?"GOS4.5 seven-program pilot":gos?"GOS4.6 full Standard bank review":jabb?"JABB4 full Standard bank review":io?"IO3 full Standard bank review":"Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.4"):jabb?"JABB4":io?"IO4.1":gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
+        XmlElement report(gos?"STUDIO_GOS4_REPORT":jabb?"STUDIO_JABB2_REPORT":io?"STUDIO_IO3_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.gosPilot?"GOS4.5 seven-program pilot":gos?"GOS4.6 full Standard bank review":jabb?"JABB5 full Standard bank review":io?"IO3 full Standard bank review":"Standard only");
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.4"):jabb?"JABB5":io?"IO4.1":gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
         if(io||jabb){
             auto* receipts=report.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
             for(const auto& hash:individualReceiptHashes)receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",hash);
@@ -857,6 +857,28 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                     require(safeFile(defs,it->second),"Unsafe SFZ dependency.");
                     return it->second;
                 };
+                // Exact JABB5 combination contains the same accordion sample
+                // and event routes as the standalone companion but omits curves 9/10.
+                if(recovery.jabbReviewed&&p.entry.name=="Standard/09 Combinations/Keyboards KS Comb"
+                   &&definitionHash=="729ca9ff3857b648ff881fc619e655194640c5e0e2544d9c059cc8b9ac2b6501"){
+                    recovery.reviewSourceRepair=[&](sfz::Document& d)->Result{
+                        try{
+                            const auto donor=recovery.resolveDefinition(defs.getChildFile("06 Keyboards and Vibes/Accordion.sfz"));
+                            require(recovery.permits(donor)&&studio::recovery::checksum(donor,cancelled)=="6334430b7bc27e9cfb45c238c79294d663885286d63bacf075ce2a6531028d60","JABB Accordion companion differs from inspected source.");
+                            const auto parsed=sfz::Parser().parse(studio::recovery::localPath(donor),
+                                [&](const sfz::Path& path)->std::optional<std::string>{
+                                    const auto file=studio::recovery::localFile(path);
+                                    if(cancelled.load()||!recovery.permits(file)||file.getSize()>8*1024*1024)return {};
+                                    MemoryBlock bytes;if(!file.loadFileAsData(bytes))return {};
+                                    return std::string(static_cast<const char*>(bytes.getData()),bytes.getSize());
+                                },sampler::maxZones,true,[&](const sfz::Path& path){return studio::recovery::localPath(recovery.resolveDefinition(studio::recovery::localFile(path)));},macros,syntax);
+                            require(parsed.error.empty(),"JABB Accordion companion failed parsing.");
+                            sfz::repairJabbAccordionCurves(d,parsed);
+                            row->setAttribute("sourceRepair","Missing curves 9/10 from checksum-verified matching local Accordion");
+                            return Result::ok();
+                        }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
+                    };
+                }
                 // Two owner-inspected definitions reference an absent curve 12.
                 // Only use the exact local release and two agreeing companion
                 // definitions; never synthesize a curve or modify a source file.
@@ -1093,7 +1115,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 for(const auto& [file,hash]:dependencies)require(studio::recovery::checksum(file,cancelled)==hash,"SFZ dependency changed during translation.");
                 require(studio::recovery::checksum(p.bank,cancelled)==p.bankHash,"Bank changed during translation.");
                 instrument.name=p.entry.name.fromLastOccurrenceOf("/",false,false).substring(0,120);
-                instrument.sourceInstrument=id;instrument.sourceLibrary=gos?"GOS - GOS4 review":jabb?"Jazz and Big Band 3 - JABB4 review":io?"Instant Orchestra - IO3 review":gpo5?"GPO5 Standard - NL7.4 review":"GPO4 Standard - NL4.3 review";
+                instrument.sourceInstrument=id;instrument.sourceLibrary=gos?"GOS - GOS4 review":jabb?"Jazz and Big Band 3 - JABB5 review":io?"Instant Orchestra - IO3 review":gpo5?"GPO5 Standard - NL7.4 review":"GPO4 Standard - NL4.3 review";
                 const auto target=summary.directory.getChildFile(studio::recovery::digest(id).substring(0,16)+".studiosampler");
                 const auto saved=sampler::Plugin::writeConvertedPreset(instrument,target);
                 if(saved.failed())throw std::runtime_error(saved.getErrorMessage().toStdString());

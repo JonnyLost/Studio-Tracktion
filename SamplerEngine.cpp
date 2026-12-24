@@ -90,7 +90,7 @@ void Bank::buildIndex()
     for(const auto& z:zones){
         if(z.folder<0||z.folder>=maxGroups)continue;
         if(!validMapping(z)||!z.sample||z.sample->frameCount()<2||z.oneShot
-            ||z.group||z.chokeGroup||z.offBy||z.randomLow!=0||z.randomHigh!=1||z.sfz.sourcePolyphony||z.sfz.sourceNotePolyphony)
+            ||z.group||z.chokeGroup||z.offBy||z.silentTrigger||z.randomLow!=0||z.randomHigh!=1||z.sfz.sourcePolyphony||z.sfz.sourceNotePolyphony)
             liveLayerGroups.reset(static_cast<std::size_t>(z.folder));
     }
     for(const auto& g:groups){
@@ -303,6 +303,7 @@ bool validMapping (const Zone& z) noexcept
         && z.folder >= 0 && z.folder < maxGroups && z.loopCrossfade >= -1 && z.loopCrossfade <= 1000000
         && z.fadeIn >= 0 && z.fadeIn <= 127 && z.fadeOut >= 0 && z.fadeOut <= 127
         && std::isfinite(z.randomLow)&&std::isfinite(z.randomHigh)&&z.randomLow>=0&&z.randomHigh<=1&&z.randomLow<=z.randomHigh
+        && (!z.silentTrigger||z.chokeGroup>0)
         && z.chokeGroup>=0&&z.offBy>=0&&std::isfinite(z.chokeSeconds)&&z.chokeSeconds>=0&&z.chokeSeconds<=100
         && (! z.sfz.enabled || (validMod(z.sfz.mod) && validTimbre(z.sfz.timbre) && (!z.sfz.timbre.active()||z.sfz.mod.active) && z.sfz.sourcePolyGroup>=0&&z.sfz.sourcePolyphony>=0&&z.sfz.sourcePolyphony<=maxVoices&&z.sfz.sourceNotePolyphony>=0&&z.sfz.sourceNotePolyphony<=maxVoices && (!z.sfz.sourcePolyphony||z.sfz.sourcePolyGroup>0) && z.sfz.bendUpCents>=0&&z.sfz.bendUpCents<=2400&&z.sfz.bendDownCents>=-2400&&z.sfz.bendDownCents<=0 && std::isfinite(z.sfz.sourceGainDb)&&z.sfz.sourceGainDb>=0&&z.sfz.sourceGainDb<=48 && std::isfinite (z.sfz.attack) && z.sfz.attack >= 0 && z.sfz.attack <= 100
             && std::isfinite (z.sfz.decay) && z.sfz.decay >= 0 && z.sfz.decay <= 100
@@ -431,6 +432,9 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
 {
     if (! zone.sample || !validStartRange(zone) || zone.sample->frameCount() < 2 || zone.start < 0 || zone.start >= zone.sample->frameCount()
         || zone.end < 0 || (zone.end && (zone.end <= zone.start || zone.end > zone.sample->frameCount()))) return;
+    // The choke prepass already released matching voices. A silent event
+    // must not allocate a voice or consume a source voice quota.
+    if(zone.silentTrigger&&!direct)return;
     // Source-group limits are independent of the native articulation folders,
     // sequence IDs and choke IDs. Apply a bounded short fade to the oldest
     // matching live voice, leaving unrelated channels/groups and natural
