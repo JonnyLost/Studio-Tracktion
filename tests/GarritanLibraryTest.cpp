@@ -83,9 +83,10 @@ int runLibraryTest()
         if(!individual.replaceWithText(header+full("BsClick 4_0001102C.audio",1)+"]}"))return fail("JABB2 click fixture");
         hashes.clear();
         const auto records=nativegpo::readJabbReport(main,nativegpo::conversionDocument(main),stop,hashes,2);
-        if(records.size()!=2||records.at("basses/bsclick 4_0001102c.audio").pcm.frames!=184
-            ||records.at("tone_0002102c.audio").pcm.channels!=2||hashes.size()!=2)
-            return fail("JABB2 reconcile receipts");
+        if(records.size()!=2)return fail("JABB2 reconciled inventory size");
+        if(records.at("basses/bsclick 4_0001102c.audio").pcm.frames!=184)return fail("JABB2 short click frames");
+        if(records.at("tone_0002102c.audio").pcm.channels!=2)return fail("JABB2 stereo channels");
+        if(hashes.size()!=2){std::fprintf(stderr,"JABB2 receipt fingerprints: %d (expected 2)\n",hashes.size());return fail("JABB2 receipt fingerprints");}
         std::puts("JABB2: scoped bank and mixed-batch receipt reconciliation passed.");
     }
     // IO3 uses an explicit product profile and a scoped parser repair.

@@ -227,7 +227,9 @@ inline Recordings readJabbReport(const File& file,const var& main,const std::ato
     auto files=directory.findChildFiles(File::findFiles,false,"Studio Sample*Conversion*.json");
     require(files.size()<=2500,"Too many JABB receipts.");
     for(const auto& receipt:files){
-        if(receipt==file)continue;
+        // Directory enumeration uses a canonical root; the selected path may
+        // use macOS /var rather than /private/var or a differently spelled parent.
+        if(receipt==directory.getChildFile(file.getFileName()))continue;
         require(!cancelled.load(),"Cancelled.");
         require(safeFile(directory,receipt),"Unsafe JABB receipt.");
         const auto hash=recovery::checksum(receipt,cancelled);
