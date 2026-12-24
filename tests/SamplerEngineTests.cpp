@@ -234,16 +234,16 @@ void modulation()
     require(std::abs(frequency(h->render(4800))-880)<15,"live channel pressure pitch");
     // Flexible amplitude envelope and pitch LFO on a constant tone.
     h->engine.panic();z.sample=tone(.5f);p={};p.active=true;
-    p.egs[0].count=3;p.egs[0].sustain=1;p.base[egParam(0,0)]=0;
-    p.base[egParam(0,1)]=.01f;p.base[egParam(0,2)]=.02f;
-    p.base[egParam(0,4)]=0;p.base[egParam(0,5)]=1;p.base[egParam(0,6)]=0;p.base[egParam(0,9)]=100;
+    p.egs[modEnvelopes-1].count=3;p.egs[modEnvelopes-1].sustain=1;p.base[egParam(modEnvelopes-1,0)]=0;
+    p.base[egParam(modEnvelopes-1,1)]=.01f;p.base[egParam(modEnvelopes-1,2)]=.02f;
+    p.base[egParam(modEnvelopes-1,4)]=0;p.base[egParam(modEnvelopes-1,5)]=1;p.base[egParam(modEnvelopes-1,6)]=0;p.base[egParam(modEnvelopes-1,9)]=100;
     z.sfz.release=.1f;h->bank.zones={z};++h->bank.sampleRevision;h->use();h->on();
     require(std::abs(h->render(240).back()-.75f)<.005f,"multi-point amplitude envelope ramps");
     require(h->render(500).back()>.99f,"flex envelope holds at sustain point");
     h->off();require(h->render(960).back()<.5f,"flex release moves to final point while ADSR releases");
     // Sine LFO tremolo at a programmable rate; independent of the mod wheel.
-    h->engine.panic();p={};p.active=true;p.lfos[0].enabled=true;p.lfos[0].wave=1;
-    p.base[lfoParam(0,0)]=5;p.base[lfoParam(0,2)]=6;z.sfz.release=0;
+    h->engine.panic();p={};p.active=true;p.lfos[modLfos-1].enabled=true;p.lfos[modLfos-1].wave=1;
+    p.base[lfoParam(modLfos-1,0)]=5;p.base[lfoParam(modLfos-1,2)]=6;z.sfz.release=0;
     h->bank.zones={z};++h->bank.sampleRevision;h->use();h->on();
     const auto trem=h->render(9600);
     require(*std::max_element(trem.begin(),trem.end())>.98f&&*std::min_element(trem.begin(),trem.end())<.26f,"programmable tremolo");

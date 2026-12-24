@@ -21,7 +21,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 21;
+constexpr int version = 22;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -70,7 +70,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         for(int i=0;i<g.extraCcCount;++i)if(g.extraCc[static_cast<std::size_t>(i)].initial>=0)return true;
         return false;
     });
-    xml.setAttribute ("version", gateInitials?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool expandedModulation=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.mod.active&&expandedMod(e.mapping.sfz.mod);});
+    xml.setAttribute ("version", expandedModulation?22:gateInitials?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -407,6 +408,7 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
                 f.timbre.panWidth=(*flags&64)!=0;f.timbre.saturation=(*flags&128)!=0;f.timbre.lowpass=*lowpass;
                 if(!validTimbre(f.timbre)||!f.mod.active)return Result::fail("Invalid native timbre program.");
             }
+            if(xml->getIntAttribute("version")<22&&expandedMod(f.mod))return Result::fail("Expanded modulation requires schema 22.");
             if(xml->getIntAttribute("version")<11&&hasTimbreMod(f.mod))return Result::fail("Timbre modulation requires schema 11.");
             f.attack = bounded (*child, "sfzAttack", 0, 0, 100);
             f.decay = bounded (*child, "sfzDecay", 0, 0, 100);

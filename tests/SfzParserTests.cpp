@@ -221,6 +221,34 @@ lfo07_wave=-1 lfo07_freq=.02 lfo07_eq1freq_oncc23=195000
     ModProgram old;old.active=true;old.base[modPitch]=12;
     const auto oldCodec=encodeMod(old);
     if(!oldCodec.starts_with("1 ")||!decodeMod(oldCodec,decoded)||encodeMod(decoded)!=oldCodec||hasTimbreMod(decoded))return 1;
+    // JABB3: five concurrent LFOs and three flexible envelopes, including
+    // CC feedback into the added slots, must survive codec round trip.
+    Opcodes dense;
+    for(int i=6;i<=10;++i){
+        const auto pre="lfo"+(i<10?std::string("0"):std::string())+std::to_string(i)+"_";
+        dense[pre+"wave"]="1";dense[pre+"freq"]="5";dense[pre+"pitch"]="10";
+    }
+    dense["lfo10_volume_oncc18"]="3";
+    for(int i=7;i<=9;++i){
+        const auto pre="eg0"+std::to_string(i)+"_";
+        dense[pre+"level0"]="0";dense[pre+"level1"]="1";dense[pre+"time1"]=".02";
+        dense[pre+"amplitude"]="25";
+    }
+    dense["eg09_pitch_oncc140"]="100";
+    const auto expanded=translateModulation(Document{},dense);
+    const auto expandedCodec=encodeMod(expanded.program);
+    if(!expanded.program.lfos[4].enabled||expanded.program.egs[2].count!=2
+       ||!expandedCodec.starts_with("3 ")||!decodeMod(expandedCodec,decoded)
+       ||encodeMod(decoded)!=expandedCodec||decoded.routes[0].target!=lfoParam(4,2))return 1;
+    if(decoded.routes[1].target!=egParam(2,8)||decoded.routes[1].source!=140)return 1;
+    // The old on-disk EQ and envelope indices remain unchanged for v1/v2.
+    static_assert(legacyEgBase==19&&legacyTimbreBase==39&&legacyTimbreLfoBase==54&&legacyParamCount==69);
+    static_assert(legacyToCurrent(37)==egParam(1,8)&&legacyToCurrent(65)==eqLfoParam(3,2));
+    if(!decodeMod(newCodec,decoded)||decoded.base[eqParam(0,0)]!=3000||decoded.base[eqLfoParam(0,0)]!=0)return 1;
+    dense["lfo11_freq"]="5";dense["lfo11_pitch"]="10";
+    rejected=false;try{(void)translateModulation(Document{},dense);}catch(const std::exception&){rejected=true;}
+    if(!rejected)return 1;
+    std::puts("JABB3: expanded independent modulation slots, strict cap and legacy codec passed.");
     Opcodes staticFilter{{"fil_type","lpf_1p"},{"cutoff","1200"},{"resonance","0"}};
     const auto legacyFilter=translateModulation(d,staticFilter);
     if(legacyFilter.legacyLowpassHz!=1200||legacyFilter.timbre.lowpass!=0)return 1;

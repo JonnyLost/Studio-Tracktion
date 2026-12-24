@@ -1239,6 +1239,28 @@ int runLibraryTest()
         xml->setAttribute("version",18);
         if(sampler::readInstrumentDocument(xml->toString(),{},reopened).wasOk())return fail("NL7.4.4 reject schema downgrade");
     }
+    // JABB3 expanded LFO/envelope preset requires schema 22, without
+    // altering schemas for existing modulation programs.
+    {
+        sampler::Instrument model;
+        sampler::SampleZone zone;zone.file=sample;zone.mapping.sfz.enabled=true;
+        auto& mod=zone.mapping.sfz.mod;mod.active=true;
+        mod.lfos[4].enabled=true;mod.base[sampler::lfoParam(4,0)]=5;
+        mod.base[sampler::lfoParam(4,1)]=20;
+        mod.egs[2].count=2;mod.base[sampler::egParam(2,1)]=.05f;
+        mod.base[sampler::egParam(2,5)]=1;mod.base[sampler::egParam(2,9)]=25;
+        model.zones.push_back(zone);
+        auto xml=XmlDocument::parse(sampler::instrumentDocument(model,{}));
+        sampler::Instrument reopened;
+        if(!xml||xml->getIntAttribute("version")!=22
+            ||sampler::readInstrumentDocument(xml->toString(),{},reopened).failed()
+            ||reopened.zones.size()!=1||!reopened.zones[0].mapping.sfz.mod.lfos[4].enabled
+            ||reopened.zones[0].mapping.sfz.mod.egs[2].count!=2)
+            return fail("JABB3 expanded modulation preset roundtrip");
+        xml->setAttribute("version",21);
+        if(sampler::readInstrumentDocument(xml->toString(),{},reopened).wasOk())
+            return fail("JABB3 reject expanded modulation schema downgrade");
+    }
     // Exercise expanded presets at both representative source region counts.
     for(const int count : {2223,6916})
     {
