@@ -48,7 +48,7 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/Studio-Sample-Converter-Intel.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.ref_name == 'feature/studio-native-library-jabb' && 'Studio-JABB1-Sample-Converter-Intel' || 'Studio-Sample-Converter-Intel' }}
+          name: ${{ github.ref_name == 'feature/studio-native-library-jabb' && 'Studio-JABB1.1-Sample-Converter-Intel' || 'Studio-Sample-Converter-Intel' }}
           path: ${{ runner.temp }}/Studio-Sample-Converter-Intel.zip
           if-no-files-found: error
 

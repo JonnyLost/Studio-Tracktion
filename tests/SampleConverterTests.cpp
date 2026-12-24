@@ -102,6 +102,28 @@ int main(){
     assert(fails([&]{convertOne(hit,pcm,hash,cancel,0,&rejected);}));
     const auto approvedHit=convertOne(hit,pcm,hash,cancel,0,&approval);
     assert(approvedHit.format.pcm.frames==8192&&readAll(perc)==noise);
+    // JABB1.1: a 368-byte raw click is 184 mono frames. Only an
+    // individually approved recording may bypass the bulk size floor.
+    std::string click(368, '\0');
+    click[0]=char(0x24); click[1]=char(0x10); click[2]=char(0x90);
+    const auto clickFile=source/"BsClick_0001102C.audio";
+    put(clickFile,click);
+    const auto mono=*jabbMono;
+    assert(fails([&]{analyze(clickFile,mono,cancel);}));
+    const auto shortPreview=analyze(clickFile,mono,cancel,true);
+    assert(shortPreview.raw&&shortPreview.pcm.frames==184);
+    const Item shortHit{clickFile,"BsClick_0001102C.audio",dest/"BsClick_0001102C.wav"};
+    IndividualApproval shortApproval{shortHit.relative,hash(clickFile),"Review fixture",shortPreview.pcm};
+    assert(fails([&]{convertOne(shortHit,mono,hash,cancel);}));
+    assert(fails([&]{convertOne(shortHit,mono,hash,cancel,185,&shortApproval);}));
+    const auto shortResult=convertOne(shortHit,mono,hash,cancel,0,&shortApproval);
+    assert(shortResult.format.pcm.frames==184&&readAll(clickFile)==click);
+    assert(readAll(shortHit.output).substr(44)==click);
+    const auto misaligned=source/"OddClick.audio";put(misaligned,click+"x");
+    assert(fails([&]{analyze(misaligned,mono,cancel,true);}));
+    const auto empty=source/"EmptyClick.audio";put(empty,"");
+    assert(fails([&]{analyze(empty,mono,cancel,true);}));
+    fs::remove(misaligned);fs::remove(empty);fs::remove(clickFile);
     auto fakeSha=[](const fs::path& p){return std::string(64,p.extension()==".wav"?'b':'a');};
     Receipt hitReceipt{"Perc.audio","Perc.wav",fakeSha(perc),fakeSha(hit.output),approval.evidence,inspection.pcm};
     RecoveryInventory libraryRecovery;

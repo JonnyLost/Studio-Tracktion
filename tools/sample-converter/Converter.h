@@ -167,7 +167,7 @@ inline Format analyze(const fs::path& file,std::optional<Pcm> approved,const std
         throw std::runtime_error("Unidentified body impulse response container; original format evidence required.");
     if(lower(file.extension().string())!=".audio")throw std::runtime_error("Non-WAV recording with WAV extension.");
     if(!approved)throw std::runtime_error("Raw recording needs an explicitly auditioned format.");
-    auto candidate=recovery::auditionLayout(in,size,*approved);
+    auto candidate=recovery::auditionLayout(in,size,*approved,individualPreview);
     if(!candidate)throw std::runtime_error("Unsupported or incompatible raw PCM candidate.");
     const auto score=recovery::auditionSignalScore(in,*candidate,cancel);
     if(score<.15&&!individualPreview)throw std::runtime_error("Raw signal screening inconclusive; review separately.");
