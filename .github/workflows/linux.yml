@@ -38,6 +38,7 @@ on:
       - feature/studio-sampler-control-skins
       - feature/studio-sampler-mod-wheel-volume
       - feature/studio-sampler-play-effects
+      - feature/studio-sampler-designer-surfaces
       - feature/studio-native-audio-editor
       - feature/studio-native-track-automation
       - feature/studio-native-library-gpo5-nl73

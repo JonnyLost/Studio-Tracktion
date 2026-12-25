@@ -10,19 +10,6 @@
 
 namespace studio::sampler
 {
-enum class DesignSurface { full, dock, transport };
-
-inline bool shownOn(const InstrumentDesignControl& c, DesignSurface surface)
-{
-    switch (surface)
-    {
-        case DesignSurface::full: return c.showFull;
-        case DesignSurface::dock: return c.showDock;
-        case DesignSurface::transport: return c.showTransport;
-    }
-    return false;
-}
-
 class SamplerInstrumentView final : public juce::Component, private juce::Timer
 {
 public:
@@ -57,7 +44,11 @@ public:
     static bool hasControls(const Plugin& p, DesignSurface s)
     {
         const auto& design=p.instrument().design;
-        return (s==DesignSurface::full && design.wallpaper.getSize()!=0)
+        const auto& title=design.titleFor(s);
+        const bool artwork=s==DesignSurface::full?design.wallpaper.getSize()!=0
+            :s==DesignSurface::dock?design.dockWallpaper && design.dockWallpaper->getSize()!=0:
+                                     design.transportWallpaper && design.transportWallpaper->getSize()!=0;
+        return (title!=DesignTitle{} && title.visible) || artwork
             || std::any_of(design.controls.begin(),design.controls.end(),[s](const auto& c){return shownOn(c,s);});
     }
 
@@ -72,8 +63,8 @@ public:
         renderedDesign=d;
         renderedName=name;
         lamps.clear();
-        image=surface==DesignSurface::transport || d.wallpaper.getSize()==0 ? juce::Image{}
-            : juce::ImageFileFormat::loadFrom(d.wallpaper.getData(),d.wallpaper.getSize());
+        const auto& bytes=d.wallpaperFor(surface);
+        image=bytes.getSize()==0?juce::Image{}:juce::ImageFileFormat::loadFrom(bytes.getData(),bytes.getSize());
         for (const auto& spec:d.controls)
         {
             if (!shownOn(spec,surface)) continue;
@@ -85,6 +76,14 @@ public:
                 w->addAndMakeVisible(w->button);
                 w->button.setButtonText(spec.label);
                 w->button.setTitle(spec.label);
+                w->button.setDescription(spec.label);
+                w->button.setTooltip(spec.label);
+                if(spec.typography.labelColour)
+                {
+                    const juce::Colour ink(*spec.typography.labelColour);
+                    w->button.setColour(juce::TextButton::textColourOnId,ink);
+                    w->button.setColour(juce::TextButton::textColourOffId,ink);
+                }
                 w->button.onClick=[this,w] {
                     if (draft || !current(w->spec)) return;
                     if (w->spec.binding==DesignBinding::Effect)
@@ -100,15 +99,26 @@ public:
             {
                 w->addAndMakeVisible(w->label);
                 w->label.setText(spec.label,juce::dontSendNotification);
+                w->label.setVisible(spec.typography.showLabel);
+                if(spec.typography.labelColour)
+                    w->label.setColour(juce::Label::textColourId,juce::Colour(*spec.typography.labelColour));
                 w->label.setFont(juce::FontOptions(13.0f));
                 w->label.setJustificationType(juce::Justification::centredLeft);
                 w->addAndMakeVisible(w->slider);
                 w->slider.setTitle(spec.label);
+                w->slider.setDescription(spec.label);
+                w->slider.setTooltip(spec.label);
+                if(spec.typography.valueColour)
+                {
+                    w->slider.setColour(juce::Slider::textBoxTextColourId,juce::Colour(*spec.typography.valueColour));
+                    w->slider.setColour(juce::Slider::textBoxBackgroundColourId,juce::Colours::transparentBlack);
+                }
                 w->slider.setRange(0.0,127.0,1.0);
                 w->slider.setSliderStyle(spec.type==DesignControlType::Knob
                     ? juce::Slider::RotaryHorizontalVerticalDrag
                     : spec.vertical ? juce::Slider::LinearVertical : juce::Slider::LinearHorizontal);
-                w->slider.setTextBoxStyle(surface==DesignSurface::transport ? juce::Slider::NoTextBox : juce::Slider::TextBoxRight,
+                w->slider.setTextBoxStyle(!spec.typography.showValue
+                    ? juce::Slider::NoTextBox : juce::Slider::TextBoxRight,
                     false,36,18);
                 w->slider.onValueChange=[this,w] {
                     if (draft || !current(w->spec)) return;
@@ -133,71 +143,67 @@ public:
     void paint(juce::Graphics& g) override
     {
         g.fillAll(samplerColours::canvas);
-        const auto area=surface==DesignSurface::full ? panelArea() : getLocalBounds().reduced(4);
+        const auto area=panelArea();
         if (image.isValid())
         {
-            const auto target=(surface==DesignSurface::dock ? area.withHeight(62) : area).toFloat();
+            const auto target=area.toFloat();
             juce::Graphics::ScopedSaveState restore(g);
             g.reduceClipRegion(target.toNearestInt());
             g.drawImage(image,target,juce::RectanglePlacement::fillDestination);
             g.setColour(samplerColours::rail.withAlpha(.33f));
             g.fillRect(target);
         }
-        if (surface!=DesignSurface::transport)
+        drawTitle(g,renderedDesign,plugin.instrument().name,area,surface);
+    }
+
+    // A legacy preset retains its existing title and size. Authored typography
+    // uses a normalised title rectangle, projected into the selected surface.
+    static void drawTitle(juce::Graphics& g,const InstrumentDesign& design,const juce::String& name,
+                          juce::Rectangle<int> area,DesignSurface surface)
+    {
+        const auto& t=design.titleFor(surface);
+        if(t==DesignTitle{})
         {
+            if(surface==DesignSurface::transport) return;
             g.setColour(samplerColours::text);
             g.setFont(juce::FontOptions(surface==DesignSurface::dock ? 15.0f : 19.0f,juce::Font::bold));
-            g.drawFittedText(plugin.instrument().name,area.withHeight(surface==DesignSurface::dock ? 42 : 34).reduced(8,0),
+            g.drawFittedText(name,area.withHeight(surface==DesignSurface::dock ? 42 : 34).reduced(8,0),
                 juce::Justification::centredLeft,1);
+            return;
         }
+        if(!t.visible || area.isEmpty()) return;
+        g.setColour(t.colour?juce::Colour(*t.colour):samplerColours::text);
+        const auto titleArea=project(t.bounds,area,DesignSurface::full);
+        auto options=juce::FontOptions(juce::jmin(float(t.size),float(juce::jmax(1,titleArea.getHeight()))*.95f));
+        if(t.font.isNotEmpty()) options=options.withName(t.font);
+        g.setFont(options);
+        const auto text=t.text.isEmpty()?name:t.text;
+        const auto alignment=t.alignment==1?juce::Justification::centred:
+            t.alignment==2?juce::Justification::centredRight:juce::Justification::centredLeft;
+        // Titles use normalised placement independent of the view's control canvas.
+        g.drawFittedText(text,titleArea,alignment,1,0.65f);
     }
 
     void resized() override
     {
-        if (surface==DesignSurface::full)
-        {
-            viewport.setScrollBarsShown(false,false,false,false);
-            const auto area=panelArea();
-            viewport.setBounds(area);
-            content.setSize(area.getWidth(),area.getHeight());
-            for (auto* w:lamps) w->setBounds(project(w->spec.bounds, content.getLocalBounds()));
-        }
-        else if (surface==DesignSurface::dock)
-        {
-            viewport.setScrollBarsShown(true,false);
-            viewport.setBounds(getLocalBounds().reduced(4).withTrimmedTop(48));
-            const int width=juce::jmax(1,viewport.getMaximumVisibleWidth()-viewport.getScrollBarThickness());
-            int y=2;
-            for (auto* w:lamps)
-            {
-                const int h=w->spec.type==DesignControlType::Button ? 30 : w->spec.vertical ? 114 : w->spec.type==DesignControlType::Knob ? 72 : 56;
-                w->setBounds(4,y,juce::jmax(1,width-8),h);
-                y+=h+5;
-            }
-            content.setSize(width,juce::jmax(y,viewport.getHeight()));
-        }
-        else
-        {
-            viewport.setScrollBarsShown(false,true);
-            viewport.setBounds(getLocalBounds().reduced(3));
-            const int h=juce::jmax(20,viewport.getHeight()-viewport.getScrollBarThickness());
-            int x=2;
-            for (auto* w:lamps)
-            {
-                const int width=w->spec.type==DesignControlType::Button ? 104 : w->spec.vertical ? 102 : w->spec.type==DesignControlType::Knob ? 78 : 136;
-                w->setBounds(x,0,width,h);
-                x+=width+5;
-            }
-            content.setSize(juce::jmax(x,viewport.getWidth()),h);
-        }
+        // Both the editor and all three live hosts use identical authoring
+        // coordinates. Scale to the actual surface while preserving aspect.
+        viewport.setScrollBarsShown(false,false,false,false);
+        const auto area=panelArea();
+        viewport.setBounds(area);
+        content.setSize(area.getWidth(),area.getHeight());
+        const auto& d=draft?*draft:plugin.instrument().design;
+        int idx=0;
+        for(std::size_t i=0;i<d.controls.size();++i)
+            if(shownOn(d.controls[i],surface) && idx<lamps.size())
+                lamps[idx++]->setBounds(project(surfaceControlBounds(d,i,surface),content.getLocalBounds(),surface));
     }
 
-    static juce::Rectangle<int> project(juce::Rectangle<int> r, juce::Rectangle<int> into)
+    static juce::Rectangle<int> project(juce::Rectangle<int> r,juce::Rectangle<int> into,DesignSurface s=DesignSurface::full)
     {
-        return { into.getX()+juce::roundToInt(r.getX()*into.getWidth()/float(InstrumentDesign::canvasWidth)),
-                 into.getY()+juce::roundToInt(r.getY()*into.getHeight()/float(InstrumentDesign::canvasHeight)),
-                 juce::jmax(1,juce::roundToInt(r.getWidth()*into.getWidth()/float(InstrumentDesign::canvasWidth))),
-                 juce::jmax(1,juce::roundToInt(r.getHeight()*into.getHeight()/float(InstrumentDesign::canvasHeight))) };
+        const auto sx=into.getWidth()/float(InstrumentDesign::width(s)),sy=into.getHeight()/float(InstrumentDesign::height(s));
+        return {into.getX()+juce::roundToInt(r.getX()*sx),into.getY()+juce::roundToInt(r.getY()*sy),
+            juce::jmax(1,juce::roundToInt(r.getWidth()*sx)),juce::jmax(1,juce::roundToInt(r.getHeight()*sy))};
     }
 
 private:
@@ -207,10 +213,9 @@ private:
             : spec(std::move(s)), controlLook(spec), compact(compactMode)
         {
             if(spec.skin!=DesignSkin::Standard)
-            {
                 slider.setLookAndFeel(&controlLook);
+            if(spec.skin!=DesignSkin::Standard || spec.typography!=ControlTypography{})
                 button.setLookAndFeel(&controlLook);
-            }
         }
         ~Widget() override
         {
@@ -221,7 +226,9 @@ private:
         {
             auto area=getLocalBounds().reduced(1);
             button.setBounds(area);
-            if (compact && spec.vertical)
+            if (!spec.typography.showLabel)
+                label.setBounds({});
+            else if (compact && spec.vertical)
                 label.setBounds(area.removeFromLeft(juce::jmax(0,area.getWidth()-36)));
             else
                 label.setBounds(area.removeFromTop(juce::jmin(18,area.getHeight()/2)));
@@ -240,8 +247,8 @@ private:
     juce::Rectangle<int> panelArea() const
     {
         auto b=getLocalBounds().reduced(4);
-        const auto h=juce::jmin(b.getHeight(),juce::roundToInt(b.getWidth()*InstrumentDesign::canvasHeight/float(InstrumentDesign::canvasWidth)));
-        const auto w=juce::jmin(b.getWidth(),juce::roundToInt(h*InstrumentDesign::canvasWidth/float(InstrumentDesign::canvasHeight)));
+        const auto h=juce::jmin(b.getHeight(),juce::roundToInt(b.getWidth()*InstrumentDesign::height(surface)/float(InstrumentDesign::width(surface))));
+        const auto w=juce::jmin(b.getWidth(),juce::roundToInt(h*InstrumentDesign::width(surface)/float(InstrumentDesign::height(surface))));
         return b.withSizeKeepingCentre(w,h);
     }
     std::optional<studio::ArticulationMapping> keyswitch(int note) const
@@ -278,12 +285,12 @@ private:
         {
             w.button.setEnabled(slot!=nullptr && !draft);
             w.button.setToggleState(slot && !slot->bypassed,juce::dontSendNotification);
-            w.button.setTooltip(tip);
+            w.button.setTooltip(w.spec.label+": "+tip);
             return;
         }
         const auto index=slot?fxParameterIndex(slot->kind,w.spec.effect.parameter.toStdString()):std::nullopt;
         w.slider.setEnabled(index.has_value() && !draft);
-        w.slider.setTooltip(index?tip:"Effect or parameter unavailable. Choose a target in Design.");
+        w.slider.setTooltip(w.spec.label+": "+(index?tip:juce::String("Effect or parameter unavailable. Choose a target in Design.")));
         if (!index)
         {
             w.pending.reset();

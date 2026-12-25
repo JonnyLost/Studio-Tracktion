@@ -22,7 +22,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 32;
+constexpr int version = 34;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -87,7 +87,9 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         [](const auto& c){return c.hasAppearance();});
     const bool hasEffectControls=std::ranges::any_of(model.design.controls,
         [](const auto& c){return c.binding==DesignBinding::Effect;});
-    xml.setAttribute ("version", hasEffectControls?32:model.settings.modWheelDepthDb>0.f?31:hasControlAppearance?30:!model.design.empty()?29:fxRackSize(model.fxRack)>0?28:hasLayerMix?27:model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:(gateInitials||envelopeShape)?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool hasTypography=model.design.hasTypography();
+    const bool hasSurfaceLayouts=model.design.hasSurfaceLayouts();
+    xml.setAttribute ("version", hasSurfaceLayouts?34:hasTypography?33:hasEffectControls?32:model.settings.modWheelDepthDb>0.f?31:hasControlAppearance?30:!model.design.empty()?29:fxRackSize(model.fxRack)>0?28:hasLayerMix?27:model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:(gateInitials||envelopeShape)?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     if (hasLayerMix)
     {
         xml.setAttribute("mixSamplesLevelDb", model.mix.samplesLevelDb);
@@ -108,6 +110,25 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     {
         auto& design = *xml.createNewChildElement("DESIGN");
         if (model.design.wallpaper.getSize() != 0) design.setAttribute("wallpaperPng", model.design.wallpaper.toBase64Encoding());
+        if(model.design.dockWallpaper)
+            design.setAttribute("dockWallpaperPng",model.design.dockWallpaper->getSize()?model.design.dockWallpaper->toBase64Encoding():String{});
+        if(model.design.transportWallpaper)
+            design.setAttribute("transportWallpaperPng",model.design.transportWallpaper->getSize()?model.design.transportWallpaper->toBase64Encoding():String{});
+        const auto writeTitle=[&design](const String& prefix,const DesignTitle& t)
+        {
+            if(t==DesignTitle{}) return;
+            design.setAttribute(prefix+"Text",t.text);
+            design.setAttribute(prefix+"Font",t.font);
+            design.setAttribute(prefix+"Size",t.size);
+            design.setAttribute(prefix+"Ink",designTextColourString(t.colour));
+            design.setAttribute(prefix+"Visible",t.visible?1:0);
+            design.setAttribute(prefix+"X",t.bounds.getX()); design.setAttribute(prefix+"Y",t.bounds.getY());
+            design.setAttribute(prefix+"W",t.bounds.getWidth()); design.setAttribute(prefix+"H",t.bounds.getHeight());
+            design.setAttribute(prefix+"Align",t.alignment);
+        };
+        writeTitle("title",model.design.title);
+        writeTitle("dockTitle",model.design.dockTitle);
+        writeTitle("transportTitle",model.design.transportTitle);
         for (const auto& c : model.design.controls)
         {
             auto& n = *design.createNewChildElement("CONTROL");
@@ -124,6 +145,19 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
             n.setAttribute("full", c.showFull ? 1 : 0);
             n.setAttribute("dock", c.showDock ? 1 : 0);
             n.setAttribute("transport", c.showTransport ? 1 : 0);
+            const auto writeSurface=[&n](const char* key,const std::optional<Rectangle<int>>& b)
+            {
+                if (b) n.setAttribute(key,String(b->getX())+","+String(b->getY())+","+String(b->getWidth())+","+String(b->getHeight()));
+            };
+            writeSurface("dockBounds",c.dockBounds);
+            writeSurface("transportBounds",c.transportBounds);
+            if(c.typography!=ControlTypography{})
+            {
+                n.setAttribute("labelVisible",c.typography.showLabel?1:0);
+                n.setAttribute("valueVisible",c.typography.showValue?1:0);
+                n.setAttribute("labelInk",designTextColourString(c.typography.labelColour));
+                n.setAttribute("valueInk",designTextColourString(c.typography.valueColour));
+            }
             if(c.hasAppearance())
             {
                 n.setAttribute("skin", static_cast<int>(c.skin));
@@ -143,7 +177,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
                 const auto spec=fxSlotParameters(slot.kind);
                 for (std::size_t i=0;i<spec.size();++i)
                     fields.add(String(static_cast<double>(slot.values[i]),9));
-                if (hasEffectControls) fields.add(String(fxIdentity(slot,lane,index)));
+                if (hasEffectControls || hasSurfaceLayouts || hasTypography) fields.add(String(fxIdentity(slot,lane,index)));
                 slots.add(fields.joinIntoString(":"));
             }
         xml.setAttribute("fxRack",slots.joinIntoString(";"));
@@ -432,17 +466,50 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
         if (++designNodes != 1 || designVersion < 29
             || node->getNumChildElements() > InstrumentDesign::maxControls)
             return Result::fail("Invalid instrument design section.");
-        if (node->hasAttribute("wallpaperPng"))
+        const auto readWallpaper=[&](const char* key,MemoryBlock& output,bool allowEmpty)
         {
-            const auto data = node->getStringAttribute("wallpaperPng");
+            const auto data = node->getStringAttribute(key);
+            if (allowEmpty && data.isEmpty()) { output.reset(); return true; }
             const auto advertised = sfz::integer(data.upToFirstOccurrenceOf(".", false, false).toStdString());
-            if (!data.containsChar('.') || !advertised || *advertised <= 0
-                || *advertised > int(InstrumentDesign::maxWallpaperBytes)
-                || data.length() != data.indexOfChar('.') + 1 + (*advertised * 8 + 5) / 6
-                || ! model.design.wallpaper.fromBase64Encoding(data)
-                || model.design.wallpaper.getSize() != static_cast<std::size_t>(*advertised))
-                return Result::fail("Invalid instrument wallpaper.");
+            return data.containsChar('.') && advertised && *advertised > 0
+                && *advertised <= int(InstrumentDesign::maxWallpaperBytes)
+                && data.length() == data.indexOfChar('.') + 1 + (*advertised * 8 + 5) / 6
+                && output.fromBase64Encoding(data)
+                && output.getSize() == static_cast<std::size_t>(*advertised);
+        };
+        if (node->hasAttribute("wallpaperPng") && !readWallpaper("wallpaperPng",model.design.wallpaper,false))
+            return Result::fail("Invalid instrument wallpaper.");
+        if (node->hasAttribute("dockWallpaperPng"))
+        {
+            if(designVersion<34 || !readWallpaper("dockWallpaperPng",model.design.dockWallpaper.emplace(),true))
+                return Result::fail("Invalid dock wallpaper.");
         }
+        if (node->hasAttribute("transportWallpaperPng"))
+        {
+            if(designVersion<34 || !readWallpaper("transportWallpaperPng",model.design.transportWallpaper.emplace(),true))
+                return Result::fail("Invalid transport wallpaper.");
+        }
+        const auto readTitle=[&](const String& prefix,DesignTitle& t,int minVersion)
+        {
+            const auto has=[&](const char* key){return node->hasAttribute(prefix+key);};
+            const auto get=[&](const char* key){return node->getStringAttribute(prefix+key);};
+            const bool hasTitle=has("Text")||has("Font")||has("Size")||has("Ink")||has("Visible")
+                ||has("X")||has("Y")||has("W")||has("H")||has("Align");
+            if(!hasTitle) return true;
+            const auto integer=[&](const char* key){return sfz::integer(get(key).toStdString());};
+            const auto size=integer("Size"), visible=integer("Visible"), x=integer("X"),
+                y=integer("Y"),w=integer("W"), h=integer("H"), align=integer("Align");
+            if(designVersion<minVersion || !has("Text") || !has("Font")
+                || !has("Ink") || !size || !visible || (*visible!=0 && *visible!=1)
+                || !x || !y || !w || !h || !align || !parseDesignTextColour(get("Ink"),t.colour))
+                return false;
+            t.text=get("Text"); t.font=get("Font");
+            t.size=*size; t.visible=*visible!=0; t.bounds={*x,*y,*w,*h}; t.alignment=*align;
+            return true;
+        };
+        if(!readTitle("title",model.design.title,33) || !readTitle("dockTitle",model.design.dockTitle,34)
+            || !readTitle("transportTitle",model.design.transportTitle,34))
+            return Result::fail("Invalid instrument title appearance.");
         for (auto* element : node->getChildIterator())
         {
             if (!element->hasTagName("CONTROL") || element->getNumChildElements() != 0)
@@ -463,21 +530,52 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
                 if(designVersion<30 || !skin || *skin<0 || *skin>=designSkinCount || !colour || !flag(vertical))
                     return Result::fail("Invalid instrument control appearance.");
             }
+            ControlTypography typography;
+            if(element->hasAttribute("labelVisible") || element->hasAttribute("valueVisible")
+                || element->hasAttribute("labelInk") || element->hasAttribute("valueInk"))
+            {
+                const auto labelVisible=read("labelVisible"), valueVisible=read("valueVisible");
+                if(designVersion<33 || !flag(labelVisible) || !flag(valueVisible)
+                    || !element->hasAttribute("labelInk") || !element->hasAttribute("valueInk")
+                    || !parseDesignTextColour(element->getStringAttribute("labelInk"),typography.labelColour)
+                    || !parseDesignTextColour(element->getStringAttribute("valueInk"),typography.valueColour))
+                    return Result::fail("Invalid instrument control typography.");
+                typography.showLabel=*labelVisible!=0; typography.showValue=*valueVisible!=0;
+            }
             model.design.controls.push_back({
                 element->getStringAttribute("id"), element->getStringAttribute("label"),
                 static_cast<DesignControlType>(*type), {*x,*y,*w,*h},
                 static_cast<DesignBinding>(*binding), *number, *full!=0, *dock!=0, *transport!=0,
                 static_cast<DesignSkin>(*skin), *colour, *vertical!=0,
-                {element->getStringAttribute("fxInstance"),element->getStringAttribute("fxParameter")}
+                {element->getStringAttribute("fxInstance"),element->getStringAttribute("fxParameter")}, typography
             });
+            auto& c=model.design.controls.back();
+            const auto parseBounds=[&](const char* key,std::optional<Rectangle<int>>& target)
+            {
+                if(!element->hasAttribute(key)) return true;
+                if(designVersion<34) return false;
+                const auto values=StringArray::fromTokens(element->getStringAttribute(key),",",{});
+                if(values.size()!=4) return false;
+                const auto bx=sfz::integer(values[0].toStdString()),by=sfz::integer(values[1].toStdString()),
+                           bw=sfz::integer(values[2].toStdString()),bh=sfz::integer(values[3].toStdString());
+                if(!bx||!by||!bw||!bh) return false;
+                target=Rectangle<int>{*bx,*by,*bw,*bh};
+                return true;
+            };
+            if(!parseBounds("dockBounds",c.dockBounds) || !parseBounds("transportBounds",c.transportBounds))
+                return Result::fail("Invalid instrument surface geometry.");
         }
         if (auto valid=validateInstrumentDesign(model.design); valid.failed()) return valid;
     }
     if ((designVersion == 29 || designVersion == 30) && (designNodes != 1 || model.design.empty()))
         return Result::fail("Missing instrument design.");
+    if (designVersion==34 && !model.design.hasSurfaceLayouts())
+        return Result::fail("Missing instrument surface layout.");
     if (designVersion==32 && !std::ranges::any_of(model.design.controls,
             [](const auto& c){return c.binding==DesignBinding::Effect;}))
         return Result::fail("Missing sampler effect controls.");
+    if(designVersion==33 && !model.design.hasTypography())
+        return Result::fail("Missing sampler typography.");
     auto& s = model.settings;
     s.attack = bounded (*xml, "attack", s.attack, 0, 10);
     s.decay = bounded (*xml, "decay", s.decay, 0, 10);
