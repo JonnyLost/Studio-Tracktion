@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <string_view>
 
@@ -509,7 +510,7 @@ int main()
         require(!validGroup(invalid),"invalid GOS gate default rejected");
     }
     {
-        Harness h;Zone a,b;a.sample=tone(.25f);b.sample=tone(.5f);
+        auto fixture=std::make_unique<Harness>();auto& h=*fixture;Zone a,b;a.sample=tone(.25f);b.sample=tone(.5f);
         a.randomHigh=.5;b.randomLow=.5;
         h.bank.zones={a,b};h.use();
         bool low=false,high=false;
@@ -523,7 +524,7 @@ int main()
         a.randomLow=.6;require(!validMapping(a),"JABB invalid random range rejected");
     }
     {
-        Harness h;Zone cymbal,choke;
+        auto fixture=std::make_unique<Harness>();auto& h=*fixture;Zone cymbal,choke;
         cymbal.low=cymbal.high=60;cymbal.sample=tone(.5f);
         cymbal.oneShot=true;cymbal.chokeGroup=2;cymbal.offBy=3;cymbal.chokeSeconds=.01f;
         choke.low=choke.high=61;choke.sample=tone(1.f);
