@@ -1267,7 +1267,9 @@ int runLibraryTest()
         options.applicationName = "Studio Garritan Test";
         PropertiesFile preferences (sandbox.getChildFile ("Settings.xml"), options);
         KnownPluginList known;
-        InstrumentBrowser browser (known, &preferences);
+        const auto browserCatalog = sandbox.getChildFile ("Browser Catalog.xml");
+        aria::Catalog emptyAria(sandbox.getChildFile("ARIA browser fixtures"));
+        InstrumentBrowser browser (known, &preferences, browserCatalog);
         browser.setLoadContext (true, "Test Track", {});
         File selected;
         browser.loadImportedSampler = [&] (const File& file, bool addNew) { if (addNew) selected = file; };
@@ -1288,11 +1290,10 @@ int runLibraryTest()
                 if(sourceView->getItemId(i)==id&&sourceView->getItemText(i)==label)return true;
             return false;
         };
-        if(!hasSource(1,"Native Studio")||!hasSource(5,"All Sources (Legacy)")
-            ||!hasSource(6,"GPO4 Standard")||!hasSource(7,"GPO5 Standard")
-            ||!hasSource(8,"Other Native Libraries")||!hasSource(9,"All Native Versions")
-            ||!hasSource(10,"Garritan Orchestral Strings (GOS)")||!hasSource(11,"Garritan Instant Orchestra"))
-            return fail("Native library source IDs and labels");
+        if(!hasSource(1,"Native Studio")||!hasSource(2,"Apple Sounds")
+            ||!hasSource(3,"Apple Effects")||!hasSource(4,"Sample Library Manager...")
+            ||!hasSource(5,"All Sources (Legacy)")||sourceView->getNumItems()!=5)
+            return fail("Clean browser shows only base source IDs and labels");
         const auto contains = [&] (const String& name)
         {
             for (int row = 0; row < resultList->getModel()->getNumRows(); ++row)
@@ -1315,17 +1316,57 @@ int runLibraryTest()
         sourceView->setSelectedId(1, sendNotificationSync);
         if (contains("Synthetic Violin") || !contains("Studio Sampler"))
             return fail ("switching back restores clean native browser");
-        for(int id:{6,7,8}){
-            sourceView->setSelectedId(id,sendNotificationSync);
-            if(contains("Studio Sampler")||contains("Synthetic Violin"))
-                return fail("Package-specific filter excludes unrelated native and legacy entries");
-        }
+        library::Catalog registrations;
+        const auto addPackage = [&](const String& id, const String& name)
+        {
+            library::Entry e;
+            e.packageId=id; e.instrumentId=id+":test"; e.name=name; e.family="Strings";
+            // Offline entries are still registered and must remain discoverable.
+            e.source=sandbox.getChildFile(id+".studiosampler");
+            e.available=false;
+            registrations.entries.push_back(std::move(e));
+        };
+        addPackage(nativeLibrary::gpo5.id,"GPO5 browser fixture");
+        addPackage("studio.synthetic.browser","Other browser fixture");
+        if(library::save(registrations,browserCatalog).failed())return fail("Write browser fixture registrations");
+        browser.setAriaCatalog(emptyAria); // Same catalog rebuild path as library manager changes.
+        if(!hasSource(7,"GPO5 Standard")||!hasSource(8,"Other Native Libraries")
+            ||!hasSource(9,"All Native Versions")||sourceView->getNumItems()!=8
+            ||hasSource(6,"GPO4 Standard")||hasSource(10,"Garritan Orchestral Strings (GOS)")
+            ||hasSource(11,"Garritan Instant Orchestra")||sourceView->getSelectedId()!=1)
+            return fail("Only registered package filters appear without restart");
+        sourceView->setSelectedId(7,sendNotificationSync);
+        if(!contains("GPO5 browser fixture")||contains("Other browser fixture")
+            ||contains("Studio Sampler")||contains("Synthetic Violin"))
+            return fail("Registered package filter excludes unrelated native and legacy entries");
+        addPackage(nativeLibrary::gpo4.id,"GPO4 browser fixture");
+        addPackage(nativeLibrary::gos.id,"GOS browser fixture");
+        addPackage(nativeLibrary::io.id,"IO browser fixture");
+        if(library::save(registrations,browserCatalog).failed())return fail("Write all browser fixture registrations");
+        browser.setAriaCatalog(emptyAria);
+        if(!hasSource(6,"GPO4 Standard")||!hasSource(7,"GPO5 Standard")
+            ||!hasSource(8,"Other Native Libraries")||!hasSource(9,"All Native Versions")
+            ||!hasSource(10,"Garritan Orchestral Strings (GOS)")||!hasSource(11,"Garritan Instant Orchestra")
+            ||sourceView->getSelectedId()!=7||!contains("GPO5 browser fixture"))
+            return fail("New library filters appear and preserve an existing selection");
+        registrations.entries.erase(registrations.entries.begin()); // Remove selected GPO5.
+        if(library::save(registrations,browserCatalog).failed())return fail("Remove browser registration");
+        browser.setAriaCatalog(emptyAria);
+        if(sourceView->getSelectedId()!=1||hasSource(7,"GPO5 Standard")
+            ||!contains("Studio Sampler")||!contains("GOS browser fixture")||contains("GPO5 browser fixture"))
+            return fail("Removed library filter falls back to Native Studio");
         sourceView->setSelectedId(9,sendNotificationSync);
         if(!contains("Studio Sampler")||contains("Synthetic Violin"))
             return fail("All Native Versions retains native sources without legacy imports");
         browser.browseAllSounds();
         if(sourceView->getSelectedId()!=1||!contains("Studio Sampler")||contains("Synthetic Violin"))
             return fail("Browse all restores default after package filter");
+        sourceView->setSelectedId(9,sendNotificationSync);
+        registrations.entries.clear();
+        if(library::save(registrations,browserCatalog).failed())return fail("Clear browser registrations");
+        browser.setAriaCatalog(emptyAria);
+        if(sourceView->getSelectedId()!=1||sourceView->getNumItems()!=5||!contains("Studio Sampler"))
+            return fail("Removing all native library registrations restores clean browser");
 
     }
 

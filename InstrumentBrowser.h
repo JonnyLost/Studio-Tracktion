@@ -16,7 +16,8 @@ namespace instrumentimport { class ImportWindow; }
 class InstrumentBrowser final : public juce::Component, private juce::ChangeListener
 {
 public:
-    explicit InstrumentBrowser (juce::KnownPluginList&, juce::PropertiesFile* preferences = nullptr);
+    explicit InstrumentBrowser (juce::KnownPluginList&, juce::PropertiesFile* preferences = nullptr,
+                                juce::File registeredCatalog = {});
     ~InstrumentBrowser() override;
 
     std::function<void()> openPluginManager;
@@ -92,6 +93,7 @@ private:
     juce::Component::SafePointer<juce::DialogWindow> libraryWindow;
     juce::KnownPluginList& known;
     juce::PropertiesFile* preferences = nullptr;
+    juce::File registeredCatalogFile;
     juce::StringArray favouriteKeys;
     bool favouritesOnly = false;
     int preferredDetailsWidth = 258;
@@ -128,6 +130,7 @@ private:
     juce::Rectangle<int> art, detailPanel;
     const Entry* selected() const;
     void rebuildCatalog();
+    void rebuildLibraryChoices();
     void rebuildSources();
     void rebuildFamilies();
     bool matchesCollection (const Entry&) const;

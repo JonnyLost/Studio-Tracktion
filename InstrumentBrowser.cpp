@@ -56,8 +56,9 @@ void drawInstrument (Graphics& g, Rectangle<float> bounds, const String& name, c
 }
 }
 
-InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* prefs)
-    : known (source), preferences (prefs)
+InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* prefs, File registeredCatalog)
+    : known (source), preferences (prefs),
+      registeredCatalogFile (registeredCatalog == File() ? library::directory().getChildFile("Catalog.xml") : registeredCatalog)
 {
     if (preferences != nullptr)
     {
@@ -92,20 +93,7 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
     search.setColour (TextEditor::outlineColourId, colours::divider);
     search.onTextChange = [this] { rebuildResults(); };
     libraryView.setTitle ("Instrument library source");
-    libraryView.addItem ("Native Studio", 1);
-    libraryView.addItem ("Apple Sounds", 2);
-    libraryView.addItem ("Apple Effects", 3);
-    libraryView.addItem ("Sample Library Manager...", 4);
-    libraryView.addItem ("All Sources (Legacy)", 5);
-    libraryView.addSeparator();
-    libraryView.addItem ("GPO4 Standard", 6);
-    libraryView.addItem ("GPO5 Standard", 7);
-    libraryView.addItem ("Garritan Orchestral Strings (GOS)", 10);
-    libraryView.addItem ("Garritan Instant Orchestra", 11);
-    libraryView.addItem ("Other Native Libraries", 8);
-    libraryView.addItem ("All Native Versions", 9);
-    libraryView.setSelectedId (1, dontSendNotification);
-    libraryView.setTooltip ("Native Studio consolidates locally verified identical GPO4/GPO5 versions. All Native Versions and individual library filters reveal every original; no files are removed.");
+    libraryView.setTooltip ("Native Studio consolidates locally verified identical GPO4/GPO5 versions. Registered native library filters appear automatically; unavailable registered instruments remain listed.");
     libraryView.onChange = [this]
     {
         if (libraryView.getSelectedId() == 4)
@@ -290,6 +278,55 @@ bool InstrumentBrowser::matchesPackage(const Entry& e) const
     if(packageFilter=="other")return e.packageId.isNotEmpty()&&e.packageId!=nativeLibrary::gpo4.id&&e.packageId!=nativeLibrary::gpo5.id&&e.packageId!=nativeLibrary::gos.id&&e.packageId!=nativeLibrary::io.id;
     return e.packageId==packageFilter;
 }
+void InstrumentBrowser::rebuildLibraryChoices()
+{
+    // Use the complete native catalog, not the current search/family results.
+    // A registered but offline package must remain visible for relinking.
+    bool gpo4=false, gpo5=false, gos=false, io=false, other=false;
+    for (const auto& entry : entries)
+    {
+        if (entry.packageId.isEmpty()) continue;
+        if (entry.packageId == nativeLibrary::gpo4.id) gpo4=true;
+        else if (entry.packageId == nativeLibrary::gpo5.id) gpo5=true;
+        else if (entry.packageId == nativeLibrary::gos.id) gos=true;
+        else if (entry.packageId == nativeLibrary::io.id) io=true;
+        else other=true;
+    }
+    const bool any = gpo4 || gpo5 || gos || io || other;
+    libraryView.clear (dontSendNotification);
+    libraryView.addItem ("Native Studio", 1);
+    libraryView.addItem ("Apple Sounds", 2);
+    libraryView.addItem ("Apple Effects", 3);
+    libraryView.addItem ("Sample Library Manager...", 4);
+    libraryView.addItem ("All Sources (Legacy)", 5);
+    if (any)
+    {
+        libraryView.addSeparator();
+        if (gpo4) libraryView.addItem ("GPO4 Standard", 6);
+        if (gpo5) libraryView.addItem ("GPO5 Standard", 7);
+        if (gos) libraryView.addItem ("Garritan Orchestral Strings (GOS)", 10);
+        if (io) libraryView.addItem ("Garritan Instant Orchestra", 11);
+        if (other) libraryView.addItem ("Other Native Libraries", 8);
+        libraryView.addItem ("All Native Versions", 9);
+    }
+    auto selected = librarySelectionId();
+    bool present = false;
+    for (int i=0; i<libraryView.getNumItems(); ++i)
+        present = present || libraryView.getItemId(i)==selected;
+    if (!present)
+    {
+        // A removed package cannot leave the browser stuck on a hidden filter.
+        nativeOnly = true;
+        collection = Collection::instruments;
+        packageFilter.clear();
+        sourceFilter.clear();
+        family = "All Instruments";
+        type = "All Types";
+        selected = 1;
+    }
+    libraryView.setSelectedId (selected, dontSendNotification);
+}
+
 void InstrumentBrowser::rebuildCatalog()
 {
     entries.clear();
@@ -467,7 +504,7 @@ void InstrumentBrowser::rebuildCatalog()
             }
     }
     library::Catalog registered;
-    if(library::read(library::directory().getChildFile("Catalog.xml"),registered).wasOk())
+    if(library::read(registeredCatalogFile,registered).wasOk())
         for(const auto& instrument:registered.entries)
             if(instrument.packageId.isNotEmpty()){
                 entries.push_back({"native-library:"+instrument.instrumentId,instrument.name,instrument.family,
@@ -526,6 +563,7 @@ void InstrumentBrowser::rebuildCatalog()
         if(a.packageId!=b.packageId)return a.packageId>b.packageId;
         return a.key<b.key;
     });
+    rebuildLibraryChoices();
     rebuildSources();
 }
 
