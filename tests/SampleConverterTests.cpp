@@ -66,6 +66,18 @@ int main(){
     assert(!proposedLayout("Tone_abc123ff.audio",jabb));
     assert(inventory(source,dest,cancel,jabb).size()==2);
 
+    // COMB1: explicit two-family profile; both proposed formats still
+    // require operator audition and fresh approval in this profile.
+    const auto& comb=profiles[5];
+    assert(std::string_view(comb.id)=="COMB"&&requiresRawFamily(comb));
+    const auto combMono=proposedLayout("Tone_0001102C.audio",comb);
+    const auto combStereo=proposedLayout("Tone_0002102C.audio",comb);
+    assert(combMono&&combMono->bits==16&&combMono->channels==1&&combMono->rate==44100&&!combMono->bigEndian);
+    assert(combStereo&&combStereo->bits==16&&combStereo->channels==2&&combStereo->rate==44100&&!combStereo->bigEndian);
+    assert(!proposedLayout("Tone_0001182C.audio",comb)&&!proposedLayout("Tone_0002182C.audio",comb));
+    assert(!proposedLayout("Tone_unknown.audio",comb));
+    assert(inventory(source,dest,cancel,comb).size()==2);
+
     assert(garritanSuffix("Tone_abc123ff.audio")=="abc123ff");
     assert(!proposedLayout("Tone_abc123ff.audio",profiles[0]));
     verifyHashes(source,dest,"Woodwinds/Flute.audio","Woodwinds/Flute.wav",b.sourceHash,b.outputHash,hash);
@@ -180,6 +192,24 @@ int main(){
         assert(convertOne(item,p,hash,cancel,bounds.required(item.source)).reused);
     }
     std::cout<<"NL1.2: mixed suffix layout, no unapproved raw conversion, loop bounds and preservation checks passed.\n";
+    // Independently varying L/R fixture: preserve stereo interleaving and
+    // source bytes; no normalization or mono fold-down.
+    auto combSource=tmp.path/"COMB"/"Samples",combDest=tmp.path/"COMB-WAV";
+    fs::create_directories(combSource);fs::create_directories(combDest);
+    const auto combFile=combSource/"Stereo_0002102C.audio";
+    std::string stereoBytes;
+    for(unsigned i=0;i<12000;++i){
+        const int v[2]={int(9000*std::sin(i*.06)),int(5000*std::sin(i*.04))};
+        for(int ch:v){stereoBytes.push_back(char(ch&255));stereoBytes.push_back(char((ch>>8)&255));}
+    }
+    put(combFile,stereoBytes);
+    const auto combItems=inventory(combSource,combDest,cancel,comb);
+    assert(combItems.size()==1);
+    assert(fails([&]{convertOne(combItems.front(),std::nullopt,hash,cancel);}));
+    const auto combResult=convertOne(combItems.front(),combStereo,hash,cancel);
+    assert(combResult.format.pcm.frames==12000&&combResult.format.pcm.channels==2);
+    assert(readAll(combItems.front().output).substr(44)==stereoBytes&&readAll(combFile)==stereoBytes);
+    std::cout<<"COMB1: scoped mono/stereo proposals and lossless stereo preservation passed.\n";
     cancel.store(true);assert(fails([&]{convertOne(items[0],pcm,hash,cancel);}));
     std::cout<<"NL1: verified WAV copy, raw PCM, byte equality, non-overwrite, collision, symlink and cancellation checks passed.\n";
 }
