@@ -985,6 +985,37 @@ int runLibraryTest()
             ||dense.zones[0].mapping.sample!=dense.zones[1].mapping.sample
             ||dense.zones[0].mapping.sample->left.size()<70017||!dense.compactStreaming)
             return fail("NL7.4.5 shared maximum prefix");
+        // JABB5.1: both authored zero-amplitude choke modes survive import.
+        // Reuse compact layout with a long sample and a static offset.
+        {
+            sampler::Plugin::SfzRecovery jabb;
+            jabb.allowPartial=true;jabb.jabbReviewed=true;jabb.compactStreaming=true;
+            jabb.permits=[](const File&){return true;};
+            jabb.installSample=[](const File& f,File& installed){installed=f;return Result::ok();};
+            const auto cymbalSource=String("<region> key=60 group=2 off_by=3 off_mode=fast sample=")+longWav.getFileName()+"\n"
+                +"<region> key=61 group=3 off_by=2 off_mode=fast group_amplitude=0 offset=16 sample="+longWav.getFileName()+"\n"
+                +"<region> key=62 group=3 off_by=2 off_mode=normal ampeg_release=0.2 group_amplitude=0 sample="+longWav.getFileName()+"\n";
+            sampler::Instrument cymbals;
+            if(!offsetSource.replaceWithText(cymbalSource)
+                ||sampler::Plugin::prepareSfz(offsetSource,{},cymbals,report,nullptr,nullptr,&jabb).failed()
+                ||cymbals.zones.size()!=3||!cymbals.compactStreaming)
+                return fail("JABB5.1 fast/normal choke import");
+            const auto& a=cymbals.zones[0].mapping;
+            const auto& b=cymbals.zones[1].mapping;
+            const auto& c=cymbals.zones[2].mapping;
+            if(a.silentTrigger||!b.silentTrigger||!c.silentTrigger
+                ||std::abs(b.chokeSeconds-.01f)>1.e-6f||std::abs(c.chokeSeconds-.2f)>1.e-6f
+                ||!a.sample||!a.sample->stream||a.sample->stream->framesPerPage()!=4096
+                ||a.sample!=b.sample||b.sample!=c.sample)
+                return fail("JABB5.1 silent choke and compact sample mapping");
+            sampler::Instrument reopened;
+            const auto doc=sampler::instrumentDocument(cymbals,{});
+            if(sampler::readInstrumentDocument(doc,{},reopened).failed()
+                ||!reopened.compactStreaming||reopened.zones.size()!=3
+                ||!reopened.zones[1].mapping.silentTrigger
+                ||!reopened.zones[2].mapping.silentTrigger)
+                return fail("JABB5.1 compact silent trigger preset roundtrip");
+        }
         // Exact common range plus different overlapping splits: the entire
         // scope covers the same keys in both positions. Nothing is deleted.
         const auto rrLine=[&](int position,int low,int high){

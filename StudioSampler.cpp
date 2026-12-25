@@ -1747,7 +1747,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             }catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
             const float a=cc1.amplitudeMapped?1.f:number("amplitude",100,.1,2000)*.01f;
             const bool silentChoke=recovery->jabbReviewed&&sfz::number(get("group_amplitude"))==std::optional<double>(0)
-                &&z.chokeGroup==3&&z.offBy==2&&trigger=="attack"&&get("off_mode")=="normal";
+                &&z.chokeGroup==3&&z.offBy==2&&trigger=="attack"
+                &&(get("off_mode")=="normal"||get("off_mode")=="fast");
             const float groupA=silentChoke?1.f:number("group_amplitude",100,.1,2000)*.01f;
             z.silentTrigger=silentChoke;
             if(silentChoke){
