@@ -1524,7 +1524,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             warn("GOS offset review: authored control offsets shift mapping and root together; explicit transpose remains independent. Confirm pitch and range against ARIA.");
         }
         sfz::ModTranslation modulation;
-        try{modulation=sfz::translateModulation(document,o,recovery&&recovery->gosExpression,recovery&&recovery->ioReviewedCutoff,recovery&&recovery->jabbReviewed);}
+        try{modulation=sfz::translateModulation(document,o,recovery&&recovery->gosExpression,recovery&&recovery->ioReviewedCutoff,recovery&&recovery->jabbReviewed,recovery&&recovery->combReviewed);}
         catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
         for(const auto& message:modulation.warnings){warn(message);limitedHeader=true;}
         const bool mapOffsets=!recovery||recovery->controllerOffsets;
@@ -1608,10 +1608,10 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 }
                 continue;
             }
-            if(recovery&&recovery->jabbReviewed&&(key=="lorand"||key=="hirand")){
+            if(recovery&&(recovery->jabbReviewed||recovery->combReviewed)&&(key=="lorand"||key=="hirand")){
                 classifications[key]="native event-shared random gate; rounded source endpoints";continue;
             }
-            if(recovery&&!neutralChoke&&(sfz::timedChokeOpcode(key,value)||(recovery->jabbReviewed&&sfz::jabbChokeOpcode(key,value)))){
+            if(recovery&&!neutralChoke&&(sfz::timedChokeOpcode(key,value)||((recovery->jabbReviewed||recovery->combReviewed)&&sfz::jabbChokeOpcode(key,value)))){
                 classifications[key]="native timed choke approximation";
                 continue;
             }
@@ -1648,7 +1648,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             if (recovery) classifications[key] = "unsupported or requires investigation";
         }
         const auto trigger = sfz::lower (get ("trigger", "attack"));
-        if(recovery&&!neutralChoke&&(has("off_by")||has("group"))&&get("off_mode")!="time"&&!(recovery->jabbReviewed&&sfz::jabbChokeOpcode("off_mode",get("off_mode"))))unsupportedCondition=true;
+        if(recovery&&!neutralChoke&&(has("off_by")||has("group"))&&get("off_mode")!="time"&&!((recovery->jabbReviewed||recovery->combReviewed)&&sfz::jabbChokeOpcode("off_mode",get("off_mode"))))unsupportedCondition=true;
         if (unsupportedCondition || (trigger != "attack" && trigger != "release" && trigger != "release_key")
             || controllers.size() > maxAdditionalConditions)
         {
@@ -1664,19 +1664,19 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         SampleZone entry;
         auto& z = entry.mapping;
         z.sfz.enabled = true;
-        if(recovery&&recovery->jabbReviewed&&(has("lorand")||has("hirand"))){
+        if(recovery&&(recovery->jabbReviewed||recovery->combReviewed)&&(has("lorand")||has("hirand"))){
             try{const auto gate=sfz::jabbRandomGate(o);z.randomLow=gate.first;z.randomHigh=gate.second;}
             catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
-            warn("JABB random ranges use a shared event draw; vendor random sequence is not reproduced.");
+            warn("Garritan reviewed random ranges use a shared event draw; vendor random sequence is not reproduced.");
         }
         if(recovery&&!neutralChoke){
             z.chokeGroup=integer("group",0,0,std::numeric_limits<int>::max());
             z.offBy=integer("off_by",0,0,std::numeric_limits<int>::max());
             z.chokeSeconds=number("off_time",.01,0,100);
-            if(recovery->jabbReviewed&&get("off_mode")=="fast")z.chokeSeconds=.01f;
-            if(recovery->jabbReviewed&&get("off_mode")=="normal"){
+            if((recovery->jabbReviewed||recovery->combReviewed)&&get("off_mode")=="fast")z.chokeSeconds=.01f;
+            if((recovery->jabbReviewed||recovery->combReviewed)&&get("off_mode")=="normal"){
                 z.chokeSeconds=number("ampeg_release",.001,0,100);
-                warn("JABB normal choke uses the authored static release duration as a linear fade.");
+                warn("Garritan reviewed normal choke uses the authored static release duration as a linear fade.");
             }
             if(z.chokeGroup||z.offBy){
                 limitedHeader=true;

@@ -72,7 +72,7 @@ inline bool appendIoCutoff(sampler::ModProgram& p,sampler::TimbreSpec& t,float b
     if(live)*live=true;
     return true;
 }
-inline ModTranslation translateModulation(const Document& d,const Opcodes& o,bool gos=false,bool ioReviewed=false,bool jabbReviewed=false){
+inline ModTranslation translateModulation(const Document& d,const Opcodes& o,bool gos=false,bool ioReviewed=false,bool jabbReviewed=false,bool combReviewed=false){
     using namespace sampler;
     ModTranslation out;
     auto& p=out.program;
@@ -147,7 +147,8 @@ inline ModTranslation translateModulation(const Document& d,const Opcodes& o,boo
         }
         p.base[eqParam(i,0)]=float(value(pre+"freq",i==0?50:i==1?500:5000,0,30000));
         p.base[eqParam(i,1)]=float(value(pre+"bw",1,.001,6));
-        p.base[eqParam(i,2)]=float(value(pre+"gain",0,-96,jabbReviewed?27:24));
+        p.base[eqParam(i,2)]=float(value(pre+"gain",0,-96,(jabbReviewed||(combReviewed&&i==1))?27:24));
+        if(combReviewed&&i==1&&p.base[eqParam(i,2)]>24)out.warnings.insert("COMB authored EQ2 boost retained in preset; native EQ playback bounded to 24 dB. Compare with ARIA.");
         if(jabbReviewed&&p.base[eqParam(i,2)]>24)out.warnings.insert("JABB EQ boost above 24 dB retained in preset; native EQ playback bounded to 24 dB.");
         routes(pre+"freq",eqOffsetParam(i),jabbReviewed?53000:30000);routes(pre+"bw",eqParam(i,1),6);routes(pre+"gain",eqParam(i,2),96);
         p.active=true;

@@ -15,7 +15,7 @@ struct BankProgram
     juce::String id,gui; // Exact source program identity for NL4.
     int registrations=1; // GOS may register the exact same program more than once.
 };
-enum class BankProfile { legacy, gpo5Standard, gosStandard, ioStandard, jabbStandard };
+enum class BankProfile { legacy, gpo5Standard, gosStandard, ioStandard, jabbStandard, combStandard };
 inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStandard=false,
                                          BankProfile profile=BankProfile::legacy)
 {
@@ -25,6 +25,7 @@ inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStand
     const bool gos=profile==BankProfile::gosStandard;
     const bool io=profile==BankProfile::ioStandard;
     const bool jabb=profile==BankProfile::jabbStandard;
+    const bool comb=profile==BankProfile::combStandard;
     // Some legacy banks contain literal <midi> inside a quoted XML
     // attribute. Escape only a literal '<' within an attribute, not tags.
     // Ignore comments as a unit so comment quotes cannot affect the parser.
@@ -57,9 +58,9 @@ inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStand
     auto xml=juce::XmlDocument::parse(juce::String::fromUTF8(escaped.data(),int(escaped.size())));
     if(!xml||!xml->hasTagName("AriaBank")||!xml->getStringAttribute("vendor").equalsIgnoreCase("Garritan"))
         throw std::runtime_error("Not a readable Garritan AriaBank.");
-    const bool ordered=profile==BankProfile::gpo5Standard||gos||io||jabb;
+    const bool ordered=profile==BankProfile::gpo5Standard||gos||io||jabb||comb;
     if((strictStandard||ordered)&&!xml->getStringAttribute("product").equalsIgnoreCase(
-        gos?"Orchestral Strings":io?"Instant Orchestra":jabb?"Jazz and Big Band 3":ordered?"Personal Orchestra 5":"Personal Orchestra 4"))
+        gos?"Orchestral Strings":io?"Instant Orchestra":jabb?"Jazz and Big Band 3":comb?"Concert and Marching Band 2":ordered?"Personal Orchestra 5":"Personal Orchestra 4"))
         throw std::runtime_error("Bank product does not match the selected Standard profile.");
     strictStandard|=ordered;
     auto define=[](const juce::XmlElement& child,sfz::MacroBindings& macros){

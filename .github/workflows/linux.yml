@@ -36,6 +36,7 @@ on:
       - feature/studio-native-library-gos4
       - feature/studio-native-library-io
       - feature/studio-native-library-jabb
+      - feature/studio-native-library-comb
       - integration/studio-0.2-complete-stage-instruments
       - feature/studio-stage-designer-usability
       - integration/studio-unified

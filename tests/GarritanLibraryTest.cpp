@@ -42,6 +42,73 @@ int runLibraryTest()
         if (! writer || ! writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()))
             return fail ("write synthetic PCM");
     }
+    // COMB2: ordered Standard identities are names, not duplicate numeric IDs.
+    {
+        const auto dir=sandbox.getChildFile("COMB2 receipts");
+        if(dir.createDirectory().failed())return fail("COMB2 fixture directory");
+        const auto bank=dir.getChildFile("CMB_STD.bank.xml");
+        if(!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Concert and Marching Band 2">
+<Define name="$layout" value="first"/>
+<AriaProgram id="001" name="Standard/Piccolo"><AriaElement path="piccolo.sfz"/></AriaProgram>
+<Define name="$layout" value="second"/>
+<AriaProgram id="001" name="Standard/Flute"><AriaElement path="flute.sfz"/></AriaProgram>
+</AriaBank>)xml"))return fail("COMB2 bank fixture");
+        const auto programs=recovery::readBank(bank,true,recovery::BankProfile::combStandard);
+        if(programs.size()!=2||programs[0].id!="Standard/Piccolo"||programs[1].macros.at("$layout")!="second")
+            return fail("COMB2 ordered names despite duplicate numeric ID");
+        std::atomic<bool> stop{false};StringArray hashes;
+        const auto hash=recovery::checksum(sample,stop);
+        const auto mono=dir.getChildFile("Studio Sample Conversion mono.json");
+        const auto stereo=dir.getChildFile("Studio Sample Conversion stereo.json");
+        const auto monoCheck=dir.getChildFile("Studio Sample Verification mono.json");
+        const auto stereoCheck=dir.getChildFile("Studio Sample Verification stereo.json");
+        const auto build=[&](bool isStereo,bool verification,const String& fingerprint){
+            auto doc=var(new DynamicObject());auto* obj=doc.getDynamicObject();
+            obj->setProperty("operation",verification?"verify":"convert");obj->setProperty("library_profile","COMB");
+            obj->setProperty("cancelled",false);obj->setProperty("source_root","/original");obj->setProperty("destination_root","/converted");
+            if(verification){obj->setProperty("conversion_report_sha256",fingerprint);obj->setProperty("verified",1);obj->setProperty("unverified",0);}
+            Array<var> rows;
+            for(int channels:{1,2}){
+                const auto name=String(channels==1?"Tone_0001102C":"Tone_0002102C");
+                const bool active=(channels==2)==isStereo;
+                auto row=var(new DynamicObject());auto* r=row.getDynamicObject();
+                r->setProperty("source",name+".audio");r->setProperty("output",name+".wav");
+                r->setProperty("status",active?(verification?"verified":"converted"):"outside_batch");
+                if(active){
+                    r->setProperty("bits",16);r->setProperty("channels",channels);r->setProperty("rate",44100);
+                    r->setProperty("frames",4800);r->setProperty("byte_order","little");r->setProperty("approval_evidence","fixture");
+                    r->setProperty("source_sha256",hash);r->setProperty("wav_sha256",hash);
+                }
+                rows.add(row);
+            }
+            obj->setProperty("recordings",var(rows));return JSON::toString(doc,true);
+        };
+        if(!mono.replaceWithText(build(false,false,{}))||!stereo.replaceWithText(build(true,false,{}))
+            ||!monoCheck.replaceWithText(build(false,true,recovery::checksum(mono,stop))))
+            return fail("COMB2 conversion/verification fixture");
+        bool rejected=false;
+        try{(void)nativegpo::readCombReport(mono,nativegpo::conversionDocument(mono),stop,hashes,2);}
+        catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)return fail("COMB2 missing stereo verification accepted");
+        if(!stereoCheck.replaceWithText(build(true,true,recovery::checksum(stereo,stop))))return fail("COMB2 second check fixture");
+        hashes.clear();
+        const auto records=nativegpo::readCombReport(mono,nativegpo::conversionDocument(mono),stop,hashes,2);
+        if(records.size()!=2||hashes.size()!=4||records.at("tone_0001102c.audio").pcm.channels!=1
+            ||records.at("tone_0002102c.audio").pcm.channels!=2)return fail("COMB2 matched batch merge");
+        const auto altered=stereoCheck.loadFileAsString().replace(hash,String::repeatedString("a",64));
+        if(!stereoCheck.replaceWithText(altered))return fail("COMB2 altered fixture");
+        rejected=false;
+        try{(void)nativegpo::readCombReport(mono,nativegpo::conversionDocument(mono),stop,hashes,2);}
+        catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)return fail("COMB2 conflicting verification hash accepted");
+        sfz::Document d;sfz::Opcodes eq{{"eq2_freq","500"},{"eq2_bw","1"},{"eq2_gain","26.0344"}};
+        rejected=false;
+        try{(void)sfz::translateModulation(d,eq);}catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)return fail("COMB2 strict EQ bounds changed");
+        const auto decoded=sfz::translateModulation(d,eq,false,false,false,true);
+        if(std::abs(decoded.program.base[sampler::eqParam(1,2)]-26.0344f)>1.e-4f)
+            return fail("COMB2 authored EQ2 value lost");
+    }
     // JABB2: explicitly scoped primary bank, two batches and the short-click
     // receipts that were originally relative to Basses rather than JABB_Samples.
     {
