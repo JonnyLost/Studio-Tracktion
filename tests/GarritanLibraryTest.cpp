@@ -1297,7 +1297,7 @@ int runLibraryTest()
         const auto contains = [&] (const String& name)
         {
             for (int row = 0; row < resultList->getModel()->getNumRows(); ++row)
-                if (resultList->getModel()->getNameForRow(row).contains(name)) return true;
+                if (resultList->getModel()->getNameForRow(row).startsWith(name + ", ")) return true;
             return false;
         };
         if (contains("Synthetic Violin") || !contains("Studio Sampler"))
