@@ -10,6 +10,7 @@ on:
       - feature/studio-native-library-io
       - feature/studio-native-library-jabb
       - feature/studio-native-library-comb
+      - feature/studio-native-library-world
 permissions:
   contents: read
 concurrency:
@@ -49,7 +50,7 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/Studio-Sample-Converter-Intel.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.ref_name == 'feature/studio-native-library-jabb' && 'Studio-JABB1.1-Sample-Converter-Intel' || (github.ref_name == 'feature/studio-native-library-comb' && 'Studio-COMB1-Sample-Converter-Intel' || 'Studio-Sample-Converter-Intel') }}
+          name: ${{ github.ref_name == 'feature/studio-native-library-world' && 'Studio-WORLD1-Sample-Converter-Intel' || github.ref_name == 'feature/studio-native-library-jabb' && 'Studio-JABB1.1-Sample-Converter-Intel' || (github.ref_name == 'feature/studio-native-library-comb' && 'Studio-COMB1-Sample-Converter-Intel' || 'Studio-Sample-Converter-Intel') }}
           path: ${{ runner.temp }}/Studio-Sample-Converter-Intel.zip
           if-no-files-found: error
 

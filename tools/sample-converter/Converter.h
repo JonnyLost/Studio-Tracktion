@@ -47,13 +47,14 @@ inline void checkRoots(const fs::path& source,const fs::path& destination) {
 // Filename families are inventory labels. Only profiles with independently
 // established proposals may supply a candidate layout for audition.
 struct LibraryProfile { const char* id; const char* name; bool gpo4Proposals, bodyAssets; };
-inline constexpr std::array<LibraryProfile, 6> profiles{{
+inline constexpr std::array<LibraryProfile, 7> profiles{{
     {"GPO4", "Personal Orchestra 4", true, false},
     {"GPO5", "Personal Orchestra 5", true, true},
     {"CUSTOM", "Custom PCM library", false, false},
     {"IO", "Garritan Instant Orchestra", true, false},
     {"JABB", "Garritan Jazz & Big Band 3", true, false},
-    {"COMB", "Garritan Concert & Marching Band 2", true, false}
+    {"COMB", "Garritan Concert & Marching Band 2", true, false},
+    {"WORLD", "Garritan World Instruments", true, false}
 }};
 inline std::vector<Item> inventory(const fs::path& source,const fs::path& dest,const std::atomic<bool>& cancelled,
                                    const LibraryProfile& profile=profiles.front()) {
@@ -85,7 +86,7 @@ inline std::string garritanSuffix(const fs::path& file){
     return suffix.find_first_not_of("0123456789abcdef")==std::string::npos?suffix:std::string{};
 }
 inline bool requiresRawFamily(const LibraryProfile& profile){
-    return std::string_view(profile.id)=="GPO5"||std::string_view(profile.id)=="IO"||std::string_view(profile.id)=="JABB"||std::string_view(profile.id)=="COMB";
+    return std::string_view(profile.id)=="GPO5"||std::string_view(profile.id)=="IO"||std::string_view(profile.id)=="JABB"||std::string_view(profile.id)=="COMB"||std::string_view(profile.id)=="WORLD";
 }
 inline std::optional<Pcm> proposedLayout(const fs::path& file,const LibraryProfile& profile=profiles.front()){
     if(!profile.gpo4Proposals)return {};
@@ -96,8 +97,8 @@ inline std::optional<Pcm> proposedLayout(const fs::path& file,const LibraryProfi
     // JABB1: all 5,545 distinct referenced recordings in the audited Standard
     // bank use these two filename families. Do not propose other layouts;
     // even these require separate user audition and format approval.
-    // COMB1 source definitions also reference only these two suffixes.
-    if((std::string_view(profile.id)=="JABB"||std::string_view(profile.id)=="COMB")&&s!="0001102c"&&s!="0002102c")return {};
+    // COMB1 and WORLD1 source definitions also reference only these two suffixes.
+    if((std::string_view(profile.id)=="JABB"||std::string_view(profile.id)=="COMB"||std::string_view(profile.id)=="WORLD")&&s!="0001102c"&&s!="0002102c")return {};
     if(s!="0001102c"&&s!="0002102c"&&s!="0001182c"&&s!="0002182c")return {};
     return Pcm{s.substr(4,2)=="10"?16u:24u,s[3]=='1'?1u:2u,44100,0,0,false};
 }

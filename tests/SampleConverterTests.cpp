@@ -78,6 +78,17 @@ int main(){
     assert(!proposedLayout("Tone_unknown.audio",comb));
     assert(inventory(source,dest,cancel,comb).size()==2);
 
+    // WORLD1: source-definition audit found only these two PCM proposals.
+    const auto& world=profiles[6];
+    assert(std::string_view(world.id)=="WORLD"&&requiresRawFamily(world));
+    const auto worldMono=proposedLayout("Tone_0001102C.audio",world);
+    const auto worldStereo=proposedLayout("Tone_0002102C.audio",world);
+    assert(worldMono&&worldMono->bits==16&&worldMono->channels==1&&worldMono->rate==44100&&!worldMono->bigEndian);
+    assert(worldStereo&&worldStereo->bits==16&&worldStereo->channels==2&&worldStereo->rate==44100&&!worldStereo->bigEndian);
+    assert(!proposedLayout("Tone_0001182C.audio",world)&&!proposedLayout("Tone_0002182C.audio",world));
+    assert(!proposedLayout("Tone_unknown.audio",world));
+    assert(inventory(source,dest,cancel,world).size()==2);
+
     assert(garritanSuffix("Tone_abc123ff.audio")=="abc123ff");
     assert(!proposedLayout("Tone_abc123ff.audio",profiles[0]));
     verifyHashes(source,dest,"Woodwinds/Flute.audio","Woodwinds/Flute.wav",b.sourceHash,b.outputHash,hash);
@@ -210,6 +221,15 @@ int main(){
     assert(combResult.format.pcm.frames==12000&&combResult.format.pcm.channels==2);
     assert(readAll(combItems.front().output).substr(44)==stereoBytes&&readAll(combFile)==stereoBytes);
     std::cout<<"COMB1: scoped mono/stereo proposals and lossless stereo preservation passed.\n";
+    // Same stereo payload through the World profile, without downmix or gain changes.
+    const auto worldDest=tmp.path/"WORLD-WAV";fs::create_directories(worldDest);
+    const auto worldItems=inventory(combSource,worldDest,cancel,world);
+    assert(worldItems.size()==1);
+    assert(fails([&]{convertOne(worldItems.front(),std::nullopt,hash,cancel);}));
+    const auto worldResult=convertOne(worldItems.front(),worldStereo,hash,cancel);
+    assert(worldResult.format.pcm.frames==12000&&worldResult.format.pcm.channels==2);
+    assert(readAll(worldItems.front().output).substr(44)==stereoBytes&&readAll(combFile)==stereoBytes);
+    std::cout<<"WORLD1: scoped mono/stereo proposals and lossless stereo preservation passed.\n";
     cancel.store(true);assert(fails([&]{convertOne(items[0],pcm,hash,cancel);}));
     std::cout<<"NL1: verified WAV copy, raw PCM, byte equality, non-overwrite, collision, symlink and cancellation checks passed.\n";
 }

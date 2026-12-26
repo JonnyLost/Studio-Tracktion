@@ -75,7 +75,7 @@ static void writeReport(NSDictionary* report,const fs::path& dest,NSString* labe
     (void)n;
     auditionIndex=0;
     window=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,850,700) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
-    window.title=@"Studio Sample Converter — COMB1";
+    window.title=@"Studio Sample Converter — WORLD1";
     window.delegate=self;window.minSize=NSMakeSize(690,640);
     NSStackView* stack=[[NSStackView alloc]init];stack.orientation=NSUserInterfaceLayoutOrientationVertical;stack.alignment=NSLayoutAttributeLeading;stack.spacing=9;stack.translatesAutoresizingMaskIntoConstraints=NO;
     [window.contentView addSubview:stack];
