@@ -347,6 +347,124 @@ inline Recordings readCombReport(const File& file,const var& main,const std::ato
     doc.getDynamicObject()->setProperty("cancelled",false);doc.getDynamicObject()->setProperty("recordings",var(merged));
     return readReportDocument(doc);
 }
+
+// WORLD2 reconciles the owner's full inventory, verified exception batch and
+// five individually approved recordings. Only the documented 4-byte source
+// is allowed to remain missing. No synthetic or substituted audio.
+inline Recordings readWorldReport(const File& file,const var& main,const std::atomic<bool>& cancelled,
+                                 StringArray& hashes){
+    const auto valid=[](const var& v){return v.isObject()&&v.getProperty("operation",{}).toString()=="convert"
+        &&v.getProperty("library_profile",{}).toString()=="WORLD"
+        &&v.getProperty("cancelled",{}).isBool()&&!bool(v.getProperty("cancelled",{}));};
+    const auto sourceKey=[](const var& row){
+        auto p=sfz::path(row.getProperty("source",{}).toString().toStdString());
+        require(safeRelative(p),"Unsafe WORLD source path.");return key(p);
+    };
+    const auto inventory=[&](const var& doc,int count){
+        const auto rows=doc.getProperty("recordings",{});const auto* a=rows.getArray();
+        require(a&&a->size()==count,"Wrong WORLD recording inventory size.");
+        std::map<String,var> out;
+        for(const auto& row:*a)require(out.emplace(sourceKey(row),row).second,"Duplicate WORLD recording.");
+        return out;
+    };
+    require(valid(main),"Choose the full WORLD conversion JSON.");
+    const auto root=main.getProperty("source_root",{}).toString(),dest=main.getProperty("destination_root",{}).toString();
+    require(root.isNotEmpty()&&dest.isNotEmpty(),"WORLD conversion roots missing.");
+    const auto original=inventory(main,5947);
+    const auto directory=canonicalDirectory(file.getParentDirectory());
+    const auto selectedHash=recovery::checksum(file,cancelled);
+    std::map<String,var> checks,batches,individuals;
+    auto files=directory.findChildFiles(File::findFiles,false,"Studio Sample*.json");
+    require(files.size()<=2500,"Too many WORLD receipts.");
+    for(const auto& receipt:files){
+        if(receipt==file)continue;
+        if(!receipt.getFileName().startsWith("Studio Sample Conversion")
+           &&!receipt.getFileName().startsWith("Studio Sample Verification")
+           &&!receipt.getFileName().startsWith("Studio Sample Individual Conversion"))continue;
+        require(!cancelled.load()&&safeFile(directory,receipt),"Cancelled or unsafe WORLD receipt.");
+        const auto hash=recovery::checksum(receipt,cancelled);const auto v=conversionDocument(receipt);
+        require(recovery::checksum(receipt,cancelled)==hash,"WORLD receipt changed during read.");
+        if(v.getProperty("operation",{}).toString()=="verify"&&v.getProperty("cancelled",{}).isBool()
+            &&!bool(v.getProperty("cancelled",{})))checks.emplace(hash,v);
+        if(!valid(v))continue;
+        if(v.getProperty("report_type",{}).toString()=="World percussion exception batch"
+            &&v.getProperty("source_root",{}).toString()==root&&v.getProperty("destination_root",{}).toString()==dest)
+            batches.emplace(hash,v);
+        if(receipt.getFileName().startsWith("Studio Sample Individual Conversion"))individuals.emplace(hash,v);
+    }
+    std::map<String,var> ready;
+    std::set<String> skipped;
+    const auto add=[&](const String& k,const var& row){
+        const bool stereo=k.endsWith("0002102c.audio");
+        require(stereo||k.endsWith("0001102c.audio"),"Unknown WORLD sample family.");
+        require(row.getProperty("bits",{}).toString()=="16"&&row.getProperty("channels",{}).toString()==(stereo?"2":"1")
+            &&row.getProperty("rate",{}).toString()=="44100"&&row.getProperty("byte_order",{}).toString()=="little"
+            &&row.getProperty("approval_evidence",{}).toString().isNotEmpty(),"WORLD recording layout or approval mismatch.");
+        const auto status=row.getProperty("status",{}).toString();
+        require(status=="converted"||status=="reused","WORLD recording was not converted.");
+        require(ready.emplace(k,row).second,"Overlapping WORLD receipts.");
+    };
+    const auto verify=[&](const String& hash,const std::map<String,var>& conversion,int good,int bad){
+        for(const auto& [checkHash,doc]:checks){
+            if(doc.getProperty("conversion_report_sha256",{}).toString()!=hash)continue;
+            const auto rows=doc.getProperty("recordings",{});const auto* a=rows.getArray();
+            require(a&&a->size()==good+bad&&doc.getProperty("verified",{}).toString()==String(good)
+                &&doc.getProperty("unverified",{}).toString()==String(bad)
+                &&doc.getProperty("expected",{}).toString()==String(good+bad)
+                &&doc.getProperty("outside_batch",{}).toString()=="0","WORLD verification totals differ.");
+            std::set<String> seen;int failures=0;
+            for(const auto& row:*a){
+                if(row.getProperty("status",{}).toString()=="unverified"){++failures;continue;}
+                require(row.getProperty("status",{}).toString()=="verified","Unexpected WORLD verification status.");
+                const auto k=sourceKey(row);const auto it=conversion.find(k);
+                require(it!=conversion.end()&&seen.insert(k).second,"Unexpected or duplicate WORLD verified recording.");
+                require(it->second.getProperty("status",{}).toString()=="converted"||it->second.getProperty("status",{}).toString()=="reused","WORLD verification matched a skipped row.");
+                for(const auto* field:{"output","source_sha256","wav_sha256"})
+                    require(row.getProperty(field,{}).toString().equalsIgnoreCase(it->second.getProperty(field,{}).toString()),"WORLD verification fingerprint mismatch.");
+            }
+            require(int(seen.size())==good&&failures==bad,"WORLD verified inventory differs.");
+            hashes.addIfNotAlreadyThere(hash);hashes.addIfNotAlreadyThere(checkHash);
+            return true;
+        }
+        return false;
+    };
+    require(verify(selectedHash,original,5914,33),"Missing matching full WORLD verification JSON.");
+    for(const auto& [k,row]:original){
+        if(row.getProperty("status",{}).toString()=="skipped")skipped.insert(k);
+        else add(k,row);
+    }
+    require(ready.size()==5914&&skipped.size()==33,"Unexpected WORLD main conversion totals.");
+    bool batchFound=false;
+    for(const auto& [hash,doc]:batches){
+        const auto rows=inventory(doc,27);
+        if(!verify(hash,rows,27,0))continue;
+        require(!batchFound,"Conflicting WORLD exception batches.");
+        for(const auto& [k,row]:rows){
+            require(skipped.count(k)&&k.startsWith("percussion/")&&k.endsWith("0002102c.audio")
+                &&row.getProperty("approval_scope",{}).toString()=="World percussion exception batch","Unexpected WORLD exception recording.");
+            add(k,row);
+        }
+        batchFound=true;
+    }
+    require(batchFound,"Missing verified WORLD percussion exception batch.");
+    const std::set<String> wanted={"percussion/egg shaker shake 1_0001102c.audio","percussion/egg shaker1_0001102c.audio",
+        "percussion/egg shaker4_0001102c.audio","percussion/maraccashimultishake1_0001102c.audio","percussion/maraccashishake1_0001102c.audio"};
+    for(const auto& [hash,doc]:individuals){
+        auto rows=inventory(doc,1);
+        const auto& [k,row]=*rows.begin();
+        if(!wanted.count(k))continue;
+        require(skipped.count(k)&&row.getProperty("approval_scope",{}).toString()=="individual recording","Unexpected WORLD individual recording.");
+        add(k,row);hashes.addIfNotAlreadyThere(hash);
+    }
+    for(const auto& k:wanted)require(ready.count(k)!=0,"Missing WORLD individual conversion receipt.");
+    require(ready.size()==5946&&original.count("percussion/207 tbtnbowl_0002102c.audio")
+        &&!ready.count("percussion/207 tbtnbowl_0002102c.audio"),"WORLD inventory does not reconcile to the single documented missing recording.");
+    Array<var> merged;for(const auto& [k,row]:ready)merged.add(row);
+    auto doc=var(new DynamicObject());doc.getDynamicObject()->setProperty("operation","convert");
+    doc.getDynamicObject()->setProperty("cancelled",false);doc.getDynamicObject()->setProperty("recordings",var(merged));
+    return readReportDocument(doc);
+}
+
 struct Verified { File file; int64 bytes=0; Time time; };
 inline Verified verifyRecording(const File& root,const Recording& rec,const std::atomic<bool>& cancelled){
     const auto file=child(root,rec.output);
@@ -592,17 +710,17 @@ inline Result prepareReviewedConcertD(sfz::Document& d,int layers=9)
     }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
 }
 struct Program { File bank,definition; recovery::BankProgram entry; String bankHash,problem; };
-inline std::vector<Program> programs(const File& root,const std::atomic<bool>& cancelled,int& bankCount,bool gpo5=false,bool gos=false,bool io=false,bool jabb=false,bool comb=false){
+inline std::vector<Program> programs(const File& root,const std::atomic<bool>& cancelled,int& bankCount,bool gpo5=false,bool gos=false,bool io=false,bool jabb=false,bool comb=false,bool world=false){
     const auto definitions=canonicalDirectory(root.getChildFile("Instruments"));
-    const auto banks=canonicalDirectory(root.getChildFile("Banks").getChildFile(jabb||comb?"1Standard":"Standard"));
+    const auto banks=canonicalDirectory(root.getChildFile("Banks").getChildFile(world?"01 Standard":jabb||comb?"1Standard":"Standard"));
     require(recovery::inside(root,definitions)&&recovery::inside(root,banks),"Bank or Instruments root escapes installation.");
     const auto defs=indexFiles(definitions,cancelled),bankFiles=indexFiles(banks,cancelled);
     std::vector<Program> result;
     for(const auto& [k,file]:bankFiles){
-        if(!k.endsWith(".bank.xml")||(gos&&k!="gos.bank.xml")||(io&&k!="instant orchestra.bank.xml")||(jabb&&k!="jabb_std.bank.xml")||(comb&&k!="cmb_std.bank.xml"))continue;
+        if(!k.endsWith(".bank.xml")||(gos&&k!="gos.bank.xml")||(io&&k!="instant orchestra.bank.xml")||(jabb&&k!="jabb_std.bank.xml")||(comb&&k!="cmb_std.bank.xml")||(world&&k!="world instruments.standard.bank.xml"))continue;
         require(safeFile(banks,file),"Unsafe Standard bank path.");
         ++bankCount;const auto hash=recovery::checksum(file,cancelled);
-        const auto entries=recovery::readBank(file,true,comb?recovery::BankProfile::combStandard:jabb?recovery::BankProfile::jabbStandard:io?recovery::BankProfile::ioStandard:gos?recovery::BankProfile::gosStandard:gpo5?recovery::BankProfile::gpo5Standard:recovery::BankProfile::legacy);
+        const auto entries=recovery::readBank(file,true,world?recovery::BankProfile::worldStandard:comb?recovery::BankProfile::combStandard:jabb?recovery::BankProfile::jabbStandard:io?recovery::BankProfile::ioStandard:gos?recovery::BankProfile::gosStandard:gpo5?recovery::BankProfile::gpo5Standard:recovery::BankProfile::legacy);
         require(!entries.empty(),"Empty or invalid Standard bank.");
         require(recovery::checksum(file,cancelled)==hash,"Bank changed during enumeration.");
         for(const auto& entry:entries){
@@ -650,7 +768,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         require(recovery::separateDestination(in.installation,in.outputParent)&&recovery::separateDestination(in.wavs,in.outputParent),"Choose an output directory separate from both source trees.");
         const bool gos=in.gos;
         require(!in.gosPilot||gos,"GOS pilot requires standalone GOS mode.");
-        bool gpo5=false,io=false,jabb=false,comb=false;
+        bool gpo5=false,io=false,jabb=false,comb=false,world=false;
         String reportHash;StringArray individualReceiptHashes;
         Recordings recordings;
         Index gosWavs;
@@ -664,11 +782,13 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
             io=document.getProperty("library_profile",{}).toString()=="IO";
             jabb=document.getProperty("library_profile",{}).toString()=="JABB";
             comb=document.getProperty("library_profile",{}).toString()=="COMB";
-            recordings=comb?readCombReport(in.conversionReport,document,cancelled,individualReceiptHashes):jabb?readJabbReport(in.conversionReport,document,cancelled,individualReceiptHashes):io?readIoReport(in.conversionReport,document,cancelled,individualReceiptHashes)
+            world=document.getProperty("library_profile",{}).toString()=="WORLD";
+            recordings=world?readWorldReport(in.conversionReport,document,cancelled,individualReceiptHashes):comb?readCombReport(in.conversionReport,document,cancelled,individualReceiptHashes):jabb?readJabbReport(in.conversionReport,document,cancelled,individualReceiptHashes):io?readIoReport(in.conversionReport,document,cancelled,individualReceiptHashes)
                 :readReportDocument(document,&gpo5);
             require(recovery::checksum(in.conversionReport,cancelled)==reportHash,"Conversion report changed during read.");
         }
-        auto list=programs(in.installation,cancelled,summary.banks,gpo5,gos,io,jabb,comb);
+        auto list=programs(in.installation,cancelled,summary.banks,gpo5,gos,io,jabb,comb,world);
+        if(world)require(summary.banks==1&&list.size()==300,"WORLD2 requires the audited 300-program Standard bank.");
         if(comb)require(summary.banks==1&&list.size()==284,"COMB2 requires the audited 284-program Standard bank.");
         if(jabb)require(summary.banks==1&&list.size()==343,"JABB2 requires the audited 343-program Standard bank.");
         if(io)require(summary.banks==1&&list.size()==259,"IO3 requires the audited 259-program Instant Orchestra Standard bank.");
@@ -678,12 +798,13 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         const auto defs=in.installation.getChildFile("Instruments");
         const auto definitionIndex=indexFiles(defs,cancelled);
         require(!cancelled.load(),"Cancelled before creating output.");
-        summary.directory=in.outputParent.getChildFile(String(in.gosPilot?"GOS4.5 Pilot ":gos?"GOS4.6 Full Review ":comb?"COMB2 Review ":jabb?"JABB5 Review ":io?"IO4.1 Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
+        summary.directory=in.outputParent.getChildFile(String(in.gosPilot?"GOS4.5 Pilot ":gos?"GOS4.6 Full Review ":world?"WORLD2 Review ":comb?"COMB2 Review ":jabb?"JABB5 Review ":io?"IO4.1 Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
-        XmlElement report(gos?"STUDIO_GOS4_REPORT":comb?"STUDIO_COMB2_REPORT":jabb?"STUDIO_JABB2_REPORT":io?"STUDIO_IO3_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.gosPilot?"GOS4.5 seven-program pilot":gos?"GOS4.6 full Standard bank review":comb?"COMB2 full Standard bank review":jabb?"JABB5 full Standard bank review":io?"IO3 full Standard bank review":"Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.4"):comb?"COMB2":jabb?"JABB5":io?"IO4.1":gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
-        if(io||jabb||comb){
+        XmlElement report(gos?"STUDIO_GOS4_REPORT":world?"STUDIO_WORLD2_REPORT":comb?"STUDIO_COMB2_REPORT":jabb?"STUDIO_JABB2_REPORT":io?"STUDIO_IO3_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.gosPilot?"GOS4.5 seven-program pilot":gos?"GOS4.6 full Standard bank review":world?"WORLD2 full Standard bank review":comb?"COMB2 full Standard bank review":jabb?"JABB5 full Standard bank review":io?"IO3 full Standard bank review":"Standard only");
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.4"):world?"WORLD2":comb?"COMB2":jabb?"JABB5":io?"IO4.1":gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
+        if(world){report.setAttribute("sourceRecordings",5947);report.setAttribute("availableRecordings",5946);report.setAttribute("knownMissingRecording","Percussion/207 TbtnBowl_0002102C.audio");report.setAttribute("knownMissingReason","Owner observed a four-byte source file; no replacement generated.");}
+        if(io||jabb||comb||world){
             auto* receipts=report.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
             for(const auto& hash:individualReceiptHashes)receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",hash);
         }
@@ -728,6 +849,14 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                     recovery.extendedSourceVolume=true;
                     recovery.gosExpression=true;
                     // No GPO5 virtual controller or product-specific repair assumptions.
+                }
+                if(world){
+                    macros["$Air"]=macros["$sample_dir"];
+                    syntax.includeFiles=512;
+                    syntax.allowEntryRelativeFallback=true;
+                    recovery.sourceSyntax=&syntax;
+                    recovery.controllerOffsets=true;
+                    recovery.extendedSourceVolume=true;
                 }
                 if(comb){
                     recovery.combReviewed=allowReviewCandidates&&p.bankHash=="527aa57cc0a30b2dbcc53342f64f8ac7f2c326881df85277d4b7b7b2a7d31ed3";
@@ -819,7 +948,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 }
                 // Owner-approved review-only repair. Both exact original
                 // definition and bank must match; never override a binding.
-                const bool choirFallback=!gos&&!gpo5&&!io&&!jabb&&!comb&&allowReviewCandidates&&!macros.count("$legato_cc")
+                const bool choirFallback=!gos&&!gpo5&&!io&&!jabb&&!comb&&!world&&allowReviewCandidates&&!macros.count("$legato_cc")
                     &&id=="Banks/Standard/GPO.CHR.bank.xml:000"
                     &&p.entry.name=="Standard/9. Choir/Full Choir Lite KS"
                     &&p.bankHash=="5a8f1e80d00e36c74688cd2a9964b510ddcc6a189180a550d5b07e69e7b388d1"
@@ -944,14 +1073,14 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                     };
                 }
                 recovery.installationMacros=macros;
-                recovery.fluteDynamicsFallback=!gos&&!gpo5&&!io&&!jabb&&!comb&&p.entry.name=="Standard/1. Woodwinds/1. Flutes/Flute Solo Vib"&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")&&p.definition.getFileName().equalsIgnoreCase("Flute Solo V.sfz");
+                recovery.fluteDynamicsFallback=!gos&&!gpo5&&!io&&!jabb&&!comb&&!world&&p.entry.name=="Standard/1. Woodwinds/1. Flutes/Flute Solo Vib"&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")&&p.definition.getFileName().equalsIgnoreCase("Flute Solo V.sfz");
                 std::map<File,String> dependencies;
                 recovery.permits=[&](const File& f){
                     if(!safeFile(defs,f))return false;
                     dependencies.emplace(f,studio::recovery::checksum(f,cancelled));return true;
                 };
                 recovery.resolveDefinition=[&](const File& f){
-                    if(!gos&&!gpo5&&!io&&!jabb&&!comb)return resolve(defs,definitionIndex,studio::recovery::localPath(f));
+                    if(!gos&&!gpo5&&!io&&!jabb&&!comb&&!world)return resolve(defs,definitionIndex,studio::recovery::localPath(f));
                     // Mixed include roots need a nonthrowing *missing* result,
                     // but traversal, collisions and unsafe entries still fail closed.
                     const auto rel=studio::recovery::localPath(f).lexically_normal().lexically_relative(studio::recovery::localPath(defs));
@@ -989,7 +1118,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 const bool altoMissingCurve=
                     (definitionHash=="b60fec3a3c931eacf42f830507f59c621d781038b2ce26e2254f38cb56cd6602"&&p.definition.getFileName()=="Alto Flute Plr2.sfz")
                     ||(definitionHash=="c78d14247bb8631b9ea22b1a5502af9aec6b0780ea3b6b547663e94c05c83224"&&p.definition.getFileName()=="Alto Flute Solo.sfz");
-                if(!gos&&!gpo5&&!io&&!jabb&&!comb&&allowReviewCandidates&&altoMissingCurve&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")){
+                if(!gos&&!gpo5&&!io&&!jabb&&!comb&&!world&&allowReviewCandidates&&altoMissingCurve&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")){
                     recovery.reviewSourceRepair=[&](sfz::Document& d)->Result{
                         try{
                             require(!d.curves.count(12)&&!d.ambiguousCurves.count(12),"Expected missing alto flute curve, not a conflicting curve.");
@@ -1197,6 +1326,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                             require(safeFile(in.wavs,v.file)&&v.file.getSize()==v.bytes&&v.file.getLastModificationTime()==v.time,"Verified GOS WAV changed or disappeared.");
                             installed=v.file;programRecordings.insert(k);return Result::ok();
                         }
+                        if(world&&k=="percussion/207 tbtnbowl_0002102c.audio")return Result::fail("Known missing WORLD source: original contains only four bytes.");
                         const auto rec=recordings.find(k);
                         require(rec!=recordings.end(),"Full-relative recording path absent from NL1 conversion report.");
                         auto it=verified.find(k);
@@ -1219,7 +1349,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 for(const auto& [file,hash]:dependencies)require(studio::recovery::checksum(file,cancelled)==hash,"SFZ dependency changed during translation.");
                 require(studio::recovery::checksum(p.bank,cancelled)==p.bankHash,"Bank changed during translation.");
                 instrument.name=p.entry.name.fromLastOccurrenceOf("/",false,false).substring(0,120);
-                instrument.sourceInstrument=id;instrument.sourceLibrary=gos?"GOS - GOS4 review":comb?"Concert and Marching Band 2 - COMB2 review":jabb?"Jazz and Big Band 3 - JABB5 review":io?"Instant Orchestra - IO3 review":gpo5?"GPO5 Standard - NL7.4 review":"GPO4 Standard - NL4.3 review";
+                instrument.sourceInstrument=id;instrument.sourceLibrary=gos?"GOS - GOS4 review":world?"World Instruments - WORLD2 review":comb?"Concert and Marching Band 2 - COMB2 review":jabb?"Jazz and Big Band 3 - JABB5 review":io?"Instant Orchestra - IO3 review":gpo5?"GPO5 Standard - NL7.4 review":"GPO4 Standard - NL4.3 review";
                 const auto target=summary.directory.getChildFile(studio::recovery::digest(id).substring(0,16)+".studiosampler");
                 const auto saved=sampler::Plugin::writeConvertedPreset(instrument,target);
                 if(saved.failed())throw std::runtime_error(saved.getErrorMessage().toStdString());
@@ -1233,7 +1363,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 row->setAttribute("presetSha256",studio::recovery::checksum(target,cancelled));
                 row->setAttribute("regions",int(instrument.zones.size()));row->setAttribute("groups",int(instrument.groups.size()));
                 row->setAttribute("recordings",int(programRecordings.size()));
-                if(gos||io||jabb||comb){
+                if(gos||io||jabb||comb||world){
                     row->setAttribute("auditionStatus","pending-owner");
                     // Readable names are report metadata; hash-based filenames remain stable.
                 }

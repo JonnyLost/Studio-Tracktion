@@ -42,6 +42,26 @@ int runLibraryTest()
         if (! writer || ! writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()))
             return fail ("write synthetic PCM");
     }
+    // WORLD2: Standard programs have no numeric ID; the audited name and
+    // ordered bank macro scope are the source identity.
+    {
+        const auto bank=sandbox.getChildFile("World Instruments.Standard.bank.xml");
+        if(!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="World Instruments">
+<Define name="$Air" value="$Banks/Standard/sample_dir"/>
+<Define name="$layout" value="first"/>
+<AriaProgram name="Standard/Winds/Africa/Example"><AriaElement path="first.sfz"/></AriaProgram>
+<Define name="$layout" value="second"/>
+<AriaProgram name="Standard/Percussion/Example"><AriaElement path="second.sfz"/></AriaProgram>
+</AriaBank>)xml"))return fail("WORLD2 bank fixture");
+        const auto programs=recovery::readBank(bank,true,recovery::BankProfile::worldStandard);
+        if(programs.size()!=2||programs[0].id!="Standard/Winds/Africa/Example"
+            ||programs[1].macros.at("$layout")!="second"||programs[0].macros.at("$Air")!="$Banks/Standard/sample_dir")
+            return fail("WORLD2 ordered bank macros/identity");
+        bool rejected=false;
+        try{(void)recovery::readBank(bank,true,recovery::BankProfile::combStandard);}
+        catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)return fail("WORLD2 wrong bank profile accepted");
+    }
     // COMB2: ordered Standard identities are names, not duplicate numeric IDs.
     {
         const auto dir=sandbox.getChildFile("COMB2 receipts");
