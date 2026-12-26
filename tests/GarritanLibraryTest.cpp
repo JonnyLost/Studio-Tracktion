@@ -221,6 +221,36 @@ int runLibraryTest()
             return fail("IO4 header, catalog or per-source policy");
         std::puts("IO3/IO4: scoped bank, source normalization, receipts, assembly header and per-source policy.");
     }
+    // JABB6 accepts only the complete JABB5.1 bank and retains separate recordings.
+    {
+        XmlElement complete("STUDIO_JABB2_REPORT");
+        for(const auto& [k,v]:std::initializer_list<std::pair<const char*,const char*>>{
+            {"version","1"},{"translatorRevision","JABB5.1"},{"scope","JABB5.1 full Standard bank review"},
+            {"state","review-complete"},{"bankCount","1"},{"programCount","343"},{"candidates","343"},
+            {"blocked","0"},{"unprocessed","0"},{"verifiedRecordings","5545"},{"reviewCandidatesApproved","1"}})
+            complete.setAttribute(k,v);
+        if(&nativeLibrary::reviewProfile(complete)!=&nativeLibrary::jabb)return fail("JABB6 review profile");
+        nativeLibrary::validateReviewHeader(complete,nativeLibrary::jabb,File());
+        auto* receipts=complete.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
+        for(int i=0;i<24;++i)receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",recovery::digest(String(i)));
+        const auto hashes=nativeLibrary::jabbReceiptHashes(complete);
+        if(hashes.size()!=24||nativeLibrary::jabbFamily("Standard/10 Lite/02 Trumpets/Fixture")!="Brass"
+            ||nativeLibrary::jabbFamily("09 Combinations/Fixture")!="Combinations"
+            ||library::normalizedFamily(nativeLibrary::jabbFamily("07 Basses/Fixture"))!="Basses"
+            ||library::packageLabel(nativeLibrary::jabb.id)!="Jazz and Big Band 3"
+            ||nativeLibrary::recordingKey(true,"one.audio",*hashes.begin())==nativeLibrary::recordingKey(true,"two.audio",*hashes.begin()))
+            return fail("JABB6 receipt, catalog or storage policy");
+        complete.setAttribute("blocked","1");
+        bool blockedRejected=false;
+        try{nativeLibrary::validateReviewHeader(complete,nativeLibrary::jabb,File());}
+        catch(const std::exception&){blockedRejected=true;}
+        receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",*hashes.begin());
+        bool duplicateRejected=false;
+        try{(void)nativeLibrary::jabbReceiptHashes(complete);}
+        catch(const std::exception&){duplicateRejected=true;}
+        if(!blockedRejected||!duplicateRejected)return fail("JABB6 integrity gates");
+        std::puts("JABB6: complete review header, receipt fingerprints, hierarchy and per-source storage policy.");
+    }
     // NL4 end-to-end fixture uses only synthetic recordings and bank metadata.
     {
         const auto install=sandbox.getChildFile("NL4 Source");

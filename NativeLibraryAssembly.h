@@ -15,11 +15,15 @@ struct Profile
     bool isGpo5=false;
     bool isGos=false;
     bool isIo=false;
+    bool isJabb=false;
 };
 inline constexpr Profile gpo4{"studio.garritan.gpo4.standard", "GPO4 Standard", 27, 295, 25568, 3282};
 inline constexpr Profile gpo5{"studio.garritan.gpo5.standard", "GPO5 Standard", 1, 507, 60777, 14342, true};
 inline constexpr Profile gos{"studio.garritan.gos.standard", "Garritan Orchestral Strings", 1, 261, 13765, 7262, false, true};
 inline constexpr Profile io{"studio.garritan.io.standard", "Garritan Instant Orchestra", 1, 259, 14441, 2156, false, false, true};
+inline constexpr Profile jabb{"studio.garritan.jabb.standard", "Garritan Jazz and Big Band 3", 1, 343, 57615, 5545, false, false, false, true};
+inline constexpr const char* jabbBank="Banks/1Standard/JABB_STD.bank.xml";
+inline constexpr const char* jabbBankHash="b6b442893f17222ff94ac36b18a34e68607c2b5b400a706d12b1432feb7a6be6";
 inline constexpr const char* ioBank="Banks/Standard/Instant Orchestra.bank.xml";
 inline constexpr const char* ioBankHash="3d092ef4ac8d825387f53f712b2400f29d28d95a4aa3905005744d9b6f735107";
 inline constexpr const char* gosBankHash="a5b94783c7459c9925f9d95ef2017773a2f6320920f31a932ba55d8c2012d1d0";
@@ -106,6 +110,36 @@ inline std::set<String> ioReceiptHashes(const XmlElement& report)
     return hashes;
 }
 
+// JABB Lite programs retain their hierarchy and use the corresponding
+// full instrument family. Bank categories are not reliable for combinations.
+inline String jabbFamily(const String& hierarchy)
+{
+    auto name=hierarchy;
+    if(name.startsWith("Standard/"))name=name.fromFirstOccurrenceOf("/",false,false);
+    if(name.startsWith("10 Lite/"))name=name.fromFirstOccurrenceOf("/",false,false);
+    const auto folder=name.upToFirstOccurrenceOf("/",false,false);
+    if(folder=="01 Saxes and Woodwinds")return "Woodwinds";
+    if(folder=="02 Trumpets"||folder=="03 Trombones"||folder=="04 Tuba")return "Brass";
+    if(folder=="05 Guitars")return "Guitars & plucked";
+    if(folder=="06 Keyboards and Vibes")return "Keyboards";
+    if(folder=="07 Basses")return "Basses";
+    if(folder=="08 Drums and Percussion")return "Percussion";
+    if(folder=="09 Combinations")return "Combinations";
+    return "Unclassified";
+}
+inline std::set<String> jabbReceiptHashes(const XmlElement& report)
+{
+    const auto* receipts=report.getChildByName("INDIVIDUAL_CONVERSION_RECEIPTS");
+    require(receipts&&receipts->getNumChildElements()>0&&receipts->getNumChildElements()<=2500,
+            "JABB6 requires the reviewed sibling conversion receipts.");
+    std::set<String> hashes;
+    for(auto* row:receipts->getChildIterator()){
+        const auto hash=row->getStringAttribute("sha256");
+        require(row->hasTagName("RECEIPT")&&sha(hash)&&hashes.insert(hash).second,"Invalid or duplicate JABB receipt fingerprint.");
+    }
+    return hashes;
+}
+
 // macOS may expose a real selected directory via an ancestor alias
 // (e.g. /var versus /private/var). Rebase the approved relative report
 // path onto its canonical directory; never follow a symlink inside it.
@@ -129,21 +163,21 @@ inline void validateReviewHeader(const XmlElement& report,const Profile& profile
     const auto expect=[&](const String& field,const String& expected,const String& actual){
         if(actual!=expected)differences.add(field+": expected "+expected+", found "+(actual.isEmpty()?String("(missing)"):actual));
     };
-    expect("report type",profile.isIo?"STUDIO_IO3_REPORT":profile.isGos?"STUDIO_GOS4_REPORT":profile.isGpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT",report.getTagName());
+    expect("report type",profile.isJabb?"STUDIO_JABB2_REPORT":profile.isIo?"STUDIO_IO3_REPORT":profile.isGos?"STUDIO_GOS4_REPORT":profile.isGpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT",report.getTagName());
     for(const auto& [field,value]:std::initializer_list<std::pair<const char*,String>>{
-        {"version","1"},{"translatorRevision",profile.isIo?(report.getStringAttribute("translatorRevision")=="IO3.3"?"IO3.3":"IO4.1"):profile.isGos?"GOS4.6.4":profile.isGpo5?"NL7.4.8.1":"NL4.3"},
-        {"scope",profile.isIo?"IO3 full Standard bank review":profile.isGos?"GOS4.6 full Standard bank review":"Standard only"},{"state","review-complete"},{"bankCount",String(profile.banks)},
+        {"version","1"},{"translatorRevision",profile.isJabb?"JABB5.1":profile.isIo?(report.getStringAttribute("translatorRevision")=="IO3.3"?"IO3.3":"IO4.1"):profile.isGos?"GOS4.6.4":profile.isGpo5?"NL7.4.8.1":"NL4.3"},
+        {"scope",profile.isJabb?"JABB5.1 full Standard bank review":profile.isIo?"IO3 full Standard bank review":profile.isGos?"GOS4.6 full Standard bank review":"Standard only"},{"state","review-complete"},{"bankCount",String(profile.banks)},
         {"programCount",String(profile.programs)},{"candidates",String(profile.programs)},
         {"blocked","0"},{"unprocessed","0"},{"verifiedRecordings",String(profile.recordings)}})
         expect(field,value,report.getStringAttribute(field));
-    if(profile.isGpo5||profile.isGos||profile.isIo)expect("reviewCandidatesApproved","1",report.getStringAttribute("reviewCandidatesApproved"));
+    if(profile.isGpo5||profile.isGos||profile.isIo||profile.isJabb)expect("reviewCandidatesApproved","1",report.getStringAttribute("reviewCandidatesApproved"));
     if(profile.isGos){
         expect("pilot","0",report.getStringAttribute("pilot"));
         expect("bankProgramCount",String(profile.programs),report.getStringAttribute("bankProgramCount"));
     }
     if(!differences.isEmpty()){
         const auto message=String("Selected report: ")+file.getFullPathName()
-            +"\n\nA complete "+(profile.isIo?String("IO4.1 or IO3.3 Instant Orchestra"):profile.isGos?String("GOS4.6.4 GOS"):profile.isGpo5?String("NL7.4.8.1 GPO5"):String("NL4.3 GPO4"))
+            +"\n\nA complete "+(profile.isJabb?String("JABB5.1 Jazz and Big Band 3"):profile.isIo?String("IO4.1 or IO3.3 Instant Orchestra"):profile.isGos?String("GOS4.6.4 GOS"):profile.isGpo5?String("NL7.4.8.1 GPO5"):String("NL4.3 GPO4"))
             +" Standard review report is required.\n"+differences.joinIntoString("\n")
             +"\n\nSelect the successful review's original Translation Report.xml, alongside its native presets.";
         throw std::runtime_error(message.toStdString());
@@ -151,11 +185,12 @@ inline void validateReviewHeader(const XmlElement& report,const Profile& profile
 }
 inline const Profile& reviewProfile(const XmlElement& report)
 {
+    if(report.hasTagName("STUDIO_JABB2_REPORT"))return jabb;
     if(report.hasTagName("STUDIO_IO3_REPORT"))return io;
     if(report.hasTagName("STUDIO_GOS4_REPORT"))return gos;
     if(report.hasTagName("STUDIO_NL74_REPORT"))return gpo5;
     if(report.hasTagName("STUDIO_NL4_REPORT"))return gpo4;
-    throw std::runtime_error("Select the original GPO4, GPO5, GOS or Instant Orchestra Translation Report.xml, not a conversion receipt or library manifest.");
+    throw std::runtime_error("Select the original GPO4, GPO5, GOS, Instant Orchestra or JABB Translation Report.xml, not a conversion receipt or library manifest.");
 }
 // Cheap, read-only preflight before asking for any other folders.
 // Full checksums, media and preset validation remain in assemble().
@@ -179,6 +214,7 @@ inline Result preflightReport(const File& file,String& description,bool* isGos=n
                 throw std::runtime_error((String("Candidate preset missing or unsafe beside the report: ")+preset).toStdString());
         }
         if(profile.isIo)(void)ioReceiptHashes(*report);
+        if(profile.isJabb)(void)jabbReceiptHashes(*report);
         if(isGos)*isGos=profile.isGos;
         description=String(profile.name)+" | "+report->getStringAttribute("translatorRevision")
             +" | "+String(profile.programs)+" / "+String(profile.programs)+" instruments | "
@@ -275,8 +311,18 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         require(rows && verified && rows->getNumChildElements() == profile.programs
                 && verified->getNumChildElements() == profile.recordings, "Incomplete program or recording inventory.");
         Recordings conversion;
-        const bool separate=profile.isGos||profile.isIo;
-        if(profile.isIo){
+        const bool separate=profile.isGos||profile.isIo||profile.isJabb;
+        if(profile.isJabb){
+            require(sha(conversionHash)&&recovery::checksum(in.conversion,cancel)==conversionHash,
+                "JABB main conversion JSON differs from JABB5.1 review.");
+            StringArray actual;
+            conversion=readJabbReport(in.conversion,conversionDocument(in.conversion),cancel,actual);
+            std::set<String> actualHashes;
+            for(const auto& hash:actual)actualHashes.insert(hash);
+            require(actualHashes==jabbReceiptHashes(*report),"JABB sibling conversion receipts differ from JABB5.1 review.");
+            require(recovery::checksum(in.conversion,cancel)==conversionHash,"JABB main conversion JSON changed during read.");
+        }
+        else if(profile.isIo){
             require(sha(conversionHash)&&recovery::checksum(in.conversion,cancel)==conversionHash,
                 "IO main conversion JSON differs from IO3.3 review.");
             StringArray actual;
@@ -315,7 +361,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         manifest.setAttribute("translatorRevision",report->getStringAttribute("translatorRevision"));
         if(profile.isGos)manifest.setAttribute("sampleStorage","per-source");
         else manifest.setAttribute("conversionReportSha256", conversionHash);
-        if(profile.isIo){
+        if(profile.isIo||profile.isJabb){
             manifest.setAttribute("sampleStorage","per-source-converted");
             manifest.addChildElement(new XmlElement(*report->getChildByName("INDIVIDUAL_CONVERSION_RECEIPTS")));
         }
@@ -379,9 +425,9 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             const auto preset = row->getStringAttribute("preset");
             const auto bank = id.upToLastOccurrenceOf(":", false, false);
             const auto sourceDefinition = row->getStringAttribute("resolvedDefinition");
-            require(row->hasTagName("PROGRAM") && id.startsWith("Banks/Standard/")
+            require(row->hasTagName("PROGRAM") && id.startsWith(profile.isJabb?"Banks/1Standard/":"Banks/Standard/")
                     && bank.endsWith(".bank.xml") && safeRelative(path(bank.toStdString()))
-                    && ((profile.isGos||profile.isIo)?(id==bank+":"+name&&safeRelative(path(name.toStdString()))):name.startsWith("Standard/")) && ids.insert(id).second
+                    && ((profile.isGos||profile.isIo||profile.isJabb)?(id==bank+":"+name&&safeRelative(path(name.toStdString()))):name.startsWith("Standard/")) && ids.insert(id).second
                     && safeRelative(path(sourceDefinition.toStdString()))
                     && sha(row->getStringAttribute("bankSha256")) && sha(row->getStringAttribute("definitionSha256"))
                     && row->getStringAttribute("status") == "review-candidate"
@@ -396,6 +442,10 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             if(profile.isIo)
                 require(bank==ioBank&&row->getStringAttribute("bankSha256")==ioBankHash&&ioFamily(name)!="Unclassified",
                         "Instant Orchestra Standard bank identity or hierarchy differs from accepted review.");
+            if(profile.isJabb)
+                require(bank==jabbBank&&row->getStringAttribute("bankSha256")==jabbBankHash
+                    &&name.startsWith("Standard/")&&jabbFamily(name)!="Unclassified",
+                    "JABB Standard bank identity or hierarchy differs from accepted review.");
             const auto input = in.review.getChildFile(preset);
             verifyCandidate(in.review,input,name,hash,cancel);
             auto xml = readPresetXml(input);
@@ -452,7 +502,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             entry->setAttribute("sourceId", id);
             entry->setAttribute("name", name.fromLastOccurrenceOf("/", false, false));
             entry->setAttribute("hierarchy", (profile.isGos||profile.isIo)?name:name.fromFirstOccurrenceOf("/", false, false));
-            entry->setAttribute("family", profile.isIo?ioFamily(name):profile.isGos?String("Garritan Orchestral Strings"):profile.isGpo5?gpo5Family(name,row->getStringAttribute("category")):familyFor(name,row->getStringAttribute("category")));
+            entry->setAttribute("family", profile.isJabb?jabbFamily(name):profile.isIo?ioFamily(name):profile.isGos?String("Garritan Orchestral Strings"):profile.isGpo5?gpo5Family(name,row->getStringAttribute("category")):familyFor(name,row->getStringAttribute("category")));
             entry->setAttribute("path", relative);
             entry->setAttribute("regions", count);
             entry->setAttribute("reviewPresetSha256", hash);
@@ -586,6 +636,16 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
     const bool convertedSeparate=storage=="per-source-converted";
     const bool separate=originalMedia||convertedSeparate;
     require(storage.isEmpty()||separate,"Unknown library recording storage policy.");
+    if(id==jabb.id){
+        require(convertedSeparate&&media->getNumChildElements()==jabb.recordings&&programs->getNumChildElements()==jabb.programs
+            &&manifest->getIntAttribute("regions")==jabb.regions
+            &&manifest->getIntAttribute("uniqueRecordings")==jabb.recordings
+            &&manifest->getStringAttribute("translatorRevision")=="JABB5.1"
+            &&sha(manifest->getStringAttribute("conversionReportSha256"))
+            &&sha(manifest->getStringAttribute("translationReportSha256")),
+            "JABB package is missing part of its accepted Standard inventory.");
+        (void)jabbReceiptHashes(*manifest);
+    }
     if(id==io.id){
         require(convertedSeparate&&media->getNumChildElements()==io.recordings&&programs->getNumChildElements()==io.programs
             &&manifest->getIntAttribute("regions")==io.regions
@@ -625,6 +685,9 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
         require(int(pcm.bits) == row->getIntAttribute("bits") && int(pcm.channels) == row->getIntAttribute("channels")
                 && int(pcm.rate) == row->getIntAttribute("rate")
                 && int64(pcm.frames) == row->getStringAttribute("frames").getLargeIntValue(), "Shared recording format changed.");
+        if(id==jabb.id)require(pcm.bits==16&&pcm.rate==44100&&!pcm.floatingPoint
+            &&((source.endsWith("0001102c.audio")&&pcm.channels==1)||(source.endsWith("0002102c.audio")&&pcm.channels==2)),
+            "JABB recording layout differs from the reviewed family.");
         if(separate)require(row->getStringAttribute("floatingPoint")==String(int(pcm.floatingPoint)),"Per-source WAV encoding changed.");
         if (hashes.insert(storageKey).second)
         {
@@ -650,6 +713,11 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
             &&row->getStringAttribute("bankSha256")==ioBankHash
             &&ioFamily(row->getStringAttribute("hierarchy"))==row->getStringAttribute("family")
             &&row->getStringAttribute("family")!="Unclassified","Instant Orchestra bank identity or hierarchy mismatch.");
+        if(id==jabb.id)require(sourceId==String(jabbBank)+":Standard/"+row->getStringAttribute("hierarchy")
+            &&safeRelative(path(row->getStringAttribute("hierarchy").toStdString()))
+            &&row->getStringAttribute("bankSha256")==jabbBankHash
+            &&jabbFamily(row->getStringAttribute("hierarchy"))==row->getStringAttribute("family")
+            &&row->getStringAttribute("family")!="Unclassified","JABB bank identity or hierarchy mismatch.");
         const auto preset = canonical.getChildFile(rel);
         require(preset.hasFileExtension("studiosampler"),"Invalid native library preset extension.");
         verifyCandidate(canonical,preset,row->getStringAttribute("name"),row->getStringAttribute("sha256"),cancel);
