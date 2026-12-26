@@ -230,6 +230,30 @@ int main(){
     assert(worldResult.format.pcm.frames==12000&&worldResult.format.pcm.channels==2);
     assert(readAll(worldItems.front().output).substr(44)==stereoBytes&&readAll(combFile)==stereoBytes);
     std::cout<<"WORLD1: scoped mono/stereo proposals and lossless stereo preservation passed.\n";
+    // WORLD1.1: low-scoring stereo fixture is permitted only by the exact
+    // approved batch, with identical payload and no short/misaligned bypass.
+    {
+    auto exceptionSource=tmp.path/"WorldExceptions",exceptionDest=tmp.path/"WorldExceptions-WAV";
+    fs::create_directories(exceptionSource/"Percussion");fs::create_directories(exceptionDest);
+    auto rel=worldExceptionPath(worldPercussionExceptions.front());auto relOut=rel;relOut.replace_extension(".wav");
+    Item exception{exceptionSource/rel,rel,exceptionDest/relOut};
+    std::string noise(5120,'\0');for(size_t i=0;i<noise.size();i+=4){const int v=(i/4)%2?12000:-12000;for(int k=0;k<2;++k){noise[i+2*k]=char(v&255);noise[i+2*k+1]=char((v>>8)&255);}}
+    put(exception.source,noise);
+    assert(fails([&]{convertOne(exception,worldStereo,hash,cancel);}));
+    auto converted=convertWorldException(exception,hash,cancel);
+    assert(converted.format.pcm.channels==2&&readAll(exception.output).substr(44)==noise);
+    assert(convertWorldException(exception,hash,cancel).reused);
+    assert(!isWorldException("Percussion/207 TbtnBowl_0002102C.audio"));
+    assert(!isWorldException("Percussion/201 DM-SIS 01_0001102C.audio"));
+    assert(!isWorldException("Other/201 DM-SIS 01_0002102C.audio"));
+    put(exception.source,noise.substr(0,511));
+    assert(fails([&]{convertWorldException(exception,hash,cancel);}));
+    put(exception.source,noise.substr(0,128));
+    assert(fails([&]{convertWorldException(exception,hash,cancel);}));
+    put(exception.source,std::string("RIFF")+noise.substr(4));
+    assert(fails([&]{convertWorldException(exception,hash,cancel);}));
+    std::cout<<"WORLD1.1: scoped batch exceptions and structural guards passed.\n";
+    }
     cancel.store(true);assert(fails([&]{convertOne(items[0],pcm,hash,cancel);}));
     std::cout<<"NL1: verified WAV copy, raw PCM, byte equality, non-overwrite, collision, symlink and cancellation checks passed.\n";
 }

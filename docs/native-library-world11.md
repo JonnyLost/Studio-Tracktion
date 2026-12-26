@@ -1,0 +1,4 @@
+# WORLD1.1 — owner-approved percussion exception batch
+The owner requested a single batch approval instead of 27 individual auditions. The exact 27 stereo percussion recordings whose analysis reported inconclusive signal screening are eligible. 207 TbtnBowl is intentionally excluded because its structural layout was incompatible. The batch does not waive header/container checks, minimum size, complete stereo frame alignment, path safety, optional SFZ bounds, or checksums. Existing files never overwritten; original stereo payload is preserved. Receipts explicitly say batch approval, not individual audition. Sound quality remains pending.
+
+Choose WORLD, original WORLD_Samples, existing World Converted, then Convert World Percussion Exceptions. Review the one confirmation dialog. Verify the new batch Conversion JSON. The earlier full conversion and five individual reports remain valid.
