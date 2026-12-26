@@ -29,6 +29,7 @@ inline String packageLabel(const String& id)
     if(id==nativeLibrary::gpo5.id)return "GPO5";
     if(id==nativeLibrary::gos.id)return "GOS";
     if(id==nativeLibrary::io.id)return "Instant Orchestra";
+    if(id==nativeLibrary::comb.id)return "Concert and Marching Band 2";
     return id;
 }
 // Equality key is deliberately scoped to the same name and family.

@@ -288,6 +288,42 @@ int runLibraryTest()
             return fail("IO4 header, catalog or per-source policy");
         std::puts("IO3/IO4: scoped bank, source normalization, receipts, assembly header and per-source policy.");
     }
+    // COMB3 exact production review, receipt integrity and per-source media.
+    {
+        XmlElement complete("STUDIO_COMB2_REPORT");
+        for(const auto& [k,v]:std::initializer_list<std::pair<const char*,const char*>>{
+            {"version","1"},{"translatorRevision","COMB2"},{"scope","COMB2 full Standard bank review"},
+            {"state","review-complete"},{"bankCount","1"},{"programCount","284"},{"candidates","284"},
+            {"blocked","0"},{"unprocessed","0"},{"verifiedRecordings","2573"},{"reviewCandidatesApproved","1"}})
+            complete.setAttribute(k,v);
+        if(&nativeLibrary::reviewProfile(complete)!=&nativeLibrary::comb)return fail("COMB3 review profile");
+        nativeLibrary::validateReviewHeader(complete,nativeLibrary::comb,File());
+        auto* receipts=complete.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
+        for(int i=0;i<4;++i)receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",recovery::digest(String(i)));
+        complete.setAttribute("conversionReportSha256",recovery::digest(String(0)));
+        const auto hashes=nativeLibrary::combReceiptHashes(complete);
+        if(hashes.size()!=4||nativeLibrary::combFamily("Standard/04 Lite/02 Brass/Fixture")!="Brass"
+            ||nativeLibrary::combFamily("04 Lite/03 Cymbals and Mallets/Fixture")!="Percussion"
+            ||library::normalizedFamily(nativeLibrary::combFamily("01 Woodwinds and Saxes/Fixture"))!="Woodwinds"
+            ||library::packageLabel(nativeLibrary::comb.id)!="Concert and Marching Band 2"
+            ||nativeLibrary::recordingKey(true,"one.audio",*hashes.begin())==nativeLibrary::recordingKey(true,"two.audio",*hashes.begin()))
+            return fail("COMB3 receipt, catalog or storage policy");
+        complete.setAttribute("blocked","1");
+        bool blockedRejected=false;
+        try{nativeLibrary::validateReviewHeader(complete,nativeLibrary::comb,File());}
+        catch(const std::exception&){blockedRejected=true;}
+        complete.setAttribute("conversionReportSha256",recovery::digest(String(4)));
+        bool missingRejected=false;
+        try{(void)nativeLibrary::combReceiptHashes(complete);}
+        catch(const std::exception&){missingRejected=true;}
+        complete.setAttribute("conversionReportSha256",recovery::digest(String(0)));
+        receipts->getChildElement(3)->setAttribute("sha256",recovery::digest(String(0)));
+        bool duplicateRejected=false;
+        try{(void)nativeLibrary::combReceiptHashes(complete);}
+        catch(const std::exception&){duplicateRejected=true;}
+        if(!blockedRejected||!missingRejected||!duplicateRejected)return fail("COMB3 integrity gates");
+        std::puts("COMB3: complete review header, receipt fingerprints, hierarchy and per-source storage policy.");
+    }
     // NL4 end-to-end fixture uses only synthetic recordings and bank metadata.
     {
         const auto install=sandbox.getChildFile("NL4 Source");
