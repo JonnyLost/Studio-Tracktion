@@ -42,6 +42,47 @@ int runLibraryTest()
         if (! writer || ! writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()))
             return fail ("write synthetic PCM");
     }
+    // WORLD2.2: retain all region mappings, enforce effective voice caps
+    // and defer only completely unsupported ARIA virtual pitch envelopes.
+    {
+        sfz::Document d;
+        d.regions={
+            {{{"sample","a.wav"},{"group","0"},{"polyphony","16"},
+               {"eg08_pitch_oncc202","100"},{"eg08_time1_oncc211",".25"},{"eg08_level0","-1"},
+               {"eg09_pitch_oncc167","50"},{"eg09_time1_oncc168","1.5"},
+               {"eg07_pitch_oncc140","100"},{"set_cc10","63.5"},{"eg06_amplitude","100.0"},{"eg06_level0_oncc131","100"},{"eg06_level1_oncc131","100"}},1},
+            {{{"sample","b.wav"},{"group","0"},{"eg08_pitch","100"},{"eg08_pitch_oncc202","100"}},2},
+            {{{"sample","c.wav"},{"group","1"},{"polyphony","22"}},3},
+            {{{"sample","d.wav"},{"group","2"},{"polyphony","8"}},4}
+        };
+        sfz::Document dummy;
+        dummy.regions={
+            {{{"lokey","128"},{"hikey","128"},{"sw_lolast","24"},{"sw_hilast","24"},
+                {"sw_lokey","24"},{"sw_hikey","36"},{"sw_default","24"}},1},
+            {{{"sample","real.wav"},{"sw_lolast","26"},{"sw_hilast","26"},
+                {"sw_lokey","24"},{"sw_hikey","36"},{"sw_default","24"}},2},
+            {{{"lokey","60"},{"hikey","60"},{"sw_lolast","24"},{"sw_hilast","24"},
+                {"sw_lokey","24"},{"sw_hikey","36"},{"sw_default","24"}},3},
+            {{{"sample","never.wav"},{"lokey","128"},{"hikey","128"},{"sw_lolast","24"},{"sw_hilast","24"},
+                {"sw_lokey","24"},{"sw_hikey","36"},{"sw_default","24"}},4}
+        };
+        sfz::prepareWorldReview(dummy,128);
+        if(dummy.regions.size()!=3||dummy.regions[0].ops.at("sample")!="real.wav"
+            ||dummy.regions[1].ops.at("lokey")!="60"||dummy.regions[2].ops.at("sample")!="never.wav")
+            return fail("WORLD2.2 placeholder scope or playable region preservation");
+        auto conflict=d;conflict.regions.push_back({{{"group","1"},{"polyphony","30"}},5});
+        sfz::prepareWorldReview(d,128);
+        if(d.regions.size()!=4||d.regions[0].ops.at("sample")!="a.wav"
+            ||d.regions[0].ops.count("eg08_pitch_oncc202")||d.regions[0].ops.count("eg09_pitch_oncc167")
+            ||d.regions[0].ops.at("eg07_pitch_oncc140")!="100"||d.regions[0].ops.at("set_cc10")!="64"
+            ||d.regions[0].ops.at("eg06_level0_oncc131")!="1"||d.regions[0].ops.at("eg06_level1_oncc131")!="1"
+            ||d.regions[1].ops.at("eg08_pitch")!="100"||d.regions[1].ops.at("polyphony")!="16"
+            ||d.regions[2].ops.at("polyphony")!="16"||d.regions[3].ops.at("polyphony")!="8"
+            ||d.warnings.size()<3)return fail("WORLD2.2 reviewed limits, deferred virtual envelopes or mapping preservation");
+        sfz::prepareWorldReview(conflict,128);
+        if(conflict.regions[1].ops.count("polyphony")||conflict.regions[2].ops.at("polyphony")!="22")
+            return fail("WORLD2.2 conflicting group quotas silently repaired");
+    }
     // WORLD2: Standard programs have no numeric ID; the audited name and
     // ordered bank macro scope are the source identity.
     {
