@@ -453,6 +453,7 @@ struct SourceSyntax
     std::set<std::string> filenamePrefixes;
     bool ioReviewedHeaderComments = false;
     int worldSyntaxRepair = 0; // Checksum-scoped entry-source repair.
+    bool harpsReviewedDash = false; // Scoped Harps source separator repair.
     bool worldDense = false;   // Exact inspected Chu-daiko source only.
 
 };
@@ -624,6 +625,13 @@ private:
             if (end == std::string::npos) end = clean.size();
             auto row = trim (std::string_view (clean).substr (pos, end - pos));
             pos = end == clean.size() ? end : end + 1;
+            if(syntax.harpsReviewedDash && row=="-" &&
+                source.parent_path().filename()=="Garritan Salvi 1 Sustain Pedal Mode Mappings" &&
+                (source.filename()=="Garritan Harp Ab Mappings 100.sfz" ||
+                 source.filename()=="Garritan Harp Abb Mappings 100.sfz")){
+                doc.warnings.insert("HARPS2.1 review: stray standalone dash in audited Salvi include ignored; no opcode or region removed.");
+                continue;
+            }
             if (syntax.ioReviewedHeaderComments &&
                 ((row.size() >= 3 && row.find_first_not_of('-') == std::string::npos)
                     || row == "Very cool effects!"))

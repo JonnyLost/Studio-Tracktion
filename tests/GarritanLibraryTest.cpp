@@ -2147,6 +2147,33 @@ int runLibraryTest()
         catch(const std::exception&){rejected=true;}
         if(!rejected||!hashes.isEmpty())return fail("Incomplete HARPS receipt must be rejected");
     }
+    {
+        // HARPS2.1: exact scoped separators, CC7 fallback and default-mode gates.
+        sfz::Document d;
+        sfz::Region region;
+        region.ops={{"sample","Synthetic.audio"},{"amplitude_curvecc7","7"},{"amplitude_oncc7","100"},{"amplitude_smoothcc7","50"}};
+        d.regions.push_back(region);
+        sfz::prepareHarpsReview(d,true,false);
+        bool approx=false;const auto curve=sfz::cc1Curve(d,7,approx);
+        if(curve[0]!=0||curve[127]!=1||d.regions.size()!=1||d.warnings.empty())
+            return fail("HARPS missing CC7 curve fallback");
+        sfz::Document gated;
+        region.ops={{"sample","Synthetic.audio"},{"locc126","0"},{"hicc126","0"},
+            {"locc29","0"},{"hicc29","0"},{"locc99","1"},{"hicc99","127"},
+            {"sw_lolast","12"},{"sw_hilast","12"},{"sw_label","Sustain Plucks"},{"polyphony","128"}};
+        gated.regions.assign(185,region);
+        sfz::prepareHarpsReview(gated,false,true);
+        if(gated.regions.size()!=185||gated.regions[0].ops.count("locc126")
+            ||gated.regions[0].ops.at("locc99")!="1"||gated.regions[0].ops.at("polyphony")!="128")
+            return fail("HARPS default channel mode preserves sample and remaining gates");
+        const sfz::Path path("Garritan Salvi 1 Sustain Pedal Mode Mappings/Garritan Harp Ab Mappings 100.sfz");
+        const sfz::Loader load=[](const sfz::Path&)->std::optional<std::string>{return "<region> sample=Tone.wav key=60\n-\n";};
+        sfz::SourceSyntax syntax;syntax.harpsReviewedDash=true;
+        if(!sfz::Parser{}.parse(path,load,8,true,{}, {},syntax).error.empty()
+            ||sfz::Parser{}.parse(path,load,8,true).error.empty()
+            ||sfz::Parser{}.parse(sfz::Path("Other.sfz"),load,8,true,{}, {},syntax).error.empty())
+            return fail("HARPS scoped separator repair");
+    }
     std::puts ("Garritan read-only inventory, sampler conversion, MIDI and memory sharing passed.");
     return 0;
 }

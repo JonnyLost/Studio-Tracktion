@@ -446,7 +446,7 @@ jobs:
           elif [[ "$GITHUB_REF_NAME" == "feature/studio-native-library-io" || "$GITHUB_HEAD_REF" == "feature/studio-native-library-io" ]]; then
             name=Studio-IO3-Intel
           elif [[ "$GITHUB_REF_NAME" == "feature/studio-native-library-harps" || "$GITHUB_HEAD_REF" == "feature/studio-native-library-harps" ]]; then
-            name=Studio-HARPS2-Intel
+            name=Studio-HARPS2.1-Intel
           elif [[ "$GITHUB_REF_NAME" == "feature/studio-native-library-world" || "$GITHUB_HEAD_REF" == "feature/studio-native-library-world" ]]; then
             name=Studio-WORLD3-Intel
           elif [[ "$GITHUB_REF_NAME" == "feature/studio-native-library-comb" || "$GITHUB_HEAD_REF" == "feature/studio-native-library-comb" ]]; then

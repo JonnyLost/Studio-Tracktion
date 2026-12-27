@@ -2,6 +2,7 @@
 #pragma once
 #include "GarritanRecovery.h"
 #include "WorldReview.h"
+#include "HarpsReview.h"
 
 namespace studio::nativegpo
 {
@@ -857,11 +858,11 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         const auto defs=in.installation.getChildFile("Instruments");
         const auto definitionIndex=indexFiles(defs,cancelled);
         require(!cancelled.load(),"Cancelled before creating output.");
-        summary.directory=in.outputParent.getChildFile(String(in.gosPilot?"GOS4.5 Pilot ":gos?"GOS4.6 Full Review ":harps?"HARPS2 Review ":world?"WORLD2.5 Review ":comb?"COMB2 Review ":jabb?"JABB5 Review ":io?"IO4.1 Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
+        summary.directory=in.outputParent.getChildFile(String(in.gosPilot?"GOS4.5 Pilot ":gos?"GOS4.6 Full Review ":harps?"HARPS2.1 Review ":world?"WORLD2.5 Review ":comb?"COMB2 Review ":jabb?"JABB5 Review ":io?"IO4.1 Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
-        XmlElement report(gos?"STUDIO_GOS4_REPORT":harps?"STUDIO_HARPS2_REPORT":world?"STUDIO_WORLD2_REPORT":comb?"STUDIO_COMB2_REPORT":jabb?"STUDIO_JABB2_REPORT":io?"STUDIO_IO3_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.gosPilot?"GOS4.5 seven-program pilot":gos?"GOS4.6 full Standard bank review":harps?"HARPS2 full Standard bank review":world?"WORLD2.5 full Standard bank review":comb?"COMB2 full Standard bank review":jabb?"JABB5 full Standard bank review":io?"IO3 full Standard bank review":"Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.4"):harps?"HARPS2":world?"WORLD2.5":comb?"COMB2":jabb?"JABB5":io?"IO4.1":gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
+        XmlElement report(gos?"STUDIO_GOS4_REPORT":harps?"STUDIO_HARPS2_REPORT":world?"STUDIO_WORLD2_REPORT":comb?"STUDIO_COMB2_REPORT":jabb?"STUDIO_JABB2_REPORT":io?"STUDIO_IO3_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.gosPilot?"GOS4.5 seven-program pilot":gos?"GOS4.6 full Standard bank review":harps?"HARPS2.1 full Standard bank review":world?"WORLD2.5 full Standard bank review":comb?"COMB2 full Standard bank review":jabb?"JABB5 full Standard bank review":io?"IO3 full Standard bank review":"Standard only");
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.4"):harps?"HARPS2.1":world?"WORLD2.5":comb?"COMB2":jabb?"JABB5":io?"IO4.1":gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
         if(world){report.setAttribute("sourceRecordings",5947);report.setAttribute("availableRecordings",5946);report.setAttribute("knownMissingRecording","Percussion/207 TbtnBowl_0002102C.audio");report.setAttribute("knownMissingReason","Owner observed a four-byte source file; no replacement generated.");}
         if(io||jabb||comb||world||harps){
             auto* receipts=report.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
@@ -918,6 +919,31 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                     recovery.sourceSyntax=&syntax;
                     recovery.controllerOffsets=true;
                     recovery.extendedSourceVolume=true;
+                    if(allowReviewCandidates&&p.bankHash=="e94a725c2b32d41d472031288f81b506871a326d864538247aeb32889f28b38d"){
+                        syntax.harpsReviewedDash=definitionHash=="f386a5c3c836de8b24b39db6b078da0533dcc472739a445f6cd2958dbcd5a62b" ||
+                        definitionHash=="67c5dbcf4fe41cd9ab769ed42ff2fde57833d6218d59ddc0bffb416d7360a3fd" ||
+                        definitionHash=="197a41955b0597b5551247f1efe0ac598aaa7eea05a2bf7bfa0db72b3f4db4d9" ||
+                        definitionHash=="cdc02bb701724ed26178f0a2d59ba5de3ed09ae620384fceeda825437ada631b" ||
+                        definitionHash=="6bdfad45a0abb60ba3a64dd0fda4b9a56f2e8c9e764fffb97f4d7caea22ac346";
+                        const bool gliss=definitionHash=="cdc02bb701724ed26178f0a2d59ba5de3ed09ae620384fceeda825437ada631b" ||
+                        definitionHash=="6bdfad45a0abb60ba3a64dd0fda4b9a56f2e8c9e764fffb97f4d7caea22ac346" ||
+                        definitionHash=="079066c3513b9caff197aa77aa4b05d07542daeaed4ad0cf4482de22b8f82948" ||
+                        definitionHash=="fe8f8e19f946b4c6585a479e6510dcb3bf1a02850d948965de746b62e6f90c1e" ||
+                        definitionHash=="7e6b2bc46053d372f62d0f7b3b0526b0c8b95e501b67e674d0cf0889b15a6d95" ||
+                        definitionHash=="ea1a7e00c1653f5d79952f73e29122a594222524cc16fc76780f8aa45de69224" ||
+                        definitionHash=="2647706bced7fc65081ea9c2523518ca93ebefdc5d733e3d6635701365653572" ||
+                        definitionHash=="5f0ab07d0b1809b68f0fe4c362029c53eb580fa2ced252be6f09e38e1c090717";
+                        const bool lyons=definitionHash=="fb495e91d2abcb84bb6437b83ed98aebc21dd71dfc48d5d14d718be7ccf7b960";
+                        // Existing compact streaming format, no sample conversion or engine change.
+                        if(syntax.harpsReviewedDash||gliss||lyons||definitionHash=="ce809ed7562dc99a74fb23f8be6817cf34334eda63893ce82e77160e966fec91"){
+                            recovery.compactStreaming=true;recovery.planOffsetPreloads=true;
+                            row->setAttribute("streamingReview","Existing compact streaming with per-recording preload planning");
+                        }
+                        if(gliss||lyons)recovery.reviewSourceRepair=[gliss,lyons](sfz::Document& d)->Result{
+                            try{sfz::prepareHarpsReview(d,gliss,lyons);return Result::ok();}
+                            catch(const std::exception& e){return Result::fail(String(e.what()));}
+                        };
+                    }
                 }
                 if(world){
                     // Review-only; only the owner's inspected Standard bank
@@ -1438,7 +1464,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 for(const auto& [file,hash]:dependencies)require(studio::recovery::checksum(file,cancelled)==hash,"SFZ dependency changed during translation.");
                 require(studio::recovery::checksum(p.bank,cancelled)==p.bankHash,"Bank changed during translation.");
                 instrument.name=p.entry.name.fromLastOccurrenceOf("/",false,false).substring(0,120);
-                instrument.sourceInstrument=id;instrument.sourceLibrary=gos?"GOS - GOS4 review":harps?"Harps - HARPS2 review":world?"World Instruments - WORLD2.5 review":comb?"Concert and Marching Band 2 - COMB2 review":jabb?"Jazz and Big Band 3 - JABB5 review":io?"Instant Orchestra - IO3 review":gpo5?"GPO5 Standard - NL7.4 review":"GPO4 Standard - NL4.3 review";
+                instrument.sourceInstrument=id;instrument.sourceLibrary=gos?"GOS - GOS4 review":harps?"Harps - HARPS2.1 review":world?"World Instruments - WORLD2.5 review":comb?"Concert and Marching Band 2 - COMB2 review":jabb?"Jazz and Big Band 3 - JABB5 review":io?"Instant Orchestra - IO3 review":gpo5?"GPO5 Standard - NL7.4 review":"GPO4 Standard - NL4.3 review";
                 const auto target=summary.directory.getChildFile(studio::recovery::digest(id).substring(0,16)+".studiosampler");
                 const auto saved=sampler::Plugin::writeConvertedPreset(instrument,target);
                 if(saved.failed())throw std::runtime_error(saved.getErrorMessage().toStdString());
