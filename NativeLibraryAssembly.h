@@ -18,6 +18,7 @@ struct Profile
     bool isIo=false;
     bool isComb=false;
     bool isWorld=false;
+    bool isHarps=false;
 };
 inline constexpr Profile gpo4{"studio.garritan.gpo4.standard", "GPO4 Standard", 27, 295, 25568, 3282};
 inline constexpr Profile gpo5{"studio.garritan.gpo5.standard", "GPO5 Standard", 1, 507, 60777, 14342, true};
@@ -25,6 +26,10 @@ inline constexpr Profile gos{"studio.garritan.gos.standard", "Garritan Orchestra
 inline constexpr Profile io{"studio.garritan.io.standard", "Garritan Instant Orchestra", 1, 259, 14441, 2156, false, false, true};
 inline constexpr Profile comb{"studio.garritan.comb.standard", "Garritan Concert and Marching Band 2", 1, 284, 16933, 2573, false, false, false, true};
 inline constexpr Profile world{"studio.garritan.world.standard", "Garritan World Instruments", 1, 299, 243589, 5796, false, false, false, false, true};
+inline constexpr Profile harps{"studio.garritan.harps.standard", "Garritan Harps", 1, 37, 27984, 1037, false, false, false, false, false, true};
+inline constexpr const char* harpsBank="Banks/Standard/Harps.bank.xml";
+inline constexpr const char* harpsBankHash="e94a725c2b32d41d472031288f81b506871a326d864538247aeb32889f28b38d";
+inline constexpr int harps24bitCount=831,harps16bitCount=206;
 inline constexpr int worldReviewPrograms=300, worldReviewRecordings=5840;
 inline constexpr const char* worldBank="Banks/01 Standard/World Instruments.Standard.bank.xml";
 inline constexpr const char* worldBankHash="4ce7deb468184a3983c591a9b2300bd2fe0f4f6e59e1f5931e5c169a8e81b27f";
@@ -146,6 +151,110 @@ inline std::set<String> combReceiptHashes(const XmlElement& report)
     return hashes;
 }
 
+inline const std::set<String>& harpsProgramNames()
+{
+    static const std::set<String> names{
+        "01 Salvi Pedal Harp 1/01 Salvi Harp 1 KS",
+        "01 Salvi Pedal Harp 1/02 Salvi Harp 1 Sustain",
+        "01 Salvi Pedal Harp 1/03 Salvi Harp 1 Picked",
+        "01 Salvi Pedal Harp 1/04 Salvi Harp 1 Harmonics",
+        "01 Salvi Pedal Harp 1/05 Salvi Harp 1 Pres de la Table",
+        "01 Salvi Pedal Harp 1/06 Salvi Harp 1 Damped",
+        "02 Salvi Pedal Harp 2/01 Salvi Harp 2 KS",
+        "02 Salvi Pedal Harp 2/02 Salvi Harp 2 Sustain",
+        "02 Salvi Pedal Harp 2/03 Salvi Harp 2 Picked",
+        "02 Salvi Pedal Harp 2/04 Salvi Harp 2 Harmonics",
+        "02 Salvi Pedal Harp 2/05 Salvi Harp 2 Pres de la Table",
+        "02 Salvi Pedal Harp 2/06 Salvi Harp 2 Damped",
+        "03 Venus Concert Grand 1/01 Venus Harp 1 KS",
+        "03 Venus Concert Grand 1/02 Venus Harp 1 Sustain",
+        "03 Venus Concert Grand 1/03 Venus Harp 1 Picked",
+        "03 Venus Concert Grand 1/04 Venus Harp 1 Harmonics",
+        "03 Venus Concert Grand 1/05 Venus Harp 1 Pres de la Table",
+        "03 Venus Concert Grand 1/06 Venus Harp 1 Damped",
+        "04 Venus Concert Grand 2/01 Venus Harp 2 KS",
+        "04 Venus Concert Grand 2/02 Venus Harp 2 Sustain",
+        "04 Venus Concert Grand 2/03 Venus Harp 2 Picked",
+        "04 Venus Concert Grand 2/04 Venus Harp 2 Harmonics",
+        "04 Venus Concert Grand 2/05 Venus Harp 2 Pres de la Table",
+        "04 Venus Concert Grand 2/06 Venus Harp 2 Damped",
+        "05 Lyon & Healy Harp 1/01 Lyon & Healy Harp 1 KS",
+        "05 Lyon & Healy Harp 1/02 Lyon & Healy Harp 1 Sustain",
+        "05 Lyon & Healy Harp 1/03 Lyon & Healy Harp 1 Picked",
+        "05 Lyon & Healy Harp 1/04 Lyon & Healy Harp 1 Harmonics",
+        "05 Lyon & Healy Harp 1/06 Lyon & Healy Harp 1 Damped",
+        "06 Gliss Harps/01 Salvi Gliss Harp 1 Sustain",
+        "06 Gliss Harps/02 Salvi Gliss Harp 1 Picked",
+        "06 Gliss Harps/03 Salvi Gliss Harp 1 Pres de la Table",
+        "06 Gliss Harps/04 Salvi Gliss Harp 2 Sustain",
+        "06 Gliss Harps/05 Salvi Gliss Harp 2 Pres de la Table",
+        "06 Gliss Harps/06 Venus Gliss Harp 1 Sustain",
+        "06 Gliss Harps/07 Venus Gliss Harp 2 Sustain",
+        "06 Gliss Harps/08 Lyon & Healy Gliss Harp 1 Sustain",
+    };
+    return names;
+}
+inline bool harpsIdentity(const String& id,const String& hierarchy,const String& bankHash)
+{
+    return id==String(harpsBank)+":"+hierarchy&&bankHash==harpsBankHash
+        &&safeRelative(path(hierarchy.toStdString()))&&harpsProgramNames().count(hierarchy)==1;
+}
+inline bool harpsRecordingLayout(const String& source,int bits,int channels,int rate,bool floating)
+{
+    return channels==2&&rate==44100&&!floating
+        &&((source.endsWith("0002182c.audio")&&bits==24)||(source.endsWith("0002102c.audio")&&bits==16));
+}
+inline std::set<String> harpsReceiptHashes(const XmlElement& report)
+{
+    const auto* receipts=report.getChildByName("INDIVIDUAL_CONVERSION_RECEIPTS");
+    require(receipts&&receipts->getNumChildElements()==2,
+        "HARPS3 requires the full conversion and matching verification receipts.");
+    std::set<String> hashes;
+    for(auto* row:receipts->getChildIterator()){
+        const auto hash=row->getStringAttribute("sha256");
+        require(row->hasTagName("RECEIPT")&&sha(hash)&&hashes.insert(hash).second,"Invalid or duplicate Harps receipt fingerprint.");
+    }
+    require(hashes.count(report.getStringAttribute("conversionReportSha256"))==1,"Harps main conversion receipt is missing from reviewed fingerprints.");
+    return hashes;
+}
+inline void validateHarpsInventory(const XmlElement& report)
+{
+    const auto* rows=report.getChildByName("PROGRAMS");
+    const auto* verified=report.getChildByName("VERIFIED_RECORDINGS");
+    require(rows&&verified&&rows->getNumChildElements()==harps.programs&&verified->getNumChildElements()==harps.recordings,
+        "Incomplete HARPS2.1 report inventory.");
+    std::set<String> ids,referenced,available;
+    int regions=0,depth24=0,depth16=0;
+    for(auto* row:rows->getChildIterator()){
+        const auto id=row->getStringAttribute("id"),name=row->getStringAttribute("name");
+        require(row->hasTagName("PROGRAM")&&harpsIdentity(id,name,row->getStringAttribute("bankSha256"))
+            &&ids.insert(id).second&&row->getStringAttribute("status")=="review-candidate",
+            "Unknown, duplicate or blocked Harps program.");
+        const auto* refs=row->getChildByName("RECORDINGS");
+        const int count=row->getIntAttribute("regions");
+        require(count>0&&count<=sampler::maxZones&&refs&&refs->getNumChildElements()>0
+            &&refs->getNumChildElements()==row->getIntAttribute("recordings"),
+            "Incomplete Harps region or recording inventory.");
+        regions+=count;
+        std::set<String> distinct;
+        for(auto* ref:refs->getChildIterator()){
+            const auto source=ref->getStringAttribute("source");
+            require(ref->hasTagName("REF")&&safeRelative(path(source.toStdString()))&&distinct.insert(source).second,
+                "Invalid or duplicate Harps recording reference.");
+            referenced.insert(source);
+        }
+    }
+    for(auto* row:verified->getChildIterator()){
+        const auto source=row->getStringAttribute("source");
+        require(row->hasTagName("WAV")&&safeRelative(path(source.toStdString()))&&available.insert(source).second,
+            "Invalid Harps verified recording.");
+        if(source.endsWith("0002182c.audio"))++depth24;
+        else if(source.endsWith("0002102c.audio"))++depth16;
+        else throw std::runtime_error("Unknown Harps recording family.");
+    }
+    require(regions==harps.regions&&referenced==available&&depth24==harps24bitCount&&depth16==harps16bitCount,
+        "Harps region or referenced stereo recording inventory differs from HARPS2.1.");
+}
 inline String worldFamily(const String& hierarchy)
 {
     if(!hierarchy.startsWith("Standard/"))return "Unclassified";
@@ -246,14 +355,14 @@ inline void validateReviewHeader(const XmlElement& report,const Profile& profile
     const auto expect=[&](const String& field,const String& expected,const String& actual){
         if(actual!=expected)differences.add(field+": expected "+expected+", found "+(actual.isEmpty()?String("(missing)"):actual));
     };
-    expect("report type",profile.isWorld?"STUDIO_WORLD2_REPORT":profile.isComb?"STUDIO_COMB2_REPORT":profile.isIo?"STUDIO_IO3_REPORT":profile.isGos?"STUDIO_GOS4_REPORT":profile.isGpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT",report.getTagName());
+    expect("report type",profile.isHarps?"STUDIO_HARPS2_REPORT":profile.isWorld?"STUDIO_WORLD2_REPORT":profile.isComb?"STUDIO_COMB2_REPORT":profile.isIo?"STUDIO_IO3_REPORT":profile.isGos?"STUDIO_GOS4_REPORT":profile.isGpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT",report.getTagName());
     for(const auto& [field,value]:std::initializer_list<std::pair<const char*,String>>{
-        {"version","1"},{"translatorRevision",profile.isWorld?"WORLD2.5":profile.isComb?"COMB2":profile.isIo?(report.getStringAttribute("translatorRevision")=="IO3.3"?"IO3.3":"IO4.1"):profile.isGos?"GOS4.6.4":profile.isGpo5?"NL7.4.8.1":"NL4.3"},
-        {"scope",profile.isWorld?"WORLD2.5 full Standard bank review":profile.isComb?"COMB2 full Standard bank review":profile.isIo?"IO3 full Standard bank review":profile.isGos?"GOS4.6 full Standard bank review":"Standard only"},{"state","review-complete"},{"bankCount",String(profile.banks)},
+        {"version","1"},{"translatorRevision",profile.isHarps?"HARPS2.1":profile.isWorld?"WORLD2.5":profile.isComb?"COMB2":profile.isIo?(report.getStringAttribute("translatorRevision")=="IO3.3"?"IO3.3":"IO4.1"):profile.isGos?"GOS4.6.4":profile.isGpo5?"NL7.4.8.1":"NL4.3"},
+        {"scope",profile.isHarps?"HARPS2.1 full Standard bank review":profile.isWorld?"WORLD2.5 full Standard bank review":profile.isComb?"COMB2 full Standard bank review":profile.isIo?"IO3 full Standard bank review":profile.isGos?"GOS4.6 full Standard bank review":"Standard only"},{"state","review-complete"},{"bankCount",String(profile.banks)},
         {"programCount",String(profile.isWorld?worldReviewPrograms:profile.programs)},{"candidates",String(profile.programs)},
         {"blocked",profile.isWorld?"1":"0"},{"unprocessed","0"},{"verifiedRecordings",String(profile.isWorld?worldReviewRecordings:profile.recordings)}})
         expect(field,value,report.getStringAttribute(field));
-    if(profile.isGpo5||profile.isGos||profile.isIo||profile.isComb||profile.isWorld)expect("reviewCandidatesApproved","1",report.getStringAttribute("reviewCandidatesApproved"));
+    if(profile.isGpo5||profile.isGos||profile.isIo||profile.isComb||profile.isWorld||profile.isHarps)expect("reviewCandidatesApproved","1",report.getStringAttribute("reviewCandidatesApproved"));
     if(profile.isWorld){
         expect("sourceRecordings","5947",report.getStringAttribute("sourceRecordings"));
         expect("availableRecordings","5946",report.getStringAttribute("availableRecordings"));
@@ -266,7 +375,7 @@ inline void validateReviewHeader(const XmlElement& report,const Profile& profile
     }
     if(!differences.isEmpty()){
         const auto message=String("Selected report: ")+file.getFullPathName()
-            +"\n\nA complete "+(profile.isWorld?String("WORLD2.5 World Instruments (one documented blocked instrument)"):profile.isComb?String("COMB2 Concert and Marching Band 2"):profile.isIo?String("IO4.1 or IO3.3 Instant Orchestra"):profile.isGos?String("GOS4.6.4 GOS"):profile.isGpo5?String("NL7.4.8.1 GPO5"):String("NL4.3 GPO4"))
+            +"\n\nA complete "+(profile.isHarps?String("HARPS2.1 Garritan Harps"):profile.isWorld?String("WORLD2.5 World Instruments (one documented blocked instrument)"):profile.isComb?String("COMB2 Concert and Marching Band 2"):profile.isIo?String("IO4.1 or IO3.3 Instant Orchestra"):profile.isGos?String("GOS4.6.4 GOS"):profile.isGpo5?String("NL7.4.8.1 GPO5"):String("NL4.3 GPO4"))
             +" Standard review report is required.\n"+differences.joinIntoString("\n")
             +"\n\nSelect the successful review's original Translation Report.xml, alongside its native presets.";
         throw std::runtime_error(message.toStdString());
@@ -274,13 +383,14 @@ inline void validateReviewHeader(const XmlElement& report,const Profile& profile
 }
 inline const Profile& reviewProfile(const XmlElement& report)
 {
+    if(report.hasTagName("STUDIO_HARPS2_REPORT"))return harps;
     if(report.hasTagName("STUDIO_WORLD2_REPORT"))return world;
     if(report.hasTagName("STUDIO_COMB2_REPORT"))return comb;
     if(report.hasTagName("STUDIO_IO3_REPORT"))return io;
     if(report.hasTagName("STUDIO_GOS4_REPORT"))return gos;
     if(report.hasTagName("STUDIO_NL74_REPORT"))return gpo5;
     if(report.hasTagName("STUDIO_NL4_REPORT"))return gpo4;
-    throw std::runtime_error("Select the original GPO4, GPO5, GOS, Instant Orchestra, COMB or World Translation Report.xml, not a conversion receipt or library manifest.");
+    throw std::runtime_error("Select the original GPO4, GPO5, GOS, Instant Orchestra, COMB, World or Harps Translation Report.xml, not a conversion receipt or library manifest.");
 }
 // Cheap, read-only preflight before asking for any other folders.
 // Full checksums, media and preset validation remain in assemble().
@@ -298,6 +408,7 @@ inline Result preflightReport(const File& file,String& description,bool* isGos=n
         require(rows&&verified&&rows->getNumChildElements()==(profile.isWorld?worldReviewPrograms:profile.programs)
             &&verified->getNumChildElements()==(profile.isWorld?worldReviewRecordings:profile.recordings),"Report inventory is incomplete.");
         if(profile.isWorld){(void)worldReviewInventory(*report);(void)worldReceiptHashes(*report);}
+        if(profile.isHarps){validateHarpsInventory(*report);(void)harpsReceiptHashes(*report);}
         for(auto* row:rows->getChildIterator()){
             if(profile.isWorld&&worldBlockedRow(*row))continue;
             const auto preset=row->getStringAttribute("preset");
@@ -403,9 +514,20 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         require(rows && verified && rows->getNumChildElements() == (profile.isWorld?worldReviewPrograms:profile.programs)
                 && verified->getNumChildElements() == (profile.isWorld?worldReviewRecordings:profile.recordings), "Incomplete program or recording inventory.");
         Recordings conversion;
-        const bool separate=profile.isGos||profile.isIo||profile.isComb||profile.isWorld;
+        const bool separate=profile.isGos||profile.isIo||profile.isComb||profile.isWorld||profile.isHarps;
         const auto worldReferenced=profile.isWorld?worldReviewInventory(*report):std::set<String>{};
-        if(profile.isWorld){
+        if(profile.isHarps){
+            validateHarpsInventory(*report);
+            require(sha(conversionHash)&&recovery::checksum(in.conversion,cancel)==conversionHash,
+                "Harps main conversion JSON differs from HARPS2.1 review.");
+            StringArray actual;
+            conversion=readHarpsReport(in.conversion,conversionDocument(in.conversion),cancel,actual);
+            std::set<String> actualHashes;
+            for(const auto& hash:actual)actualHashes.insert(hash);
+            require(actualHashes==harpsReceiptHashes(*report),"Harps conversion and verification receipts differ from HARPS2.1 review.");
+            require(recovery::checksum(in.conversion,cancel)==conversionHash,"Harps main conversion JSON changed during read.");
+        }
+        else if(profile.isWorld){
             require(sha(conversionHash)&&recovery::checksum(in.conversion,cancel)==conversionHash,
                 "World main conversion JSON differs from WORLD2.5 review.");
             StringArray actual;
@@ -465,7 +587,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         manifest.setAttribute("translatorRevision",report->getStringAttribute("translatorRevision"));
         if(profile.isGos)manifest.setAttribute("sampleStorage","per-source");
         else manifest.setAttribute("conversionReportSha256", conversionHash);
-        if(profile.isIo||profile.isComb||profile.isWorld){
+        if(profile.isIo||profile.isComb||profile.isWorld||profile.isHarps){
             manifest.setAttribute("sampleStorage","per-source-converted");
             manifest.addChildElement(new XmlElement(*report->getChildByName("INDIVIDUAL_CONVERSION_RECEIPTS")));
         }
@@ -543,7 +665,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             const auto sourceDefinition = row->getStringAttribute("resolvedDefinition");
             require(row->hasTagName("PROGRAM") && id.startsWith(profile.isWorld?"Banks/01 Standard/":profile.isComb?"Banks/1Standard/":"Banks/Standard/")
                     && bank.endsWith(".bank.xml") && safeRelative(path(bank.toStdString()))
-                    && ((profile.isGos||profile.isIo||profile.isComb||profile.isWorld)?(id==bank+":"+name&&safeRelative(path(name.toStdString()))):name.startsWith("Standard/")) && ids.insert(id).second
+                    && ((profile.isGos||profile.isIo||profile.isComb||profile.isWorld||profile.isHarps)?(id==bank+":"+name&&safeRelative(path(name.toStdString()))):name.startsWith("Standard/")) && ids.insert(id).second
                     && safeRelative(path(sourceDefinition.toStdString()))
                     && sha(row->getStringAttribute("bankSha256")) && sha(row->getStringAttribute("definitionSha256"))
                     && row->getStringAttribute("status") == "review-candidate"
@@ -562,6 +684,9 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
                 require(bank==combBank&&row->getStringAttribute("bankSha256")==combBankHash
                     &&name.startsWith("Standard/")&&combFamily(name)!="Unclassified",
                     "COMB Standard bank identity or hierarchy differs from accepted review.");
+            if(profile.isHarps)
+                require(harpsIdentity(id,name,row->getStringAttribute("bankSha256")),
+                        "Harps bank identity differs from accepted review.");
             if(profile.isWorld)
                 require(worldIdentity(id,name,row->getStringAttribute("bankSha256"))&&name!=worldBlockedName,
                     "World Standard bank identity or hierarchy differs from accepted review.");
@@ -620,8 +745,8 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             entry->setAttribute("id", String(profile.id) + ":" + id);
             entry->setAttribute("sourceId", id);
             entry->setAttribute("name", name.fromLastOccurrenceOf("/", false, false));
-            entry->setAttribute("hierarchy", (profile.isGos||profile.isIo||profile.isWorld)?name:name.fromFirstOccurrenceOf("/", false, false));
-            entry->setAttribute("family", profile.isWorld?worldFamily(name):profile.isComb?combFamily(name):profile.isIo?ioFamily(name):profile.isGos?String("Garritan Orchestral Strings"):profile.isGpo5?gpo5Family(name,row->getStringAttribute("category")):familyFor(name,row->getStringAttribute("category")));
+            entry->setAttribute("hierarchy", (profile.isGos||profile.isIo||profile.isWorld||profile.isHarps)?name:name.fromFirstOccurrenceOf("/", false, false));
+            entry->setAttribute("family", profile.isHarps?String("Harps"):profile.isWorld?worldFamily(name):profile.isComb?combFamily(name):profile.isIo?ioFamily(name):profile.isGos?String("Garritan Orchestral Strings"):profile.isGpo5?gpo5Family(name,row->getStringAttribute("category")):familyFor(name,row->getStringAttribute("category")));
             entry->setAttribute("path", relative);
             entry->setAttribute("regions", count);
             entry->setAttribute("reviewPresetSha256", hash);
@@ -755,6 +880,14 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
     const bool convertedSeparate=storage=="per-source-converted";
     const bool separate=originalMedia||convertedSeparate;
     require(storage.isEmpty()||separate,"Unknown library recording storage policy.");
+    if(id==harps.id){
+        require(convertedSeparate&&media->getNumChildElements()==harps.recordings&&programs->getNumChildElements()==harps.programs
+            &&manifest->getIntAttribute("regions")==harps.regions&&manifest->getIntAttribute("uniqueRecordings")==harps.recordings
+            &&manifest->getStringAttribute("translatorRevision")=="HARPS2.1"
+            &&sha(manifest->getStringAttribute("conversionReportSha256"))&&sha(manifest->getStringAttribute("translationReportSha256")),
+            "Harps package is missing part of its accepted Standard inventory.");
+        (void)harpsReceiptHashes(*manifest);
+    }
     if(id==world.id){
         require(convertedSeparate&&media->getNumChildElements()==world.recordings&&programs->getNumChildElements()==world.programs
             &&manifest->getIntAttribute("regions")==world.regions&&manifest->getIntAttribute("uniqueRecordings")==world.recordings
@@ -798,6 +931,7 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
     std::map<String, String> recordings;
     std::set<String> hashes, paths, ids, used;
     int64 bytes = 0;
+    int harp24=0,harp16=0;
     for (auto* row : media->getChildIterator())
     {
         require(!cancel.load(), "Library verification cancelled.");
@@ -817,6 +951,11 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
         require(int(pcm.bits) == row->getIntAttribute("bits") && int(pcm.channels) == row->getIntAttribute("channels")
                 && int(pcm.rate) == row->getIntAttribute("rate")
                 && int64(pcm.frames) == row->getStringAttribute("frames").getLargeIntValue(), "Shared recording format changed.");
+        if(id==harps.id){
+            require(harpsRecordingLayout(source,int(pcm.bits),int(pcm.channels),int(pcm.rate),pcm.floatingPoint),
+                "Harps recording stereo layout differs from reviewed family.");
+            if(pcm.bits==24)++harp24;else ++harp16;
+        }
         if(id==comb.id||id==world.id)require(pcm.bits==16&&pcm.rate==44100&&!pcm.floatingPoint
             &&((source.endsWith("0001102c.audio")&&pcm.channels==1)||(source.endsWith("0002102c.audio")&&pcm.channels==2)),
             "Converted recording layout differs from the reviewed family.");
@@ -828,6 +967,7 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
         }
         ++progress;
     }
+    if(id==harps.id)require(harp24==harps24bitCount&&harp16==harps16bitCount,"Harps recording depth inventory differs.");
     int regions = 0;
     for (auto* row : programs->getChildIterator())
     {
@@ -845,6 +985,10 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
             &&row->getStringAttribute("bankSha256")==ioBankHash
             &&ioFamily(row->getStringAttribute("hierarchy"))==row->getStringAttribute("family")
             &&row->getStringAttribute("family")!="Unclassified","Instant Orchestra bank identity or hierarchy mismatch.");
+        if(id==harps.id)require(harpsIdentity(sourceId,row->getStringAttribute("hierarchy"),row->getStringAttribute("bankSha256"))
+            &&row->getStringAttribute("family")=="Harps"
+            &&row->getStringAttribute("name")==row->getStringAttribute("hierarchy").fromLastOccurrenceOf("/",false,false),
+            "Harps bank identity or hierarchy mismatch.");
         if(id==world.id)require(worldIdentity(sourceId,row->getStringAttribute("hierarchy"),row->getStringAttribute("bankSha256"))
             &&row->getStringAttribute("hierarchy")!=worldBlockedName
             &&worldFamily(row->getStringAttribute("hierarchy"))==row->getStringAttribute("family"),"World bank identity or hierarchy mismatch.");

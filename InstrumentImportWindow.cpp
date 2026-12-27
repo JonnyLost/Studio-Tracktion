@@ -470,7 +470,7 @@ void ImportWindow::chooseNativeAssembly()
                 });
             };
             if(isGos)chooseDestination(File());
-            else choosePath("Choose the reviewed Sample Conversion JSON (COMB / World: matching receipts alongside)",false,chooseDestination);
+            else choosePath("Choose the reviewed Sample Conversion JSON (COMB / World / Harps: matching receipts alongside)",false,chooseDestination);
         });
     });
 }

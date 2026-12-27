@@ -31,6 +31,7 @@ inline String packageLabel(const String& id)
     if(id==nativeLibrary::io.id)return "Instant Orchestra";
     if(id==nativeLibrary::comb.id)return "Concert and Marching Band 2";
     if(id==nativeLibrary::world.id)return "World Instruments";
+    if(id==nativeLibrary::harps.id)return "Garritan Harps";
     return id;
 }
 // Equality key is deliberately scoped to the same name and family.

@@ -467,6 +467,70 @@ int runLibraryTest()
         if(!rejected)return fail("WORLD3 duplicate receipt");
         std::puts("WORLD3: exact reviewed inventory, single exclusion, 44 unused recordings and per-source storage.");
     }
+    // HARPS3: exact report shape and per-source stereo storage.
+    {
+        XmlElement complete("STUDIO_HARPS2_REPORT");
+        for(const auto& [k,v]:std::initializer_list<std::pair<const char*,const char*>>{
+            {"version","1"},{"translatorRevision","HARPS2.1"},{"scope","HARPS2.1 full Standard bank review"},
+            {"state","review-complete"},{"bankCount","1"},{"programCount","37"},{"candidates","37"},
+            {"blocked","0"},{"unprocessed","0"},{"verifiedRecordings","1037"},{"reviewCandidatesApproved","1"}})
+            complete.setAttribute(k,v);
+        if(&nativeLibrary::reviewProfile(complete)!=&nativeLibrary::harps)return fail("HARPS3 review profile");
+        nativeLibrary::validateReviewHeader(complete,nativeLibrary::harps,File());
+        auto* receipts=complete.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
+        for(int i=0;i<2;++i)receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",recovery::digest(String(i)));
+        complete.setAttribute("conversionReportSha256",recovery::digest(String(0)));
+        auto* rows=complete.createNewChildElement("PROGRAMS");
+        auto* verified=complete.createNewChildElement("VERIFIED_RECORDINGS");
+        const auto source=[](int i){return "harps/fixture "+String(i)+(i<nativeLibrary::harps24bitCount?"_0002182c.audio":"_0002102c.audio");};
+        for(int i=0;i<nativeLibrary::harps.recordings;++i)
+            verified->createNewChildElement("WAV")->setAttribute("source",source(i));
+        int assigned=0,index=0;
+        for(const auto& name:nativeLibrary::harpsProgramNames()){
+            auto* row=rows->createNewChildElement("PROGRAM");
+            row->setAttribute("name",name);
+            row->setAttribute("id",String(nativeLibrary::harpsBank)+":"+name);
+            row->setAttribute("bankSha256",nativeLibrary::harpsBankHash);
+            row->setAttribute("status","review-candidate");
+            row->setAttribute("regions",nativeLibrary::harps.regions/nativeLibrary::harps.programs
+                +(index<nativeLibrary::harps.regions%nativeLibrary::harps.programs?1:0));
+            const auto count=nativeLibrary::harps.recordings/nativeLibrary::harps.programs
+                +(index<nativeLibrary::harps.recordings%nativeLibrary::harps.programs?1:0);
+            row->setAttribute("recordings",count);
+            auto* refs=row->createNewChildElement("RECORDINGS");
+            for(int j=0;j<count;++j)refs->createNewChildElement("REF")->setAttribute("source",source(assigned++));
+            ++index;
+        }
+        nativeLibrary::validateHarpsInventory(complete);
+        if(assigned!=1037||index!=37||nativeLibrary::harpsReceiptHashes(complete).size()!=2
+            ||library::packageLabel(nativeLibrary::harps.id)!="Garritan Harps"
+            ||library::normalizedFamily("Harps")!="Harps"
+            ||!nativeLibrary::harpsRecordingLayout(source(0),24,2,44100,false)
+            ||!nativeLibrary::harpsRecordingLayout(source(1036),16,2,44100,false)
+            ||nativeLibrary::harpsRecordingLayout(source(0),16,2,44100,false)
+            ||nativeLibrary::harpsRecordingLayout(source(0),24,1,44100,false)
+            ||nativeLibrary::recordingKey(true,"one.audio",recovery::digest("same"))==nativeLibrary::recordingKey(true,"two.audio",recovery::digest("same")))
+            return fail("HARPS3 inventory, catalog or per-source stereo media");
+        auto* first=rows->getChildElement(0);
+        first->setAttribute("status","blocked");
+        bool rejected=false;
+        try{nativeLibrary::validateHarpsInventory(complete);}catch(const std::exception&){rejected=true;}
+        if(!rejected)return fail("HARPS3 blocked program accepted");
+        first->setAttribute("status","review-candidate");
+        first->getChildByName("RECORDINGS")->getChildElement(0)->setAttribute("source","missing_0002182c.audio");
+        rejected=false;
+        try{nativeLibrary::validateHarpsInventory(complete);}catch(const std::exception&){rejected=true;}
+        if(!rejected)return fail("HARPS3 unverified recording accepted");
+        complete.setAttribute("translatorRevision","HARPS2");
+        rejected=false;
+        try{nativeLibrary::validateReviewHeader(complete,nativeLibrary::harps,File());}catch(const std::exception&){rejected=true;}
+        if(!rejected)return fail("HARPS3 stale translation accepted");
+        receipts->getChildElement(1)->setAttribute("sha256",recovery::digest(String(0)));
+        rejected=false;
+        try{(void)nativeLibrary::harpsReceiptHashes(complete);}catch(const std::exception&){rejected=true;}
+        if(!rejected)return fail("HARPS3 duplicate receipt accepted");
+        std::puts("HARPS3: 37-program inventory, stereo depth families, receipt fingerprints and catalog identity.");
+    }
     // NL4 end-to-end fixture uses only synthetic recordings and bank metadata.
     {
         const auto install=sandbox.getChildFile("NL4 Source");
