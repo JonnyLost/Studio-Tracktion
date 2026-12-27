@@ -20,6 +20,7 @@ float interpolate (const std::vector<float>& samples, int first, int next, float
 
 bool validGroup (const Group& g) noexcept
 {
+    if(g.noteOverlap< -1||g.noteOverlap>1)return false;
     if(g.extraCcCount<0||g.extraCcCount>maxAdditionalConditions)return false;
     for(int i=0;i<g.extraCcCount;++i){
         const auto& cc=g.extraCc[static_cast<std::size_t>(i)];
@@ -75,7 +76,7 @@ void Bank::buildIndex()
         groupPositions[id]=static_cast<int>(i);
         hasSoloGroup|=g.solo;
         if(g.releaseTrigger)releaseGroupPositions.push_back(i);
-        if(g.trigger==GroupTrigger::controller&&!g.releaseTrigger)liveLayerGroups.set(id);
+        if(g.trigger==GroupTrigger::controller&&!g.releaseTrigger&&g.noteOverlap<0)liveLayerGroups.set(id);
         if(g.trigger==GroupTrigger::keyswitch)
         {
             if(g.channel!=0)shareOmniLiveSwitches=false;
@@ -152,9 +153,10 @@ bool Engine::audible (int id) const noexcept
     const auto* g = groupFor (id);
     return g ? ! g->mute && (! anySolo || g->solo) : ! anySolo;
 }
-bool Engine::groupMatches (const Group& g, int channel, bool deferPianoPedals) const noexcept
+bool Engine::groupMatches (const Group& g, int channel, bool deferPianoPedals, bool noteOverlap) const noexcept
 {
     if (g.channel && g.channel != channel + 1) return false;
+    if(g.noteOverlap>=0&&g.noteOverlap!=int(noteOverlap))return false;
     const auto& c = channels[static_cast<std::size_t> (channel)];
     const auto gateValue=[&](int controller,int initial){
         const auto i=static_cast<std::size_t>(controller);
@@ -632,13 +634,16 @@ void Engine::start (int source, int channel, int note, int velocity) noexcept
             release (voice);
         }
 
+    const auto& notes=(*held)[static_cast<std::size_t>(source)][static_cast<std::size_t>(channel)];
+    bool noteOverlap=false;
+    for(int n=0;n<128;++n)if(n!=note&&notes[static_cast<std::size_t>(n)].velocity&&!notes[static_cast<std::size_t>(n)].keyReleased){noteOverlap=true;break;}
     auto& strike = (*held)[static_cast<std::size_t> (source)][static_cast<std::size_t> (channel)][static_cast<std::size_t> (note)];
     strike = {}; strike.velocity = static_cast<unsigned char> (velocity); strike.started=renderedSeconds;
     const auto enableRelease=[&](const Group& g)
     {
         // Latch non-pedal articulation conditions at strike time. In native
         // piano mode only CC64 and CC67 are evaluated at the release event.
-        if (groupMatches(g,channel,source==0&&settings.pedalMode==PedalMode::piano)
+        if (groupMatches(g,channel,source==0&&settings.pedalMode==PedalMode::piano,noteOverlap)
             && audible(g.id)) strike.mask.set(static_cast<std::size_t>(g.id));
     };
     if (bank->indexed)
@@ -646,10 +651,10 @@ void Engine::start (int source, int channel, int note, int velocity) noexcept
     else
         for (const auto& g:bank->groups) if (validGroup(g)&&g.releaseTrigger) enableRelease(g);
     const bool legato=source==0&&settings.pedalMode==PedalMode::legato&&channels[static_cast<std::size_t>(channel)].pedal;
-    playZones (source, channel, note, velocity, false, strike.mask, legato);
+    playZones (source, channel, note, velocity, false, strike.mask, legato,-1,false,0,noteOverlap);
 }
 
-void Engine::playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato, float inheritedReleaseGain, bool keyOnly, double releaseAge) noexcept
+void Engine::playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato, float inheritedReleaseGain, bool keyOnly, double releaseAge, bool noteOverlap) noexcept
 {
     std::array<unsigned, maxSequences + 1> count {}, index {};
     // Cache the articulation decision for each folder during this one event.
@@ -671,7 +676,7 @@ void Engine::playZones (int source, int channel, int note, int velocity, bool re
                 enabled.set(id, audible(z.folder)
                     && (releasing ? (mask.test(id)
                         && (source!=0||settings.pedalMode!=PedalMode::piano||pianoReleasePedalsMatch(*g,channel)))
-                        : groupMatches(*g, channel)));
+                        : groupMatches(*g, channel,false,noteOverlap)));
             }
             return enabled.test(id);
         }

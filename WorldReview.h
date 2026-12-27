@@ -3,6 +3,16 @@
 #include "StudioSfz.h"
 
 namespace studio::sfz {
+// Exact binary gates from the audited World solo-control note-overlap source.
+inline std::optional<int> worldOverlapGate(const Opcodes& o)
+{
+    if(!o.count("locc264")&&!o.count("hicc264"))return -1;
+    const auto lo=integer(get(o,"locc264")),hi=integer(get(o,"hicc264"));
+    if(!lo||!hi)return {};
+    if(*lo==0&&*hi==63)return 0;
+    if(*lo==64&&*hi==127)return 1;
+    return {};
+}
 // Review-only preprocessing of the audited World Standard source.
 // It changes neither source files nor the native voice engine.
 inline void prepareWorldReview(Document& doc,int maxVoices)

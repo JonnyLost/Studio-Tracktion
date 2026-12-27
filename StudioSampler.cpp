@@ -4,6 +4,7 @@
 #include "SamplerMapping.h"
 #include "SamplerSharedPool.h"
 #include "StudioSfz.h"
+#include "WorldReview.h"
 #include "StudioSfzModulation.h"
 #include "StudioSoundBank.h"
 #include "StudioExs.h"
@@ -21,7 +22,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 24;
+constexpr int version = 25;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -73,7 +74,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     const bool expandedModulation=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.mod.active&&expandedMod(e.mapping.sfz.mod);});
     const bool randomGates=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.randomLow!=0||e.mapping.randomHigh!=1;});
     const bool silentTriggers=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.silentTrigger;});
-    xml.setAttribute ("version", silentTriggers?24:randomGates?23:expandedModulation?22:gateInitials?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool overlapGates=std::any_of(model.groups.begin(),model.groups.end(),[](const auto& g){return g.playback.noteOverlap>=0;});
+    xml.setAttribute ("version", overlapGates?25:silentTriggers?24:randomGates?23:expandedModulation?22:gateInitials?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -95,6 +97,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     for (const auto& group : model.groups)
     {
         auto* child = xml.createNewChildElement ("GROUP");
+        if(group.playback.noteOverlap>=0)child->setAttribute("noteOverlap",group.playback.noteOverlap);
         child->setAttribute ("id", group.id);
         child->setAttribute ("name", group.name);
         const auto& g = group.playback;
@@ -270,6 +273,11 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
                 InstrumentGroup g { id, child->getStringAttribute ("name").substring (0, 120) };
                 auto& p = g.playback; p.id = id;
                 p.trigger = static_cast<GroupTrigger> (child->getIntAttribute ("trigger"));
+                if(child->hasAttribute("noteOverlap")){
+                    const auto gate=sfz::integer(child->getStringAttribute("noteOverlap").toStdString());
+                    if(xml->getIntAttribute("version")<25||!gate||*gate<0||*gate>1)return Result::fail("Invalid native note-overlap gate.");
+                    p.noteOverlap=*gate;
+                }
                 p.key = child->getIntAttribute ("key", 24); p.controller = child->getIntAttribute ("cc", 20);
                 p.ccLow = child->getIntAttribute ("ccLow", 0); p.ccHigh = child->getIntAttribute ("ccHigh", 127);
                 if(child->hasAttribute("ccInitial")){
@@ -988,7 +996,7 @@ void Plugin::publish (Instrument next)
         return a.id == b.id && x.trigger == y.trigger && x.key == y.key && x.controller == y.controller
             && x.ccLow == y.ccLow && x.ccHigh == y.ccHigh && x.ccInitial==y.ccInitial && x.channel == y.channel && x.releaseTrigger == y.releaseTrigger
              && x.switchDefault == y.switchDefault && x.keyHigh==y.keyHigh && x.switchLow==y.switchLow && x.switchHigh==y.switchHigh
-             && x.releaseKey==y.releaseKey && x.extraCcCount==y.extraCcCount && x.extraCc==y.extraCc;
+             && x.noteOverlap==y.noteOverlap && x.releaseKey==y.releaseKey && x.extraCcCount==y.extraCcCount && x.extraCc==y.extraCc;
     });
     if (! sameSwitches) ++switchRevision;
     auto bank = std::make_unique<Bank>();
@@ -1069,7 +1077,7 @@ std::vector<studio::ArticulationMapping> Plugin::articulations() const
     for (const auto& group : model.groups)
     {
         const auto& g = group.playback;
-        if (g.trigger == GroupTrigger::normal || g.releaseTrigger || g.extraCcCount>0) continue; // Compound gates cannot be represented by one articulation message.
+        if (g.trigger == GroupTrigger::normal || g.releaseTrigger || g.noteOverlap>=0 || g.extraCcCount>0) continue; // Compound gates cannot be represented by one articulation message.
         studio::ArticulationMapping mapping { "sampler-group-" + String (group.id), group.name,
             g.trigger == GroupTrigger::keyswitch ? studio::ArticulationMessage::keyswitch : studio::ArticulationMessage::controller,
             g.channel ? g.channel : 1, g.trigger == GroupTrigger::keyswitch ? g.key : g.controller,
@@ -1532,6 +1540,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         bool randomOffsetSeen=false,sourceOffsetSeen=false;
         std::set<int> controllers;
         bool unsupportedCondition = false;
+        const auto overlapGate=recovery&&recovery->worldReviewed?sfz::worldOverlapGate(o):std::optional<int>(-1);
+        if(!overlapGate)return Result::fail(String(prefix+"Unsupported World note-overlap condition."));
         for (const auto& [key, value] : o)
         {
             if(mapOffsets&&(key.starts_with("offset_oncc")||key.starts_with("offset_cc")))
@@ -1608,10 +1618,10 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 }
                 continue;
             }
-            if(recovery&&(recovery->jabbReviewed||recovery->combReviewed)&&(key=="lorand"||key=="hirand")){
+            if(recovery&&(recovery->jabbReviewed||recovery->combReviewed||recovery->worldReviewed)&&(key=="lorand"||key=="hirand")){
                 classifications[key]="native event-shared random gate; rounded source endpoints";continue;
             }
-            if(recovery&&!neutralChoke&&(sfz::timedChokeOpcode(key,value)||((recovery->jabbReviewed||recovery->combReviewed)&&sfz::jabbChokeOpcode(key,value)))){
+            if(recovery&&!neutralChoke&&(sfz::timedChokeOpcode(key,value)||((recovery->jabbReviewed||recovery->combReviewed||recovery->worldReviewed)&&sfz::jabbChokeOpcode(key,value)))){
                 classifications[key]="native timed choke approximation";
                 continue;
             }
@@ -1631,6 +1641,10 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                         : "handled by the native translator";
                 continue;
             }
+            if(recovery&&recovery->worldReviewed&&(key=="locc264"||key=="hicc264")){
+                classifications[key]="native physical note-overlap gate, evaluated at strike";
+                continue;
+            }
             if (key.rfind ("locc", 0) == 0 || key.rfind ("hicc", 0) == 0)
             {
                 const auto cc = sfz::integer (std::string_view (key).substr (4));
@@ -1648,7 +1662,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             if (recovery) classifications[key] = "unsupported or requires investigation";
         }
         const auto trigger = sfz::lower (get ("trigger", "attack"));
-        if(recovery&&!neutralChoke&&(has("off_by")||has("group"))&&get("off_mode")!="time"&&!((recovery->jabbReviewed||recovery->combReviewed)&&sfz::jabbChokeOpcode("off_mode",get("off_mode"))))unsupportedCondition=true;
+        if(recovery&&!neutralChoke&&(has("off_by")||has("group"))&&get("off_mode")!="time"&&!((recovery->jabbReviewed||recovery->combReviewed||recovery->worldReviewed)&&sfz::jabbChokeOpcode("off_mode",get("off_mode"))))unsupportedCondition=true;
         if (unsupportedCondition || (trigger != "attack" && trigger != "release" && trigger != "release_key")
             || controllers.size() > maxAdditionalConditions)
         {
@@ -1664,7 +1678,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         SampleZone entry;
         auto& z = entry.mapping;
         z.sfz.enabled = true;
-        if(recovery&&(recovery->jabbReviewed||recovery->combReviewed)&&(has("lorand")||has("hirand"))){
+        if(recovery&&(recovery->jabbReviewed||recovery->combReviewed||recovery->worldReviewed)&&(has("lorand")||has("hirand"))){
             try{const auto gate=sfz::jabbRandomGate(o);z.randomLow=gate.first;z.randomHigh=gate.second;}
             catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
             warn("Garritan reviewed random ranges use a shared event draw; vendor random sequence is not reproduced.");
@@ -1673,8 +1687,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             z.chokeGroup=integer("group",0,0,std::numeric_limits<int>::max());
             z.offBy=integer("off_by",0,0,std::numeric_limits<int>::max());
             z.chokeSeconds=number("off_time",.01,0,100);
-            if((recovery->jabbReviewed||recovery->combReviewed)&&get("off_mode")=="fast")z.chokeSeconds=.01f;
-            if((recovery->jabbReviewed||recovery->combReviewed)&&get("off_mode")=="normal"){
+            if((recovery->jabbReviewed||recovery->combReviewed||recovery->worldReviewed)&&get("off_mode")=="fast")z.chokeSeconds=.01f;
+            if((recovery->jabbReviewed||recovery->combReviewed||recovery->worldReviewed)&&get("off_mode")=="normal"){
                 z.chokeSeconds=number("ampeg_release",.001,0,100);
                 warn("Garritan reviewed normal choke uses the authored static release duration as a linear fade.");
             }
@@ -1803,6 +1817,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         const auto crossfade = number ("loop_crossfade", 0, 0, 10);
 
         Group g;
+        g.noteOverlap=*overlapGate;
+        if(g.noteOverlap>=0)warn("WORLD2.3: source 264 mapped to physical note overlap; vendor automatic note priority and release shaping are not reproduced.");
         g.releaseTrigger = trigger == "release" || trigger == "release_key";
         g.releaseKey = trigger == "release_key";
         const int lowChannel = integer ("lochan", 1, 1, 16), highChannel = integer ("hichan", 16, 1, 16);
@@ -1833,7 +1849,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             const auto suffix=std::to_string(cc);
             const auto lo=integer("locc"+suffix,0,0,127),hi=integer("hicc"+suffix,127,0,127);
             if(lo>hi)invalid="reversed controller range";
-            const int initial=recovery&&recovery->gosExpression&&has("set_cc"+suffix)
+            const int initial=recovery&&(recovery->gosExpression||recovery->worldReviewed)&&has("set_cc"+suffix)
                 ?integer("set_cc"+suffix,-1,0,127):-1;
             if(initial>=0)classifications["set_cc"+suffix]="authored selection default until explicit MIDI or controller reset";
             if(g.trigger==GroupTrigger::normal){g.trigger=GroupTrigger::controller;g.controller=cc;g.ccLow=lo;g.ccHigh=hi;g.ccInitial=initial;}
@@ -1852,7 +1868,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             + ":" + std::to_string (g.ccLow) + ":" + std::to_string (g.ccHigh) + ":" + std::to_string(g.ccInitial)
             + ":" + std::to_string (g.channel) + ":" + std::to_string (g.releaseTrigger)
             + ":" + get ("group_label") + ":" + get ("sw_label")
-            + ":" + std::to_string(g.keyHigh)+":"+std::to_string(g.switchLow)+":"+std::to_string(g.switchHigh)+":"+std::to_string(g.releaseKey);
+            + ":" + std::to_string(g.keyHigh)+":"+std::to_string(g.switchLow)+":"+std::to_string(g.switchHigh)+":"+std::to_string(g.releaseKey)+":"+std::to_string(g.noteOverlap);
         for(int i=0;i<g.extraCcCount;++i){const auto& cc=g.extraCc[static_cast<std::size_t>(i)];groupKey+=":"+std::to_string(cc.controller)+":"+std::to_string(cc.low)+":"+std::to_string(cc.high)+":"+std::to_string(cc.initial);}
         auto existingGroup = groupIds.find (groupKey);
         if (existingGroup == groupIds.end())

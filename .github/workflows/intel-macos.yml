@@ -220,6 +220,8 @@ jobs:
           "$RUNNER_TEMP/studio-sfz-parser-tests"
           c++ -std=c++20 -O2 -Wall -Wextra -pthread tests/SfzPlaybackTests.cpp SamplerEngine.cpp -o "$RUNNER_TEMP/studio-sfz-playback-tests"
           "$RUNNER_TEMP/studio-sfz-playback-tests"
+          c++ -std=c++20 -O2 -Wall -Wextra -pthread tests/WorldOverlapTests.cpp SamplerEngine.cpp -o "$RUNNER_TEMP/studio-world-overlap-tests"
+          "$RUNNER_TEMP/studio-world-overlap-tests"
       - name: Check native bank parser with synthetic bank fixtures
         run: |
           c++ -std=c++20 -O2 -Wall -Wextra tests/SoundBankTests.cpp -o "$RUNNER_TEMP/studio-bank-tests"
@@ -443,7 +445,7 @@ jobs:
           elif [[ "$GITHUB_REF_NAME" == "feature/studio-native-library-io" || "$GITHUB_HEAD_REF" == "feature/studio-native-library-io" ]]; then
             name=Studio-IO3-Intel
           elif [[ "$GITHUB_REF_NAME" == "feature/studio-native-library-world" || "$GITHUB_HEAD_REF" == "feature/studio-native-library-world" ]]; then
-            name=Studio-WORLD2.2-Intel
+            name=Studio-WORLD2.3-Intel
           elif [[ "$GITHUB_REF_NAME" == "feature/studio-native-library-comb" || "$GITHUB_HEAD_REF" == "feature/studio-native-library-comb" ]]; then
             name=Studio-COMB3-Intel
           elif [[ "$GITHUB_REF_NAME" == "feature/studio-native-library-jabb" || "$GITHUB_HEAD_REF" == "feature/studio-native-library-jabb" ]]; then

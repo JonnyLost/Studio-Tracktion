@@ -133,6 +133,7 @@ struct Group
     std::array<CcCondition,maxAdditionalConditions> extraCc {};
     int extraCcCount = 0;
     int ccInitial = -1;
+    int noteOverlap = -1; // -1 any, 0 detached, 1 another physical note held.
 };
 bool validGroup (const Group&) noexcept;
 float velocityWeight (const Zone&, int velocity) noexcept;
@@ -257,13 +258,13 @@ private:
 
     const Group* groupFor (int id) const noexcept;
     bool audible (int id) const noexcept;
-    bool groupMatches (const Group&, int channel, bool deferPianoPedals = false) const noexcept;
+    bool groupMatches (const Group&, int channel, bool deferPianoPedals = false, bool noteOverlap = false) const noexcept;
     bool pianoReleasePedalsMatch (const Group&, int channel) const noexcept;
     GroupMask matchingLiveLayers (int channel, const GroupMask&) const noexcept;
     void updateLiveLayers (int channel, const GroupMask& before, const GroupMask& after) noexcept;
     bool controlNote (int channel, int note, bool on) noexcept;
     void releaseSamples (int source, int channel, int note, bool keyOnly = false) noexcept;
-    void playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato = false, float inheritedReleaseGain = -1, bool keyOnly = false, double releaseAge = 0) noexcept;
+    void playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato = false, float inheritedReleaseGain = -1, bool keyOnly = false, double releaseAge = 0, bool noteOverlap = false) noexcept;
     void start (int source, int channel, int note, int velocity) noexcept;
     void stop (int source, int channel, int note) noexcept;
     float modulationValue(const ModRoute&,const Voice&,const Channel&) const noexcept;
