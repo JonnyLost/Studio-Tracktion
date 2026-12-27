@@ -47,14 +47,15 @@ inline void checkRoots(const fs::path& source,const fs::path& destination) {
 // Filename families are inventory labels. Only profiles with independently
 // established proposals may supply a candidate layout for audition.
 struct LibraryProfile { const char* id; const char* name; bool gpo4Proposals, bodyAssets; };
-inline constexpr std::array<LibraryProfile, 7> profiles{{
+inline constexpr std::array<LibraryProfile, 8> profiles{{
     {"GPO4", "Personal Orchestra 4", true, false},
     {"GPO5", "Personal Orchestra 5", true, true},
     {"CUSTOM", "Custom PCM library", false, false},
     {"IO", "Garritan Instant Orchestra", true, false},
     {"JABB", "Garritan Jazz & Big Band 3", true, false},
     {"COMB", "Garritan Concert & Marching Band 2", true, false},
-    {"WORLD", "Garritan World Instruments", true, false}
+    {"WORLD", "Garritan World Instruments", true, false},
+    {"HARPS", "Garritan Harps", true, false}
 }};
 inline std::vector<Item> inventory(const fs::path& source,const fs::path& dest,const std::atomic<bool>& cancelled,
                                    const LibraryProfile& profile=profiles.front()) {
@@ -86,7 +87,7 @@ inline std::string garritanSuffix(const fs::path& file){
     return suffix.find_first_not_of("0123456789abcdef")==std::string::npos?suffix:std::string{};
 }
 inline bool requiresRawFamily(const LibraryProfile& profile){
-    return std::string_view(profile.id)=="GPO5"||std::string_view(profile.id)=="IO"||std::string_view(profile.id)=="JABB"||std::string_view(profile.id)=="COMB"||std::string_view(profile.id)=="WORLD";
+    return std::string_view(profile.id)=="GPO5"||std::string_view(profile.id)=="IO"||std::string_view(profile.id)=="JABB"||std::string_view(profile.id)=="COMB"||std::string_view(profile.id)=="WORLD"||std::string_view(profile.id)=="HARPS";
 }
 inline std::optional<Pcm> proposedLayout(const fs::path& file,const LibraryProfile& profile=profiles.front()){
     if(!profile.gpo4Proposals)return {};
@@ -99,6 +100,9 @@ inline std::optional<Pcm> proposedLayout(const fs::path& file,const LibraryProfi
     // even these require separate user audition and format approval.
     // COMB1 and WORLD1 source definitions also reference only these two suffixes.
     if((std::string_view(profile.id)=="JABB"||std::string_view(profile.id)=="COMB"||std::string_view(profile.id)=="WORLD")&&s!="0001102c"&&s!="0002102c")return {};
+    // HARPS1: the inspected definitions contain only stereo 16-bit and
+    // stereo 24-bit filename families. Keep both original sample depths.
+    if(std::string_view(profile.id)=="HARPS"&&s!="0002102c"&&s!="0002182c")return {};
     if(s!="0001102c"&&s!="0002102c"&&s!="0001182c"&&s!="0002182c")return {};
     return Pcm{s.substr(4,2)=="10"?16u:24u,s[3]=='1'?1u:2u,44100,0,0,false};
 }

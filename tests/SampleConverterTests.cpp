@@ -89,6 +89,15 @@ int main(){
     assert(!proposedLayout("Tone_unknown.audio",world));
     assert(inventory(source,dest,cancel,world).size()==2);
 
+    // HARPS1: both audited families remain stereo, with separate depth proposals.
+    const auto& harps=profiles[7];
+    assert(std::string_view(harps.id)=="HARPS"&&requiresRawFamily(harps));
+    const auto harp16=proposedLayout("Tone_0002102C.audio",harps);
+    const auto harp24=proposedLayout("Tone_0002182C.audio",harps);
+    assert(harp16&&harp16->bits==16&&harp16->channels==2&&harp16->rate==44100&&!harp16->bigEndian);
+    assert(harp24&&harp24->bits==24&&harp24->channels==2&&harp24->rate==44100&&!harp24->bigEndian);
+    assert(!proposedLayout("Tone_0001102C.audio",harps)&&!proposedLayout("Tone_0001182C.audio",harps));
+    assert(!proposedLayout("Tone_unknown.audio",harps));
     assert(garritanSuffix("Tone_abc123ff.audio")=="abc123ff");
     assert(!proposedLayout("Tone_abc123ff.audio",profiles[0]));
     verifyHashes(source,dest,"Woodwinds/Flute.audio","Woodwinds/Flute.wav",b.sourceHash,b.outputHash,hash);
@@ -230,6 +239,32 @@ int main(){
     assert(worldResult.format.pcm.frames==12000&&worldResult.format.pcm.channels==2);
     assert(readAll(worldItems.front().output).substr(44)==stereoBytes&&readAll(combFile)==stereoBytes);
     std::cout<<"WORLD1: scoped mono/stereo proposals and lossless stereo preservation passed.\n";
+    // HARPS1: independently varying L/R, including the low 8 bits of 24-bit
+    // samples, must survive the WAV conversion byte for byte.
+    {
+        const auto src=tmp.path/"HARPS"/"Samples",wavDest=tmp.path/"HARPS-WAV";
+        fs::create_directories(src);fs::create_directories(wavDest);
+        const auto raw16=src/"Stereo16_0002102C.audio",raw24=src/"Stereo24_0002182C.audio";
+        put(raw16,stereoBytes);
+        std::string payload24;
+        for(unsigned i=0;i<12000;++i){
+            const int lr[2]={int(3072000*std::sin(i*.06)),int(1536279*std::sin(i*.04))};
+            for(int v:lr)for(unsigned k=0;k<3;++k)payload24.push_back(char((unsigned(v)>>(8*k))&255));
+        }
+        put(raw24,payload24);
+        const auto items=inventory(src,wavDest,cancel,harps);
+        assert(items.size()==2);
+        for(const auto& item:items){
+            const auto proposal=proposedLayout(item.source,harps);
+            assert(proposal&&fails([&]{convertOne(item,std::nullopt,hash,cancel);}));
+            const auto expected=proposal->bits==24?payload24:stereoBytes;
+            const auto result=convertOne(item,proposal,hash,cancel);
+            assert(result.format.pcm.frames==12000&&result.format.pcm.channels==2&&result.format.pcm.bits==proposal->bits);
+            assert(readAll(item.output).substr(44)==expected&&readAll(item.source)==expected);
+            assert(convertOne(item,proposal,hash,cancel).reused);
+        }
+        std::cout<<"HARPS1: original 16/24-bit stereo sample payloads preserved.\n";
+    }
     // WORLD1.1: low-scoring stereo fixture is permitted only by the exact
     // approved batch, with identical payload and no short/misaligned bypass.
     {
