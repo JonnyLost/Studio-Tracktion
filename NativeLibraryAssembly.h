@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "NativeGpoTranslator.h"
+#include <algorithm>
 
 namespace studio::nativeLibrary
 {
@@ -16,12 +17,20 @@ struct Profile
     bool isGos=false;
     bool isIo=false;
     bool isComb=false;
+    bool isWorld=false;
 };
 inline constexpr Profile gpo4{"studio.garritan.gpo4.standard", "GPO4 Standard", 27, 295, 25568, 3282};
 inline constexpr Profile gpo5{"studio.garritan.gpo5.standard", "GPO5 Standard", 1, 507, 60777, 14342, true};
 inline constexpr Profile gos{"studio.garritan.gos.standard", "Garritan Orchestral Strings", 1, 261, 13765, 7262, false, true};
 inline constexpr Profile io{"studio.garritan.io.standard", "Garritan Instant Orchestra", 1, 259, 14441, 2156, false, false, true};
 inline constexpr Profile comb{"studio.garritan.comb.standard", "Garritan Concert and Marching Band 2", 1, 284, 16933, 2573, false, false, false, true};
+inline constexpr Profile world{"studio.garritan.world.standard", "Garritan World Instruments", 1, 299, 243589, 5796, false, false, false, false, true};
+inline constexpr int worldReviewPrograms=300, worldReviewRecordings=5840;
+inline constexpr const char* worldBank="Banks/01 Standard/World Instruments.Standard.bank.xml";
+inline constexpr const char* worldBankHash="4ce7deb468184a3983c591a9b2300bd2fe0f4f6e59e1f5931e5c169a8e81b27f";
+inline constexpr const char* worldMissingSource="Percussion/207 TbtnBowl_0002102C.audio";
+inline constexpr const char* worldBlockedName="Standard/Percussion/Other Asian Regions/Tibetan Singing Bowls";
+inline constexpr const char* worldBlockedDefinitionHash="9bc3870d71406d89064721326ce88d38afbc2f5c134ecbcb620e332d36dda25e";
 inline constexpr const char* combBank="Banks/1Standard/CMB_STD.bank.xml";
 inline constexpr const char* combBankHash="527aa57cc0a30b2dbcc53342f64f8ac7f2c326881df85277d4b7b7b2a7d31ed3";
 inline constexpr const char* ioBank="Banks/Standard/Instant Orchestra.bank.xml";
@@ -137,6 +146,83 @@ inline std::set<String> combReceiptHashes(const XmlElement& report)
     return hashes;
 }
 
+inline String worldFamily(const String& hierarchy)
+{
+    if(!hierarchy.startsWith("Standard/"))return "Unclassified";
+    const auto folder=hierarchy.fromFirstOccurrenceOf("/",false,false).upToFirstOccurrenceOf("/",false,false);
+    if(folder=="Winds")return "Woodwinds";
+    if(folder=="Strings"||folder=="Percussion"||folder=="Other")return folder;
+    return "Unclassified";
+}
+inline bool worldIdentity(const String& id,const String& hierarchy,const String& bankHash)
+{
+    return id==String(worldBank)+":"+hierarchy&&bankHash==worldBankHash
+        &&safeRelative(path(hierarchy.toStdString()))&&worldFamily(hierarchy)!="Unclassified";
+}
+inline bool worldBlockedRow(const XmlElement& row)
+{
+    const auto* error=row.getChildByName("ERROR");
+    return row.hasTagName("PROGRAM")&&row.getStringAttribute("status")=="blocked"
+        &&row.getStringAttribute("name")==worldBlockedName
+        &&worldIdentity(row.getStringAttribute("id"),worldBlockedName,row.getStringAttribute("bankSha256"))
+        &&row.getStringAttribute("definitionSha256")==worldBlockedDefinitionHash
+        &&row.getStringAttribute("preset").isEmpty()&&row.getStringAttribute("presetSha256").isEmpty()
+        &&error&&error->getAllSubText()=="Region 83: Known missing WORLD source: original contains only four bytes.";
+}
+inline std::set<String> worldReceiptHashes(const XmlElement& report)
+{
+    const auto* receipts=report.getChildByName("INDIVIDUAL_CONVERSION_RECEIPTS");
+    require(receipts&&receipts->getNumChildElements()==9,"WORLD3 requires the nine reviewed conversion and verification receipts.");
+    std::set<String> hashes;
+    for(auto* row:receipts->getChildIterator()){
+        const auto hash=row->getStringAttribute("sha256");
+        require(row->hasTagName("RECEIPT")&&sha(hash)&&hashes.insert(hash).second,"Invalid or duplicate World receipt fingerprint.");
+    }
+    require(hashes.count(report.getStringAttribute("conversionReportSha256"))==1,
+            "World main conversion receipt is missing from the reviewed fingerprints.");
+    return hashes;
+}
+inline std::set<String> worldReviewInventory(const XmlElement& report)
+{
+    const auto* rows=report.getChildByName("PROGRAMS");
+    const auto* verified=report.getChildByName("VERIFIED_RECORDINGS");
+    require(rows&&verified&&rows->getNumChildElements()==worldReviewPrograms
+        &&verified->getNumChildElements()==worldReviewRecordings,"Incomplete WORLD2.5 report inventory.");
+    std::set<String> ids,referenced,available;
+    int candidates=0,blocked=0,regions=0;
+    for(auto* row:rows->getChildIterator()){
+        const auto id=row->getStringAttribute("id"),name=row->getStringAttribute("name");
+        require(row->hasTagName("PROGRAM")&&worldIdentity(id,name,row->getStringAttribute("bankSha256"))
+            &&ids.insert(id).second,"Invalid or duplicate World program identity.");
+        if(row->getStringAttribute("status")=="blocked"){
+            require(worldBlockedRow(*row),"Unexpected blocked World program.");++blocked;continue;
+        }
+        require(row->getStringAttribute("status")=="review-candidate"&&name!=worldBlockedName,
+            "Unexpected World program status.");
+        ++candidates;
+        const auto* refs=row->getChildByName("RECORDINGS");
+        const int count=row->getIntAttribute("regions");
+        require(refs&&count>0&&count<=sampler::maxZones&&refs->getNumChildElements()==row->getIntAttribute("recordings"),
+            "Incomplete World program region or recording inventory.");
+        regions+=count;
+        for(auto* ref:refs->getChildIterator()){
+            const auto source=ref->getStringAttribute("source");
+            require(ref->hasTagName("REF")&&safeRelative(path(source.toStdString()))&&!source.equalsIgnoreCase(worldMissingSource),
+                "Invalid or missing World recording reference.");
+            referenced.insert(source);
+        }
+    }
+    for(auto* row:verified->getChildIterator()){
+        const auto source=row->getStringAttribute("source");
+        require(row->hasTagName("WAV")&&safeRelative(path(source.toStdString()))&&!source.equalsIgnoreCase(worldMissingSource)
+            &&available.insert(source).second,"Invalid or duplicate World verified recording.");
+    }
+    require(candidates==world.programs&&blocked==1&&regions==world.regions
+        &&int(referenced.size())==world.recordings&&std::includes(available.begin(),available.end(),referenced.begin(),referenced.end()),
+        "World candidate or recording inventory differs from the accepted WORLD2.5 report.");
+    return referenced;
+}
+
 // macOS may expose a real selected directory via an ancestor alias
 // (e.g. /var versus /private/var). Rebase the approved relative report
 // path onto its canonical directory; never follow a symlink inside it.
@@ -160,21 +246,27 @@ inline void validateReviewHeader(const XmlElement& report,const Profile& profile
     const auto expect=[&](const String& field,const String& expected,const String& actual){
         if(actual!=expected)differences.add(field+": expected "+expected+", found "+(actual.isEmpty()?String("(missing)"):actual));
     };
-    expect("report type",profile.isComb?"STUDIO_COMB2_REPORT":profile.isIo?"STUDIO_IO3_REPORT":profile.isGos?"STUDIO_GOS4_REPORT":profile.isGpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT",report.getTagName());
+    expect("report type",profile.isWorld?"STUDIO_WORLD2_REPORT":profile.isComb?"STUDIO_COMB2_REPORT":profile.isIo?"STUDIO_IO3_REPORT":profile.isGos?"STUDIO_GOS4_REPORT":profile.isGpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT",report.getTagName());
     for(const auto& [field,value]:std::initializer_list<std::pair<const char*,String>>{
-        {"version","1"},{"translatorRevision",profile.isComb?"COMB2":profile.isIo?(report.getStringAttribute("translatorRevision")=="IO3.3"?"IO3.3":"IO4.1"):profile.isGos?"GOS4.6.4":profile.isGpo5?"NL7.4.8.1":"NL4.3"},
-        {"scope",profile.isComb?"COMB2 full Standard bank review":profile.isIo?"IO3 full Standard bank review":profile.isGos?"GOS4.6 full Standard bank review":"Standard only"},{"state","review-complete"},{"bankCount",String(profile.banks)},
-        {"programCount",String(profile.programs)},{"candidates",String(profile.programs)},
-        {"blocked","0"},{"unprocessed","0"},{"verifiedRecordings",String(profile.recordings)}})
+        {"version","1"},{"translatorRevision",profile.isWorld?"WORLD2.5":profile.isComb?"COMB2":profile.isIo?(report.getStringAttribute("translatorRevision")=="IO3.3"?"IO3.3":"IO4.1"):profile.isGos?"GOS4.6.4":profile.isGpo5?"NL7.4.8.1":"NL4.3"},
+        {"scope",profile.isWorld?"WORLD2.5 full Standard bank review":profile.isComb?"COMB2 full Standard bank review":profile.isIo?"IO3 full Standard bank review":profile.isGos?"GOS4.6 full Standard bank review":"Standard only"},{"state","review-complete"},{"bankCount",String(profile.banks)},
+        {"programCount",String(profile.isWorld?worldReviewPrograms:profile.programs)},{"candidates",String(profile.programs)},
+        {"blocked",profile.isWorld?"1":"0"},{"unprocessed","0"},{"verifiedRecordings",String(profile.isWorld?worldReviewRecordings:profile.recordings)}})
         expect(field,value,report.getStringAttribute(field));
-    if(profile.isGpo5||profile.isGos||profile.isIo||profile.isComb)expect("reviewCandidatesApproved","1",report.getStringAttribute("reviewCandidatesApproved"));
+    if(profile.isGpo5||profile.isGos||profile.isIo||profile.isComb||profile.isWorld)expect("reviewCandidatesApproved","1",report.getStringAttribute("reviewCandidatesApproved"));
+    if(profile.isWorld){
+        expect("sourceRecordings","5947",report.getStringAttribute("sourceRecordings"));
+        expect("availableRecordings","5946",report.getStringAttribute("availableRecordings"));
+        expect("knownMissingRecording",worldMissingSource,report.getStringAttribute("knownMissingRecording"));
+        expect("knownMissingReason","Owner observed a four-byte source file; no replacement generated.",report.getStringAttribute("knownMissingReason"));
+    }
     if(profile.isGos){
         expect("pilot","0",report.getStringAttribute("pilot"));
         expect("bankProgramCount",String(profile.programs),report.getStringAttribute("bankProgramCount"));
     }
     if(!differences.isEmpty()){
         const auto message=String("Selected report: ")+file.getFullPathName()
-            +"\n\nA complete "+(profile.isComb?String("COMB2 Concert and Marching Band 2"):profile.isIo?String("IO4.1 or IO3.3 Instant Orchestra"):profile.isGos?String("GOS4.6.4 GOS"):profile.isGpo5?String("NL7.4.8.1 GPO5"):String("NL4.3 GPO4"))
+            +"\n\nA complete "+(profile.isWorld?String("WORLD2.5 World Instruments (one documented blocked instrument)"):profile.isComb?String("COMB2 Concert and Marching Band 2"):profile.isIo?String("IO4.1 or IO3.3 Instant Orchestra"):profile.isGos?String("GOS4.6.4 GOS"):profile.isGpo5?String("NL7.4.8.1 GPO5"):String("NL4.3 GPO4"))
             +" Standard review report is required.\n"+differences.joinIntoString("\n")
             +"\n\nSelect the successful review's original Translation Report.xml, alongside its native presets.";
         throw std::runtime_error(message.toStdString());
@@ -182,12 +274,13 @@ inline void validateReviewHeader(const XmlElement& report,const Profile& profile
 }
 inline const Profile& reviewProfile(const XmlElement& report)
 {
+    if(report.hasTagName("STUDIO_WORLD2_REPORT"))return world;
     if(report.hasTagName("STUDIO_COMB2_REPORT"))return comb;
     if(report.hasTagName("STUDIO_IO3_REPORT"))return io;
     if(report.hasTagName("STUDIO_GOS4_REPORT"))return gos;
     if(report.hasTagName("STUDIO_NL74_REPORT"))return gpo5;
     if(report.hasTagName("STUDIO_NL4_REPORT"))return gpo4;
-    throw std::runtime_error("Select the original GPO4, GPO5, GOS, Instant Orchestra or COMB Translation Report.xml, not a conversion receipt or library manifest.");
+    throw std::runtime_error("Select the original GPO4, GPO5, GOS, Instant Orchestra, COMB or World Translation Report.xml, not a conversion receipt or library manifest.");
 }
 // Cheap, read-only preflight before asking for any other folders.
 // Full checksums, media and preset validation remain in assemble().
@@ -202,9 +295,11 @@ inline Result preflightReport(const File& file,String& description,bool* isGos=n
         validateReviewHeader(*report,profile,in.report);
         const auto* rows=report->getChildByName("PROGRAMS");
         const auto* verified=report->getChildByName("VERIFIED_RECORDINGS");
-        require(rows&&verified&&rows->getNumChildElements()==profile.programs
-            &&verified->getNumChildElements()==profile.recordings,"Report inventory is incomplete.");
+        require(rows&&verified&&rows->getNumChildElements()==(profile.isWorld?worldReviewPrograms:profile.programs)
+            &&verified->getNumChildElements()==(profile.isWorld?worldReviewRecordings:profile.recordings),"Report inventory is incomplete.");
+        if(profile.isWorld){(void)worldReviewInventory(*report);(void)worldReceiptHashes(*report);}
         for(auto* row:rows->getChildIterator()){
+            if(profile.isWorld&&worldBlockedRow(*row))continue;
             const auto preset=row->getStringAttribute("preset");
             if(!(preset.isNotEmpty()&&File::createLegalFileName(preset)==preset
                 &&preset.endsWith(".studiosampler")&&safeFile(in.review,in.review.getChildFile(preset))))
@@ -214,8 +309,8 @@ inline Result preflightReport(const File& file,String& description,bool* isGos=n
         if(profile.isComb)(void)combReceiptHashes(*report);
         if(isGos)*isGos=profile.isGos;
         description=String(profile.name)+" | "+report->getStringAttribute("translatorRevision")
-            +" | "+String(profile.programs)+" / "+String(profile.programs)+" instruments | "
-            +String(profile.recordings)+" recording paths\n"+in.report.getFullPathName();
+            +" | "+String(profile.programs)+" / "+String(profile.isWorld?worldReviewPrograms:profile.programs)+" instruments | "
+            +String(profile.recordings)+" recording paths"+(profile.isWorld?String(" | Tibetan Singing Bowls omitted (damaged original); 44 unreferenced verified recordings left in place."):String())+"\n"+in.report.getFullPathName();
         return Result::ok();
     }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what())+"\n\nSelected: "+file.getFullPathName());}
 }
@@ -305,11 +400,22 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         const auto conversionHash = report->getStringAttribute("conversionReportSha256");
         const auto* rows = report->getChildByName("PROGRAMS");
         const auto* verified = report->getChildByName("VERIFIED_RECORDINGS");
-        require(rows && verified && rows->getNumChildElements() == profile.programs
-                && verified->getNumChildElements() == profile.recordings, "Incomplete program or recording inventory.");
+        require(rows && verified && rows->getNumChildElements() == (profile.isWorld?worldReviewPrograms:profile.programs)
+                && verified->getNumChildElements() == (profile.isWorld?worldReviewRecordings:profile.recordings), "Incomplete program or recording inventory.");
         Recordings conversion;
-        const bool separate=profile.isGos||profile.isIo||profile.isComb;
-        if(profile.isComb){
+        const bool separate=profile.isGos||profile.isIo||profile.isComb||profile.isWorld;
+        const auto worldReferenced=profile.isWorld?worldReviewInventory(*report):std::set<String>{};
+        if(profile.isWorld){
+            require(sha(conversionHash)&&recovery::checksum(in.conversion,cancel)==conversionHash,
+                "World main conversion JSON differs from WORLD2.5 review.");
+            StringArray actual;
+            conversion=readWorldReport(in.conversion,conversionDocument(in.conversion),cancel,actual);
+            std::set<String> actualHashes;
+            for(const auto& hash:actual)actualHashes.insert(hash);
+            require(actualHashes==worldReceiptHashes(*report),"World conversion and verification receipts differ from WORLD2.5 review.");
+            require(recovery::checksum(in.conversion,cancel)==conversionHash,"World main conversion JSON changed during read.");
+        }
+        else if(profile.isComb){
             require(sha(conversionHash)&&recovery::checksum(in.conversion,cancel)==conversionHash,
                 "COMB main conversion JSON differs from COMB2 review.");
             StringArray actual;
@@ -341,6 +447,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         // preset already fails integrity. Keep the later recheck too.
         for(auto* row:rows->getChildIterator()){
             checkCancel();
+            if(profile.isWorld&&worldBlockedRow(*row))continue;
             const auto preset=row->getStringAttribute("preset");
             require(preset==recovery::digest(row->getStringAttribute("id")).substring(0,16)+".studiosampler",
                     "Invalid candidate preset filename in report.");
@@ -358,9 +465,16 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         manifest.setAttribute("translatorRevision",report->getStringAttribute("translatorRevision"));
         if(profile.isGos)manifest.setAttribute("sampleStorage","per-source");
         else manifest.setAttribute("conversionReportSha256", conversionHash);
-        if(profile.isIo||profile.isComb){
+        if(profile.isIo||profile.isComb||profile.isWorld){
             manifest.setAttribute("sampleStorage","per-source-converted");
             manifest.addChildElement(new XmlElement(*report->getChildByName("INDIVIDUAL_CONVERSION_RECEIPTS")));
+        }
+        if(profile.isWorld){
+            manifest.setAttribute("reviewProgramCount",worldReviewPrograms);
+            manifest.setAttribute("reviewVerifiedRecordings",worldReviewRecordings);
+            manifest.setAttribute("excludedProgram",worldBlockedName);
+            manifest.setAttribute("knownMissingRecording",worldMissingSource);
+            manifest.setAttribute("unreferencedVerifiedRecordings",worldReviewRecordings-world.recordings);
         }
         manifest.setAttribute("translationReportSha256", recovery::checksum(in.report, cancel));
         auto* media = manifest.createNewChildElement("RECORDINGS");
@@ -369,20 +483,24 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         std::map<String, File> unique;
         std::map<String, String> contentHashes;
         std::map<String, String> outputs;
-        std::set<String> sourcePaths;
+        std::set<String> sourcePaths, reviewedPaths;
         for (auto* row : verified->getChildIterator())
         {
             checkCancel();
             const auto source = row->getStringAttribute("source");
             const auto found = conversion.find(source);
             require(row->hasTagName("WAV") && found != conversion.end()
-                    && sourcePaths.insert(source).second, "Invalid or duplicate verified recording.");
+                    && reviewedPaths.insert(source).second, "Invalid or duplicate verified recording.");
             const auto& rec = found->second;
             require((profile.isGos?key(path(row->getStringAttribute("output").toStdString())):row->getStringAttribute("output")) == key(rec.output)
                     && row->getStringAttribute("sha256") == rec.wavSha
                     && row->getStringAttribute("sourceSha256") == rec.sourceSha,
                     "Recording provenance differs from the conversion JSON.");
             const auto wav = profile.isGos?verifyGosRecording(in.wavs,rec,cancel):verifyRecording(in.wavs, rec, cancel);
+            // Keep the 44 verified-but-unreferenced files untouched in the converted source folder.
+            // They do not belong to any of the 299 accepted instruments.
+            if(profile.isWorld&&!worldReferenced.count(source)){++progress;continue;}
+            sourcePaths.insert(source);
             require(outputs.emplace(key(rec.output), source).second,"Duplicate recording output path.");
             summary.before += wav.bytes;
             const auto storageKey=recordingKey(separate,source,rec.wavSha);
@@ -416,15 +534,16 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
         for (auto* row : rows->getChildIterator())
         {
             checkCancel();
+            if(profile.isWorld&&worldBlockedRow(*row))continue;
             const auto id = row->getStringAttribute("id");
             const auto name = row->getStringAttribute("name");
             const auto hash = row->getStringAttribute("presetSha256");
             const auto preset = row->getStringAttribute("preset");
             const auto bank = id.upToLastOccurrenceOf(":", false, false);
             const auto sourceDefinition = row->getStringAttribute("resolvedDefinition");
-            require(row->hasTagName("PROGRAM") && id.startsWith(profile.isComb?"Banks/1Standard/":"Banks/Standard/")
+            require(row->hasTagName("PROGRAM") && id.startsWith(profile.isWorld?"Banks/01 Standard/":profile.isComb?"Banks/1Standard/":"Banks/Standard/")
                     && bank.endsWith(".bank.xml") && safeRelative(path(bank.toStdString()))
-                    && ((profile.isGos||profile.isIo||profile.isComb)?(id==bank+":"+name&&safeRelative(path(name.toStdString()))):name.startsWith("Standard/")) && ids.insert(id).second
+                    && ((profile.isGos||profile.isIo||profile.isComb||profile.isWorld)?(id==bank+":"+name&&safeRelative(path(name.toStdString()))):name.startsWith("Standard/")) && ids.insert(id).second
                     && safeRelative(path(sourceDefinition.toStdString()))
                     && sha(row->getStringAttribute("bankSha256")) && sha(row->getStringAttribute("definitionSha256"))
                     && row->getStringAttribute("status") == "review-candidate"
@@ -443,6 +562,9 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
                 require(bank==combBank&&row->getStringAttribute("bankSha256")==combBankHash
                     &&name.startsWith("Standard/")&&combFamily(name)!="Unclassified",
                     "COMB Standard bank identity or hierarchy differs from accepted review.");
+            if(profile.isWorld)
+                require(worldIdentity(id,name,row->getStringAttribute("bankSha256"))&&name!=worldBlockedName,
+                    "World Standard bank identity or hierarchy differs from accepted review.");
             const auto input = in.review.getChildFile(preset);
             verifyCandidate(in.review,input,name,hash,cancel);
             auto xml = readPresetXml(input);
@@ -498,8 +620,8 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             entry->setAttribute("id", String(profile.id) + ":" + id);
             entry->setAttribute("sourceId", id);
             entry->setAttribute("name", name.fromLastOccurrenceOf("/", false, false));
-            entry->setAttribute("hierarchy", (profile.isGos||profile.isIo)?name:name.fromFirstOccurrenceOf("/", false, false));
-            entry->setAttribute("family", profile.isComb?combFamily(name):profile.isIo?ioFamily(name):profile.isGos?String("Garritan Orchestral Strings"):profile.isGpo5?gpo5Family(name,row->getStringAttribute("category")):familyFor(name,row->getStringAttribute("category")));
+            entry->setAttribute("hierarchy", (profile.isGos||profile.isIo||profile.isWorld)?name:name.fromFirstOccurrenceOf("/", false, false));
+            entry->setAttribute("family", profile.isWorld?worldFamily(name):profile.isComb?combFamily(name):profile.isIo?ioFamily(name):profile.isGos?String("Garritan Orchestral Strings"):profile.isGpo5?gpo5Family(name,row->getStringAttribute("category")):familyFor(name,row->getStringAttribute("category")));
             entry->setAttribute("path", relative);
             entry->setAttribute("regions", count);
             entry->setAttribute("reviewPresetSha256", hash);
@@ -510,7 +632,7 @@ inline Result assemble(AssemblyInputs in, const Profile& profile, std::atomic<bo
             entry->addChildElement(new XmlElement(*detail));
             ++progress;
         }
-        require(regions == profile.regions && int(banks.size()) == profile.banks && usedRecordings == sourcePaths,
+        require(int(presets.size())==profile.programs&&regions == profile.regions && int(banks.size()) == profile.banks && usedRecordings == sourcePaths,
                 "Library totals differ from the accepted Standard inventory.");
         require(in.destination.getBytesFreeOnVolume() >= summary.after + 2 * presetBytes + 16ll * 1024 * 1024,
                 "Insufficient free space for the staged library.");
@@ -633,6 +755,19 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
     const bool convertedSeparate=storage=="per-source-converted";
     const bool separate=originalMedia||convertedSeparate;
     require(storage.isEmpty()||separate,"Unknown library recording storage policy.");
+    if(id==world.id){
+        require(convertedSeparate&&media->getNumChildElements()==world.recordings&&programs->getNumChildElements()==world.programs
+            &&manifest->getIntAttribute("regions")==world.regions&&manifest->getIntAttribute("uniqueRecordings")==world.recordings
+            &&manifest->getStringAttribute("translatorRevision")=="WORLD2.5"
+            &&manifest->getIntAttribute("reviewProgramCount")==worldReviewPrograms
+            &&manifest->getIntAttribute("reviewVerifiedRecordings")==worldReviewRecordings
+            &&manifest->getStringAttribute("excludedProgram")==worldBlockedName
+            &&manifest->getStringAttribute("knownMissingRecording")==worldMissingSource
+            &&manifest->getIntAttribute("unreferencedVerifiedRecordings")==worldReviewRecordings-world.recordings
+            &&sha(manifest->getStringAttribute("conversionReportSha256"))&&sha(manifest->getStringAttribute("translationReportSha256")),
+            "World package is missing part of its accepted Standard inventory.");
+        (void)worldReceiptHashes(*manifest);
+    }
     if(id==comb.id){
         require(convertedSeparate&&media->getNumChildElements()==comb.recordings&&programs->getNumChildElements()==comb.programs
             &&manifest->getIntAttribute("regions")==comb.regions
@@ -672,7 +807,7 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
         if(separate)require(row->getStringAttribute("storageKey")==storageKey&&(!originalMedia||row->getStringAttribute("sourceSha256")==hash),
             "Invalid per-source recording identity.");
         require(row->hasTagName("RECORDING") && sha(hash) && sha(row->getStringAttribute("sourceSha256"))
-                && safeRelative(path(source.toStdString())) && recordings.emplace(source, storageKey).second,
+                && safeRelative(path(source.toStdString())) && (id!=world.id||!source.equalsIgnoreCase(worldMissingSource)) && recordings.emplace(source, storageKey).second,
                 "Invalid library recording identity.");
         const auto sample = canonical.getChildFile("Samples/" + storageKey + ".wav");
         require(safeFile(canonical, sample), "A shared library recording is missing.");
@@ -682,9 +817,9 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
         require(int(pcm.bits) == row->getIntAttribute("bits") && int(pcm.channels) == row->getIntAttribute("channels")
                 && int(pcm.rate) == row->getIntAttribute("rate")
                 && int64(pcm.frames) == row->getStringAttribute("frames").getLargeIntValue(), "Shared recording format changed.");
-        if(id==comb.id)require(pcm.bits==16&&pcm.rate==44100&&!pcm.floatingPoint
+        if(id==comb.id||id==world.id)require(pcm.bits==16&&pcm.rate==44100&&!pcm.floatingPoint
             &&((source.endsWith("0001102c.audio")&&pcm.channels==1)||(source.endsWith("0002102c.audio")&&pcm.channels==2)),
-            "COMB recording layout differs from the reviewed family.");
+            "Converted recording layout differs from the reviewed family.");
         if(separate)require(row->getStringAttribute("floatingPoint")==String(int(pcm.floatingPoint)),"Per-source WAV encoding changed.");
         if (hashes.insert(storageKey).second)
         {
@@ -710,6 +845,9 @@ inline std::unique_ptr<XmlElement> verify(const File& root, const std::atomic<bo
             &&row->getStringAttribute("bankSha256")==ioBankHash
             &&ioFamily(row->getStringAttribute("hierarchy"))==row->getStringAttribute("family")
             &&row->getStringAttribute("family")!="Unclassified","Instant Orchestra bank identity or hierarchy mismatch.");
+        if(id==world.id)require(worldIdentity(sourceId,row->getStringAttribute("hierarchy"),row->getStringAttribute("bankSha256"))
+            &&row->getStringAttribute("hierarchy")!=worldBlockedName
+            &&worldFamily(row->getStringAttribute("hierarchy"))==row->getStringAttribute("family"),"World bank identity or hierarchy mismatch.");
         if(id==comb.id)require(sourceId==String(combBank)+":Standard/"+row->getStringAttribute("hierarchy")
             &&safeRelative(path(row->getStringAttribute("hierarchy").toStdString()))
             &&row->getStringAttribute("bankSha256")==combBankHash

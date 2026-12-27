@@ -396,6 +396,77 @@ int runLibraryTest()
         if(!blockedRejected||!missingRejected||!duplicateRejected)return fail("COMB3 integrity gates");
         std::puts("COMB3: complete review header, receipt fingerprints, hierarchy and per-source storage policy.");
     }
+    // WORLD3 accepts precisely the reviewed 299-program inventory and excludes
+    // only the known damaged Tibetan Singing Bowls program. No source audio
+    // is needed for this full-size synthetic report-shape regression.
+    {
+        XmlElement complete("STUDIO_WORLD2_REPORT");
+        for(const auto& [k,v]:std::initializer_list<std::pair<const char*,const char*>>{
+            {"version","1"},{"translatorRevision","WORLD2.5"},{"scope","WORLD2.5 full Standard bank review"},
+            {"state","review-complete"},{"bankCount","1"},{"programCount","300"},{"candidates","299"},
+            {"blocked","1"},{"unprocessed","0"},{"verifiedRecordings","5840"},{"reviewCandidatesApproved","1"},
+            {"sourceRecordings","5947"},{"availableRecordings","5946"},
+            {"knownMissingRecording",nativeLibrary::worldMissingSource},
+            {"knownMissingReason","Owner observed a four-byte source file; no replacement generated."}})
+            complete.setAttribute(k,v);
+        if(&nativeLibrary::reviewProfile(complete)!=&nativeLibrary::world)return fail("WORLD3 review profile");
+        nativeLibrary::validateReviewHeader(complete,nativeLibrary::world,File());
+        auto* receipts=complete.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
+        for(int i=0;i<9;++i)receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",recovery::digest(String(i)));
+        complete.setAttribute("conversionReportSha256",recovery::digest(String(0)));
+        if(nativeLibrary::worldReceiptHashes(complete).size()!=9)return fail("WORLD3 receipt fingerprints");
+        auto* rows=complete.createNewChildElement("PROGRAMS");
+        auto* verified=complete.createNewChildElement("VERIFIED_RECORDINGS");
+        const auto source=[](int i){return "winds/fixture "+String(i)+"_0001102c.audio";};
+        for(int i=0;i<nativeLibrary::worldReviewRecordings;++i)
+            verified->createNewChildElement("WAV")->setAttribute("source",source(i));
+        int assigned=0;
+        for(int i=0;i<nativeLibrary::world.programs;++i){
+            const auto name="Standard/Winds/Fixture "+String(i);
+            auto* row=rows->createNewChildElement("PROGRAM");
+            row->setAttribute("name",name);
+            row->setAttribute("id",String(nativeLibrary::worldBank)+":"+name);
+            row->setAttribute("bankSha256",nativeLibrary::worldBankHash);
+            row->setAttribute("status","review-candidate");
+            row->setAttribute("regions",nativeLibrary::world.regions/nativeLibrary::world.programs
+                +(i<nativeLibrary::world.regions%nativeLibrary::world.programs?1:0));
+            const auto count=nativeLibrary::world.recordings/nativeLibrary::world.programs
+                +(i<nativeLibrary::world.recordings%nativeLibrary::world.programs?1:0);
+            row->setAttribute("recordings",count);
+            auto* refs=row->createNewChildElement("RECORDINGS");
+            for(int j=0;j<count;++j)refs->createNewChildElement("REF")->setAttribute("source",source(assigned++));
+        }
+        auto* blocked=rows->createNewChildElement("PROGRAM");
+        blocked->setAttribute("name",nativeLibrary::worldBlockedName);
+        blocked->setAttribute("id",String(nativeLibrary::worldBank)+":"+nativeLibrary::worldBlockedName);
+        blocked->setAttribute("bankSha256",nativeLibrary::worldBankHash);
+        blocked->setAttribute("definitionSha256",nativeLibrary::worldBlockedDefinitionHash);
+        blocked->setAttribute("status","blocked");
+        blocked->createNewChildElement("ERROR")->addTextElement("Region 83: Known missing WORLD source: original contains only four bytes.");
+        const auto used=nativeLibrary::worldReviewInventory(complete);
+        if(used.size()!=5796||used.count(source(5796))!=0
+            ||nativeLibrary::worldFamily("Standard/Winds/Africa/Fixture")!="Woodwinds"
+            ||nativeLibrary::worldFamily("Standard/Strings/Asia/Fixture")!="Strings"
+            ||nativeLibrary::worldFamily("Standard/Percussion/China/Fixture")!="Percussion"
+            ||library::packageLabel(nativeLibrary::world.id)!="World Instruments"
+            ||nativeLibrary::recordingKey(true,"one.audio",recovery::digest("same"))==nativeLibrary::recordingKey(true,"two.audio",recovery::digest("same")))
+            return fail("WORLD3 inventory, catalog or per-source media");
+        blocked->setAttribute("definitionSha256",recovery::digest("different"));
+        bool rejected=false;
+        try{(void)nativeLibrary::worldReviewInventory(complete);}catch(const std::exception&){rejected=true;}
+        if(!rejected)return fail("WORLD3 unexpected blocked program");
+        blocked->setAttribute("definitionSha256",nativeLibrary::worldBlockedDefinitionHash);
+        rows->getChildElement(0)->getChildByName("RECORDINGS")->getChildElement(0)->setAttribute("source",nativeLibrary::worldMissingSource);
+        rejected=false;try{(void)nativeLibrary::worldReviewInventory(complete);}catch(const std::exception&){rejected=true;}
+        if(!rejected)return fail("WORLD3 damaged recording reference");
+        complete.setAttribute("translatorRevision","WORLD2.4");
+        rejected=false;try{nativeLibrary::validateReviewHeader(complete,nativeLibrary::world,File());}catch(const std::exception&){rejected=true;}
+        if(!rejected)return fail("WORLD3 stale review");
+        receipts->getChildElement(8)->setAttribute("sha256",recovery::digest(String(0)));
+        rejected=false;try{(void)nativeLibrary::worldReceiptHashes(complete);}catch(const std::exception&){rejected=true;}
+        if(!rejected)return fail("WORLD3 duplicate receipt");
+        std::puts("WORLD3: exact reviewed inventory, single exclusion, 44 unused recordings and per-source storage.");
+    }
     // NL4 end-to-end fixture uses only synthetic recordings and bank metadata.
     {
         const auto install=sandbox.getChildFile("NL4 Source");
