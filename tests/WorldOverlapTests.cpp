@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../SamplerEngine.h"
 #include "../WorldReview.h"
+#include "../StudioSfzModulation.h"
 #include <cassert>
 #include <cstdio>
 using namespace studio::sampler;
@@ -11,6 +12,39 @@ int main(){
     assert(worldOverlapGate({{"locc264","64"},{"hicc264","127"}})==1);
     assert(!worldOverlapGate({{"locc264","1"},{"hicc264","63"}}));
     assert(!worldOverlapGate({{"locc264","64"}}));
+    // Source bend units and exact missing-curve templates.
+    Opcodes bend{{"eg15_pitch","200"},{"eg15_sustain","2"},{"eg15_curve0","4"},{"eg15_curve1","4"},
+      {"eg15_time0","0"},{"eg15_time1","0.0625"},{"eg15_time2","0.0859375"},{"eg15_time2_oncc13","1.3"},
+      {"eg15_level0","-200"},{"eg15_level1","-100"},{"eg15_level2","0"}};
+    auto unknown=bend;unknown["eg15_level1_oncc1"]="10";assert(!worldNormalizePitchBend(unknown));
+    assert(worldNormalizePitchBend(bend));assert(bend.at("eg15_level0")=="-1"&&bend.at("eg15_level1")=="-0.5");
+    auto translated=translateModulation(Document{},bend);
+    assert(translated.program.active&&translated.program.base[egParam(0,8)]==200);
+    assert(translated.program.base[egParam(0,4)]==-1&&translated.program.base[egParam(0,5)]==-.5f);
+    Document noise;
+    Opcodes bell{{"sample","ACCWind_noise_0001102C.audio"},{"loop_start","4748"},{"loop_end","42594"},
+      {"ampeg_attack_oncc131","0.12239"},{"ampeg_release","0.0799222"},{"amplitude_oncc1","100"},
+      {"amplitude_smoothcc1","50"},{"ampeg_attack_curvecc131","10"},{"amplitude_curvecc1","11"}};
+    auto different=bell;different["loop_start"]="4749";
+    noise.regions.push_back({bell});noise.regions.push_back({different});
+    worldRepairNoiseCurves(noise);
+    assert(noise.curves.size()==2&&noise.regions[1].ops==different);
+    const auto& repaired=noise.regions[0].ops;
+    assert(repaired.at("ampeg_attack_curvecc131")!="10"&&repaired.at("amplitude_curvecc1")!="11");
+    assert(translateModulation(noise,repaired).program.active);
+    bool approximate=false;auto curve=cc1Curve(noise,*integer(repaired.at("amplitude_curvecc1")),approximate);
+    assert(std::abs(curve.front()-.05)<1e-6&&curve.back()==1);
+    Opcodes air{{"sample","Airflow01_0001102C.audio"},{"loop_start","13824"},{"loop_end","47692"},
+      {"ampeg_attack_oncc131","0.0929452"},{"eg06_amplitude","100"},{"eg06_sustain","2"},
+      {"eg06_level1_oncc131","0.606742"},{"eg06_time1","0.001"},{"eg06_time2","0.210867"},{"eg06_time3","0.944813"},
+      {"eg06_curve1","10"},{"eg06_curve2","10"},{"eg06_curve3","10"},{"eg06_level1_curvecc131","10"},{"ampeg_attack_curvecc131","11"}};
+    Document combined;combined.regions.push_back({bell});combined.regions.push_back({air});
+    worldRepairNoiseCurves(combined);
+    assert(combined.curves.size()==4);
+    assert(combined.regions[0].ops.at("ampeg_attack_curvecc131")!=combined.regions[1].ops.at("eg06_curve1"));
+    assert(combined.regions[1].ops.at("eg06_curve1")==combined.regions[1].ops.at("eg06_level1_curvecc131"));
+    Document ambiguous;ambiguous.ambiguousCurves={10,11};ambiguous.regions.push_back({bell});worldRepairNoiseCurves(ambiguous);
+    assert(ambiguous.regions[0].ops==bell&&ambiguous.curves.empty());
     Group g;g.noteOverlap=2;assert(!validGroup(g));
     auto sample=std::make_shared<Sample>();sample->rate=48000;sample->left.resize(4096,.2f);
     Bank bank;bank.settings.gainDb=0;bank.settings.pedalMode=PedalMode::disabled;

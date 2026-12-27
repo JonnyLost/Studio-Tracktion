@@ -13,6 +13,93 @@ inline std::optional<int> worldOverlapGate(const Opcodes& o)
     if(*lo==64&&*hi==127)return 1;
     return {};
 }
+// WORLD2.4: the authored bend uses cents as point levels as well as a
+// 200-cent pitch depth. Interpret the exact three-point cents template
+// as normalized points [-1,-.5,0] (or positive), preserving time/shape.
+inline bool worldNormalizePitchBend(Opcodes& o)
+{
+    const auto eq=[&](const char* k,double n){const auto v=number(get(o,k));return v&&std::abs(*v-n)<1e-9;};
+    const auto a=number(get(o,"eg15_level0"));
+    if(!a||std::abs(*a)!=200||!eq("eg15_level1",*a/2)||!eq("eg15_level2",0)
+        ||!eq("eg15_pitch",200)||!eq("eg15_sustain",2)||!eq("eg15_time0",0)
+        ||!eq("eg15_curve0",4)||!eq("eg15_curve1",4))return false;
+    const bool shortBend=eq("eg15_time1",.0325)&&eq("eg15_time2",.0659375)&&!o.count("eg15_time2_oncc13");
+    const bool longBend=eq("eg15_time1",.0625)&&eq("eg15_time2",.0859375)&&eq("eg15_time2_oncc13",1.3);
+    if(!shortBend&&!longBend)return false;
+    const std::set<std::string> allowed={"eg15_level0","eg15_level1","eg15_level2","eg15_pitch","eg15_sustain",
+        "eg15_curve0","eg15_curve1","eg15_time0","eg15_time1","eg15_time2","eg15_time2_oncc13"};
+    for(const auto& [k,v]:o)if(k.starts_with("eg15_")&&!allowed.count(k))return false;
+    o["eg15_level0"]=*a<0?"-1":"1";
+    o["eg15_level1"]=*a<0?"-0.5":"0.5";
+    return true;
+}
+// Match the exact noise recordings, loop boundaries and modulation
+// template; separate synthetic curve IDs avoid assigning incompatible
+// bellows and airflow meanings to the same missing source index.
+inline void worldRepairNoiseCurves(Document& doc)
+{
+    if((doc.curves.count(10)||doc.ambiguousCurves.count(10))&&(doc.curves.count(11)||doc.ambiguousCurves.count(11)))return;
+    if(std::none_of(doc.regions.begin(),doc.regions.end(),[](const auto& r){
+        const auto s=lower(get(r.ops,"sample"));
+        return s=="accwind_noise_0001102c.audio"||s=="airflow01_0001102c.audio";
+    }))return;
+    std::set<int> reserved;
+    for(const auto& [i,c]:doc.curves)reserved.insert(i);
+    reserved.insert(doc.ambiguousCurves.begin(),doc.ambiguousCurves.end());
+    for(const auto& r:doc.regions)for(const auto& [k,v]:r.ops)
+        if(k.find("curve")!=std::string::npos)if(const auto i=integer(v))reserved.insert(*i);
+    std::map<int,int> generated;
+    auto create=[&](int kind)->int{
+        if(generated.count(kind))return generated.at(kind);
+        int id=254;while(id>=7&&reserved.count(id))--id;
+        if(id<7)throw std::runtime_error("No free reviewed World curve index.");
+        reserved.insert(id);generated[kind]=id;
+        auto& c=doc.curves[id];c["curve_index"]=std::to_string(id);
+        for(int n=0;n<128;++n){
+            const double t=double(n)/127;
+            double v=0;
+            switch(kind){
+            case 0:v=std::pow(1-t,3);break; // bellows velocity attack
+            case 1:v=.05+.95*t;break; // bellows CC1
+            case 2:v=std::pow(std::sqrt(.19)+(1-std::sqrt(.19))*t,2);break; // airflow EG
+            case 3:v=std::pow(1-(1-std::cbrt(.028))*t,3);break; // airflow velocity attack
+            }
+            c["v"+std::to_string(n)]=std::to_string(v);
+        }
+        return id;
+    };
+    int bellows=0,airflow=0;
+    for(auto& r:doc.regions){
+        auto& o=r.ops;
+        const auto eq=[&](const char* k,double n){const auto v=number(get(o,k));return v&&std::abs(*v-n)<1e-9;};
+        const auto missing=[&](int id){return !doc.curves.count(id)&&!doc.ambiguousCurves.count(id);};
+        auto bind=[&](const char* key,int original,int kind){
+            if(eq(key,original)&&missing(original)){o[key]=std::to_string(create(kind));return true;}
+            return false;
+        };
+        const auto sample=lower(get(o,"sample"));
+        if(sample=="accwind_noise_0001102c.audio"&&eq("loop_start",4748)&&eq("loop_end",42594)
+            &&eq("ampeg_attack_oncc131",.12239)&&eq("ampeg_release",.0799222)
+            &&eq("amplitude_oncc1",100)&&eq("amplitude_smoothcc1",50)
+            &&eq("ampeg_attack_curvecc131",10)&&eq("amplitude_curvecc1",11)){
+            const bool a=bind("ampeg_attack_curvecc131",10,0),b=bind("amplitude_curvecc1",11,1);
+            if(a||b)++bellows;
+        }
+        if(sample=="airflow01_0001102c.audio"&&eq("loop_start",13824)&&eq("loop_end",47692)
+            &&eq("ampeg_attack_oncc131",.0929452)&&eq("eg06_amplitude",100)
+            &&eq("eg06_sustain",2)&&eq("eg06_level1_oncc131",.606742)
+            &&eq("eg06_time1",.001)&&eq("eg06_time2",.210867)&&eq("eg06_time3",.944813)
+            &&eq("eg06_curve1",10)&&eq("eg06_curve2",10)&&eq("eg06_curve3",10)
+            &&eq("eg06_level1_curvecc131",10)&&eq("ampeg_attack_curvecc131",11)){
+            bool changed=false;
+            for(auto key:{"eg06_curve1","eg06_curve2","eg06_curve3","eg06_level1_curvecc131"})changed|=bind(key,10,2);
+            changed|=bind("ampeg_attack_curvecc131",11,3);
+            if(changed)++airflow;
+        }
+    }
+    if(bellows)doc.warnings.insert("WORLD2.4 review: missing bellows curves approximated only for matching noise sample/loop and routes using cubic velocity attack and linear CC1 with 5% floor; compared against local JABB accordion template. A/B required.");
+    if(airflow)doc.warnings.insert("WORLD2.4 review: missing airflow curves approximated only for matching sample/loop/EG template with bounded quadratic and cubic curves based on local World airflow template. A/B required.");
+}
 // Review-only preprocessing of the audited World Standard source.
 // It changes neither source files nor the native voice engine.
 inline void prepareWorldReview(Document& doc,int maxVoices)
@@ -82,9 +169,10 @@ inline void prepareWorldReview(Document& doc,int maxVoices)
                 doc.warnings.insert("WORLD2.2 review: group "+std::to_string(group)+" authored quota "+std::to_string(limit)+" exceeds global cap "+std::to_string(*global)+"; mapped to effective cap (no extra native voices).");
         }
     }
-    int deferred=0, rounded=0, airflowVelocity=0;
+    int deferred=0, rounded=0, airflowVelocity=0, pitchBends=0;
     for(auto& region:doc.regions){
         auto& o=region.ops;
+        if(worldNormalizePitchBend(o))++pitchBends;
         // These two World wind pitch-envelope templates are driven only by
         // ARIA virtual sources 202/211 and 167/168. Do not remove any envelope
         // carrying an authored static target or another modulation source.
@@ -115,6 +203,8 @@ inline void prepareWorldReview(Document& doc,int maxVoices)
             o["set_cc10"]="64";++rounded;
         }
     }
+    worldRepairNoiseCurves(doc);
+    if(pitchBends)doc.warnings.insert("WORLD2.4 review: "+std::to_string(pitchBends)+" exact EG15 cents-valued bend templates normalized to +/-200 cents at onset and +/-100 cents at midpoint; timings, CC13 and recorded sample retained. Interpretive repair; audition bends.");
     if(deferred)doc.warnings.insert("WORLD2.2 review: "+std::to_string(deferred)+" ARIA-only auto-bend/eventual-pitch envelope instances (EG08/EG09; virtual sources 202/211 and 167/168) deferred. Supported amplitude and CC140 portamento envelopes are retained; expressive drift/auto-bend is not reproduced.");
     if(airflowVelocity)doc.warnings.insert("WORLD2.2 review: airway EG06 strike-velocity depth 100 interpreted as normalized 1.0 at both initial points; authored segment timing and shapes retained. Compare airflow attack loudness to ARIA.");
     if(rounded)doc.warnings.insert("WORLD2.2 review: fractional pan CC10 default 63.5 rounded to native MIDI 64.");
