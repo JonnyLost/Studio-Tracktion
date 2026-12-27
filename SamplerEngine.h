@@ -14,7 +14,7 @@
 
 namespace studio::sampler
 {
-constexpr int maxVoices = 128, maxZones = 8192, maxGroups = 512, maxSequences = 1024;
+constexpr int maxVoices = 128, maxZones = 9216, maxGroups = 512, maxSequences = 1024;
 constexpr int previousSequenceCapacity = 128;
 constexpr std::size_t maxSampleBytes = 64 * 1024 * 1024;
 constexpr std::size_t maxBankBytes = 256 * 1024 * 1024;
@@ -99,7 +99,7 @@ struct Zone
     int sequenceLength=0,sequencePosition=0; // Explicit positions can contain multiple simultaneous layers.
     int folder = 0, loopCrossfade = -1; // -1 preserves legacy 64-frame smoothing.
     int fadeIn = 0, fadeOut = 0; // Velocity steps inside the zone range.
-    int offsetController = -1, offsetDepth = 0, offsetDefault = 0; // Trigger-time linear MIDI CC, in frames.
+    int offsetController = -1, offsetDepth = 0, offsetDefault = 0; // Trigger-time linear MIDI CC or velocity 131, in frames.
     int randomOffsetDepth = 0; // SFZ extended source 135: signed unipolar random offset at trigger.
     int sourceOffsetDepth = 0, sourceOffsetDefault = 64; // GPO5 GUI Offset (260); not an external MIDI CC.
     int chokeGroup=0, offBy=0; // Independent of articulation folder and sequence.

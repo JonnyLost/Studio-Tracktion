@@ -452,7 +452,55 @@ struct SourceSyntax
     bool allowEntryRelativeFallback = false;
     std::set<std::string> filenamePrefixes;
     bool ioReviewedHeaderComments = false;
+    int worldSyntaxRepair = 0; // Checksum-scoped entry-source repair.
+    bool worldDense = false;   // Exact inspected Chu-daiko source only.
+
 };
+
+inline bool repairWorldEntrySyntax(std::string& data,int repair)
+{
+    if(!repair)return true;
+    auto bounds=[&](int target)->std::optional<std::pair<std::size_t,std::size_t>>{
+        std::size_t start=0;
+        for(int line=1;line<target;++line){const auto next=data.find('\n',start);if(next==std::string::npos)return {};start=next+1;}
+        const auto end=data.find('\n',start);
+        return std::pair{start,(end==std::string::npos?data.size():end)-start};
+    };
+    if(repair==2){
+        for(int target:{292,425,596}){
+            const auto span=bounds(target);if(!span)return false;
+            const auto [start,len]=*span;const auto line=data.substr(start,len);
+            const auto i=line.find_first_not_of(" \t\r");
+            if(i==std::string::npos||line[i]!='a'||line.find_first_not_of(" \t\r",i+1)!=std::string::npos)return false;
+            data[start+i]=' ';
+        }
+        return true;
+    }
+    if(repair==4){
+        const auto source=bounds(157),global=bounds(46);if(!source||!global)return false;
+        const auto [start,len]=*source;const auto [gstart,glen]=*global;
+        const std::string domain="sw_lokey=24  sw_hikey=36  sw_default=24";
+        const auto line=data.substr(start,len),gline=data.substr(gstart,glen);
+        if((line!=domain&&line!=domain+"\r")||(gline!="<global>"&&gline!="<global>\r"))return false;
+        data.replace(start,domain.size(),domain.size(),' ');
+        data.insert(gstart+8," "+domain);
+        return true;
+    }
+    const int target=repair==1?17:repair==3?59:0;
+    if(!target)return false;
+    const auto span=bounds(target);if(!span)return false;
+    const auto [start,len]=*span;const auto line=data.substr(start,len);
+    if(repair==1){
+        if(line.find("set_cc01=99")==std::string::npos||line.find_first_not_of(" \t")!=line.find("set_cc01=99"))return false;
+        data.insert(start,"<control> ");
+    }else{
+        const std::string bad="<effect>\xcb\x99";
+        const auto i=line.find(bad);
+        if(i==std::string::npos)return false;
+        data.erase(start+i+8,2);
+    }
+    return true;
+}
 
 class Parser
 {
@@ -463,7 +511,7 @@ public:
         global.clear(); master.clear(); group.clear(); region.clear(); control.clear(); curve.clear(); ignoredHeader.clear();
         section = Section::none; line = regionLine = 1; root = source.parent_path();
         relativeIncludes = nestedRelative; resolve = std::move(resolver); syntax = std::move(sourceSyntax);
-        regionLimit = std::clamp (limit, 1, 8192);
+        regionLimit = std::clamp (limit, 1, syntax.worldDense?9216:8192);
         std::string flat;
         if (! expand (source.lexically_normal(), load, flat, 0)) return std::move (doc);
         lex (flat);
@@ -541,8 +589,12 @@ private:
         if(source.empty())return fail("Missing or ambiguous SFZ dependency: " + requested.string());
         if (depth >= 16 || ++files > std::clamp(syntax.includeFiles, 1, 512) || active.count (source))
             return fail ("SFZ include cycle or include limit: " + source.string());
-        const auto data = load (source);
+        auto data = load (source);
         if (! data) return fail ("Cannot read SFZ definition: " + source.string());
+        if(depth==0&&syntax.worldSyntaxRepair){
+            if(!repairWorldEntrySyntax(*data,syntax.worldSyntaxRepair))return fail("Reviewed World syntax repair no longer matches local source.");
+            doc.warnings.insert("WORLD2.5 review: exact entry-source syntax defect corrected in memory; original source unchanged.");
+        }
         if (data->size() > maxBytes - bytes) return fail ("SFZ definition exceeds size limit.");
         bytes += data->size(); active.insert (source);
         std::string clean;

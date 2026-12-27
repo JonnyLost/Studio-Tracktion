@@ -282,7 +282,7 @@ std::int64_t maximumOffsetStart(const Zone& zone) noexcept
 }
 bool validStartRange (const Zone& zone) noexcept
 {
-    if (zone.offsetController < -1 || zone.offsetController > 127
+    if (zone.offsetController < -1 || (zone.offsetController > 127 && zone.offsetController != 131)
         || (zone.offsetController < 0 && zone.offsetDepth != 0)
         || zone.offsetDefault < 0 || zone.offsetDefault > 127
         || zone.sourceOffsetDefault < 0 || zone.sourceOffsetDefault > 127) return false;
@@ -486,7 +486,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     {
         const auto& state = channels[static_cast<std::size_t>(channel)];
         const auto cc = static_cast<std::size_t>(zone.offsetController);
-        const int value = source == 0 && state.received.test(cc) ? state.cc[cc] : zone.offsetDefault;
+        const int value = zone.offsetController==131 ? velocity : (source == 0 && state.received.test(cc) ? state.cc[cc] : zone.offsetDefault);
         startFrame += static_cast<int>(std::int64_t(zone.offsetDepth) * value / 127);
     }
     if (!direct && zone.randomOffsetDepth != 0)

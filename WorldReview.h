@@ -112,7 +112,8 @@ inline void prepareWorldReview(Document& doc,int maxVoices)
     std::set<std::size_t> placeholders;
     for(std::size_t i=0;i<doc.regions.size();++i){
         const auto& o=doc.regions[i].ops;
-        if(!get(o,"sample").empty()||get(o,"lokey")!="128"||get(o,"hikey")!="128"||o.count("key"))continue;
+        if(!get(o,"sample").empty()||get(o,"lokey")!="128"||o.count("key"))continue;
+        if(get(o,"hikey")!="128"&&!(get(o,"hikey")=="127"&&get(o,"sw_label")=="Single Hits"))continue;
         const auto key=note(get(o,"sw_lolast")),high=note(get(o,"sw_hilast"));
         const auto lowDomain=note(get(o,"sw_lokey")),highDomain=note(get(o,"sw_hikey"));
         if(!key||!high||*key!=*high||!lowDomain||!highDomain||*key<*lowDomain||*key>*highDomain)continue;
@@ -128,6 +129,25 @@ inline void prepareWorldReview(Document& doc,int maxVoices)
             }
         }
     }
+    // These two authored groove templates contain empty timing-only regions,
+    // not sample references. No audio can be generated from them; exclude
+    // only group-zero no-choke entries with valid beat times, retaining
+    // other recorded regions in the same switch selection.
+    int emptyBeats=0;
+    for(std::size_t i=0;i<doc.regions.size();++i){
+        const auto& o=doc.regions[i].ops;const auto label=get(o,"sw_label");
+        if(label!="Hemiola Roll"&&label!="Triplet 1/8")continue;
+        if(!get(o,"sample").empty()||get(o,"group","0")!="0"||o.count("off_by")||o.count("count")
+           ||get(o,"trigger","attack")!="attack"||get(o,"lokey")!="0"||get(o,"hikey")!="127")continue;
+        const auto start=number(get(o,"delay_beats")),end=number(get(o,"stop_beats"));
+        if(!start||!end||*start<0||*end<=*start)continue;
+        const bool companion=std::any_of(doc.regions.begin(),doc.regions.end(),[&](const auto& r){
+            const auto& a=r.ops;return !get(a,"sample").empty()&&get(a,"sw_label")==label
+                &&get(a,"sw_lolast")==get(o,"sw_lolast")&&get(a,"sw_hilast")==get(o,"sw_hilast");
+        });
+        if(companion&&placeholders.insert(i).second)++emptyBeats;
+    }
+    if(emptyBeats)doc.warnings.insert("WORLD2.5 review: "+std::to_string(emptyBeats)+" sampleless timing-only groove placeholders excluded; recorded companion regions retained. Original automatic beat-pattern timing is not emulated.");
     for(auto i=placeholders.rbegin();i!=placeholders.rend();++i)
         doc.regions.erase(doc.regions.begin()+static_cast<std::ptrdiff_t>(*i));
     std::optional<int> global;

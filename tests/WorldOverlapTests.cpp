@@ -68,5 +68,33 @@ int main(){
     e.use(bank);e.midi(0x91,64,100);render();assert(l[200]>.1f&&r[200]==0);
     e.use(bank);e.midi(0x90,65,100);render();assert(r[200]==0);
     e.panic();e.use(bank);e.midi(0xB0,102,0);e.midi(0x90,60,100);render();assert(l[200]==0&&r[200]==0);
-    std::puts("World native note-overlap tests passed");
+    // Reviewed syntax repair preserves line count and refuses a different source.
+    std::string entry;for(int i=1;i<17;++i)entry+="\n";entry+=" set_cc01=99 // Expression\n";
+    assert(repairWorldEntrySyntax(entry,1)&&entry.find("<control>")!=std::string::npos);
+    assert(!repairWorldEntrySyntax(entry,1));
+    std::string junk;for(int i=1;i<=596;++i)junk+=(i==292||i==425||i==596)?"a\n":"\n";
+    assert(repairWorldEntrySyntax(junk,2)&&junk.find('a')==std::string::npos);
+    std::string effect;for(int i=1;i<59;++i)effect+="\n";effect+="<effect>\xcb\x99\n";
+    assert(repairWorldEntrySyntax(effect,3)&&effect.ends_with("<effect>\n"));
+    std::string doira;for(int i=1;i<=157;++i)doira+=i==46?"<global>\r\n":i==157?"sw_lokey=24  sw_hikey=36  sw_default=24\r\n":"\r\n";
+    assert(repairWorldEntrySyntax(doira,4)&&doira.find("<global> sw_lokey=24")!=std::string::npos);
+    std::string dense="<group> sample=x.wav\n";for(int i=0;i<8958;++i)dense+="<region> key=60\n";
+    auto loader=[&](const Path&)->std::optional<std::string>{return dense;};
+    assert(!Parser{}.parse("x.sfz",loader,9216).error.empty());
+    SourceSyntax syntax;syntax.worldDense=true;auto parsed=Parser{}.parse("x.sfz",loader,9216,false,{}, {},syntax);
+    assert(parsed.error.empty()&&parsed.regions.size()==8958);
+    Bank denseBank;denseBank.zones.resize(8958);denseBank.buildIndex();
+    Opcodes pan{{"pan_oncc10","150"},{"pan_curvecc10","1"},{"set_cc10","64"}};
+    bool rejected=false;try{(void)translateModulation({},pan);}catch(const std::exception&){rejected=true;}
+    assert(rejected&&translateModulation({},pan,false,false,false,false,true).program.active);
+    // Physical strike-velocity offsets, independent of MIDI CC array.
+    auto offsetSample=std::make_shared<Sample>();offsetSample->rate=48000;offsetSample->left.resize(4096,.2f);
+    for(int i=1024;i<4096;++i)offsetSample->left[i]=-.2f;
+    Zone offsetZone;offsetZone.sample=offsetSample;offsetZone.sfz.enabled=true;offsetZone.sfz.velocityTrack=0;
+    offsetZone.sfz.attack=offsetZone.sfz.decay=0;offsetZone.offsetController=131;offsetZone.offsetDepth=2048;
+    assert(validStartRange(offsetZone));offsetZone.offsetController=130;assert(!validStartRange(offsetZone));offsetZone.offsetController=131;
+    Bank offsetBank;offsetBank.settings.gainDb=0;offsetBank.zones.push_back(offsetZone);offsetBank.groups.push_back(Group{});
+    offsetBank.buildIndex();e.panic();e.use(offsetBank);e.midi(0x90,60,1);render();assert(l[200]>0);
+    e.panic();e.use(offsetBank);e.midi(0x90,60,127);render();assert(l[200]<0);
+    std::puts("World native overlap, syntax, capacity, pan and velocity-offset tests passed");
 }

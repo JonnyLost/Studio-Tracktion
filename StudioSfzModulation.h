@@ -72,7 +72,7 @@ inline bool appendIoCutoff(sampler::ModProgram& p,sampler::TimbreSpec& t,float b
     if(live)*live=true;
     return true;
 }
-inline ModTranslation translateModulation(const Document& d,const Opcodes& o,bool gos=false,bool ioReviewed=false,bool jabbReviewed=false,bool combReviewed=false){
+inline ModTranslation translateModulation(const Document& d,const Opcodes& o,bool gos=false,bool ioReviewed=false,bool jabbReviewed=false,bool combReviewed=false,bool worldReviewed=false){
     using namespace sampler;
     ModTranslation out;
     auto& p=out.program;
@@ -192,7 +192,10 @@ inline ModTranslation translateModulation(const Document& d,const Opcodes& o,boo
     }
     if(present("width")||std::any_of(o.begin(),o.end(),[](const auto& kv){return kv.first.starts_with("pan_oncc");})){
         t.panWidth=true;p.base[modPan]=float(value("pan",0,-100,100));p.base[modWidth]=float(value("width",100,0,200));
-        routes("pan",modPan,100);routes("width",modWidth,200);p.active=true;
+        const bool reviewedPan=worldReviewed&&number(get(o,"pan_oncc10"))==std::optional<double>(150)&&get(o,"pan_curvecc10")=="1"
+            &&std::count_if(o.begin(),o.end(),[](const auto& a){return a.first.starts_with("pan_oncc");})==1;
+        routes("pan",modPan,reviewedPan?150:100);
+        if(reviewedPan)out.warnings.insert("WORLD2.5: authored bipolar pan depth 150 retained; native stereo balance saturates at +/-100.");routes("width",modWidth,200);p.active=true;
         out.warnings.insert("Native stereo width and balance use linear mid/side and balance, not proprietary panning.");
     }
     const auto effects=sourceEffects(d);

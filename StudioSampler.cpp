@@ -22,7 +22,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 25;
+constexpr int version = 26;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -75,7 +75,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     const bool randomGates=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.randomLow!=0||e.mapping.randomHigh!=1;});
     const bool silentTriggers=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.silentTrigger;});
     const bool overlapGates=std::any_of(model.groups.begin(),model.groups.end(),[](const auto& g){return g.playback.noteOverlap>=0;});
-    xml.setAttribute ("version", overlapGates?25:silentTriggers?24:randomGates?23:expandedModulation?22:gateInitials?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool worldExpanded=model.zones.size()>8192||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.offsetController==131;});
+    xml.setAttribute ("version", worldExpanded?26:overlapGates?25:silentTriggers?24:randomGates?23:expandedModulation?22:gateInitials?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     xml.setAttribute ("name", model.name);
     xml.setAttribute ("preset", model.preset);
     xml.setAttribute ("dirty", model.dirty);
@@ -310,7 +311,7 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
             }
             continue;
         }
-        if (model.zones.size() >= (xml->getIntAttribute("version")>=14 ? maxZones : previousZoneCapacity))
+        if (model.zones.size() >= (xml->getIntAttribute("version")>=26 ? maxZones : xml->getIntAttribute("version")>=14 ? 8192 : previousZoneCapacity))
             return Result::fail ("Too many sample zones for this preset schema.");
         if (! child->hasTagName ("ZONE")) return Result::fail ("Invalid sample zone.");
         SampleZone entry;
@@ -489,7 +490,7 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
             const auto cc=sfz::integer(child->getStringAttribute("offsetController").toStdString());
             const auto depth=sfz::integer(child->getStringAttribute("offsetDepth").toStdString());
             const auto initial=sfz::integer(child->getStringAttribute("offsetDefault").toStdString());
-            if(xml->getIntAttribute("version")<14||!cc||*cc<0||*cc>127||!depth||!initial||*initial<0||*initial>127)
+            if(xml->getIntAttribute("version")<14||!cc||*cc<0||(*cc>127&&(*cc!=131||xml->getIntAttribute("version")<26))||!depth||!initial||*initial<0||*initial>127)
                 return Result::fail("Invalid trigger-time sample offset.");
             z.offsetController=*cc;z.offsetDepth=*depth;z.offsetDefault=*initial;
         }
@@ -1480,7 +1481,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 if(!key.starts_with("offset_oncc")&&!key.starts_with("offset_cc"))continue;
                 const auto cc=sfz::integer(key.substr(key.starts_with("offset_oncc")?11:9));
                 const auto depth=sfz::integer(value);
-                if(!cc||!depth||!((*cc>=0&&*cc<=127)||*cc==135||(*cc==260&&recovery->gpo5OffsetControl)))continue;
+                if(!cc||!depth||!((*cc>=0&&*cc<=127)||*cc==135||(*cc==131&&recovery->worldReviewed)||(*cc==260&&recovery->gpo5OffsetControl)))continue;
                 any=true;high+=std::max(0,*depth);
             }
             if(!any)continue;
@@ -1532,7 +1533,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             warn("GOS offset review: authored control offsets shift mapping and root together; explicit transpose remains independent. Confirm pitch and range against ARIA.");
         }
         sfz::ModTranslation modulation;
-        try{modulation=sfz::translateModulation(document,o,recovery&&recovery->gosExpression,recovery&&recovery->ioReviewedCutoff,recovery&&recovery->jabbReviewed,recovery&&recovery->combReviewed);}
+        try{modulation=sfz::translateModulation(document,o,recovery&&recovery->gosExpression,recovery&&recovery->ioReviewedCutoff,recovery&&recovery->jabbReviewed,recovery&&recovery->combReviewed,recovery&&recovery->worldReviewed);}
         catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
         for(const auto& message:modulation.warnings){warn(message);limitedHeader=true;}
         const bool mapOffsets=!recovery||recovery->controllerOffsets;
@@ -1560,7 +1561,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                     classifications[key]="native instrument Offset parameter (260), independent of MIDI";
                     continue;
                 }
-                if(!controller||*controller<0||*controller>127||!depth||offsetController>=0)
+                if(!controller||*controller<0||(*controller>127&&(!recovery||!recovery->worldReviewed||*controller!=131))||!depth||offsetController>=0)
                 {
                     std::string routes;
                     for(const auto& [route,depthValue]:o)
@@ -1570,7 +1571,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                     return Result::fail(String(prefix+"Unsupported sample offset route. Expected one MIDI CC, optional random source 135 and (GPO5 review only) one Offset parameter 260. Authored routes:"+routes));
                 }
                 offsetController=*controller;offsetDepth=*depth;
-                if(recovery)classifications[key]="trigger-time native sample offset";
+                if(recovery)classifications[key]=*controller==131?"native strike-velocity sample offset":"trigger-time native sample offset";
                 continue;
             }
             if(mapOffsets&&(key.starts_with("offset_curvecc")||key.starts_with("offset_stepcc")||key.starts_with("offset_smoothcc")))
@@ -1759,15 +1760,17 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                     if(release.approximate)limitedHeader=true;
                 }
             }catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
-            const float a=cc1.amplitudeMapped?1.f:number("amplitude",100,.1,2000)*.01f;
-            const bool silentChoke=recovery->jabbReviewed&&sfz::number(get("group_amplitude"))==std::optional<double>(0)
-                &&z.chokeGroup==3&&z.offBy==2&&trigger=="attack"&&get("off_mode")=="normal";
+            const bool worldSilent=recovery->worldReviewed&&sfz::number(get("amplitude"))==std::optional<double>(0)
+                &&z.chokeGroup==99&&trigger=="release_key";
+            const float a=cc1.amplitudeMapped||worldSilent?1.f:number("amplitude",100,.1,2000)*.01f;
+            const bool silentChoke=worldSilent||(recovery->jabbReviewed&&sfz::number(get("group_amplitude"))==std::optional<double>(0)
+                &&z.chokeGroup==3&&z.offBy==2&&trigger=="attack"&&get("off_mode")=="normal");
             const float groupA=silentChoke?1.f:number("group_amplitude",100,.1,2000)*.01f;
             z.silentTrigger=silentChoke;
             if(silentChoke){
                 limitedHeader=true;
-                warn("JABB zero-amplitude source choke is an event-only region: verified recording retained, no audible voice or quota consumed.");
-                classifications["group_amplitude"]="native silent choke event; source sample preserved for direct audition";
+                warn("Reviewed zero-amplitude source choke is an event-only region: verified recording retained, no audible voice or quota consumed.");
+                classifications[worldSilent?"amplitude":"group_amplitude"]="native silent choke event; source sample preserved for direct audition";
             }
             const float authored=z.gainDb+20.f*std::log10(a*groupA);
             z.gainDb=std::clamp(authored,-60.f,12.f);
@@ -1800,7 +1803,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             warnings.insert("GPO5 parameter 260 mapped to native instrument Offset control; source legato group gating retained. Exact ARIA envelope and portamento behavior require audition.");
             if(!has("set_cc260"))warnings.insert("Parameter 260 has no authored initial value in this region; review fallback 64/127 based on explicit GPO5 long-string controls. Change Offset in Build > Advanced.");
         }
-        if(offsetController>=0) z.offsetDefault=integer("set_cc"+std::to_string(offsetController),0,0,127);
+        if(offsetController==131) z.offsetDefault=0;
+        else if(offsetController>=0) z.offsetDefault=integer("set_cc"+std::to_string(offsetController),0,0,127);
         z.start = integer ("offset", 0, 0, std::numeric_limits<int>::max() - 2);
         if (has ("end")) z.end = integer ("end", 0, 0, std::numeric_limits<int>::max() - 2) + 1;
         const auto mode = sfz::lower (get ("loop_mode"));
