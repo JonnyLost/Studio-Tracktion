@@ -64,9 +64,14 @@ inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStand
         gos?"Orchestral Strings":io?"Instant Orchestra":jabb?"Jazz and Big Band 3":comb?"Concert and Marching Band 2":world?"World Instruments":ordered?"Personal Orchestra 5":"Personal Orchestra 4"))
         throw std::runtime_error("Bank product does not match the selected Standard profile.");
     strictStandard|=ordered;
-    auto define=[](const juce::XmlElement& child,sfz::MacroBindings& macros){
+    auto define=[world](const juce::XmlElement& child,sfz::MacroBindings& macros){
         auto key=child.getStringAttribute("name").toStdString();
         auto value=child.getStringAttribute("value").toStdString();
+        // WORLD Standard has two explicitly namespaced roll-control overrides.
+        // Only these audited names are normalized; no other slash-containing
+        // keys are accepted, and the existing per-element scope is retained.
+        if(world&&(key=="Standard/$rollOff"||key=="Standard/$rollOn"))
+            key=key.substr(std::string("Standard/").size());
         if(key.size()<2||key.size()>128||key.front()!='$'||!std::all_of(key.begin()+1,key.end(),sfz::ident)
            ||value.size()>8192||(!macros.count(key)&&macros.size()>=1024))throw std::runtime_error("Invalid bank macro.");
         macros[key]=std::move(value);

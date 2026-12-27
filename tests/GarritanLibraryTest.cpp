@@ -49,18 +49,29 @@ int runLibraryTest()
         if(!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="World Instruments">
 <Define name="$Air" value="$Banks/Standard/sample_dir"/>
 <Define name="$layout" value="first"/>
-<AriaProgram name="Standard/Winds/Africa/Example"><AriaElement path="first.sfz"/></AriaProgram>
+<Define name="$rollOff" value="24"/>
+<Define name="$rollOn" value="26"/>
+<AriaProgram name="Standard/Winds/Africa/Example"><AriaElement path="first.sfz"><Define name="Standard/$rollOff" value="36"/><Define name="Standard/$rollOn" value="38"/></AriaElement></AriaProgram>
 <Define name="$layout" value="second"/>
 <AriaProgram name="Standard/Percussion/Example"><AriaElement path="second.sfz"/></AriaProgram>
 </AriaBank>)xml"))return fail("WORLD2 bank fixture");
         const auto programs=recovery::readBank(bank,true,recovery::BankProfile::worldStandard);
         if(programs.size()!=2||programs[0].id!="Standard/Winds/Africa/Example"
-            ||programs[1].macros.at("$layout")!="second"||programs[0].macros.at("$Air")!="$Banks/Standard/sample_dir")
+            ||programs[1].macros.at("$layout")!="second"||programs[0].macros.at("$Air")!="$Banks/Standard/sample_dir"
+            ||programs[0].macros.at("$rollOff")!="36"||programs[0].macros.at("$rollOn")!="38"
+            ||programs[1].macros.at("$rollOff")!="24"||programs[1].macros.at("$rollOn")!="26"
+            ||programs[0].macros.count("Standard/$rollOff")!=0)
             return fail("WORLD2 ordered bank macros/identity");
         bool rejected=false;
         try{(void)recovery::readBank(bank,true,recovery::BankProfile::combStandard);}
         catch(const std::runtime_error&){rejected=true;}
         if(!rejected)return fail("WORLD2 wrong bank profile accepted");
+        const auto invalid=bank.loadFileAsString().replace("Standard/$rollOff","Standard/$unknown");
+        if(!bank.replaceWithText(invalid))return fail("WORLD2.1 invalid namespace fixture");
+        rejected=false;
+        try{(void)recovery::readBank(bank,true,recovery::BankProfile::worldStandard);}
+        catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)return fail("WORLD2.1 unknown namespaced macro accepted");
     }
     // COMB2: ordered Standard identities are names, not duplicate numeric IDs.
     {
