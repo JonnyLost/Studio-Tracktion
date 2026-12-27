@@ -2127,6 +2127,26 @@ int runLibraryTest()
            ||em.settings.pedalMode!=sampler::PedalMode::sustain)
             return fail("CC1 gain and CC64 pedal-mode serialization; unaffected Celesta");
     }
+    {
+        // HARPS2 names lack a Standard/ hierarchy; only the Harps profile accepts them.
+        const auto bank=sandbox.getChildFile("Synthetic Harps.bank.xml");
+        if(!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Harps">
+          <Define name="$sample_dir" value="$Banks/Standard/sample_dir"/>
+          <Define name="$DIR" value="$Banks/Standard/sample_dir"/>
+          <AriaProgram name="01 Harp/01 Sustain"><AriaElement path="../../Instruments/Sustain.sfz"/></AriaProgram>
+        </AriaBank>)xml"))return fail("HARPS bank fixture");
+        const auto entries=recovery::readBank(bank,true,recovery::BankProfile::harpsStandard);
+        if(entries.size()!=1||entries.front().name!="01 Harp/01 Sustain"
+          ||entries.front().macros.at("$DIR")!="$Banks/Standard/sample_dir")
+            return fail("HARPS bank profile and macro scope");
+        bool rejected=false;
+        try{(void)recovery::readBank(bank,true,recovery::BankProfile::legacy);}catch(const std::exception&){rejected=true;}
+        if(!rejected)return fail("HARPS must not change legacy bank profile rules");
+        std::atomic<bool> cancelled{false};StringArray hashes;rejected=false;
+        try{(void)nativegpo::readHarpsReport(File(),JSON::parse(R"json({"operation":"convert","cancelled":false,"library_profile":"HARPS","recordings":[]})json"),cancelled,hashes);}
+        catch(const std::exception&){rejected=true;}
+        if(!rejected||!hashes.isEmpty())return fail("Incomplete HARPS receipt must be rejected");
+    }
     std::puts ("Garritan read-only inventory, sampler conversion, MIDI and memory sharing passed.");
     return 0;
 }
