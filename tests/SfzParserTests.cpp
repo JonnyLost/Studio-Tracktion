@@ -231,6 +231,34 @@ lfo07_wave=-1 lfo07_freq=.02 lfo07_eq1freq_oncc23=195000
     ModProgram old;old.active=true;old.base[modPitch]=12;
     const auto oldCodec=encodeMod(old);
     if(!oldCodec.starts_with("1 ")||!decodeMod(oldCodec,decoded)||encodeMod(decoded)!=oldCodec||hasTimbreMod(decoded))return 1;
+    // JABB3: five concurrent LFOs and three flexible envelopes, including
+    // CC feedback into the added slots, must survive codec round trip.
+    Opcodes dense;
+    for(int i=6;i<=10;++i){
+        const auto pre="lfo"+(i<10?std::string("0"):std::string())+std::to_string(i)+"_";
+        dense[pre+"wave"]="1";dense[pre+"freq"]="5";dense[pre+"pitch"]="10";
+    }
+    dense["lfo10_volume_oncc18"]="3";
+    for(int i=7;i<=9;++i){
+        const auto pre="eg0"+std::to_string(i)+"_";
+        dense[pre+"level0"]="0";dense[pre+"level1"]="1";dense[pre+"time1"]=".02";
+        dense[pre+"amplitude"]="25";
+    }
+    dense["eg09_pitch_oncc140"]="100";
+    const auto expanded=translateModulation(Document{},dense);
+    const auto expandedCodec=encodeMod(expanded.program);
+    if(!expanded.program.lfos[4].enabled||expanded.program.egs[2].count!=2
+       ||!expandedCodec.starts_with("3 ")||!decodeMod(expandedCodec,decoded)
+       ||encodeMod(decoded)!=expandedCodec||decoded.routes[0].target!=lfoParam(4,2))return 1;
+    if(decoded.routes[1].target!=egParam(2,8)||decoded.routes[1].source!=140)return 1;
+    // The old on-disk EQ and envelope indices remain unchanged for v1/v2.
+    static_assert(legacyEgBase==19&&legacyTimbreBase==39&&legacyTimbreLfoBase==54&&legacyParamCount==69);
+    static_assert(legacyToCurrent(37)==egParam(1,8)&&legacyToCurrent(65)==eqLfoParam(3,2));
+    if(!decodeMod(newCodec,decoded)||decoded.base[eqParam(0,0)]!=3000||decoded.base[eqLfoParam(0,0)]!=0)return 1;
+    dense["lfo11_freq"]="5";dense["lfo11_pitch"]="10";
+    rejected=false;try{(void)translateModulation(Document{},dense);}catch(const std::exception&){rejected=true;}
+    if(!rejected)return 1;
+    std::puts("JABB3: expanded independent modulation slots, strict cap and legacy codec passed.");
     Opcodes staticFilter{{"fil_type","lpf_1p"},{"cutoff","1200"},{"resonance","0"}};
     const auto legacyFilter=translateModulation(d,staticFilter);
     if(legacyFilter.legacyLowpassHz!=1200||legacyFilter.timbre.lowpass!=0)return 1;
@@ -256,6 +284,34 @@ lfo07_wave=-1 lfo07_freq=.02 lfo07_eq1freq_oncc23=195000
         if(!advanced.error.empty()||advanced.regions.size()!=1
             ||get(advanced.regions[0].ops,"sample")!="Prefix_file.audio")return 1;
         if(parser.parse(entry,loader,8192,true,resolver).error.empty())return 1;
+    }
+    {
+        Opcodes o{{"lorand","0.333333"},{"hirand","0.666666"}};
+        const auto bounds=jabbRandomGate(o);
+        assert(std::abs(bounds.first-.333333)<1e-9&&std::abs(bounds.second-.666667)<1e-9);
+        assert(jabbChokeOpcode("off_mode","fast")&&jabbChokeOpcode("off_mode","normal")&&!jabbChokeOpcode("off_mode","bad"));
+        assert(!timedChokeOpcode("off_mode","fast"));
+        Opcodes amp{{"amplitude_oncc1","127"}};
+        assert(cc1Gain(d,amp,false,false,false,true).gain[127]>2);
+        bool rejected=false;try{cc1Gain(d,amp,false);}catch(...){rejected=true;}assert(rejected);
+        Opcodes wide{{"eq3_gain","25.142"},{"eq2_freq_oncc27","52340.2"},{"amplitude_oncc129","500"}};
+        auto mod=translateModulation(d,wide,false,false,true);
+        assert(mod.program.active&&mod.consumed.count("eq3_gain")&&mod.consumed.count("eq2_freq_oncc27")&&mod.consumed.count("amplitude_oncc129"));
+        rejected=false;try{translateModulation(d,wide);}catch(...){rejected=true;}assert(rejected);
+        rejected=false;try{jabbRandomGate({{"lorand","0.9"},{"hirand","0.1"}});}catch(...){rejected=true;}assert(rejected);
+    }
+    {
+        Document combo,donor;
+        for(int id:{9,10}){
+            auto& c=donor.curves[id];c["curve_index"]=std::to_string(id);
+            for(int i=0;i<128;++i)c["v"+std::to_string(i)]=std::to_string(double(i)/127);
+        }
+        Opcodes region{{"sample","fixture.wav"},{"ampeg_attack_curvecc131","10"},{"eg06_level1_curvecc131","9"}};
+        for(int i=0;i<28;++i){combo.regions.push_back({region,0});donor.regions.push_back({region,0});}
+        auto bad=combo;bad.regions[0].ops["sample"]="unmatched.wav";
+        bool rejected=false;try{repairJabbAccordionCurves(bad,donor);}catch(...){rejected=true;}assert(rejected);
+        repairJabbAccordionCurves(combo,donor);
+        assert(combo.curves.at(9)==donor.curves.at(9)&&combo.curves.at(10)==donor.curves.at(10));
     }
     std::puts ("SFZ parser: inheritance, includes, macros, spaces, MIDI notes, aliases and malformed input passed.");
 }

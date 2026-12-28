@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "GarritanRecovery.h"
+#include "WorldReview.h"
+#include "HarpsReview.h"
 
 namespace studio::nativegpo
 {
@@ -101,6 +103,62 @@ inline var conversionDocument(const File& file){
 inline Recordings readReport(const File& file,bool* gpo5=nullptr){
     return readReportDocument(conversionDocument(file),gpo5);
 }
+// HARPS2: only the complete, separately verified stereo PCM inventory.
+inline Recordings readHarpsReport(const File& file,const var& doc,const std::atomic<bool>& cancelled,
+                                   StringArray& receiptHashes){
+    require(doc.getProperty("library_profile",{}).toString()=="HARPS","Choose the complete HARPS conversion JSON.");
+    auto out=readReportDocument(doc);
+    require(out.size()==1124,"HARPS2 requires 1124 converted recordings.");
+    std::map<String,var> original;
+    int depth24=0,depth16=0;
+    const auto inventory=doc.getProperty("recordings",{});
+    for(const auto& row:*inventory.getArray()){
+        auto k=key(sfz::path(row.getProperty("source",{}).toString().toStdString()));
+        const auto& rec=out.at(k);
+        require(rec.pcm.rate==44100&&rec.pcm.channels==2
+            &&row.getProperty("byte_order",{}).toString()=="little"
+            &&row.getProperty("approval_evidence",{}).toString().isNotEmpty()
+            &&((rec.pcm.bits==24&&k.endsWith("0002182c.audio"))
+               ||(rec.pcm.bits==16&&k.endsWith("0002102c.audio"))),
+            "HARPS stereo PCM format or approval mismatch.");
+        if(rec.pcm.bits==24)++depth24;else ++depth16;
+        original.emplace(k,row);
+    }
+    require(depth24==914&&depth16==210,"Unexpected HARPS recording depth counts.");
+    const auto hash=recovery::checksum(file,cancelled);
+    const auto directory=canonicalDirectory(file.getParentDirectory());
+    auto files=directory.findChildFiles(File::findFiles,false,"Studio Sample Verification*.json");
+    require(files.size()<=2500,"Too many HARPS verification receipts.");
+    String verifiedHash;
+    for(const auto& receipt:files){
+        require(!cancelled.load()&&safeFile(directory,receipt),"Cancelled or unsafe HARPS receipt.");
+        const auto receiptHash=recovery::checksum(receipt,cancelled);
+        auto v=conversionDocument(receipt);
+        require(recovery::checksum(receipt,cancelled)==receiptHash,"HARPS receipt changed during read.");
+        if(!v.getProperty("conversion_report_sha256",{}).toString().equalsIgnoreCase(hash))continue;
+        require(v.getProperty("operation",{}).toString()=="verify"
+            &&v.getProperty("complete",{}).isBool()&&bool(v.getProperty("complete",{}))
+            &&v.getProperty("cancelled",{}).isBool()&&!bool(v.getProperty("cancelled",{}))
+            &&v.getProperty("expected",{}).toString()=="1124"
+            &&v.getProperty("verified",{}).toString()=="1124"
+            &&v.getProperty("unverified",{}).toString()=="0"
+            &&v.getProperty("outside_batch",{}).toString()=="0","Incomplete HARPS verification receipt.");
+        auto rows=v.getProperty("recordings",{});auto* a=rows.getArray();
+        require(a&&a->size()==1124,"HARPS verification inventory differs.");
+        std::set<String> seen;
+        for(const auto& row:*a){
+            auto k=key(sfz::path(row.getProperty("source",{}).toString().toStdString()));
+            auto it=original.find(k);
+            require(it!=original.end()&&seen.insert(k).second&&row.getProperty("status",{}).toString()=="verified","Invalid HARPS verification entry.");
+            for(auto field:{"source","output","source_sha256","wav_sha256"})
+                require(row.getProperty(field,{}).toString().equalsIgnoreCase(it->second.getProperty(field,{}).toString()),"HARPS verification fingerprint mismatch.");
+        }
+        if(verifiedHash.isEmpty())verifiedHash=receiptHash;
+    }
+    require(verifiedHash.isNotEmpty(),"Keep the matching HARPS verification JSON beside the full conversion JSON.");
+    receiptHashes.add(hash);receiptHashes.add(verifiedHash);
+    return out;
+}
 // IO3: use the owner's full inventory plus separately approved individual
 // conversions. Do not accept a partial batch or silently replace a good row.
 inline Recordings readIoReport(const File& file,const var& main,const std::atomic<bool>& cancelled,
@@ -174,6 +232,297 @@ inline Recordings readIoReport(const File& file,const var& main,const std::atomi
     document.getDynamicObject()->setProperty("recordings",var(merged));
     return readReportDocument(document);
 }
+// JABB2 reconciles complete batch receipts and recording-specific approvals.
+inline Recordings readJabbReport(const File& file,const var& main,const std::atomic<bool>& cancelled,
+                                StringArray& hashes,int expected=5707){
+    const auto valid=[](const var& v){return v.isObject()&&v.getProperty("operation",{}).toString()=="convert"
+        &&v.getProperty("library_profile",{}).toString()=="JABB"
+        &&v.getProperty("cancelled",{}).isBool()&&!bool(v.getProperty("cancelled",{}));};
+    require(valid(main),"Select a completed JABB full conversion report.");
+    const auto list=main.getProperty("recordings",{});const auto* rows=list.getArray();
+    require(rows&&rows->size()==expected,"JABB2 requires the full 5707-recording inventory.");
+    const auto root=main.getProperty("source_root",{}).toString(), dest=main.getProperty("destination_root",{}).toString();
+    require(root.isNotEmpty()&&dest.isNotEmpty(),"Missing JABB batch roots.");
+    const auto sourceKey=[](const var& row){
+        const auto source=sfz::path(row.getProperty("source",{}).toString().toStdString());
+        require(safeRelative(source),"Unsafe JABB recording path.");return key(source);
+    };
+    std::map<String,var> inventory,ready;
+    for(const auto& row:*rows)require(inventory.emplace(sourceKey(row),row).second,"Duplicate JABB inventory path.");
+    auto accept=[&](var row,bool individual){
+        auto k=sourceKey(row);
+        if(individual){
+            require(row.getProperty("approval_scope",{}).toString()=="individual recording"
+                &&row.getProperty("approval_evidence",{}).toString().isNotEmpty(),"Missing JABB individual approval.");
+            // Seven reviewed short clicks were converted with Basses as source root.
+            for(int n:{4,25,29,30,34,37,43}){
+                const auto name=String("bsclick ")+String(n)+"_0001102c.audio";
+                if(k==name&&inventory.count("basses/"+name)){
+                    auto output=row.getProperty("output",{}).toString();
+                    require(output.equalsIgnoreCase(String("bsclick ")+String(n)+"_0001102c.wav"),"Unexpected short-click output path.");
+                    row=row.clone();
+                    row.getDynamicObject()->setProperty("source","Basses/"+row.getProperty("source",{}).toString());
+                    row.getDynamicObject()->setProperty("output","Basses/"+output);
+                    k=sourceKey(row);break;
+                }
+            }
+        }
+        require(inventory.count(k)!=0,"JABB receipt source absent from inventory.");
+        require(inventory.at(k).getProperty("output",{}).toString().equalsIgnoreCase(row.getProperty("output",{}).toString()),"JABB output differs from inventory.");
+        const auto status=row.getProperty("status",{}).toString();
+        if(!individual&&(status=="outside_batch"||status=="skipped"))return;
+        require(status=="converted"||status=="reused","Incomplete JABB recording receipt.");
+        const bool stereo=k.endsWith("0002102c.audio");
+        require(stereo||k.endsWith("0001102c.audio"),"Unknown JABB family.");
+        require(row.getProperty("bits",{}).toString()=="16"&&row.getProperty("channels",{}).toString()==(stereo?"2":"1")
+            &&row.getProperty("rate",{}).toString()=="44100"&&row.getProperty("byte_order",{}).toString()=="little","JABB layout differs from audited family.");
+        auto [it,inserted]=ready.emplace(k,row);
+        if(!inserted)for(const auto* field:{"output","source_sha256","wav_sha256","bits","channels","rate","frames","byte_order"})
+            require(it->second.getProperty(field,{}).toString().equalsIgnoreCase(row.getProperty(field,{}).toString()),"Conflicting JABB receipts.");
+    };
+    for(const auto& row:*rows)accept(row,false);
+    const auto directory=canonicalDirectory(file.getParentDirectory());
+    auto files=directory.findChildFiles(File::findFiles,false,"Studio Sample*Conversion*.json");
+    require(files.size()<=2500,"Too many JABB receipts.");
+    for(const auto& receipt:files){
+        // Directory enumeration uses a canonical root; the selected path may
+        // use macOS /var rather than /private/var or a differently spelled parent.
+        if(receipt==directory.getChildFile(file.getFileName()))continue;
+        require(!cancelled.load(),"Cancelled.");
+        require(safeFile(directory,receipt),"Unsafe JABB receipt.");
+        const auto hash=recovery::checksum(receipt,cancelled);
+        const auto v=conversionDocument(receipt);if(!valid(v))continue;
+        const auto a=v.getProperty("recordings",{});const auto* batch=a.getArray();
+        require(batch!=nullptr,"Invalid JABB receipt.");
+        if(receipt.getFileName().startsWith("Studio Sample Individual Conversion")){
+            require(batch->size()==1,"Expected one JABB individual recording.");accept(batch->getReference(0),true);
+        }else{
+            require(batch->size()==expected&&v.getProperty("source_root",{}).toString()==root
+                &&v.getProperty("destination_root",{}).toString()==dest,"JABB batch inventory or roots differ.");
+            std::set<String> seen;
+            for(const auto& row:*batch){require(seen.insert(sourceKey(row)).second,"Duplicate JABB batch recording.");accept(row,false);}
+        }
+        require(recovery::checksum(receipt,cancelled)==hash,"JABB receipt changed during read.");
+        hashes.addIfNotAlreadyThere(hash);
+    }
+    require(ready.size()==inventory.size(),"JABB2 requires both full conversion batches and every missing individual receipt beside the selected JSON.");
+    Array<var> merged;for(const auto& [k,row]:ready)merged.add(row);
+    auto document=var(new DynamicObject());document.getDynamicObject()->setProperty("operation","convert");
+    document.getDynamicObject()->setProperty("cancelled",false);document.getDynamicObject()->setProperty("recordings",var(merged));
+    return readReportDocument(document);
+}
+// COMB2: merge only locally verified complete inventory batches. Verification
+// fingerprints bind the conversion bytes, and each verified row binds both
+// sample hashes. Actual WAV bytes are checked again by verifyRecording.
+inline Recordings readCombReport(const File& file,const var& main,const std::atomic<bool>& cancelled,
+                                StringArray& hashes,int expected=2575){
+    const auto valid=[](const var& v){return v.isObject()&&v.getProperty("operation",{}).toString()=="convert"
+        &&v.getProperty("library_profile",{}).toString()=="COMB"
+        &&v.getProperty("cancelled",{}).isBool()&&!bool(v.getProperty("cancelled",{}));};
+    require(valid(main),"Select a completed COMB conversion report.");
+    const auto root=main.getProperty("source_root",{}).toString(),dest=main.getProperty("destination_root",{}).toString();
+    require(root.isNotEmpty()&&dest.isNotEmpty(),"Missing COMB batch roots.");
+    const auto sourceKey=[](const var& row){
+        auto source=sfz::path(row.getProperty("source",{}).toString().toStdString());
+        require(safeRelative(source),"Unsafe COMB source path.");return key(source);
+    };
+    const auto inventory=[&](const var& doc){
+        const auto rows=doc.getProperty("recordings",{});const auto* list=rows.getArray();
+        require(list&&list->size()==expected,"COMB2 requires the full recording inventory.");
+        std::map<String,var> map;
+        for(const auto& row:*list)require(map.emplace(sourceKey(row),row).second,"Duplicate COMB recording.");
+        return map;
+    };
+    const auto original=inventory(main);
+    const auto directory=canonicalDirectory(file.getParentDirectory());
+    const auto selected=directory.getChildFile(file.getFileName());
+    const auto selectedHash=recovery::checksum(selected,cancelled);
+    std::map<String,std::pair<File,var>> batches,checks;
+    batches.emplace(selectedHash,std::make_pair(selected,main));
+    auto files=directory.findChildFiles(File::findFiles,false,"Studio Sample*.json");
+    require(files.size()<=2500,"Too many COMB receipts.");
+    for(const auto& receipt:files){
+        if(receipt==selected)continue;
+        require(!cancelled.load()&&safeFile(directory,receipt),"Cancelled or unsafe COMB receipt.");
+        if(!receipt.getFileName().startsWith("Studio Sample Conversion")
+           &&!receipt.getFileName().startsWith("Studio Sample Verification"))continue;
+        const auto hash=recovery::checksum(receipt,cancelled);const auto v=conversionDocument(receipt);
+        require(recovery::checksum(receipt,cancelled)==hash,"COMB receipt changed during read.");
+        if(valid(v)&&v.getProperty("source_root",{}).toString()==root&&v.getProperty("destination_root",{}).toString()==dest)
+            batches.emplace(hash,std::make_pair(receipt,v));
+        else if(v.getProperty("operation",{}).toString()=="verify"
+            &&v.getProperty("cancelled",{}).isBool()&&!bool(v.getProperty("cancelled",{})))
+            checks.emplace(hash,std::make_pair(receipt,v));
+    }
+    std::map<String,var> ready;
+    bool selectedVerified=false;
+    for(const auto& [checkHash,check]:checks){
+        const auto& verify=check.second;
+        const auto fingerprint=verify.getProperty("conversion_report_sha256",{}).toString();
+        const auto found=batches.find(fingerprint);
+        if(found==batches.end())continue;
+        const auto& conversion=found->second;
+        const auto batch=inventory(conversion.second),review=inventory(verify);
+        require(batch.size()==original.size(),"COMB batch inventory differs.");
+        int verified=0;
+        for(const auto& [k,row]:batch){
+            const auto old=original.find(k),vr=review.find(k);
+            require(old!=original.end()&&vr!=review.end()
+                &&old->second.getProperty("output",{}).toString().equalsIgnoreCase(row.getProperty("output",{}).toString()),
+                "COMB inventory differs across reports.");
+            const auto status=row.getProperty("status",{}).toString();
+            const auto& evidence=vr->second;
+            if(status=="outside_batch"){
+                require(evidence.getProperty("status",{}).toString()=="outside_batch","COMB outside-batch verification mismatch.");
+                continue;
+            }
+            require((status=="converted"||status=="reused")&&evidence.getProperty("status",{}).toString()=="verified",
+                "COMB batch contains an unverified recording.");
+            const bool stereo=k.endsWith("0002102c.audio");
+            require(stereo||k.endsWith("0001102c.audio"),"Unknown COMB family.");
+            require(row.getProperty("bits",{}).toString()=="16"&&row.getProperty("channels",{}).toString()==(stereo?"2":"1")
+                &&row.getProperty("rate",{}).toString()=="44100"&&row.getProperty("byte_order",{}).toString()=="little"
+                &&row.getProperty("approval_evidence",{}).toString().isNotEmpty(),"COMB recording layout or approval differs.");
+            for(const auto* field:{"output","source_sha256","wav_sha256"})
+                require(row.getProperty(field,{}).toString().equalsIgnoreCase(evidence.getProperty(field,{}).toString()),
+                    "COMB conversion/verification fingerprint mismatch.");
+            const auto [it,inserted]=ready.emplace(k,row);
+            if(!inserted)for(const auto* field:{"output","source_sha256","wav_sha256","bits","channels","rate","frames","byte_order"})
+                require(it->second.getProperty(field,{}).toString().equalsIgnoreCase(row.getProperty(field,{}).toString()),
+                    "Conflicting COMB verified receipts.");
+            ++verified;
+        }
+        require(verify.getProperty("verified",{}).toString()==String(verified)&&verified>0
+            &&verify.getProperty("unverified",{}).toString()=="0","COMB verification totals differ.");
+        require(recovery::checksum(conversion.first,cancelled)==fingerprint
+            &&recovery::checksum(check.first,cancelled)==checkHash,"COMB receipt changed during reconciliation.");
+        hashes.addIfNotAlreadyThere(fingerprint);hashes.addIfNotAlreadyThere(checkHash);
+        if(fingerprint==selectedHash)selectedVerified=true;
+    }
+    require(selectedVerified&&ready.size()==original.size(),"COMB2 requires both conversion reports and their matching verification reports together.");
+    Array<var> merged;for(const auto& [k,row]:ready)merged.add(row);
+    auto doc=var(new DynamicObject());doc.getDynamicObject()->setProperty("operation","convert");
+    doc.getDynamicObject()->setProperty("cancelled",false);doc.getDynamicObject()->setProperty("recordings",var(merged));
+    return readReportDocument(doc);
+}
+
+// WORLD2 reconciles the owner's full inventory, verified exception batch and
+// five individually approved recordings. Only the documented 4-byte source
+// is allowed to remain missing. No synthetic or substituted audio.
+inline Recordings readWorldReport(const File& file,const var& main,const std::atomic<bool>& cancelled,
+                                 StringArray& hashes){
+    const auto valid=[](const var& v){return v.isObject()&&v.getProperty("operation",{}).toString()=="convert"
+        &&v.getProperty("library_profile",{}).toString()=="WORLD"
+        &&v.getProperty("cancelled",{}).isBool()&&!bool(v.getProperty("cancelled",{}));};
+    const auto sourceKey=[](const var& row){
+        auto p=sfz::path(row.getProperty("source",{}).toString().toStdString());
+        require(safeRelative(p),"Unsafe WORLD source path.");return key(p);
+    };
+    const auto inventory=[&](const var& doc,int count){
+        const auto rows=doc.getProperty("recordings",{});const auto* a=rows.getArray();
+        require(a&&a->size()==count,"Wrong WORLD recording inventory size.");
+        std::map<String,var> out;
+        for(const auto& row:*a)require(out.emplace(sourceKey(row),row).second,"Duplicate WORLD recording.");
+        return out;
+    };
+    require(valid(main),"Choose the full WORLD conversion JSON.");
+    const auto root=main.getProperty("source_root",{}).toString(),dest=main.getProperty("destination_root",{}).toString();
+    require(root.isNotEmpty()&&dest.isNotEmpty(),"WORLD conversion roots missing.");
+    const auto original=inventory(main,5947);
+    const auto directory=canonicalDirectory(file.getParentDirectory());
+    const auto selectedHash=recovery::checksum(file,cancelled);
+    std::map<String,var> checks,batches,individuals;
+    auto files=directory.findChildFiles(File::findFiles,false,"Studio Sample*.json");
+    require(files.size()<=2500,"Too many WORLD receipts.");
+    for(const auto& receipt:files){
+        if(receipt==file)continue;
+        if(!receipt.getFileName().startsWith("Studio Sample Conversion")
+           &&!receipt.getFileName().startsWith("Studio Sample Verification")
+           &&!receipt.getFileName().startsWith("Studio Sample Individual Conversion"))continue;
+        require(!cancelled.load()&&safeFile(directory,receipt),"Cancelled or unsafe WORLD receipt.");
+        const auto hash=recovery::checksum(receipt,cancelled);const auto v=conversionDocument(receipt);
+        require(recovery::checksum(receipt,cancelled)==hash,"WORLD receipt changed during read.");
+        if(v.getProperty("operation",{}).toString()=="verify"&&v.getProperty("cancelled",{}).isBool()
+            &&!bool(v.getProperty("cancelled",{})))checks.emplace(hash,v);
+        if(!valid(v))continue;
+        if(v.getProperty("report_type",{}).toString()=="World percussion exception batch"
+            &&v.getProperty("source_root",{}).toString()==root&&v.getProperty("destination_root",{}).toString()==dest)
+            batches.emplace(hash,v);
+        if(receipt.getFileName().startsWith("Studio Sample Individual Conversion"))individuals.emplace(hash,v);
+    }
+    std::map<String,var> ready;
+    std::set<String> skipped;
+    const auto add=[&](const String& k,const var& row){
+        const bool stereo=k.endsWith("0002102c.audio");
+        require(stereo||k.endsWith("0001102c.audio"),"Unknown WORLD sample family.");
+        require(row.getProperty("bits",{}).toString()=="16"&&row.getProperty("channels",{}).toString()==(stereo?"2":"1")
+            &&row.getProperty("rate",{}).toString()=="44100"&&row.getProperty("byte_order",{}).toString()=="little"
+            &&row.getProperty("approval_evidence",{}).toString().isNotEmpty(),"WORLD recording layout or approval mismatch.");
+        const auto status=row.getProperty("status",{}).toString();
+        require(status=="converted"||status=="reused","WORLD recording was not converted.");
+        require(ready.emplace(k,row).second,"Overlapping WORLD receipts.");
+    };
+    const auto verify=[&](const String& hash,const std::map<String,var>& conversion,int good,int bad){
+        for(const auto& [checkHash,doc]:checks){
+            if(doc.getProperty("conversion_report_sha256",{}).toString()!=hash)continue;
+            const auto rows=doc.getProperty("recordings",{});const auto* a=rows.getArray();
+            require(a&&a->size()==good+bad&&doc.getProperty("verified",{}).toString()==String(good)
+                &&doc.getProperty("unverified",{}).toString()==String(bad)
+                &&doc.getProperty("expected",{}).toString()==String(good+bad)
+                &&doc.getProperty("outside_batch",{}).toString()=="0","WORLD verification totals differ.");
+            std::set<String> seen;int failures=0;
+            for(const auto& row:*a){
+                if(row.getProperty("status",{}).toString()=="unverified"){++failures;continue;}
+                require(row.getProperty("status",{}).toString()=="verified","Unexpected WORLD verification status.");
+                const auto k=sourceKey(row);const auto it=conversion.find(k);
+                require(it!=conversion.end()&&seen.insert(k).second,"Unexpected or duplicate WORLD verified recording.");
+                require(it->second.getProperty("status",{}).toString()=="converted"||it->second.getProperty("status",{}).toString()=="reused","WORLD verification matched a skipped row.");
+                for(const auto* field:{"output","source_sha256","wav_sha256"})
+                    require(row.getProperty(field,{}).toString().equalsIgnoreCase(it->second.getProperty(field,{}).toString()),"WORLD verification fingerprint mismatch.");
+            }
+            require(int(seen.size())==good&&failures==bad,"WORLD verified inventory differs.");
+            hashes.addIfNotAlreadyThere(hash);hashes.addIfNotAlreadyThere(checkHash);
+            return true;
+        }
+        return false;
+    };
+    require(verify(selectedHash,original,5914,33),"Missing matching full WORLD verification JSON.");
+    for(const auto& [k,row]:original){
+        if(row.getProperty("status",{}).toString()=="skipped")skipped.insert(k);
+        else add(k,row);
+    }
+    require(ready.size()==5914&&skipped.size()==33,"Unexpected WORLD main conversion totals.");
+    bool batchFound=false;
+    for(const auto& [hash,doc]:batches){
+        const auto rows=inventory(doc,27);
+        if(!verify(hash,rows,27,0))continue;
+        require(!batchFound,"Conflicting WORLD exception batches.");
+        for(const auto& [k,row]:rows){
+            require(skipped.count(k)&&k.startsWith("percussion/")&&k.endsWith("0002102c.audio")
+                &&row.getProperty("approval_scope",{}).toString()=="World percussion exception batch","Unexpected WORLD exception recording.");
+            add(k,row);
+        }
+        batchFound=true;
+    }
+    require(batchFound,"Missing verified WORLD percussion exception batch.");
+    const std::set<String> wanted={"percussion/egg shaker shake 1_0001102c.audio","percussion/egg shaker1_0001102c.audio",
+        "percussion/egg shaker4_0001102c.audio","percussion/maraccashimultishake1_0001102c.audio","percussion/maraccashishake1_0001102c.audio"};
+    for(const auto& [hash,doc]:individuals){
+        auto rows=inventory(doc,1);
+        const auto& [k,row]=*rows.begin();
+        if(!wanted.count(k))continue;
+        require(skipped.count(k)&&row.getProperty("approval_scope",{}).toString()=="individual recording","Unexpected WORLD individual recording.");
+        add(k,row);hashes.addIfNotAlreadyThere(hash);
+    }
+    for(const auto& k:wanted)require(ready.count(k)!=0,"Missing WORLD individual conversion receipt.");
+    require(ready.size()==5946&&original.count("percussion/207 tbtnbowl_0002102c.audio")
+        &&!ready.count("percussion/207 tbtnbowl_0002102c.audio"),"WORLD inventory does not reconcile to the single documented missing recording.");
+    Array<var> merged;for(const auto& [k,row]:ready)merged.add(row);
+    auto doc=var(new DynamicObject());doc.getDynamicObject()->setProperty("operation","convert");
+    doc.getDynamicObject()->setProperty("cancelled",false);doc.getDynamicObject()->setProperty("recordings",var(merged));
+    return readReportDocument(doc);
+}
+
 struct Verified { File file; int64 bytes=0; Time time; };
 inline Verified verifyRecording(const File& root,const Recording& rec,const std::atomic<bool>& cancelled){
     const auto file=child(root,rec.output);
@@ -429,17 +778,17 @@ inline Result prepareReviewedConcertD(sfz::Document& d,int layers=9)
     }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
 }
 struct Program { File bank,definition; recovery::BankProgram entry; String bankHash,problem; };
-inline std::vector<Program> programs(const File& root,const std::atomic<bool>& cancelled,int& bankCount,bool gpo5=false,bool gos=false,bool io=false){
+inline std::vector<Program> programs(const File& root,const std::atomic<bool>& cancelled,int& bankCount,bool gpo5=false,bool gos=false,bool io=false,bool jabb=false,bool comb=false,bool world=false,bool harps=false){
     const auto definitions=canonicalDirectory(root.getChildFile("Instruments"));
-    const auto banks=canonicalDirectory(root.getChildFile("Banks").getChildFile("Standard"));
+    const auto banks=canonicalDirectory(root.getChildFile("Banks").getChildFile(world?"01 Standard":jabb||comb?"1Standard":"Standard"));
     require(recovery::inside(root,definitions)&&recovery::inside(root,banks),"Bank or Instruments root escapes installation.");
     const auto defs=indexFiles(definitions,cancelled),bankFiles=indexFiles(banks,cancelled);
     std::vector<Program> result;
     for(const auto& [k,file]:bankFiles){
-        if(!k.endsWith(".bank.xml")||(gos&&k!="gos.bank.xml")||(io&&k!="instant orchestra.bank.xml"))continue;
+        if(!k.endsWith(".bank.xml")||(gos&&k!="gos.bank.xml")||(io&&k!="instant orchestra.bank.xml")||(jabb&&k!="jabb_std.bank.xml")||(comb&&k!="cmb_std.bank.xml")||(world&&k!="world instruments.standard.bank.xml")||(harps&&k!="harps.bank.xml"))continue;
         require(safeFile(banks,file),"Unsafe Standard bank path.");
         ++bankCount;const auto hash=recovery::checksum(file,cancelled);
-        const auto entries=recovery::readBank(file,true,io?recovery::BankProfile::ioStandard:gos?recovery::BankProfile::gosStandard:gpo5?recovery::BankProfile::gpo5Standard:recovery::BankProfile::legacy);
+        const auto entries=recovery::readBank(file,true,harps?recovery::BankProfile::harpsStandard:world?recovery::BankProfile::worldStandard:comb?recovery::BankProfile::combStandard:jabb?recovery::BankProfile::jabbStandard:io?recovery::BankProfile::ioStandard:gos?recovery::BankProfile::gosStandard:gpo5?recovery::BankProfile::gpo5Standard:recovery::BankProfile::legacy);
         require(!entries.empty(),"Empty or invalid Standard bank.");
         require(recovery::checksum(file,cancelled)==hash,"Bank changed during enumeration.");
         for(const auto& entry:entries){
@@ -494,7 +843,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         require(recovery::separateDestination(in.installation,in.outputParent)&&recovery::separateDestination(in.wavs,in.outputParent),"Choose an output directory separate from both source trees.");
         const bool gos=in.gos;
         require(!in.gosPilot||gos,"GOS pilot requires standalone GOS mode.");
-        bool gpo5=false,io=false;
+        bool gpo5=false,io=false,jabb=false,comb=false,world=false,harps=false;
         String reportHash;StringArray individualReceiptHashes;
         Recordings recordings;
         Index gosWavs;
@@ -506,11 +855,19 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
             reportHash=recovery::checksum(in.conversionReport,cancelled);
             const auto document=conversionDocument(in.conversionReport);
             io=document.getProperty("library_profile",{}).toString()=="IO";
-            recordings=io?readIoReport(in.conversionReport,document,cancelled,individualReceiptHashes)
+            jabb=document.getProperty("library_profile",{}).toString()=="JABB";
+            comb=document.getProperty("library_profile",{}).toString()=="COMB";
+            world=document.getProperty("library_profile",{}).toString()=="WORLD";
+            harps=document.getProperty("library_profile",{}).toString()=="HARPS";
+            recordings=harps?readHarpsReport(in.conversionReport,document,cancelled,individualReceiptHashes):world?readWorldReport(in.conversionReport,document,cancelled,individualReceiptHashes):comb?readCombReport(in.conversionReport,document,cancelled,individualReceiptHashes):jabb?readJabbReport(in.conversionReport,document,cancelled,individualReceiptHashes):io?readIoReport(in.conversionReport,document,cancelled,individualReceiptHashes)
                 :readReportDocument(document,&gpo5);
             require(recovery::checksum(in.conversionReport,cancelled)==reportHash,"Conversion report changed during read.");
         }
-        auto list=programs(in.installation,cancelled,summary.banks,gpo5,gos,io);
+        auto list=programs(in.installation,cancelled,summary.banks,gpo5,gos,io,jabb,comb,world,harps);
+        if(harps)require(summary.banks==1&&list.size()==37,"HARPS2 requires the audited 37-program Standard bank.");
+        if(world)require(summary.banks==1&&list.size()==300,"WORLD2 requires the audited 300-program Standard bank.");
+        if(comb)require(summary.banks==1&&list.size()==284,"COMB2 requires the audited 284-program Standard bank.");
+        if(jabb)require(summary.banks==1&&list.size()==343,"JABB2 requires the audited 343-program Standard bank.");
         if(io)require(summary.banks==1&&list.size()==259,"IO3 requires the audited 259-program Instant Orchestra Standard bank.");
         const auto bankProgramCount=int(list.size());
         if(in.gosPilot)list=selectGosPilot(list);
@@ -524,12 +881,13 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
         const auto defs=in.installation.getChildFile("Instruments");
         const auto definitionIndex=indexFiles(defs,cancelled);
         require(!cancelled.load(),"Cancelled before creating output.");
-        summary.directory=in.outputParent.getChildFile(String(in.pianoEnvelopesOnly?"P1.1 Piano Envelope Review ":in.gosPilot?"GOS4.5 Pilot ":gos?"GOS4.6 Full Review ":io?"IO3.3 Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
+        summary.directory=in.outputParent.getChildFile(String(in.pianoEnvelopesOnly?"P1.1 Piano Envelope Review ":in.gosPilot?"GOS4.5 Pilot ":gos?"GOS4.6 Full Review ":harps?"HARPS2.1 Review ":world?"WORLD2.5 Review ":comb?"COMB2 Review ":jabb?"JABB5.1 Review ":io?"IO4.1 Review ":gpo5?"NL7.4 GPO5 Review ":"NL4 Review ")+Uuid().toString());
         require(fs::create_directory(recovery::localPath(summary.directory)),"Could not create unique NL4 review directory.");
         summary.report=summary.directory.getChildFile("Translation Report.xml");
-        XmlElement report(in.pianoEnvelopesOnly?"STUDIO_P11_PIANO_REPORT":gos?"STUDIO_GOS4_REPORT":io?"STUDIO_IO3_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.pianoEnvelopesOnly?"GPO5 concert piano envelopes":in.gosPilot?"GOS4.5 seven-program pilot":gos?"GOS4.6 full Standard bank review":io?"IO3 full Standard bank review":"Standard only");
-        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.4"):io?"IO3.3":gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
-        if(io){
+        XmlElement report(in.pianoEnvelopesOnly?"STUDIO_P11_PIANO_REPORT":gos?"STUDIO_GOS4_REPORT":harps?"STUDIO_HARPS2_REPORT":world?"STUDIO_WORLD2_REPORT":comb?"STUDIO_COMB2_REPORT":jabb?"STUDIO_JABB2_REPORT":io?"STUDIO_IO3_REPORT":gpo5?"STUDIO_NL74_REPORT":"STUDIO_NL4_REPORT");report.setAttribute("version",1);report.setAttribute("scope",in.pianoEnvelopesOnly?"GPO5 concert piano envelopes":in.gosPilot?"GOS4.5 seven-program pilot":gos?"GOS4.6 full Standard bank review":harps?"HARPS2.1 full Standard bank review":world?"WORLD2.5 full Standard bank review":comb?"COMB2 full Standard bank review":jabb?"JABB5.1 full Standard bank review":io?"IO3 full Standard bank review":"Standard only");
+        report.setAttribute("state","incomplete");report.setAttribute("translatorRevision",gos?(in.gosPilot?"GOS4.5":"GOS4.6.4"):harps?"HARPS2.1":world?"WORLD2.5":comb?"COMB2":jabb?"JABB5.1":io?"IO4.1":gpo5?"NL7.4.8.1":"NL4.3");if(!gos)report.setAttribute("conversionReportSha256",reportHash);
+        if(world){report.setAttribute("sourceRecordings",5947);report.setAttribute("availableRecordings",5946);report.setAttribute("knownMissingRecording","Percussion/207 TbtnBowl_0002102C.audio");report.setAttribute("knownMissingReason","Owner observed a four-byte source file; no replacement generated.");}
+        if(io||jabb||comb||world||harps){
             auto* receipts=report.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
             for(const auto& hash:individualReceiptHashes)receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",hash);
         }
@@ -575,6 +933,85 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                     recovery.gosExpression=true;
                     // No GPO5 virtual controller or product-specific repair assumptions.
                 }
+                if(harps){
+                    require(p.entry.macros.count("$DIR")&&p.entry.macros.at("$DIR")=="$Banks/Standard/sample_dir",
+                            "Unexpected HARPS bank sample directory.");
+                    macros["$DIR"]=macros["$sample_dir"];
+                    syntax.includeFiles=512;
+                    syntax.allowEntryRelativeFallback=true;
+                    recovery.sourceSyntax=&syntax;
+                    recovery.controllerOffsets=true;
+                    recovery.extendedSourceVolume=true;
+                    if(allowReviewCandidates&&p.bankHash=="e94a725c2b32d41d472031288f81b506871a326d864538247aeb32889f28b38d"){
+                        syntax.harpsReviewedDash=definitionHash=="f386a5c3c836de8b24b39db6b078da0533dcc472739a445f6cd2958dbcd5a62b" ||
+                        definitionHash=="67c5dbcf4fe41cd9ab769ed42ff2fde57833d6218d59ddc0bffb416d7360a3fd" ||
+                        definitionHash=="197a41955b0597b5551247f1efe0ac598aaa7eea05a2bf7bfa0db72b3f4db4d9" ||
+                        definitionHash=="cdc02bb701724ed26178f0a2d59ba5de3ed09ae620384fceeda825437ada631b" ||
+                        definitionHash=="6bdfad45a0abb60ba3a64dd0fda4b9a56f2e8c9e764fffb97f4d7caea22ac346";
+                        const bool gliss=definitionHash=="cdc02bb701724ed26178f0a2d59ba5de3ed09ae620384fceeda825437ada631b" ||
+                        definitionHash=="6bdfad45a0abb60ba3a64dd0fda4b9a56f2e8c9e764fffb97f4d7caea22ac346" ||
+                        definitionHash=="079066c3513b9caff197aa77aa4b05d07542daeaed4ad0cf4482de22b8f82948" ||
+                        definitionHash=="fe8f8e19f946b4c6585a479e6510dcb3bf1a02850d948965de746b62e6f90c1e" ||
+                        definitionHash=="7e6b2bc46053d372f62d0f7b3b0526b0c8b95e501b67e674d0cf0889b15a6d95" ||
+                        definitionHash=="ea1a7e00c1653f5d79952f73e29122a594222524cc16fc76780f8aa45de69224" ||
+                        definitionHash=="2647706bced7fc65081ea9c2523518ca93ebefdc5d733e3d6635701365653572" ||
+                        definitionHash=="5f0ab07d0b1809b68f0fe4c362029c53eb580fa2ced252be6f09e38e1c090717";
+                        const bool lyons=definitionHash=="fb495e91d2abcb84bb6437b83ed98aebc21dd71dfc48d5d14d718be7ccf7b960";
+                        // Existing compact streaming format, no sample conversion or engine change.
+                        if(syntax.harpsReviewedDash||gliss||lyons||definitionHash=="ce809ed7562dc99a74fb23f8be6817cf34334eda63893ce82e77160e966fec91"){
+                            recovery.compactStreaming=true;recovery.planOffsetPreloads=true;
+                            row->setAttribute("streamingReview","Existing compact streaming with per-recording preload planning");
+                        }
+                        if(gliss||lyons)recovery.reviewSourceRepair=[gliss,lyons](sfz::Document& d)->Result{
+                            try{sfz::prepareHarpsReview(d,gliss,lyons);return Result::ok();}
+                            catch(const std::exception& e){return Result::fail(String(e.what()));}
+                        };
+                    }
+                }
+                if(world){
+                    // Review-only; only the owner's inspected Standard bank
+                    // uses the new preprocessing. Strict mode is unchanged.
+                    if(allowReviewCandidates&&p.bankHash=="4ce7deb468184a3983c591a9b2300bd2fe0f4f6e59e1f5931e5c169a8e81b27f"){
+                        recovery.worldReviewed=true;
+                        if(definitionHash=="cce43745693b3052905d86d861ac052db3a59e8d505fcbabecbb8ac09c925140")syntax.worldSyntaxRepair=1;
+                        if(definitionHash=="6ffb822c38dcd1f5631457ca8d4b8796850c0b0bbbe597c801baf95f400e2763")syntax.worldSyntaxRepair=2;
+                        if(definitionHash=="feb308a15cd10599438deb7387b0e1e41f389d568f40fe020051d6cab0717752")syntax.worldSyntaxRepair=3;
+                        if(definitionHash=="0aadbf62c7e5117c9e7710b83c3506eba1c18bd39c85c9cf8621d721bdca490f")syntax.worldSyntaxRepair=4;
+                        if(definitionHash=="29ea204cf9a0456237db5aad92aa4525f5ea3a281d7da6e5b420c7aa449fa605"){
+                            syntax.worldDense=true;recovery.compactStreaming=true;recovery.planOffsetPreloads=true;
+                        }
+                        if(definitionHash=="9592224d4bdaede668698013ee3e3100129e2522339d7a6003637a70c0524801"
+                           ||definitionHash=="8e4f774e5700765e5128ddd77a4dc2b78b9ab598f7c8884b2041c272091748d7")
+                            recovery.planOffsetPreloads=true;
+
+                        recovery.reviewSourceRepair=[](sfz::Document& d)->Result{
+                            sfz::prepareWorldReview(d,sampler::maxVoices);
+                            return Result::ok();
+                        };
+                    }
+                    macros["$Air"]=macros["$sample_dir"];
+                    syntax.includeFiles=512;
+                    syntax.allowEntryRelativeFallback=true;
+                    recovery.sourceSyntax=&syntax;
+                    recovery.controllerOffsets=true;
+                    recovery.extendedSourceVolume=true;
+                }
+                if(comb){
+                    recovery.combReviewed=allowReviewCandidates&&p.bankHash=="527aa57cc0a30b2dbcc53342f64f8ac7f2c326881df85277d4b7b7b2a7d31ed3";
+                    syntax.includeFiles=512;
+                    syntax.allowEntryRelativeFallback=true;
+                    recovery.sourceSyntax=&syntax;
+                    recovery.controllerOffsets=true;
+                    recovery.extendedSourceVolume=true;
+                }
+                if(jabb){
+                    recovery.jabbReviewed=allowReviewCandidates&&p.bankHash=="b6b442893f17222ff94ac36b18a34e68607c2b5b400a706d12b1432feb7a6be6";
+                    syntax.includeFiles=512;
+                    syntax.allowEntryRelativeFallback=true;
+                    recovery.sourceSyntax=&syntax;
+                    recovery.controllerOffsets=true;
+                    recovery.extendedSourceVolume=true;
+                }
                 if(io){
                     syntax.includeFiles=512;
                     syntax.allowEntryRelativeFallback=true;
@@ -582,6 +1019,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                     recovery.sourceSyntax=&syntax;
                     recovery.controllerOffsets=true;
                     recovery.extendedSourceVolume=true;
+                    recovery.ioReviewedCutoff=syntax.ioReviewedHeaderComments&&allowReviewCandidates;
                     if(syntax.ioReviewedHeaderComments && allowReviewCandidates){
                         const bool ioPercussion=definitionHash=="9113993ef4a724fa534bd505b61cbf06781d469a0424320552c1ad6b852f819f" || definitionHash=="ba99af373093dbdbc8b88b4d1f28ffba1d1f0ec6be83077867641a864615e52a";
                         if(ioPercussion) recovery.planOffsetPreloads=true;
@@ -648,7 +1086,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 }
                 // Owner-approved review-only repair. Both exact original
                 // definition and bank must match; never override a binding.
-                const bool choirFallback=!gos&&!gpo5&&!io&&allowReviewCandidates&&!macros.count("$legato_cc")
+                const bool choirFallback=!gos&&!gpo5&&!io&&!jabb&&!comb&&!world&&!harps&&allowReviewCandidates&&!macros.count("$legato_cc")
                     &&id=="Banks/Standard/GPO.CHR.bank.xml:000"
                     &&p.entry.name=="Standard/9. Choir/Full Choir Lite KS"
                     &&p.bankHash=="5a8f1e80d00e36c74688cd2a9964b510ddcc6a189180a550d5b07e69e7b388d1"
@@ -773,14 +1211,14 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                     };
                 }
                 recovery.installationMacros=macros;
-                recovery.fluteDynamicsFallback=!gos&&!gpo5&&!io&&p.entry.name=="Standard/1. Woodwinds/1. Flutes/Flute Solo Vib"&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")&&p.definition.getFileName().equalsIgnoreCase("Flute Solo V.sfz");
+                recovery.fluteDynamicsFallback=!gos&&!gpo5&&!io&&!jabb&&!comb&&!world&&!harps&&p.entry.name=="Standard/1. Woodwinds/1. Flutes/Flute Solo Vib"&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")&&p.definition.getFileName().equalsIgnoreCase("Flute Solo V.sfz");
                 std::map<File,String> dependencies;
                 recovery.permits=[&](const File& f){
                     if(!safeFile(defs,f))return false;
                     dependencies.emplace(f,studio::recovery::checksum(f,cancelled));return true;
                 };
                 recovery.resolveDefinition=[&](const File& f){
-                    if(!gos&&!gpo5&&!io)return resolve(defs,definitionIndex,studio::recovery::localPath(f));
+                    if(!gos&&!gpo5&&!io&&!jabb&&!comb&&!world&&!harps)return resolve(defs,definitionIndex,studio::recovery::localPath(f));
                     // Mixed include roots need a nonthrowing *missing* result,
                     // but traversal, collisions and unsafe entries still fail closed.
                     const auto rel=studio::recovery::localPath(f).lexically_normal().lexically_relative(studio::recovery::localPath(defs));
@@ -790,13 +1228,39 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                     require(safeFile(defs,it->second),"Unsafe SFZ dependency.");
                     return it->second;
                 };
+                // Exact JABB5 combination contains the same accordion sample
+                // and event routes as the standalone companion but omits curves 9/10.
+                if(recovery.jabbReviewed&&p.entry.name=="Standard/09 Combinations/Keyboards KS Comb"
+                   &&definitionHash=="729ca9ff3857b648ff881fc619e655194640c5e0e2544d9c059cc8b9ac2b6501"){
+                    // JABB5.1: 399 unique recordings exceed the standard 256 MiB
+                    // instrument budget. Use the existing persisted compact layout.
+                    recovery.compactStreaming=true;
+                    row->setAttribute("streamLayout","compact");
+                    recovery.reviewSourceRepair=[&](sfz::Document& d)->Result{
+                        try{
+                            const auto donor=recovery.resolveDefinition(defs.getChildFile("06 Keyboards and Vibes/Accordion.sfz"));
+                            require(recovery.permits(donor)&&studio::recovery::checksum(donor,cancelled)=="6334430b7bc27e9cfb45c238c79294d663885286d63bacf075ce2a6531028d60","JABB Accordion companion differs from inspected source.");
+                            const auto parsed=sfz::Parser().parse(studio::recovery::localPath(donor),
+                                [&](const sfz::Path& path)->std::optional<std::string>{
+                                    const auto file=studio::recovery::localFile(path);
+                                    if(cancelled.load()||!recovery.permits(file)||file.getSize()>8*1024*1024)return {};
+                                    MemoryBlock bytes;if(!file.loadFileAsData(bytes))return {};
+                                    return std::string(static_cast<const char*>(bytes.getData()),bytes.getSize());
+                                },sampler::maxZones,true,[&](const sfz::Path& path){return studio::recovery::localPath(recovery.resolveDefinition(studio::recovery::localFile(path)));},macros,syntax);
+                            require(parsed.error.empty(),"JABB Accordion companion failed parsing.");
+                            sfz::repairJabbAccordionCurves(d,parsed);
+                            row->setAttribute("sourceRepair","Missing curves 9/10 from checksum-verified matching local Accordion");
+                            return Result::ok();
+                        }catch(const std::exception& e){return Result::fail(String::fromUTF8(e.what()));}
+                    };
+                }
                 // Two owner-inspected definitions reference an absent curve 12.
                 // Only use the exact local release and two agreeing companion
                 // definitions; never synthesize a curve or modify a source file.
                 const bool altoMissingCurve=
                     (definitionHash=="b60fec3a3c931eacf42f830507f59c621d781038b2ce26e2254f38cb56cd6602"&&p.definition.getFileName()=="Alto Flute Plr2.sfz")
                     ||(definitionHash=="c78d14247bb8631b9ea22b1a5502af9aec6b0780ea3b6b547663e94c05c83224"&&p.definition.getFileName()=="Alto Flute Solo.sfz");
-                if(!gos&&!gpo5&&!io&&allowReviewCandidates&&altoMissingCurve&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")){
+                if(!gos&&!gpo5&&!io&&!jabb&&!comb&&!world&&!harps&&allowReviewCandidates&&altoMissingCurve&&p.bank.getFileName().equalsIgnoreCase("GPO.FLT.bank.xml")){
                     recovery.reviewSourceRepair=[&](sfz::Document& d)->Result{
                         try{
                             require(!d.curves.count(12)&&!d.ambiguousCurves.count(12),"Expected missing alto flute curve, not a conflicting curve.");
@@ -1006,6 +1470,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                             require(safeFile(in.wavs,v.file)&&v.file.getSize()==v.bytes&&v.file.getLastModificationTime()==v.time,"Verified GOS WAV changed or disappeared.");
                             installed=v.file;programRecordings.insert(k);return Result::ok();
                         }
+                        if(world&&k=="percussion/207 tbtnbowl_0002102c.audio")return Result::fail("Known missing WORLD source: original contains only four bytes.");
                         const auto rec=recordings.find(k);
                         require(rec!=recordings.end(),"Full-relative recording path absent from NL1 conversion report.");
                         auto it=verified.find(k);
@@ -1028,7 +1493,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 for(const auto& [file,hash]:dependencies)require(studio::recovery::checksum(file,cancelled)==hash,"SFZ dependency changed during translation.");
                 require(studio::recovery::checksum(p.bank,cancelled)==p.bankHash,"Bank changed during translation.");
                 instrument.name=p.entry.name.fromLastOccurrenceOf("/",false,false).substring(0,120);
-                instrument.sourceInstrument=id;instrument.sourceLibrary=gos?"GOS - GOS4 review":io?"Instant Orchestra - IO3 review":gpo5?"GPO5 Standard - NL7.4 review":"GPO4 Standard - NL4.3 review";
+                instrument.sourceInstrument=id;instrument.sourceLibrary=gos?"GOS - GOS4 review":harps?"Harps - HARPS2.1 review":world?"World Instruments - WORLD2.5 review":comb?"Concert and Marching Band 2 - COMB2 review":jabb?"Jazz and Big Band 3 - JABB5.1 review":io?"Instant Orchestra - IO3 review":gpo5?"GPO5 Standard - NL7.4 review":"GPO4 Standard - NL4.3 review";
                 const auto target=summary.directory.getChildFile(studio::recovery::digest(id).substring(0,16)+".studiosampler");
                 const auto saved=sampler::Plugin::writeConvertedPreset(instrument,target);
                 if(saved.failed())throw std::runtime_error(saved.getErrorMessage().toStdString());
@@ -1042,7 +1507,7 @@ inline Result run(Inputs in,bool allowReviewCandidates,std::atomic<bool>& cancel
                 row->setAttribute("presetSha256",studio::recovery::checksum(target,cancelled));
                 row->setAttribute("regions",int(instrument.zones.size()));row->setAttribute("groups",int(instrument.groups.size()));
                 row->setAttribute("recordings",int(programRecordings.size()));
-                if(gos||io){
+                if(gos||io||jabb||comb||world||harps){
                     row->setAttribute("auditionStatus","pending-owner");
                     // Readable names are report metadata; hash-based filenames remain stable.
                 }

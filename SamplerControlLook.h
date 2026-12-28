@@ -35,9 +35,13 @@ class SamplerControlLook final : public juce::LookAndFeel_V4
     using Graphics=juce::Graphics;
 public:
     explicit SamplerControlLook(const InstrumentDesignControl& c)
-        : skin(c.skin), tint(designSwatch(c.skin,c.colour).colour) {}
-    void drawButtonBackground(Graphics& g,juce::Button& b,const Colour&,bool over,bool down) override
+        : skin(c.skin), tint(designSwatch(c.skin,c.colour).colour), typography(c.typography) {}
+    void drawButtonBackground(Graphics& g,juce::Button& b,const Colour& colour,bool over,bool down) override
     {
+        if(skin==DesignSkin::Standard)
+        {
+            juce::LookAndFeel_V4::drawButtonBackground(g,b,colour,over,down); return;
+        }
         auto r=b.getLocalBounds().toFloat().reduced(1.0f);
         if(r.isEmpty()) return;
         const bool active=b.getToggleState();
@@ -59,10 +63,16 @@ public:
             g.drawRoundedRectangle(r.reduced(0.75f),radius,1.4f);
         }
     }
-    void drawButtonText(Graphics& g,juce::TextButton& b,bool,bool) override
+    void drawButtonText(Graphics& g,juce::TextButton& b,bool over,bool down) override
     {
+        if(!typography.showLabel) return;
+        if(skin==DesignSkin::Standard)
+        {
+            juce::LookAndFeel_V4::drawButtonText(g,b,over,down);return;
+        }
         const auto r=b.getLocalBounds();
-        g.setColour(labelInk(b.getToggleState()).withAlpha(b.isEnabled()?1.f:.70f));
+        const auto ink=typography.labelColour?Colour(*typography.labelColour):labelInk(b.getToggleState());
+        g.setColour(ink.withAlpha(b.isEnabled()?1.f:.70f));
         g.setFont(juce::FontOptions(juce::jlimit(9.f,15.f,b.getHeight()*.49f),b.getToggleState()?juce::Font::bold:juce::Font::plain));
         g.drawFittedText(b.getButtonText(),r.reduced(2).withTrimmedLeft(12).withTrimmedRight(3),
                          juce::Justification::centred,1);
@@ -199,5 +209,6 @@ private:
     }
     DesignSkin skin;
     Colour tint;
+    ControlTypography typography;
 };
 }

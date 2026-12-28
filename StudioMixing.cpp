@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StudioMixing.h"
 #include "StudioSampler.h"
+#include "SamplerInstrumentView.h"
 #include "StudioSynth.h"
 #include "StudioSoundFont.h"
 #include "AtelierInspectorPanel.h"
@@ -613,6 +614,13 @@ InspectorDrawer::InspectorDrawer (TrackActions& actions)
     recordInput.setTooltip ("Select MIDI or audio recording input, arm and monitor the selected track");
     recordInput.onClick = [this] { if (selectedTrackId.isValid() && this->actions.showMenu) this->actions.showMenu (selectedTrackId, TrackMenu::recordingInput, recordInput); };
     addChildComponent (instrumentSurface);
+    addChildComponent (openSamplerPanel);
+    openSamplerPanel.setTooltip ("Open the selected sampler instrument editor");
+    openSamplerPanel.onClick = [this]
+    {
+        if (selectedTrackId.isValid() && this->actions.openInstrument)
+            this->actions.openInstrument (selectedTrackId);
+    };
     instrumentSurface.setTooltip ("Switch between instrument controls and full channel settings.");
     instrumentSurface.onClick = [this]
     {
@@ -634,19 +642,32 @@ InspectorDrawer::InspectorDrawer (TrackActions& actions)
 
 InspectorDrawer::~InspectorDrawer()
 {
+    clearSamplerDock();
     scroll.setViewedComponent (nullptr);
     atelierScroll.setViewedComponent (nullptr);
 }
 
 void InspectorDrawer::setEdit (te::Edit* next)
 {
+    clearSamplerDock();
     inspector.setEdit (next);
     channelStrip->setEdit (next);
     atelier->setEdit (next);
     selectedTrackId = {};
+    atelierMode = false;
+    atelierEligible = false;
     preferTrackSettings = false;
     scroll.setViewPosition (0, 0);
     atelierScroll.setViewPosition (0, 0);
+}
+
+void InspectorDrawer::clearSamplerDock()
+{
+    // Destroy the view before releasing its instrument. This also prevents an
+    // offscreen timer or stale slider callback from referring to a closed Edit.
+    samplerDockView.reset();
+    samplerDockPlugin = nullptr;
+    openSamplerPanel.setVisible (false);
 }
 
 void InspectorDrawer::refresh (te::AudioTrack* track, bool ready, bool canRoute,
@@ -661,6 +682,20 @@ void InspectorDrawer::refresh (te::AudioTrack* track, bool ready, bool canRoute,
     const bool eligibilityChanged = atelierEligible != eligible;
     atelierEligible = eligible;
     const bool needsAtelier = atelierEligible && ! preferTrackSettings;
+    auto* native = needsAtelier ? dynamic_cast<sampler::Plugin*> (instrument) : nullptr;
+    if (native != nullptr && ! sampler::SamplerInstrumentView::hasControls (*native, sampler::DesignSurface::dock))
+        native = nullptr;
+    const bool samplerDockChanged = native != samplerDockPlugin.get();
+    if (samplerDockChanged)
+    {
+        clearSamplerDock();
+        if (native != nullptr)
+        {
+            samplerDockPlugin = native;
+            samplerDockView = std::make_unique<sampler::SamplerInstrumentView> (*native, sampler::DesignSurface::dock);
+            addAndMakeVisible (*samplerDockView);
+        }
+    }
     if (needsAtelier)
     {
         // Avoid an unused meter client and non-visible channel Inspector
@@ -672,13 +707,13 @@ void InspectorDrawer::refresh (te::AudioTrack* track, bool ready, bool canRoute,
         inspector.refresh (track, ready, canRoute, recovery, selectedClip);
         channelStrip->refresh (track, ready, selectedClip);
     }
-    if (atelierMode != needsAtelier || eligibilityChanged)
+    if (atelierMode != needsAtelier || eligibilityChanged || samplerDockChanged)
     {
         atelierMode = needsAtelier;
         atelierScroll.setViewPosition (0, 0);
         resized();
     }
-    if (atelierMode)
+    if (atelierMode && ! samplerDockView)
     {
         atelier->refresh (track, ready);
         const auto width=atelier->getWidth();
@@ -711,11 +746,12 @@ void InspectorDrawer::appearanceChanged()
 
 void InspectorDrawer::reflectPerformance (te::EditItemID id, const KeyboardPerformanceValues& values)
 {
-    if (atelierMode && selectedTrackId == id) atelier->reflectPerformance (id, values);
+    if (atelierMode && ! samplerDockView && selectedTrackId == id) atelier->reflectPerformance (id, values);
 }
 
 void InspectorDrawer::suspendAtelier()
 {
+    clearSamplerDock();
     if (atelier != nullptr) atelier->suspend();
 }
 
@@ -733,9 +769,13 @@ void InspectorDrawer::resized()
     close.setBounds (header.removeFromRight (m.span (60)).reduced (m.px (2), 0));
     title.setBounds (header);
     area.removeFromTop (m.px (3));
-    recordInput.setBounds (area.removeFromTop (m.control (27,11)).reduced (m.px (2),0));
+    auto inputRow = area.removeFromTop (m.control (27,11));
+    if (samplerDockView)
+        openSamplerPanel.setBounds (inputRow.removeFromRight (inputRow.getWidth() / 2).reduced (m.px (2), 0));
+    recordInput.setBounds (inputRow.reduced (m.px (2),0));
     area.removeFromTop (m.px (4));
     instrumentSurface.setVisible (atelierEligible);
+    openSamplerPanel.setVisible (samplerDockView != nullptr);
     if (atelierEligible)
     {
         auto surfaceRow = area.removeFromTop (m.control (28));
@@ -744,6 +784,19 @@ void InspectorDrawer::resized()
             quickFx.setBounds (surfaceRow.removeFromRight (m.span (52)).reduced (m.px (2), 0));
         instrumentSurface.setBounds (surfaceRow.reduced (m.px (2), 0));
         area.removeFromTop (m.px (4));
+    }
+    if (samplerDockView)
+    {
+        // A custom Dock belongs exclusively to the actual right-hand Inspector,
+        // not the lower workspace or a second independent instrument instance.
+        channelStrip->setVisible (false);
+        scroll.setVisible (false);
+        details.setVisible (false);
+        quickFx.setVisible (true);
+        atelierScroll.setVisible (false);
+        atelierScroll.setBounds ({});
+        samplerDockView->setBounds (area);
+        return;
     }
     if (atelierMode)
     {
@@ -784,8 +837,21 @@ void InspectorDrawer::resized()
 #if STUDIO_SPATIAL_TESTS
 bool InspectorDrawer::verifyAtelierInspector()
 {
-    return atelierMode && atelierScroll.isVisible() && ! channelStrip->isVisible()
+    return atelierMode && ! samplerDockView && atelierScroll.isVisible() && ! channelStrip->isVisible()
         && atelier->verifyInspectorBindings();
+}
+
+bool InspectorDrawer::verifySamplerDock (te::Plugin* expected) const
+{
+    if (expected == nullptr)
+        return ! samplerDockView && samplerDockPlugin == nullptr;
+    return samplerDockView != nullptr && samplerDockPlugin.get() == expected
+        && samplerDockView->getParentComponent() == this
+        && samplerDockView->isVisible() && ! samplerDockView->getBounds().isEmpty()
+        && getLocalBounds().contains (samplerDockView->getBounds())
+        && ! channelStrip->isVisible() && ! atelierScroll.isVisible() && ! scroll.isVisible()
+        && openSamplerPanel.isVisible() && instrumentSurface.isVisible()
+        && ! samplerDockView->getBounds().intersects (openSamplerPanel.getBounds());
 }
 #endif
 

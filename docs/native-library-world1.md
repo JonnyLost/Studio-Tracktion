@@ -1,0 +1,9 @@
+# WORLD1 — sample conversion readiness
+
+Separate feature branch from COMB3. Owner-provided World Standard bank audit: 300 distinct named programs with one instrument element each; the optional Notation bank also has 300. The Standard bank does not supply program numeric IDs or category labels. Preserve the ordered family/geography/name hierarchy in the future translator. Standard bank SHA-256: 4ce7deb468184a3983c591a9b2300bd2fe0f4f6e59e1f5931e5c169a8e81b27f.
+
+All literal .audio references in the supplied instrument definitions end in 0001102C or 0002102C (48,058 literal references, not a recording inventory count). The recording proposals are 16-bit, 44.1 kHz little-endian mono and stereo, respectively. No recordings were uploaded, and suffix labels do not establish actual formats. Approve each separately after audition. Unrecognized families remain unapproved. Preserve exact waveform bytes, original source files, directory hierarchy and independent verification receipts. No deduplication or stereo fold-down.
+
+Initial bank-aware parser audit using the existing sampler mapping: 217/300 parses succeeded with the provisional sample-dir mapping; 81 need the bank Air macro resolved, one exceeds the 8,192-region cap, one encounters malformed SFZ syntax. Further translation needs a scoped audit of sampleless regions, pan/depth, flexible envelopes and CC curves. This release is converter-only; it does not claim that World is translatable yet.
+
+Mac workflow: select Garritan World Instruments in the converter, select the local World sample folder and a separate World Converted destination. Enable headerless PCM and automatic family proposals; Analyze, audition and approve each detected family separately, then Convert All and Verify Conversion Report. Return the conversion and verification JSONs; retain companion receipts. Confirm any unknown or failed items before translation.

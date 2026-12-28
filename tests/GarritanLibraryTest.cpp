@@ -2,6 +2,7 @@
 #include "../InstrumentLibrary.h"
 #include "../GarritanRecovery.h"
 #include "../NativeLibraryAssembly.h"
+#include "../StudioSfzModulation.h"
 #include "../NativeLibraryComparison.h"
 #include "../StudioLibrary.h"
 #include "../InstrumentBrowser.h"
@@ -40,6 +41,192 @@ int runLibraryTest()
             audio.setSample (0, i, 0.25f);
         if (! writer || ! writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()))
             return fail ("write synthetic PCM");
+    }
+    // WORLD2.2: retain all region mappings, enforce effective voice caps
+    // and defer only completely unsupported ARIA virtual pitch envelopes.
+    {
+        sfz::Document d;
+        d.regions={
+            {{{"sample","a.wav"},{"group","0"},{"polyphony","16"},
+               {"eg08_pitch_oncc202","100"},{"eg08_time1_oncc211",".25"},{"eg08_level0","-1"},
+               {"eg09_pitch_oncc167","50"},{"eg09_time1_oncc168","1.5"},
+               {"eg07_pitch_oncc140","100"},{"set_cc10","63.5"},{"eg06_amplitude","100.0"},{"eg06_level0_oncc131","100"},{"eg06_level1_oncc131","100"}},1},
+            {{{"sample","b.wav"},{"group","0"},{"eg08_pitch","100"},{"eg08_pitch_oncc202","100"}},2},
+            {{{"sample","c.wav"},{"group","1"},{"polyphony","22"}},3},
+            {{{"sample","d.wav"},{"group","2"},{"polyphony","8"}},4}
+        };
+        sfz::Document dummy;
+        dummy.regions={
+            {{{"lokey","128"},{"hikey","128"},{"sw_lolast","24"},{"sw_hilast","24"},
+                {"sw_lokey","24"},{"sw_hikey","36"},{"sw_default","24"}},1},
+            {{{"sample","real.wav"},{"sw_lolast","26"},{"sw_hilast","26"},
+                {"sw_lokey","24"},{"sw_hikey","36"},{"sw_default","24"}},2},
+            {{{"lokey","60"},{"hikey","60"},{"sw_lolast","24"},{"sw_hilast","24"},
+                {"sw_lokey","24"},{"sw_hikey","36"},{"sw_default","24"}},3},
+            {{{"sample","never.wav"},{"lokey","128"},{"hikey","128"},{"sw_lolast","24"},{"sw_hilast","24"},
+                {"sw_lokey","24"},{"sw_hikey","36"},{"sw_default","24"}},4}
+        };
+        sfz::prepareWorldReview(dummy,128);
+        if(dummy.regions.size()!=3||dummy.regions[0].ops.at("sample")!="real.wav"
+            ||dummy.regions[1].ops.at("lokey")!="60"||dummy.regions[2].ops.at("sample")!="never.wav")
+            return fail("WORLD2.2 placeholder scope or playable region preservation");
+        auto conflict=d;conflict.regions.push_back({{{"group","1"},{"polyphony","30"}},5});
+        sfz::prepareWorldReview(d,128);
+        if(d.regions.size()!=4||d.regions[0].ops.at("sample")!="a.wav"
+            ||d.regions[0].ops.count("eg08_pitch_oncc202")||d.regions[0].ops.count("eg09_pitch_oncc167")
+            ||d.regions[0].ops.at("eg07_pitch_oncc140")!="100"||d.regions[0].ops.at("set_cc10")!="64"
+            ||d.regions[0].ops.at("eg06_level0_oncc131")!="1"||d.regions[0].ops.at("eg06_level1_oncc131")!="1"
+            ||d.regions[1].ops.at("eg08_pitch")!="100"||d.regions[1].ops.at("polyphony")!="16"
+            ||d.regions[2].ops.at("polyphony")!="16"||d.regions[3].ops.at("polyphony")!="8"
+            ||d.warnings.size()<3)return fail("WORLD2.2 reviewed limits, deferred virtual envelopes or mapping preservation");
+        sfz::prepareWorldReview(conflict,128);
+        if(conflict.regions[1].ops.count("polyphony")||conflict.regions[2].ops.at("polyphony")!="22")
+            return fail("WORLD2.2 conflicting group quotas silently repaired");
+    }
+    // WORLD2: Standard programs have no numeric ID; the audited name and
+    // ordered bank macro scope are the source identity.
+    {
+        const auto bank=sandbox.getChildFile("World Instruments.Standard.bank.xml");
+        if(!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="World Instruments">
+<Define name="$Air" value="$Banks/Standard/sample_dir"/>
+<Define name="$layout" value="first"/>
+<Define name="$rollOff" value="24"/>
+<Define name="$rollOn" value="26"/>
+<AriaProgram name="Standard/Winds/Africa/Example"><AriaElement path="first.sfz"><Define name="Standard/$rollOff" value="36"/><Define name="Standard/$rollOn" value="38"/></AriaElement></AriaProgram>
+<Define name="$layout" value="second"/>
+<AriaProgram name="Standard/Percussion/Example"><AriaElement path="second.sfz"/></AriaProgram>
+</AriaBank>)xml"))return fail("WORLD2 bank fixture");
+        const auto programs=recovery::readBank(bank,true,recovery::BankProfile::worldStandard);
+        if(programs.size()!=2||programs[0].id!="Standard/Winds/Africa/Example"
+            ||programs[1].macros.at("$layout")!="second"||programs[0].macros.at("$Air")!="$Banks/Standard/sample_dir"
+            ||programs[0].macros.at("$rollOff")!="36"||programs[0].macros.at("$rollOn")!="38"
+            ||programs[1].macros.at("$rollOff")!="24"||programs[1].macros.at("$rollOn")!="26"
+            ||programs[0].macros.count("Standard/$rollOff")!=0)
+            return fail("WORLD2 ordered bank macros/identity");
+        bool rejected=false;
+        try{(void)recovery::readBank(bank,true,recovery::BankProfile::combStandard);}
+        catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)return fail("WORLD2 wrong bank profile accepted");
+        const auto invalid=bank.loadFileAsString().replace("Standard/$rollOff","Standard/$unknown");
+        if(!bank.replaceWithText(invalid))return fail("WORLD2.1 invalid namespace fixture");
+        rejected=false;
+        try{(void)recovery::readBank(bank,true,recovery::BankProfile::worldStandard);}
+        catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)return fail("WORLD2.1 unknown namespaced macro accepted");
+    }
+    // COMB2: ordered Standard identities are names, not duplicate numeric IDs.
+    {
+        const auto dir=sandbox.getChildFile("COMB2 receipts");
+        if(dir.createDirectory().failed())return fail("COMB2 fixture directory");
+        const auto bank=dir.getChildFile("CMB_STD.bank.xml");
+        if(!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Concert and Marching Band 2">
+<Define name="$layout" value="first"/>
+<AriaProgram id="001" name="Standard/Piccolo"><AriaElement path="piccolo.sfz"/></AriaProgram>
+<Define name="$layout" value="second"/>
+<AriaProgram id="001" name="Standard/Flute"><AriaElement path="flute.sfz"/></AriaProgram>
+</AriaBank>)xml"))return fail("COMB2 bank fixture");
+        const auto programs=recovery::readBank(bank,true,recovery::BankProfile::combStandard);
+        if(programs.size()!=2||programs[0].id!="Standard/Piccolo"||programs[1].macros.at("$layout")!="second")
+            return fail("COMB2 ordered names despite duplicate numeric ID");
+        std::atomic<bool> stop{false};StringArray hashes;
+        const auto hash=recovery::checksum(sample,stop);
+        const auto mono=dir.getChildFile("Studio Sample Conversion mono.json");
+        const auto stereo=dir.getChildFile("Studio Sample Conversion stereo.json");
+        const auto monoCheck=dir.getChildFile("Studio Sample Verification mono.json");
+        const auto stereoCheck=dir.getChildFile("Studio Sample Verification stereo.json");
+        const auto build=[&](bool isStereo,bool verification,const String& fingerprint){
+            auto doc=var(new DynamicObject());auto* obj=doc.getDynamicObject();
+            obj->setProperty("operation",verification?"verify":"convert");obj->setProperty("library_profile","COMB");
+            obj->setProperty("cancelled",false);obj->setProperty("source_root","/original");obj->setProperty("destination_root","/converted");
+            if(verification){obj->setProperty("conversion_report_sha256",fingerprint);obj->setProperty("verified",1);obj->setProperty("unverified",0);}
+            Array<var> rows;
+            for(int channels:{1,2}){
+                const auto name=String(channels==1?"Tone_0001102C":"Tone_0002102C");
+                const bool active=(channels==2)==isStereo;
+                auto row=var(new DynamicObject());auto* r=row.getDynamicObject();
+                r->setProperty("source",name+".audio");r->setProperty("output",name+".wav");
+                r->setProperty("status",active?(verification?"verified":"converted"):"outside_batch");
+                if(active){
+                    r->setProperty("bits",16);r->setProperty("channels",channels);r->setProperty("rate",44100);
+                    r->setProperty("frames",4800);r->setProperty("byte_order","little");r->setProperty("approval_evidence","fixture");
+                    r->setProperty("source_sha256",hash);r->setProperty("wav_sha256",hash);
+                }
+                rows.add(row);
+            }
+            obj->setProperty("recordings",var(rows));return JSON::toString(doc,true);
+        };
+        if(!mono.replaceWithText(build(false,false,{}))||!stereo.replaceWithText(build(true,false,{}))
+            ||!monoCheck.replaceWithText(build(false,true,recovery::checksum(mono,stop))))
+            return fail("COMB2 conversion/verification fixture");
+        bool rejected=false;
+        try{(void)nativegpo::readCombReport(mono,nativegpo::conversionDocument(mono),stop,hashes,2);}
+        catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)return fail("COMB2 missing stereo verification accepted");
+        if(!stereoCheck.replaceWithText(build(true,true,recovery::checksum(stereo,stop))))return fail("COMB2 second check fixture");
+        hashes.clear();
+        const auto records=nativegpo::readCombReport(mono,nativegpo::conversionDocument(mono),stop,hashes,2);
+        if(records.size()!=2||hashes.size()!=4||records.at("tone_0001102c.audio").pcm.channels!=1
+            ||records.at("tone_0002102c.audio").pcm.channels!=2)return fail("COMB2 matched batch merge");
+        const auto altered=stereoCheck.loadFileAsString().replace(hash,String::repeatedString("a",64));
+        if(!stereoCheck.replaceWithText(altered))return fail("COMB2 altered fixture");
+        rejected=false;
+        try{(void)nativegpo::readCombReport(mono,nativegpo::conversionDocument(mono),stop,hashes,2);}
+        catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)return fail("COMB2 conflicting verification hash accepted");
+        sfz::Document d;sfz::Opcodes eq{{"eq2_freq","500"},{"eq2_bw","1"},{"eq2_gain","26.0344"}};
+        rejected=false;
+        try{(void)sfz::translateModulation(d,eq);}catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)return fail("COMB2 strict EQ bounds changed");
+        const auto decoded=sfz::translateModulation(d,eq,false,false,false,true);
+        if(std::abs(decoded.program.base[sampler::eqParam(1,2)]-26.0344f)>1.e-4f)
+            return fail("COMB2 authored EQ2 value lost");
+    }
+    // JABB2: explicitly scoped primary bank, two batches and the short-click
+    // receipts that were originally relative to Basses rather than JABB_Samples.
+    {
+        const auto dir=sandbox.getChildFile("JABB2 receipts");
+        if(dir.createDirectory().failed())return fail("JABB2 receipt directory");
+        const auto bank=dir.getChildFile("JABB_STD.bank.xml");
+        if(!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Jazz and Big Band 3">
+<Define name="$layout" value="first"/>
+<AriaProgram name="Standard/Bass"><AriaElement path="bass.sfz"/></AriaProgram>
+<Define name="$layout" value="second"/>
+<AriaProgram name="Standard/Drums"><AriaElement path="drums.sfz"/></AriaProgram>
+</AriaBank>)xml"))return fail("JABB2 bank fixture");
+        const auto programs=recovery::readBank(bank,true,recovery::BankProfile::jabbStandard);
+        if(programs.size()!=2||programs[0].id!="Standard/Bass"||programs[1].macros.at("$layout")!="second")
+            return fail("JABB2 ordered bank");
+        const auto main=dir.getChildFile("Studio Sample Conversion mono.json");
+        const auto stereo=dir.getChildFile("Studio Sample Conversion stereo.json");
+        const auto individual=dir.getChildFile("Studio Sample Individual Conversion click.json");
+        std::atomic<bool> stop{false};StringArray hashes;
+        const auto hash=recovery::checksum(sample,stop);
+        const auto header=String(R"json({"operation":"convert","library_profile":"JABB","cancelled":false,"source_root":"/original","destination_root":"/converted","recordings":[)json");
+        const auto full=[&](String source,int channels){
+            auto output=source.upToLastOccurrenceOf(".audio",false,false)+".wav";
+            auto row=var(new DynamicObject());auto* o=row.getDynamicObject();
+            o->setProperty("source",source);o->setProperty("output",output);o->setProperty("status","converted");
+            o->setProperty("bits",16);o->setProperty("channels",channels);o->setProperty("rate",44100);o->setProperty("frames",184);
+            o->setProperty("byte_order","little");o->setProperty("source_sha256",hash);o->setProperty("wav_sha256",hash);
+            o->setProperty("approval_scope","individual recording");o->setProperty("approval_evidence","fixture");
+            return JSON::toString(row,true);
+        };
+        const auto skip=String(R"json({"source":"Basses/BsClick 4_0001102C.audio","output":"Basses/BsClick 4_0001102C.wav","status":"skipped"})json");
+        const auto outside=String(R"json({"source":"Tone_0002102C.audio","output":"Tone_0002102C.wav","status":"outside_batch"})json");
+        if(!main.replaceWithText(header+skip+","+outside+"]}"))return fail("JABB2 mono fixture");
+        if(!stereo.replaceWithText(header+skip+","+full("Tone_0002102C.audio",2)+"]}"))return fail("JABB2 stereo fixture");
+        bool rejected=false;
+        try{(void)nativegpo::readJabbReport(main,nativegpo::conversionDocument(main),stop,hashes,2);}
+        catch(const std::runtime_error&){rejected=true;}
+        if(!rejected)return fail("JABB2 missing receipt must fail");
+        if(!individual.replaceWithText(header+full("BsClick 4_0001102C.audio",1)+"]}"))return fail("JABB2 click fixture");
+        hashes.clear();
+        const auto records=nativegpo::readJabbReport(main,nativegpo::conversionDocument(main),stop,hashes,2);
+        if(records.size()!=2)return fail("JABB2 reconciled inventory size");
+        if(records.at("basses/bsclick 4_0001102c.audio").pcm.frames!=184)return fail("JABB2 short click frames");
+        if(records.at("tone_0002102c.audio").pcm.channels!=2)return fail("JABB2 stereo channels");
+        if(hashes.size()!=2){std::fprintf(stderr,"JABB2 receipt fingerprints: %d (expected 2)\n",hashes.size());return fail("JABB2 receipt fingerprints");}
+        std::puts("JABB2: scoped bank and mixed-batch receipt reconciliation passed.");
     }
     // IO3 uses an explicit product profile and a scoped parser repair.
     {
@@ -94,6 +281,73 @@ int runLibraryTest()
         auto* receipts=complete.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
         for(int i=0;i<6;++i)receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",recovery::digest(String(i)));
         if(nativeLibrary::ioReceiptHashes(complete).size()!=6)return fail("IO4 receipt fingerprints");
+        complete.setAttribute("translatorRevision","IO4.1");
+        nativeLibrary::validateReviewHeader(complete,nativeLibrary::io,main);
+        // Exercise live filter endpoints and capacity fallback without replacing
+        // unrelated modulation. Ordinary SFZ imports keep their old behavior.
+        for(const auto base:{"77","150","400"}){
+            const sfz::Opcodes ops{{"fil_type","lpf_1p"},{"cutoff",base},{"cutoff_cc25","22000"},
+                {"cutoff_curvecc25","1"},{"set_cc25","127"}};
+            auto original=sfz::translateModulation({},ops);
+            auto corrected=sfz::translateModulation({},ops,false,true);
+            const auto& p=corrected.program;
+            if(original.legacyLowpassHz!=std::stof(base)||corrected.legacyLowpassHz!=0
+                ||corrected.timbre.lowpass!=1||p.count!=1||p.routes[0].initial!=127
+                ||p.routes[0].source!=25||p.routes[0].target!=sampler::modCutoffCents)
+                return fail("IO4.1 scoped CC25 default");
+            const auto freq=[&](int cc){return p.base[sampler::modCutoff]*std::exp2(p.routes[0].depth*sampler::modCurve(p.routes[0],cc)/1200);};
+            if(freq(127)<22000||freq(0)>10.1f||!sampler::validMod(p))
+                return fail("IO4.1 bright default and closed filter endpoints");
+        }
+        sampler::ModProgram dense;sampler::TimbreSpec denseTimbre;
+        dense.count=sampler::modRoutes;bool live=true;
+        if(!sfz::appendIoCutoff(dense,denseTimbre,77,&live)||live
+            ||dense.count!=sampler::modRoutes||dense.base[sampler::modCutoff]!=22077.f||denseTimbre.lowpass!=1)
+            return fail("IO4.1 dense modulation preserves original routes");
+        // A byte-verified old IO3.3 factory preset is corrected on load;
+        // an unregistered copy / changed preset is not silently modified.
+        const auto legacyDef=dir.getChildFile("Legacy.sfz");
+        if(!sample.copyFileTo(dir.getChildFile("Tone.wav"))
+            ||!legacyDef.replaceWithText("<region> sample=Tone.wav key=60 fil_type=lpf_1p cutoff=77\n"))
+            return fail("IO4.1 legacy fixture");
+        sampler::Instrument legacy;String legacyReport;
+        if(sampler::Plugin::prepareSfz(legacyDef,{},legacy,legacyReport).failed()||legacy.zones.size()!=1
+            ||legacy.zones[0].mapping.sfz.lowpassHz!=77.f)return fail("IO4.1 legacy fixture translation");
+        legacy.sourceLibrary=nativeLibrary::io.id;
+        legacy.sourceInstrument=String(nativeLibrary::ioBank)+":String Patches/Fixture";
+        const auto legacyPreset=dir.getChildFile("Legacy.studiosampler");
+        if(sampler::writeImportedPreset(legacy,legacyPreset,stop).failed())return fail("IO4.1 old preset write");
+        sampler::Instrument loaded;
+        if(sampler::Plugin::preparePreset(legacyPreset,{},loaded).failed()||loaded.zones[0].mapping.sfz.lowpassHz!=77.f)
+            return fail("IO4.1 unregistered copy unchanged");
+        XmlElement manifest("STUDIO_NATIVE_LIBRARY");
+        manifest.setAttribute("version",1);manifest.setAttribute("id",nativeLibrary::io.id);
+        manifest.setAttribute("translatorRevision","IO3.3");manifest.setAttribute("sampleStorage","per-source-converted");
+        manifest.setAttribute("programs",259);manifest.setAttribute("regions",14441);
+        auto* legacyRow=manifest.createNewChildElement("INSTRUMENTS")->createNewChildElement("INSTRUMENT");
+        legacyRow->setAttribute("sourceId",legacy.sourceInstrument);legacyRow->setAttribute("path",legacyPreset.getFileName());
+        legacyRow->setAttribute("bankSha256",nativeLibrary::ioBankHash);legacyRow->setAttribute("regions",1);
+        legacyRow->setAttribute("sha256",recovery::checksum(legacyPreset,stop));
+        if(!manifest.writeTo(dir.getChildFile("Library.xml")))return fail("IO4.1 legacy manifest write");
+        // preparePreset decodes into a fresh output Instrument, as in all
+        // production callers. The first comparison model remains unchanged.
+        sampler::Instrument correctedLegacy;
+        const auto correctedResult=sampler::Plugin::preparePreset(legacyPreset,{},correctedLegacy);
+        if(correctedResult.failed()){
+            std::fprintf(stderr,"%s\n",correctedResult.getErrorMessage().toRawUTF8());
+            return fail("IO4.1 legacy factory load");
+        }
+        if(correctedLegacy.zones.size()!=1||correctedLegacy.zones[0].mapping.sfz.lowpassHz!=0.f
+            ||correctedLegacy.zones[0].mapping.sfz.timbre.lowpass!=1
+            ||correctedLegacy.zones[0].mapping.sfz.mod.routes[0].source!=25
+            ||recovery::checksum(legacyPreset,stop)!=legacyRow->getStringAttribute("sha256"))
+            return fail("IO4.1 legacy factory recovery in memory");
+        legacyRow->setAttribute("sha256",recovery::digest("different preset bytes"));
+        sampler::Instrument unmatchedLegacy;
+        if(!manifest.writeTo(dir.getChildFile("Library.xml"))
+            ||sampler::Plugin::preparePreset(legacyPreset,{},unmatchedLegacy).failed()
+            ||unmatchedLegacy.zones.size()!=1||unmatchedLegacy.zones[0].mapping.sfz.lowpassHz!=77.f)
+            return fail("IO4.1 unmatched factory checksum remains unchanged");
         complete.setAttribute("translatorRevision","IO3.2");
         bool olderRejected=false;
         try{nativeLibrary::validateReviewHeader(complete,nativeLibrary::io,main);}
@@ -105,6 +359,207 @@ int runLibraryTest()
             ||nativeLibrary::recordingKey(true,"one.audio",fingerprints[0])==nativeLibrary::recordingKey(true,"two.audio",fingerprints[0]))
             return fail("IO4 header, catalog or per-source policy");
         std::puts("IO3/IO4: scoped bank, source normalization, receipts, assembly header and per-source policy.");
+    }
+    // COMB3 exact production review, receipt integrity and per-source media.
+    {
+        XmlElement complete("STUDIO_COMB2_REPORT");
+        for(const auto& [k,v]:std::initializer_list<std::pair<const char*,const char*>>{
+            {"version","1"},{"translatorRevision","COMB2"},{"scope","COMB2 full Standard bank review"},
+            {"state","review-complete"},{"bankCount","1"},{"programCount","284"},{"candidates","284"},
+            {"blocked","0"},{"unprocessed","0"},{"verifiedRecordings","2573"},{"reviewCandidatesApproved","1"}})
+            complete.setAttribute(k,v);
+        if(&nativeLibrary::reviewProfile(complete)!=&nativeLibrary::comb)return fail("COMB3 review profile");
+        nativeLibrary::validateReviewHeader(complete,nativeLibrary::comb,File());
+        auto* receipts=complete.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
+        for(int i=0;i<4;++i)receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",recovery::digest(String(i)));
+        complete.setAttribute("conversionReportSha256",recovery::digest(String(0)));
+        const auto hashes=nativeLibrary::combReceiptHashes(complete);
+        if(hashes.size()!=4||nativeLibrary::combFamily("Standard/04 Lite/02 Brass/Fixture")!="Brass"
+            ||nativeLibrary::combFamily("04 Lite/03 Cymbals and Mallets/Fixture")!="Percussion"
+            ||library::normalizedFamily(nativeLibrary::combFamily("01 Woodwinds and Saxes/Fixture"))!="Woodwinds"
+            ||library::packageLabel(nativeLibrary::comb.id)!="Concert and Marching Band 2"
+            ||nativeLibrary::recordingKey(true,"one.audio",*hashes.begin())==nativeLibrary::recordingKey(true,"two.audio",*hashes.begin()))
+            return fail("COMB3 receipt, catalog or storage policy");
+        complete.setAttribute("blocked","1");
+        bool blockedRejected=false;
+        try{nativeLibrary::validateReviewHeader(complete,nativeLibrary::comb,File());}
+        catch(const std::exception&){blockedRejected=true;}
+        complete.setAttribute("conversionReportSha256",recovery::digest(String(4)));
+        bool missingRejected=false;
+        try{(void)nativeLibrary::combReceiptHashes(complete);}
+        catch(const std::exception&){missingRejected=true;}
+        complete.setAttribute("conversionReportSha256",recovery::digest(String(0)));
+        receipts->getChildElement(3)->setAttribute("sha256",recovery::digest(String(0)));
+        bool duplicateRejected=false;
+        try{(void)nativeLibrary::combReceiptHashes(complete);}
+        catch(const std::exception&){duplicateRejected=true;}
+        if(!blockedRejected||!missingRejected||!duplicateRejected)return fail("COMB3 integrity gates");
+        std::puts("COMB3: complete review header, receipt fingerprints, hierarchy and per-source storage policy.");
+    }
+    // WORLD3 accepts precisely the reviewed 299-program inventory and excludes
+    // only the known damaged Tibetan Singing Bowls program. No source audio
+    // is needed for this full-size synthetic report-shape regression.
+    {
+        XmlElement complete("STUDIO_WORLD2_REPORT");
+        for(const auto& [k,v]:std::initializer_list<std::pair<const char*,const char*>>{
+            {"version","1"},{"translatorRevision","WORLD2.5"},{"scope","WORLD2.5 full Standard bank review"},
+            {"state","review-complete"},{"bankCount","1"},{"programCount","300"},{"candidates","299"},
+            {"blocked","1"},{"unprocessed","0"},{"verifiedRecordings","5840"},{"reviewCandidatesApproved","1"},
+            {"sourceRecordings","5947"},{"availableRecordings","5946"},
+            {"knownMissingRecording",nativeLibrary::worldMissingSource},
+            {"knownMissingReason","Owner observed a four-byte source file; no replacement generated."}})
+            complete.setAttribute(k,v);
+        if(&nativeLibrary::reviewProfile(complete)!=&nativeLibrary::world)return fail("WORLD3 review profile");
+        nativeLibrary::validateReviewHeader(complete,nativeLibrary::world,File());
+        auto* receipts=complete.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
+        for(int i=0;i<9;++i)receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",recovery::digest(String(i)));
+        complete.setAttribute("conversionReportSha256",recovery::digest(String(0)));
+        if(nativeLibrary::worldReceiptHashes(complete).size()!=9)return fail("WORLD3 receipt fingerprints");
+        auto* rows=complete.createNewChildElement("PROGRAMS");
+        auto* verified=complete.createNewChildElement("VERIFIED_RECORDINGS");
+        const auto source=[](int i){return "winds/fixture "+String(i)+"_0001102c.audio";};
+        for(int i=0;i<nativeLibrary::worldReviewRecordings;++i)
+            verified->createNewChildElement("WAV")->setAttribute("source",source(i));
+        int assigned=0;
+        for(int i=0;i<nativeLibrary::world.programs;++i){
+            const auto name="Standard/Winds/Fixture "+String(i);
+            auto* row=rows->createNewChildElement("PROGRAM");
+            row->setAttribute("name",name);
+            row->setAttribute("id",String(nativeLibrary::worldBank)+":"+name);
+            row->setAttribute("bankSha256",nativeLibrary::worldBankHash);
+            row->setAttribute("status","review-candidate");
+            row->setAttribute("regions",nativeLibrary::world.regions/nativeLibrary::world.programs
+                +(i<nativeLibrary::world.regions%nativeLibrary::world.programs?1:0));
+            const auto count=nativeLibrary::world.recordings/nativeLibrary::world.programs
+                +(i<nativeLibrary::world.recordings%nativeLibrary::world.programs?1:0);
+            row->setAttribute("recordings",count);
+            auto* refs=row->createNewChildElement("RECORDINGS");
+            for(int j=0;j<count;++j)refs->createNewChildElement("REF")->setAttribute("source",source(assigned++));
+        }
+        auto* blocked=rows->createNewChildElement("PROGRAM");
+        blocked->setAttribute("name",nativeLibrary::worldBlockedName);
+        blocked->setAttribute("id",String(nativeLibrary::worldBank)+":"+nativeLibrary::worldBlockedName);
+        blocked->setAttribute("bankSha256",nativeLibrary::worldBankHash);
+        blocked->setAttribute("definitionSha256",nativeLibrary::worldBlockedDefinitionHash);
+        blocked->setAttribute("status","blocked");
+        blocked->createNewChildElement("ERROR")->addTextElement("Region 83: Known missing WORLD source: original contains only four bytes.");
+        const auto used=nativeLibrary::worldReviewInventory(complete);
+        if(used.size()!=5796||used.count(source(5796))!=0
+            ||nativeLibrary::worldFamily("Standard/Winds/Africa/Fixture")!="Woodwinds"
+            ||nativeLibrary::worldFamily("Standard/Strings/Asia/Fixture")!="Strings"
+            ||nativeLibrary::worldFamily("Standard/Percussion/China/Fixture")!="Percussion"
+            ||library::packageLabel(nativeLibrary::world.id)!="World Instruments"
+            ||nativeLibrary::recordingKey(true,"one.audio",recovery::digest("same"))==nativeLibrary::recordingKey(true,"two.audio",recovery::digest("same")))
+            return fail("WORLD3 inventory, catalog or per-source media");
+        blocked->setAttribute("definitionSha256",recovery::digest("different"));
+        bool rejected=false;
+        try{(void)nativeLibrary::worldReviewInventory(complete);}catch(const std::exception&){rejected=true;}
+        if(!rejected)return fail("WORLD3 unexpected blocked program");
+        blocked->setAttribute("definitionSha256",nativeLibrary::worldBlockedDefinitionHash);
+        rows->getChildElement(0)->getChildByName("RECORDINGS")->getChildElement(0)->setAttribute("source",nativeLibrary::worldMissingSource);
+        rejected=false;try{(void)nativeLibrary::worldReviewInventory(complete);}catch(const std::exception&){rejected=true;}
+        if(!rejected)return fail("WORLD3 damaged recording reference");
+        complete.setAttribute("translatorRevision","WORLD2.4");
+        rejected=false;try{nativeLibrary::validateReviewHeader(complete,nativeLibrary::world,File());}catch(const std::exception&){rejected=true;}
+        if(!rejected)return fail("WORLD3 stale review");
+        receipts->getChildElement(8)->setAttribute("sha256",recovery::digest(String(0)));
+        rejected=false;try{(void)nativeLibrary::worldReceiptHashes(complete);}catch(const std::exception&){rejected=true;}
+        if(!rejected)return fail("WORLD3 duplicate receipt");
+        std::puts("WORLD3: exact reviewed inventory, single exclusion, 44 unused recordings and per-source storage.");
+    }
+    // HARPS3: exact report shape and per-source stereo storage.
+    {
+        XmlElement complete("STUDIO_HARPS2_REPORT");
+        for(const auto& [k,v]:std::initializer_list<std::pair<const char*,const char*>>{
+            {"version","1"},{"translatorRevision","HARPS2.1"},{"scope","HARPS2.1 full Standard bank review"},
+            {"state","review-complete"},{"bankCount","1"},{"programCount","37"},{"candidates","37"},
+            {"blocked","0"},{"unprocessed","0"},{"verifiedRecordings","1037"},{"reviewCandidatesApproved","1"}})
+            complete.setAttribute(k,v);
+        if(&nativeLibrary::reviewProfile(complete)!=&nativeLibrary::harps)return fail("HARPS3 review profile");
+        nativeLibrary::validateReviewHeader(complete,nativeLibrary::harps,File());
+        auto* receipts=complete.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
+        for(int i=0;i<2;++i)receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",recovery::digest(String(i)));
+        complete.setAttribute("conversionReportSha256",recovery::digest(String(0)));
+        auto* rows=complete.createNewChildElement("PROGRAMS");
+        auto* verified=complete.createNewChildElement("VERIFIED_RECORDINGS");
+        const auto source=[](int i){return "harps/fixture "+String(i)+(i<nativeLibrary::harps24bitCount?"_0002182c.audio":"_0002102c.audio");};
+        for(int i=0;i<nativeLibrary::harps.recordings;++i)
+            verified->createNewChildElement("WAV")->setAttribute("source",source(i));
+        int assigned=0,index=0;
+        for(const auto& name:nativeLibrary::harpsProgramNames()){
+            auto* row=rows->createNewChildElement("PROGRAM");
+            row->setAttribute("name",name);
+            row->setAttribute("id",String(nativeLibrary::harpsBank)+":"+name);
+            row->setAttribute("bankSha256",nativeLibrary::harpsBankHash);
+            row->setAttribute("status","review-candidate");
+            row->setAttribute("regions",nativeLibrary::harps.regions/nativeLibrary::harps.programs
+                +(index<nativeLibrary::harps.regions%nativeLibrary::harps.programs?1:0));
+            const auto count=nativeLibrary::harps.recordings/nativeLibrary::harps.programs
+                +(index<nativeLibrary::harps.recordings%nativeLibrary::harps.programs?1:0);
+            row->setAttribute("recordings",count);
+            auto* refs=row->createNewChildElement("RECORDINGS");
+            for(int j=0;j<count;++j)refs->createNewChildElement("REF")->setAttribute("source",source(assigned++));
+            ++index;
+        }
+        nativeLibrary::validateHarpsInventory(complete);
+        if(assigned!=1037||index!=37||nativeLibrary::harpsReceiptHashes(complete).size()!=2
+            ||library::packageLabel(nativeLibrary::harps.id)!="Garritan Harps"
+            ||library::normalizedFamily("Harps")!="Harps"
+            ||!nativeLibrary::harpsRecordingLayout(source(0),24,2,44100,false)
+            ||!nativeLibrary::harpsRecordingLayout(source(1036),16,2,44100,false)
+            ||nativeLibrary::harpsRecordingLayout(source(0),16,2,44100,false)
+            ||nativeLibrary::harpsRecordingLayout(source(0),24,1,44100,false)
+            ||nativeLibrary::recordingKey(true,"one.audio",recovery::digest("same"))==nativeLibrary::recordingKey(true,"two.audio",recovery::digest("same")))
+            return fail("HARPS3 inventory, catalog or per-source stereo media");
+        auto* first=rows->getChildElement(0);
+        first->setAttribute("status","blocked");
+        bool rejected=false;
+        try{nativeLibrary::validateHarpsInventory(complete);}catch(const std::exception&){rejected=true;}
+        if(!rejected)return fail("HARPS3 blocked program accepted");
+        first->setAttribute("status","review-candidate");
+        first->getChildByName("RECORDINGS")->getChildElement(0)->setAttribute("source","missing_0002182c.audio");
+        rejected=false;
+        try{nativeLibrary::validateHarpsInventory(complete);}catch(const std::exception&){rejected=true;}
+        if(!rejected)return fail("HARPS3 unverified recording accepted");
+        complete.setAttribute("translatorRevision","HARPS2");
+        rejected=false;
+        try{nativeLibrary::validateReviewHeader(complete,nativeLibrary::harps,File());}catch(const std::exception&){rejected=true;}
+        if(!rejected)return fail("HARPS3 stale translation accepted");
+        receipts->getChildElement(1)->setAttribute("sha256",recovery::digest(String(0)));
+        rejected=false;
+        try{(void)nativeLibrary::harpsReceiptHashes(complete);}catch(const std::exception&){rejected=true;}
+        if(!rejected)return fail("HARPS3 duplicate receipt accepted");
+        std::puts("HARPS3: 37-program inventory, stereo depth families, receipt fingerprints and catalog identity.");
+    }
+    // JABB6 accepts only the complete JABB5.1 bank and retains separate recordings.
+    {
+        XmlElement complete("STUDIO_JABB2_REPORT");
+        for(const auto& [k,v]:std::initializer_list<std::pair<const char*,const char*>>{
+            {"version","1"},{"translatorRevision","JABB5.1"},{"scope","JABB5.1 full Standard bank review"},
+            {"state","review-complete"},{"bankCount","1"},{"programCount","343"},{"candidates","343"},
+            {"blocked","0"},{"unprocessed","0"},{"verifiedRecordings","5545"},{"reviewCandidatesApproved","1"}})
+            complete.setAttribute(k,v);
+        if(&nativeLibrary::reviewProfile(complete)!=&nativeLibrary::jabb)return fail("JABB6 review profile");
+        nativeLibrary::validateReviewHeader(complete,nativeLibrary::jabb,File());
+        auto* receipts=complete.createNewChildElement("INDIVIDUAL_CONVERSION_RECEIPTS");
+        for(int i=0;i<24;++i)receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",recovery::digest(String(i)));
+        const auto hashes=nativeLibrary::jabbReceiptHashes(complete);
+        if(hashes.size()!=24||nativeLibrary::jabbFamily("Standard/10 Lite/02 Trumpets/Fixture")!="Brass"
+            ||nativeLibrary::jabbFamily("09 Combinations/Fixture")!="Combinations"
+            ||library::normalizedFamily(nativeLibrary::jabbFamily("07 Basses/Fixture"))!="Basses"
+            ||library::packageLabel(nativeLibrary::jabb.id)!="Jazz and Big Band 3"
+            ||nativeLibrary::recordingKey(true,"one.audio",*hashes.begin())==nativeLibrary::recordingKey(true,"two.audio",*hashes.begin()))
+            return fail("JABB6 receipt, catalog or storage policy");
+        complete.setAttribute("blocked","1");
+        bool blockedRejected=false;
+        try{nativeLibrary::validateReviewHeader(complete,nativeLibrary::jabb,File());}
+        catch(const std::exception&){blockedRejected=true;}
+        receipts->createNewChildElement("RECEIPT")->setAttribute("sha256",*hashes.begin());
+        bool duplicateRejected=false;
+        try{(void)nativeLibrary::jabbReceiptHashes(complete);}
+        catch(const std::exception&){duplicateRejected=true;}
+        if(!blockedRejected||!duplicateRejected)return fail("JABB6 integrity gates");
+        std::puts("JABB6: complete review header, receipt fingerprints, hierarchy and per-source storage policy.");
     }
     // NL4 end-to-end fixture uses only synthetic recordings and bank metadata.
     {
@@ -883,6 +1338,37 @@ int runLibraryTest()
             ||dense.zones[0].mapping.sample!=dense.zones[1].mapping.sample
             ||dense.zones[0].mapping.sample->left.size()<70017||!dense.compactStreaming)
             return fail("NL7.4.5 shared maximum prefix");
+        // JABB5.1: both authored zero-amplitude choke modes survive import.
+        // Reuse compact layout with a long sample and a static offset.
+        {
+            sampler::Plugin::SfzRecovery jabb;
+            jabb.allowPartial=true;jabb.jabbReviewed=true;jabb.compactStreaming=true;
+            jabb.permits=[](const File&){return true;};
+            jabb.installSample=[](const File& f,File& installed){installed=f;return Result::ok();};
+            const auto cymbalSource=String("<region> key=60 group=2 off_by=3 off_mode=fast sample=")+longWav.getFileName()+"\n"
+                +"<region> key=61 group=3 off_by=2 off_mode=fast group_amplitude=0 offset=16 sample="+longWav.getFileName()+"\n"
+                +"<region> key=62 group=3 off_by=2 off_mode=normal ampeg_release=0.2 group_amplitude=0 sample="+longWav.getFileName()+"\n";
+            sampler::Instrument cymbals;
+            if(!offsetSource.replaceWithText(cymbalSource)
+                ||sampler::Plugin::prepareSfz(offsetSource,{},cymbals,report,nullptr,nullptr,&jabb).failed()
+                ||cymbals.zones.size()!=3||!cymbals.compactStreaming)
+                return fail("JABB5.1 fast/normal choke import");
+            const auto& a=cymbals.zones[0].mapping;
+            const auto& b=cymbals.zones[1].mapping;
+            const auto& c=cymbals.zones[2].mapping;
+            if(a.silentTrigger||!b.silentTrigger||!c.silentTrigger
+                ||std::abs(b.chokeSeconds-.01f)>1.e-6f||std::abs(c.chokeSeconds-.2f)>1.e-6f
+                ||!a.sample||!a.sample->stream||a.sample->stream->framesPerPage()!=4096
+                ||a.sample!=b.sample||b.sample!=c.sample)
+                return fail("JABB5.1 silent choke and compact sample mapping");
+            sampler::Instrument reopened;
+            const auto doc=sampler::instrumentDocument(cymbals,{});
+            if(sampler::readInstrumentDocument(doc,{},reopened).failed()
+                ||!reopened.compactStreaming||reopened.zones.size()!=3
+                ||!reopened.zones[1].mapping.silentTrigger
+                ||!reopened.zones[2].mapping.silentTrigger)
+                return fail("JABB5.1 compact silent trigger preset roundtrip");
+        }
         // Exact common range plus different overlapping splits: the entire
         // scope covers the same keys in both positions. Nothing is deleted.
         const auto rrLine=[&](int position,int low,int high){
@@ -1143,6 +1629,98 @@ int runLibraryTest()
         xml->setAttribute("version",18);
         if(sampler::readInstrumentDocument(xml->toString(),{},reopened).wasOk())return fail("NL7.4.4 reject schema downgrade");
     }
+    // JABB3 expanded LFO/envelope preset requires schema 22, without
+    // altering schemas for existing modulation programs.
+    {
+        sampler::Instrument model;
+        sampler::SampleZone zone;zone.file=sample;zone.mapping.sfz.enabled=true;
+        auto& mod=zone.mapping.sfz.mod;mod.active=true;
+        mod.lfos[4].enabled=true;mod.base[sampler::lfoParam(4,0)]=5;
+        mod.base[sampler::lfoParam(4,1)]=20;
+        mod.egs[2].count=2;mod.base[sampler::egParam(2,1)]=.05f;
+        mod.base[sampler::egParam(2,5)]=1;mod.base[sampler::egParam(2,9)]=25;
+        model.zones.push_back(zone);
+        auto xml=XmlDocument::parse(sampler::instrumentDocument(model,{}));
+        sampler::Instrument reopened;
+        if(!xml||xml->getIntAttribute("version")!=35
+            ||sampler::readInstrumentDocument(xml->toString(),{},reopened).failed()
+            ||reopened.zones.size()!=1||!reopened.zones[0].mapping.sfz.mod.lfos[4].enabled
+            ||reopened.zones[0].mapping.sfz.mod.egs[2].count!=2)
+            return fail("JABB3 expanded modulation preset roundtrip");
+        xml->setAttribute("version",22);
+        if(sampler::readInstrumentDocument(xml->toString(),{},reopened).failed())return fail("GU1 legacy departmental schema 22");
+        xml->setAttribute("version",21);
+        if(sampler::readInstrumentDocument(xml->toString(),{},reopened).wasOk())
+            return fail("JABB3 reject expanded modulation schema downgrade");
+    }
+    // JABB4 event random gates survive save/load and cannot be downgraded.
+    {
+        sampler::Instrument model;
+        sampler::SampleZone zone;zone.file=sample;zone.mapping.sfz.enabled=true;
+        zone.mapping.randomLow=.333333;zone.mapping.randomHigh=.666667;
+        model.zones.push_back(zone);
+        auto xml=XmlDocument::parse(sampler::instrumentDocument(model,{}));
+        sampler::Instrument reopened;
+        if(!xml||xml->getIntAttribute("version")!=35
+            ||sampler::readInstrumentDocument(xml->toString(),{},reopened).failed()
+            ||reopened.zones.size()!=1
+            ||std::abs(reopened.zones[0].mapping.randomLow-.333333)>1e-8
+            ||std::abs(reopened.zones[0].mapping.randomHigh-.666667)>1e-8)
+            return fail("JABB4 random gate preset roundtrip");
+        xml->setAttribute("version",23);
+        if(sampler::readInstrumentDocument(xml->toString(),{},reopened).failed())return fail("GU1 legacy departmental schema 23");
+        xml->setAttribute("version",22);
+        if(sampler::readInstrumentDocument(xml->toString(),{},reopened).wasOk())
+            return fail("JABB4 reject random gate schema downgrade");
+    }
+    // JABB5 silent choke must retain the source mapping but not downgrade.
+    {
+        sampler::Instrument model;
+        sampler::SampleZone zone;zone.file=sample;zone.mapping.sfz.enabled=true;
+        zone.mapping.silentTrigger=true;zone.mapping.chokeGroup=3;zone.mapping.offBy=2;
+        model.zones.push_back(zone);
+        auto xml=XmlDocument::parse(sampler::instrumentDocument(model,{}));
+        sampler::Instrument reopened;
+        if(!xml||xml->getIntAttribute("version")!=35
+            ||sampler::readInstrumentDocument(xml->toString(),{},reopened).failed()
+            ||reopened.zones.size()!=1||!reopened.zones[0].mapping.silentTrigger
+            ||reopened.zones[0].mapping.chokeGroup!=3)
+            return fail("JABB5 silent trigger preset roundtrip");
+        xml->setAttribute("version",24);
+        if(sampler::readInstrumentDocument(xml->toString(),{},reopened).failed())return fail("GU1 legacy departmental schema 24");
+        xml->setAttribute("version",23);
+        if(sampler::readInstrumentDocument(xml->toString(),{},reopened).wasOk())
+            return fail("JABB5 reject silent trigger schema downgrade");
+    }
+    // GU1 schema 35 preserves the new library dialect alongside U2.8 controls.
+    {
+        sampler::Instrument model;
+        sampler::SampleZone zone;zone.file=sample;zone.mapping.offsetController=131;
+        zone.mapping.offsetDepth=12;zone.mapping.offsetDefault=0;
+        zone.mapping.controllerFades[0]={1,20,100,false};
+        model.settings.modWheelDepthDb=18;
+        model.fxRack[2].push_back(sampler::makeFxSlot(sampler::FxKind::reverb));
+        sampler::assignFxIdentities(model.fxRack);
+        model.design.setWallpaper(sampler::DesignSurface::dock,{});
+        model.zones.push_back(zone);
+        auto xml=XmlDocument::parse(sampler::instrumentDocument(model,{}));
+        sampler::Instrument reopened;
+        if(!xml||xml->getIntAttribute("version")!=35
+            ||sampler::readInstrumentDocument(xml->toString(),{},reopened).failed()
+            ||reopened.zones[0].mapping.offsetController!=131
+            ||reopened.zones[0].mapping.controllerFades[0].number!=1
+            ||reopened.settings.modWheelDepthDb!=18
+            ||reopened.fxRack!=model.fxRack||reopened.design!=model.design)
+            return fail("GU1 native velocity offset plus user CC controls, effects and surfaces");
+        model.settings.modWheelDepthDb=0;
+        model.fxRack={}; model.design={};
+        model.zones[0].mapping.controllerFades={};
+        xml=XmlDocument::parse(sampler::instrumentDocument(model,{}));
+        xml->setAttribute("version",26);
+        if(sampler::readInstrumentDocument(xml->toString(),{},reopened).failed()
+            ||reopened.zones[0].mapping.offsetController!=131)
+            return fail("GU1 legacy WORLD schema 26");
+    }
     // Exercise expanded presets at both representative source region counts.
     for(const int count : {2223,6916})
     {
@@ -1342,13 +1920,30 @@ int runLibraryTest()
         addPackage(nativeLibrary::gpo4.id,"GPO4 browser fixture");
         addPackage(nativeLibrary::gos.id,"GOS browser fixture");
         addPackage(nativeLibrary::io.id,"IO browser fixture");
+        addPackage(nativeLibrary::jabb.id,"JABB browser fixture");
+        addPackage(nativeLibrary::comb.id,"COMB browser fixture");
+        addPackage(nativeLibrary::world.id,"World browser fixture");
+        addPackage(nativeLibrary::harps.id,"Harps browser fixture");
         if(library::save(registrations,browserCatalog).failed())return fail("Write all browser fixture registrations");
         browser.setAriaCatalog(emptyAria);
         if(!hasSource(6,"GPO4 Standard")||!hasSource(7,"GPO5 Standard")
             ||!hasSource(8,"Other Native Libraries")||!hasSource(9,"All Native Versions")
             ||!hasSource(10,"Garritan Orchestral Strings (GOS)")||!hasSource(11,"Garritan Instant Orchestra")
+            ||!hasSource(12,"Garritan Jazz and Big Band 3")
+            ||!hasSource(13,"Garritan Concert and Marching Band 2")
+            ||!hasSource(14,"Garritan World Instruments")
+            ||!hasSource(15,"Garritan Harps")
             ||sourceView->getSelectedId()!=7||!contains("GPO5 browser fixture"))
             return fail("New library filters appear and preserve an existing selection");
+        for(const auto& [id,name]:std::initializer_list<std::pair<int,const char*>>{
+            {12,"JABB browser fixture"},{13,"COMB browser fixture"},
+            {14,"World browser fixture"},{15,"Harps browser fixture"}})
+        {
+            sourceView->setSelectedId(id,sendNotificationSync);
+            if(!contains(name)||contains("GPO5 browser fixture")||contains("Other browser fixture"))
+                return fail("GU1 distinct native library source selection");
+        }
+        sourceView->setSelectedId(7,sendNotificationSync);
         registrations.entries.erase(registrations.entries.begin()); // Remove selected GPO5.
         if(library::save(registrations,browserCatalog).failed())return fail("Remove browser registration");
         browser.setAriaCatalog(emptyAria);
@@ -1784,6 +2379,53 @@ int runLibraryTest()
            ||pm.settings.pedalMode!=sampler::PedalMode::sustain
            ||em.settings.pedalMode!=sampler::PedalMode::sustain)
             return fail("CC1 gain and CC64 pedal-mode serialization; unaffected Celesta");
+    }
+    {
+        // HARPS2 names lack a Standard/ hierarchy; only the Harps profile accepts them.
+        const auto bank=sandbox.getChildFile("Synthetic Harps.bank.xml");
+        if(!bank.replaceWithText(R"xml(<AriaBank vendor="Garritan" product="Harps">
+          <Define name="$sample_dir" value="$Banks/Standard/sample_dir"/>
+          <Define name="$DIR" value="$Banks/Standard/sample_dir"/>
+          <AriaProgram name="01 Harp/01 Sustain"><AriaElement path="../../Instruments/Sustain.sfz"/></AriaProgram>
+        </AriaBank>)xml"))return fail("HARPS bank fixture");
+        const auto entries=recovery::readBank(bank,true,recovery::BankProfile::harpsStandard);
+        if(entries.size()!=1||entries.front().name!="01 Harp/01 Sustain"
+          ||entries.front().macros.at("$DIR")!="$Banks/Standard/sample_dir")
+            return fail("HARPS bank profile and macro scope");
+        bool rejected=false;
+        try{(void)recovery::readBank(bank,true,recovery::BankProfile::legacy);}catch(const std::exception&){rejected=true;}
+        if(!rejected)return fail("HARPS must not change legacy bank profile rules");
+        std::atomic<bool> cancelled{false};StringArray hashes;rejected=false;
+        try{(void)nativegpo::readHarpsReport(File(),JSON::parse(R"json({"operation":"convert","cancelled":false,"library_profile":"HARPS","recordings":[]})json"),cancelled,hashes);}
+        catch(const std::exception&){rejected=true;}
+        if(!rejected||!hashes.isEmpty())return fail("Incomplete HARPS receipt must be rejected");
+    }
+    {
+        // HARPS2.1: exact scoped separators, CC7 fallback and default-mode gates.
+        sfz::Document d;
+        sfz::Region region;
+        region.ops={{"sample","Synthetic.audio"},{"amplitude_curvecc7","7"},{"amplitude_oncc7","100"},{"amplitude_smoothcc7","50"}};
+        d.regions.push_back(region);
+        sfz::prepareHarpsReview(d,true,false);
+        bool approx=false;const auto curve=sfz::cc1Curve(d,7,approx);
+        if(curve[0]!=0||curve[127]!=1||d.regions.size()!=1||d.warnings.empty())
+            return fail("HARPS missing CC7 curve fallback");
+        sfz::Document gated;
+        region.ops={{"sample","Synthetic.audio"},{"locc126","0"},{"hicc126","0"},
+            {"locc29","0"},{"hicc29","0"},{"locc99","1"},{"hicc99","127"},
+            {"sw_lolast","12"},{"sw_hilast","12"},{"sw_label","Sustain Plucks"},{"polyphony","128"}};
+        gated.regions.assign(185,region);
+        sfz::prepareHarpsReview(gated,false,true);
+        if(gated.regions.size()!=185||gated.regions[0].ops.count("locc126")
+            ||gated.regions[0].ops.at("locc99")!="1"||gated.regions[0].ops.at("polyphony")!="128")
+            return fail("HARPS default channel mode preserves sample and remaining gates");
+        const sfz::Path path("Garritan Salvi 1 Sustain Pedal Mode Mappings/Garritan Harp Ab Mappings 100.sfz");
+        const sfz::Loader load=[](const sfz::Path&)->std::optional<std::string>{return "<region> sample=Tone.wav key=60\n-\n";};
+        sfz::SourceSyntax syntax;syntax.harpsReviewedDash=true;
+        if(!sfz::Parser{}.parse(path,load,8,true,{}, {},syntax).error.empty()
+            ||sfz::Parser{}.parse(path,load,8,true).error.empty()
+            ||sfz::Parser{}.parse(sfz::Path("Other.sfz"),load,8,true,{}, {},syntax).error.empty())
+            return fail("HARPS scoped separator repair");
     }
     std::puts ("Garritan read-only inventory, sampler conversion, MIDI and memory sharing passed.");
     return 0;

@@ -20,6 +20,7 @@ float interpolate (const std::vector<float>& samples, int first, int next, float
 
 bool validGroup (const Group& g) noexcept
 {
+    if(g.noteOverlap< -1||g.noteOverlap>1)return false;
     if(g.extraCcCount<0||g.extraCcCount>maxAdditionalConditions)return false;
     for(int i=0;i<g.extraCcCount;++i){
         const auto& cc=g.extraCc[static_cast<std::size_t>(i)];
@@ -84,7 +85,7 @@ void Bank::buildIndex()
         groupPositions[id]=static_cast<int>(i);
         hasSoloGroup|=g.solo;
         if(g.releaseTrigger)releaseGroupPositions.push_back(i);
-        if(g.trigger==GroupTrigger::controller&&!g.releaseTrigger)liveLayerGroups.set(id);
+        if(g.trigger==GroupTrigger::controller&&!g.releaseTrigger&&g.noteOverlap<0)liveLayerGroups.set(id);
         if(g.trigger==GroupTrigger::keyswitch)
         {
             if(g.channel!=0)shareOmniLiveSwitches=false;
@@ -99,7 +100,7 @@ void Bank::buildIndex()
     for(const auto& z:zones){
         if(z.folder<0||z.folder>=maxGroups)continue;
         if(!validMapping(z)||!z.sample||z.sample->frameCount()<2||z.oneShot
-            ||z.group||z.chokeGroup||z.offBy||z.sfz.sourcePolyphony||z.sfz.sourceNotePolyphony)
+            ||z.group||z.chokeGroup||z.offBy||z.silentTrigger||z.randomLow!=0||z.randomHigh!=1||z.sfz.sourcePolyphony||z.sfz.sourceNotePolyphony)
             liveLayerGroups.reset(static_cast<std::size_t>(z.folder));
     }
     for(const auto& g:groups){
@@ -163,9 +164,10 @@ bool Engine::audible (int id) const noexcept
     const auto* g = groupFor (id);
     return g ? ! g->mute && (! anySolo || g->solo) : ! anySolo;
 }
-bool Engine::groupMatches (const Group& g, int channel, bool deferPianoPedals) const noexcept
+bool Engine::groupMatches (const Group& g, int channel, bool deferPianoPedals, bool noteOverlap) const noexcept
 {
     if (g.channel && g.channel != channel + 1) return false;
+    if(g.noteOverlap>=0&&g.noteOverlap!=int(noteOverlap))return false;
     const auto& c = channels[static_cast<std::size_t> (channel)];
     const auto gateValue=[&](int controller,int initial){
         const auto i=static_cast<std::size_t>(controller);
@@ -302,7 +304,7 @@ std::int64_t maximumOffsetStart(const Zone& zone) noexcept
 }
 bool validStartRange (const Zone& zone) noexcept
 {
-    if (zone.offsetController < -1 || zone.offsetController > 127
+    if (zone.offsetController < -1 || (zone.offsetController > 127 && zone.offsetController != 131)
         || (zone.offsetController < 0 && zone.offsetDepth != 0)
         || zone.offsetDefault < 0 || zone.offsetDefault > 127
         || zone.sourceOffsetDefault < 0 || zone.sourceOffsetDefault > 127) return false;
@@ -346,6 +348,8 @@ bool validMapping (const Zone& z) noexcept
         && z.folder >= 0 && z.folder < maxGroups && z.loopCrossfade >= -1 && z.loopCrossfade <= 1000000
         && std::ranges::all_of(z.controllerFades, &ControllerCrossfade::valid)
         && z.fadeIn >= 0 && z.fadeIn <= 127 && z.fadeOut >= 0 && z.fadeOut <= 127
+        && std::isfinite(z.randomLow)&&std::isfinite(z.randomHigh)&&z.randomLow>=0&&z.randomHigh<=1&&z.randomLow<=z.randomHigh
+        && (!z.silentTrigger||z.chokeGroup>0)
         && z.chokeGroup>=0&&z.offBy>=0&&std::isfinite(z.chokeSeconds)&&z.chokeSeconds>=0&&z.chokeSeconds<=100
         && (! z.sfz.enabled || (validMod(z.sfz.mod) && validTimbre(z.sfz.timbre) && (!z.sfz.timbre.active()||z.sfz.mod.active) && z.sfz.sourcePolyGroup>=0&&z.sfz.sourcePolyphony>=0&&z.sfz.sourcePolyphony<=maxVoices&&z.sfz.sourceNotePolyphony>=0&&z.sfz.sourceNotePolyphony<=maxVoices && (!z.sfz.sourcePolyphony||z.sfz.sourcePolyGroup>0) && z.sfz.bendUpCents>=0&&z.sfz.bendUpCents<=2400&&z.sfz.bendDownCents>=-2400&&z.sfz.bendDownCents<=0 && std::isfinite(z.sfz.sourceGainDb)&&z.sfz.sourceGainDb>=0&&z.sfz.sourceGainDb<=48 && std::isfinite (z.sfz.attack) && z.sfz.attack >= 0 && z.sfz.attack <= 100
             && std::isfinite (z.sfz.decay) && z.sfz.decay >= 0 && z.sfz.decay <= (z.sfz.shape.active() ? 150.f : 100.f)
@@ -377,7 +381,7 @@ void Engine::prepare (double rate) noexcept
     revision = 0;
     eqHz = eqDb = eqQ = 0;
     instrumentEqEnabled = false;
-    offsetRng = 0x9e3779b9u;
+    offsetRng = 0x9e3779b9u; gateRng = 0x85ebca6bu;
     panic();
     publishMeters();
 }
@@ -534,6 +538,9 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     if (! zone.sample || !validStartRange(zone) || zone.sample->frameCount() < 2 || zone.start < 0 || zone.start >= zone.sample->frameCount()
         || zone.end < 0 || (zone.end && (zone.end <= zone.start || zone.end > zone.sample->frameCount()))) return;
     if (zone.sfz.pianoReleaseSample && settings.pianoReleaseVolume < 1.f) return;
+    // The choke prepass already released matching voices. A silent event
+    // must not allocate a voice or consume a source voice quota.
+    if(zone.silentTrigger&&!direct)return;
     // Source-group limits are independent of the native articulation folders,
     // sequence IDs and choke IDs. Apply a bounded short fade to the oldest
     // matching live voice, leaving unrelated channels/groups and natural
@@ -585,7 +592,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     {
         const auto& state = channels[static_cast<std::size_t>(channel)];
         const auto cc = static_cast<std::size_t>(zone.offsetController);
-        const int value = source == 0 && state.received.test(cc) ? state.cc[cc] : zone.offsetDefault;
+        const int value = zone.offsetController==131 ? velocity : (source == 0 && state.received.test(cc) ? state.cc[cc] : zone.offsetDefault);
         startFrame += static_cast<int>(std::int64_t(zone.offsetDepth) * value / 127);
     }
     if (!direct && zone.randomOffsetDepth != 0)
@@ -756,13 +763,16 @@ void Engine::start (int source, int channel, int note, int velocity) noexcept
             release (voice);
         }
 
+    const auto& notes=(*held)[static_cast<std::size_t>(source)][static_cast<std::size_t>(channel)];
+    bool noteOverlap=false;
+    for(int n=0;n<128;++n)if(n!=note&&notes[static_cast<std::size_t>(n)].velocity&&!notes[static_cast<std::size_t>(n)].keyReleased){noteOverlap=true;break;}
     auto& strike = (*held)[static_cast<std::size_t> (source)][static_cast<std::size_t> (channel)][static_cast<std::size_t> (note)];
     strike = {}; strike.velocity = static_cast<unsigned char> (velocity); strike.started=renderedSeconds;
     const auto enableRelease=[&](const Group& g)
     {
         // Latch non-pedal articulation conditions at strike time. In native
         // piano mode only CC64 and CC67 are evaluated at the release event.
-        if (groupMatches(g,channel,source==0&&settings.pedalMode==PedalMode::piano)
+        if (groupMatches(g,channel,source==0&&settings.pedalMode==PedalMode::piano,noteOverlap)
             && audible(g.id)) strike.mask.set(static_cast<std::size_t>(g.id));
     };
     if (bank->indexed)
@@ -770,16 +780,20 @@ void Engine::start (int source, int channel, int note, int velocity) noexcept
     else
         for (const auto& g:bank->groups) if (validGroup(g)&&g.releaseTrigger) enableRelease(g);
     const bool legato=source==0&&settings.pedalMode==PedalMode::legato&&channels[static_cast<std::size_t>(channel)].pedal;
-    playZones (source, channel, note, velocity, false, strike.mask, legato);
+    playZones (source, channel, note, velocity, false, strike.mask, legato,-1,false,0,noteOverlap);
 }
 
-void Engine::playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato, float inheritedReleaseGain, bool keyOnly, double releaseAge) noexcept
+void Engine::playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato, float inheritedReleaseGain, bool keyOnly, double releaseAge, bool noteOverlap) noexcept
 {
     std::array<unsigned, maxSequences + 1> count {}, index {};
     // Cache the articulation decision for each folder during this one event.
     GroupMask checked, enabled;
+    // One draw shared by all visits, including the choke prepass.
+    gateRng ^= gateRng << 13; gateRng ^= gateRng >> 17; gateRng ^= gateRng << 5;
+    const double draw=double(gateRng)/4294967296.0;
     const auto matches = [&](const Zone& z)
     {
+        if(draw<z.randomLow||draw>=z.randomHigh)return false;
         if (velocity < z.soft || velocity > z.hard) return false;
         const auto* g = groupFor(z.folder);
         if (g)
@@ -791,7 +805,7 @@ void Engine::playZones (int source, int channel, int note, int velocity, bool re
                 enabled.set(id, audible(z.folder)
                     && (releasing ? (mask.test(id)
                         && (source!=0||settings.pedalMode!=PedalMode::piano||pianoReleasePedalsMatch(*g,channel)))
-                        : groupMatches(*g, channel)));
+                        : groupMatches(*g, channel,false,noteOverlap)));
             }
             return enabled.test(id);
         }

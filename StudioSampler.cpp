@@ -6,10 +6,12 @@
 #include "SamplerMapping.h"
 #include "SamplerSharedPool.h"
 #include "StudioSfz.h"
+#include "WorldReview.h"
 #include "StudioSfzModulation.h"
 #include "StudioSoundBank.h"
 #include "StudioExs.h"
 #include "ComposerFiles.h"
+#include <juce_cryptography/juce_cryptography.h>
 #include <algorithm>
 #include <cmath>
 #include <unordered_set>
@@ -22,7 +24,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 32;
+constexpr int version = 35;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -71,6 +73,11 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         for(int i=0;i<g.extraCcCount;++i)if(g.extraCc[static_cast<std::size_t>(i)].initial>=0)return true;
         return false;
     });
+    const bool expandedModulation=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.mod.active&&expandedMod(e.mapping.sfz.mod);});
+    const bool randomGates=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.randomLow!=0||e.mapping.randomHigh!=1;});
+    const bool silentTriggers=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.silentTrigger;});
+    const bool overlapGates=std::any_of(model.groups.begin(),model.groups.end(),[](const auto& g){return g.playback.noteOverlap>=0;});
+    const bool worldExpanded=model.zones.size()>8192||std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.offsetController==131;});
     const bool pianoSettings = model.settings.pianoDecayAvailable || model.settings.pianoReleaseVolume != 127.f
         || model.settings.pianoReleaseDecay != 44.f || model.settings.pianoCrossfade != 63.5f
         || model.settings.pianoDynamicRange != 63.5f;
@@ -87,7 +94,9 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         [](const auto& c){return c.hasAppearance();});
     const bool hasEffectControls=std::ranges::any_of(model.design.controls,
         [](const auto& c){return c.binding==DesignBinding::Effect;});
-    xml.setAttribute ("version", hasEffectControls?32:model.settings.modWheelDepthDb>0.f?31:hasControlAppearance?30:!model.design.empty()?29:fxRackSize(model.fxRack)>0?28:hasLayerMix?27:model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:(gateInitials||envelopeShape)?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool hasTypography=model.design.hasTypography();
+    const bool hasSurfaceLayouts=model.design.hasSurfaceLayouts();
+    xml.setAttribute ("version", (expandedModulation||randomGates||silentTriggers||overlapGates||worldExpanded)?35:hasSurfaceLayouts?34:hasTypography?33:hasEffectControls?32:model.settings.modWheelDepthDb>0.f?31:hasControlAppearance?30:!model.design.empty()?29:fxRackSize(model.fxRack)>0?28:hasLayerMix?27:model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:(gateInitials||envelopeShape)?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     if (hasLayerMix)
     {
         xml.setAttribute("mixSamplesLevelDb", model.mix.samplesLevelDb);
@@ -108,6 +117,25 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     {
         auto& design = *xml.createNewChildElement("DESIGN");
         if (model.design.wallpaper.getSize() != 0) design.setAttribute("wallpaperPng", model.design.wallpaper.toBase64Encoding());
+        if(model.design.dockWallpaper)
+            design.setAttribute("dockWallpaperPng",model.design.dockWallpaper->getSize()?model.design.dockWallpaper->toBase64Encoding():String{});
+        if(model.design.transportWallpaper)
+            design.setAttribute("transportWallpaperPng",model.design.transportWallpaper->getSize()?model.design.transportWallpaper->toBase64Encoding():String{});
+        const auto writeTitle=[&design](const String& prefix,const DesignTitle& t)
+        {
+            if(t==DesignTitle{}) return;
+            design.setAttribute(prefix+"Text",t.text);
+            design.setAttribute(prefix+"Font",t.font);
+            design.setAttribute(prefix+"Size",t.size);
+            design.setAttribute(prefix+"Ink",designTextColourString(t.colour));
+            design.setAttribute(prefix+"Visible",t.visible?1:0);
+            design.setAttribute(prefix+"X",t.bounds.getX()); design.setAttribute(prefix+"Y",t.bounds.getY());
+            design.setAttribute(prefix+"W",t.bounds.getWidth()); design.setAttribute(prefix+"H",t.bounds.getHeight());
+            design.setAttribute(prefix+"Align",t.alignment);
+        };
+        writeTitle("title",model.design.title);
+        writeTitle("dockTitle",model.design.dockTitle);
+        writeTitle("transportTitle",model.design.transportTitle);
         for (const auto& c : model.design.controls)
         {
             auto& n = *design.createNewChildElement("CONTROL");
@@ -124,6 +152,19 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
             n.setAttribute("full", c.showFull ? 1 : 0);
             n.setAttribute("dock", c.showDock ? 1 : 0);
             n.setAttribute("transport", c.showTransport ? 1 : 0);
+            const auto writeSurface=[&n](const char* key,const std::optional<Rectangle<int>>& b)
+            {
+                if (b) n.setAttribute(key,String(b->getX())+","+String(b->getY())+","+String(b->getWidth())+","+String(b->getHeight()));
+            };
+            writeSurface("dockBounds",c.dockBounds);
+            writeSurface("transportBounds",c.transportBounds);
+            if(c.typography!=ControlTypography{})
+            {
+                n.setAttribute("labelVisible",c.typography.showLabel?1:0);
+                n.setAttribute("valueVisible",c.typography.showValue?1:0);
+                n.setAttribute("labelInk",designTextColourString(c.typography.labelColour));
+                n.setAttribute("valueInk",designTextColourString(c.typography.valueColour));
+            }
             if(c.hasAppearance())
             {
                 n.setAttribute("skin", static_cast<int>(c.skin));
@@ -143,7 +184,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
                 const auto spec=fxSlotParameters(slot.kind);
                 for (std::size_t i=0;i<spec.size();++i)
                     fields.add(String(static_cast<double>(slot.values[i]),9));
-                if (hasEffectControls) fields.add(String(fxIdentity(slot,lane,index)));
+                if (xml.getIntAttribute("version")>=32) fields.add(String(fxIdentity(slot,lane,index)));
                 slots.add(fields.joinIntoString(":"));
             }
         xml.setAttribute("fxRack",slots.joinIntoString(";"));
@@ -189,6 +230,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     for (const auto& group : model.groups)
     {
         auto* child = xml.createNewChildElement ("GROUP");
+        if(group.playback.noteOverlap>=0)child->setAttribute("noteOverlap",group.playback.noteOverlap);
         child->setAttribute ("id", group.id);
         child->setAttribute ("name", group.name);
         const auto& g = group.playback;
@@ -253,6 +295,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         if(z.chokeGroup||z.offBy){
             node.setAttribute("chokeGroup",z.chokeGroup);node.setAttribute("offBy",z.offBy);node.setAttribute("chokeSeconds",z.chokeSeconds);
         }
+        if(z.silentTrigger)node.setAttribute("silentTrigger",1);
+        if(z.randomLow!=0||z.randomHigh!=1){node.setAttribute("randomLow",z.randomLow);node.setAttribute("randomHigh",z.randomHigh);}
         node.setAttribute ("loopCrossfade", z.loopCrossfade);
         node.setAttribute ("fadeIn", z.fadeIn); node.setAttribute ("fadeOut", z.fadeOut);
         for (std::size_t i = 0; i < z.controllerFades.size(); ++i)
@@ -377,7 +421,19 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
         h.levelDb=float(*level); h.low=int(*low); h.high=int(*high); h.cc=int(*cc); h.keyswitch=int(*key);
     }
     else if (xml->getIntAttribute("version") == 26)
-        return Result::fail("Hybrid preset is missing its Obsidian sound.");
+    {
+        // Departmental schema 26 described expanded World regions/velocity offsets,
+        // while U2.8 schema 26 described a hybrid. Recognize only actual native evidence.
+        int zones=0; bool native=false;
+        for (auto* child : xml->getChildIterator())
+            if (child->hasTagName("ZONE"))
+            {
+                ++zones;
+                native = native || child->getIntAttribute("offsetController", -1)==131;
+            }
+        if (!native && zones<=8192)
+            return Result::fail("Hybrid preset is missing its Obsidian sound.");
+    }
     if (xml->hasAttribute("fxRack"))
     {
         const auto raw=xml->getStringAttribute("fxRack");
@@ -432,17 +488,50 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
         if (++designNodes != 1 || designVersion < 29
             || node->getNumChildElements() > InstrumentDesign::maxControls)
             return Result::fail("Invalid instrument design section.");
-        if (node->hasAttribute("wallpaperPng"))
+        const auto readWallpaper=[&](const char* key,MemoryBlock& output,bool allowEmpty)
         {
-            const auto data = node->getStringAttribute("wallpaperPng");
+            const auto data = node->getStringAttribute(key);
+            if (allowEmpty && data.isEmpty()) { output.reset(); return true; }
             const auto advertised = sfz::integer(data.upToFirstOccurrenceOf(".", false, false).toStdString());
-            if (!data.containsChar('.') || !advertised || *advertised <= 0
-                || *advertised > int(InstrumentDesign::maxWallpaperBytes)
-                || data.length() != data.indexOfChar('.') + 1 + (*advertised * 8 + 5) / 6
-                || ! model.design.wallpaper.fromBase64Encoding(data)
-                || model.design.wallpaper.getSize() != static_cast<std::size_t>(*advertised))
-                return Result::fail("Invalid instrument wallpaper.");
+            return data.containsChar('.') && advertised && *advertised > 0
+                && *advertised <= int(InstrumentDesign::maxWallpaperBytes)
+                && data.length() == data.indexOfChar('.') + 1 + (*advertised * 8 + 5) / 6
+                && output.fromBase64Encoding(data)
+                && output.getSize() == static_cast<std::size_t>(*advertised);
+        };
+        if (node->hasAttribute("wallpaperPng") && !readWallpaper("wallpaperPng",model.design.wallpaper,false))
+            return Result::fail("Invalid instrument wallpaper.");
+        if (node->hasAttribute("dockWallpaperPng"))
+        {
+            if(designVersion<34 || !readWallpaper("dockWallpaperPng",model.design.dockWallpaper.emplace(),true))
+                return Result::fail("Invalid dock wallpaper.");
         }
+        if (node->hasAttribute("transportWallpaperPng"))
+        {
+            if(designVersion<34 || !readWallpaper("transportWallpaperPng",model.design.transportWallpaper.emplace(),true))
+                return Result::fail("Invalid transport wallpaper.");
+        }
+        const auto readTitle=[&](const String& prefix,DesignTitle& t,int minVersion)
+        {
+            const auto has=[&](const char* key){return node->hasAttribute(prefix+key);};
+            const auto get=[&](const char* key){return node->getStringAttribute(prefix+key);};
+            const bool hasTitle=has("Text")||has("Font")||has("Size")||has("Ink")||has("Visible")
+                ||has("X")||has("Y")||has("W")||has("H")||has("Align");
+            if(!hasTitle) return true;
+            const auto integer=[&](const char* key){return sfz::integer(get(key).toStdString());};
+            const auto size=integer("Size"), visible=integer("Visible"), x=integer("X"),
+                y=integer("Y"),w=integer("W"), h=integer("H"), align=integer("Align");
+            if(designVersion<minVersion || !has("Text") || !has("Font")
+                || !has("Ink") || !size || !visible || (*visible!=0 && *visible!=1)
+                || !x || !y || !w || !h || !align || !parseDesignTextColour(get("Ink"),t.colour))
+                return false;
+            t.text=get("Text"); t.font=get("Font");
+            t.size=*size; t.visible=*visible!=0; t.bounds={*x,*y,*w,*h}; t.alignment=*align;
+            return true;
+        };
+        if(!readTitle("title",model.design.title,33) || !readTitle("dockTitle",model.design.dockTitle,34)
+            || !readTitle("transportTitle",model.design.transportTitle,34))
+            return Result::fail("Invalid instrument title appearance.");
         for (auto* element : node->getChildIterator())
         {
             if (!element->hasTagName("CONTROL") || element->getNumChildElements() != 0)
@@ -463,21 +552,52 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
                 if(designVersion<30 || !skin || *skin<0 || *skin>=designSkinCount || !colour || !flag(vertical))
                     return Result::fail("Invalid instrument control appearance.");
             }
+            ControlTypography typography;
+            if(element->hasAttribute("labelVisible") || element->hasAttribute("valueVisible")
+                || element->hasAttribute("labelInk") || element->hasAttribute("valueInk"))
+            {
+                const auto labelVisible=read("labelVisible"), valueVisible=read("valueVisible");
+                if(designVersion<33 || !flag(labelVisible) || !flag(valueVisible)
+                    || !element->hasAttribute("labelInk") || !element->hasAttribute("valueInk")
+                    || !parseDesignTextColour(element->getStringAttribute("labelInk"),typography.labelColour)
+                    || !parseDesignTextColour(element->getStringAttribute("valueInk"),typography.valueColour))
+                    return Result::fail("Invalid instrument control typography.");
+                typography.showLabel=*labelVisible!=0; typography.showValue=*valueVisible!=0;
+            }
             model.design.controls.push_back({
                 element->getStringAttribute("id"), element->getStringAttribute("label"),
                 static_cast<DesignControlType>(*type), {*x,*y,*w,*h},
                 static_cast<DesignBinding>(*binding), *number, *full!=0, *dock!=0, *transport!=0,
                 static_cast<DesignSkin>(*skin), *colour, *vertical!=0,
-                {element->getStringAttribute("fxInstance"),element->getStringAttribute("fxParameter")}
+                {element->getStringAttribute("fxInstance"),element->getStringAttribute("fxParameter")}, typography
             });
+            auto& c=model.design.controls.back();
+            const auto parseBounds=[&](const char* key,std::optional<Rectangle<int>>& target)
+            {
+                if(!element->hasAttribute(key)) return true;
+                if(designVersion<34) return false;
+                const auto values=StringArray::fromTokens(element->getStringAttribute(key),",",{});
+                if(values.size()!=4) return false;
+                const auto bx=sfz::integer(values[0].toStdString()),by=sfz::integer(values[1].toStdString()),
+                           bw=sfz::integer(values[2].toStdString()),bh=sfz::integer(values[3].toStdString());
+                if(!bx||!by||!bw||!bh) return false;
+                target=Rectangle<int>{*bx,*by,*bw,*bh};
+                return true;
+            };
+            if(!parseBounds("dockBounds",c.dockBounds) || !parseBounds("transportBounds",c.transportBounds))
+                return Result::fail("Invalid instrument surface geometry.");
         }
         if (auto valid=validateInstrumentDesign(model.design); valid.failed()) return valid;
     }
     if ((designVersion == 29 || designVersion == 30) && (designNodes != 1 || model.design.empty()))
         return Result::fail("Missing instrument design.");
+    if (designVersion==34 && !model.design.hasSurfaceLayouts())
+        return Result::fail("Missing instrument surface layout.");
     if (designVersion==32 && !std::ranges::any_of(model.design.controls,
             [](const auto& c){return c.binding==DesignBinding::Effect;}))
         return Result::fail("Missing sampler effect controls.");
+    if(designVersion==33 && !model.design.hasTypography())
+        return Result::fail("Missing sampler typography.");
     auto& s = model.settings;
     s.attack = bounded (*xml, "attack", s.attack, 0, 10);
     s.decay = bounded (*xml, "decay", s.decay, 0, 10);
@@ -573,6 +693,11 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
                 InstrumentGroup g { id, child->getStringAttribute ("name").substring (0, 120) };
                 auto& p = g.playback; p.id = id;
                 p.trigger = static_cast<GroupTrigger> (child->getIntAttribute ("trigger"));
+                if(child->hasAttribute("noteOverlap")){
+                    const auto gate=sfz::integer(child->getStringAttribute("noteOverlap").toStdString());
+                    if(xml->getIntAttribute("version")<25||!gate||*gate<0||*gate>1)return Result::fail("Invalid native note-overlap gate.");
+                    p.noteOverlap=*gate;
+                }
                 p.key = child->getIntAttribute ("key", 24); p.controller = child->getIntAttribute ("cc", 20);
                 p.ccLow = child->getIntAttribute ("ccLow", 0); p.ccHigh = child->getIntAttribute ("ccHigh", 127);
                 if(child->hasAttribute("ccInitial")){
@@ -605,7 +730,7 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
             }
             continue;
         }
-        if (model.zones.size() >= (xml->getIntAttribute("version")>=14 ? maxZones : previousZoneCapacity))
+        if (model.zones.size() >= (xml->getIntAttribute("version")>=26 ? maxZones : xml->getIntAttribute("version")>=14 ? 8192 : previousZoneCapacity))
             return Result::fail ("Too many sample zones for this preset schema.");
         if (! child->hasTagName ("ZONE")) return Result::fail ("Invalid sample zone.");
         SampleZone entry;
@@ -671,6 +796,16 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
             if(!group||!off||!duration||*group<0||*off<0||*duration<0||*duration>100)return Result::fail("Invalid timed choke mapping.");
             z.chokeGroup=*group;z.offBy=*off;z.chokeSeconds=float(*duration);
         }
+        if(child->hasAttribute("silentTrigger")){
+            if(xml->getIntAttribute("version")<24||child->getStringAttribute("silentTrigger")!="1"||z.chokeGroup<=0)
+                return Result::fail("Invalid native silent choke trigger.");
+            z.silentTrigger=true;
+        }
+        if(child->hasAttribute("randomLow")||child->hasAttribute("randomHigh")){
+            const auto lo=sfz::number(child->getStringAttribute("randomLow").toStdString()),hi=sfz::number(child->getStringAttribute("randomHigh").toStdString());
+            if(xml->getIntAttribute("version")<23||!lo||!hi||*lo<0||*hi>1||*lo>*hi)return Result::fail("Invalid native random gate.");
+            z.randomLow=*lo;z.randomHigh=*hi;
+        }
         z.loopCrossfade = child->getIntAttribute ("loopCrossfade", -1);
         z.fadeIn = child->getIntAttribute ("fadeIn"); z.fadeOut = child->getIntAttribute ("fadeOut");
         for (std::size_t i = 0; i < z.controllerFades.size(); ++i)
@@ -729,6 +864,7 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
                 f.timbre.panWidth=(*flags&64)!=0;f.timbre.saturation=(*flags&128)!=0;f.timbre.lowpass=*lowpass;
                 if(!validTimbre(f.timbre)||!f.mod.active)return Result::fail("Invalid native timbre program.");
             }
+            if(xml->getIntAttribute("version")<22&&expandedMod(f.mod))return Result::fail("Expanded modulation requires schema 22.");
             if(xml->getIntAttribute("version")<11&&hasTimbreMod(f.mod))return Result::fail("Timbre modulation requires schema 11.");
             if (child->hasAttribute ("sfzPianoControls") || child->hasAttribute ("sfzPianoRelease")
                 || child->hasAttribute ("sfzPianoCrossfadeDepth"))
@@ -807,7 +943,7 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
             const auto cc=sfz::integer(child->getStringAttribute("offsetController").toStdString());
             const auto depth=sfz::integer(child->getStringAttribute("offsetDepth").toStdString());
             const auto initial=sfz::integer(child->getStringAttribute("offsetDefault").toStdString());
-            if(xml->getIntAttribute("version")<14||!cc||*cc<0||*cc>127||!depth||!initial||*initial<0||*initial>127)
+            if(xml->getIntAttribute("version")<14||!cc||*cc<0||(*cc>127&&(*cc!=131||xml->getIntAttribute("version")<26))||!depth||!initial||*initial<0||*initial>127)
                 return Result::fail("Invalid trigger-time sample offset.");
             z.offsetController=*cc;z.offsetDepth=*depth;z.offsetDefault=*initial;
         }
@@ -1340,7 +1476,7 @@ void Plugin::publish (Instrument next)
         return a.id == b.id && x.trigger == y.trigger && x.key == y.key && x.controller == y.controller
             && x.ccLow == y.ccLow && x.ccHigh == y.ccHigh && x.ccInitial==y.ccInitial && x.channel == y.channel && x.releaseTrigger == y.releaseTrigger
              && x.switchDefault == y.switchDefault && x.keyHigh==y.keyHigh && x.switchLow==y.switchLow && x.switchHigh==y.switchHigh
-             && x.releaseKey==y.releaseKey && x.extraCcCount==y.extraCcCount && x.extraCc==y.extraCc;
+             && x.noteOverlap==y.noteOverlap && x.releaseKey==y.releaseKey && x.extraCcCount==y.extraCcCount && x.extraCc==y.extraCc;
     });
     if (! sameSwitches) ++switchRevision;
     auto bank = std::make_unique<RenderBank>();
@@ -1553,7 +1689,7 @@ std::vector<studio::ArticulationMapping> Plugin::articulations() const
     for (const auto& group : model.groups)
     {
         const auto& g = group.playback;
-        if (g.trigger == GroupTrigger::normal || g.releaseTrigger || g.extraCcCount>0) continue; // Compound gates cannot be represented by one articulation message.
+        if (g.trigger == GroupTrigger::normal || g.releaseTrigger || g.noteOverlap>=0 || g.extraCcCount>0) continue; // Compound gates cannot be represented by one articulation message.
         studio::ArticulationMapping mapping { "sampler-group-" + String (group.id), group.name,
             g.trigger == GroupTrigger::keyswitch ? studio::ArticulationMessage::keyswitch : studio::ArticulationMessage::controller,
             g.channel ? g.channel : 1, g.trigger == GroupTrigger::keyswitch ? g.key : g.controller,
@@ -1963,7 +2099,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 if(!key.starts_with("offset_oncc")&&!key.starts_with("offset_cc"))continue;
                 const auto cc=sfz::integer(key.substr(key.starts_with("offset_oncc")?11:9));
                 const auto depth=sfz::integer(value);
-                if(!cc||!depth||!((*cc>=0&&*cc<=127)||*cc==135||(*cc==260&&recovery->gpo5OffsetControl)))continue;
+                if(!cc||!depth||!((*cc>=0&&*cc<=127)||*cc==135||(*cc==131&&recovery->worldReviewed)||(*cc==260&&recovery->gpo5OffsetControl)))continue;
                 any=true;high+=std::max(0,*depth);
             }
             if(!any)continue;
@@ -2015,7 +2151,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             warn("GOS offset review: authored control offsets shift mapping and root together; explicit transpose remains independent. Confirm pitch and range against ARIA.");
         }
         sfz::ModTranslation modulation;
-        try{modulation=sfz::translateModulation(document,o,recovery&&recovery->gosExpression);}
+        try{modulation=sfz::translateModulation(document,o,recovery&&recovery->gosExpression,recovery&&recovery->ioReviewedCutoff,recovery&&recovery->jabbReviewed,recovery&&recovery->combReviewed,recovery&&recovery->worldReviewed);}
         catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
         for(const auto& message:modulation.warnings){warn(message);limitedHeader=true;}
         const bool mapOffsets=!recovery||recovery->controllerOffsets;
@@ -2023,6 +2159,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         bool randomOffsetSeen=false,sourceOffsetSeen=false;
         std::set<int> controllers;
         bool unsupportedCondition = false;
+        const auto overlapGate=recovery&&recovery->worldReviewed?sfz::worldOverlapGate(o):std::optional<int>(-1);
+        if(!overlapGate)return Result::fail(String(prefix+"Unsupported World note-overlap condition."));
         for (const auto& [key, value] : o)
         {
             if(mapOffsets&&(key.starts_with("offset_oncc")||key.starts_with("offset_cc")))
@@ -2041,7 +2179,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                     classifications[key]="native instrument Offset parameter (260), independent of MIDI";
                     continue;
                 }
-                if(!controller||*controller<0||*controller>127||!depth||offsetController>=0)
+                if(!controller||*controller<0||(*controller>127&&(!recovery||!recovery->worldReviewed||*controller!=131))||!depth||offsetController>=0)
                 {
                     std::string routes;
                     for(const auto& [route,depthValue]:o)
@@ -2051,7 +2189,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                     return Result::fail(String(prefix+"Unsupported sample offset route. Expected one MIDI CC, optional random source 135 and (GPO5 review only) one Offset parameter 260. Authored routes:"+routes));
                 }
                 offsetController=*controller;offsetDepth=*depth;
-                if(recovery)classifications[key]="trigger-time native sample offset";
+                if(recovery)classifications[key]=*controller==131?"native strike-velocity sample offset":"trigger-time native sample offset";
                 continue;
             }
             if(mapOffsets&&(key.starts_with("offset_curvecc")||key.starts_with("offset_stepcc")||key.starts_with("offset_smoothcc")))
@@ -2106,7 +2244,10 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 }
                 continue;
             }
-            if(recovery&&!neutralChoke&&sfz::timedChokeOpcode(key,value)){
+            if(recovery&&(recovery->jabbReviewed||recovery->combReviewed||recovery->worldReviewed)&&(key=="lorand"||key=="hirand")){
+                classifications[key]="native event-shared random gate; rounded source endpoints";continue;
+            }
+            if(recovery&&!neutralChoke&&(sfz::timedChokeOpcode(key,value)||((recovery->jabbReviewed||recovery->combReviewed||recovery->worldReviewed)&&sfz::jabbChokeOpcode(key,value)))){
                 classifications[key]="native timed choke approximation";
                 continue;
             }
@@ -2126,6 +2267,10 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                         : "handled by the native translator";
                 continue;
             }
+            if(recovery&&recovery->worldReviewed&&(key=="locc264"||key=="hicc264")){
+                classifications[key]="native physical note-overlap gate, evaluated at strike";
+                continue;
+            }
             if (key.rfind ("locc", 0) == 0 || key.rfind ("hicc", 0) == 0)
             {
                 const auto cc = sfz::integer (std::string_view (key).substr (4));
@@ -2143,7 +2288,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             if (recovery) classifications[key] = "unsupported or requires investigation";
         }
         const auto trigger = sfz::lower (get ("trigger", "attack"));
-        if(recovery&&!neutralChoke&&(has("off_by")||has("group"))&&get("off_mode")!="time")unsupportedCondition=true;
+        if(recovery&&!neutralChoke&&(has("off_by")||has("group"))&&get("off_mode")!="time"&&!((recovery->jabbReviewed||recovery->combReviewed||recovery->worldReviewed)&&sfz::jabbChokeOpcode("off_mode",get("off_mode"))))unsupportedCondition=true;
         if (unsupportedCondition || (trigger != "attack" && trigger != "release" && trigger != "release_key")
             || controllers.size() > maxAdditionalConditions)
         {
@@ -2159,10 +2304,20 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         SampleZone entry;
         auto& z = entry.mapping;
         z.sfz.enabled = true;
+        if(recovery&&(recovery->jabbReviewed||recovery->combReviewed||recovery->worldReviewed)&&(has("lorand")||has("hirand"))){
+            try{const auto gate=sfz::jabbRandomGate(o);z.randomLow=gate.first;z.randomHigh=gate.second;}
+            catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
+            warn("Garritan reviewed random ranges use a shared event draw; vendor random sequence is not reproduced.");
+        }
         if(recovery&&!neutralChoke){
             z.chokeGroup=integer("group",0,0,std::numeric_limits<int>::max());
             z.offBy=integer("off_by",0,0,std::numeric_limits<int>::max());
             z.chokeSeconds=number("off_time",.01,0,100);
+            if((recovery->jabbReviewed||recovery->combReviewed||recovery->worldReviewed)&&get("off_mode")=="fast")z.chokeSeconds=.01f;
+            if((recovery->jabbReviewed||recovery->combReviewed||recovery->worldReviewed)&&get("off_mode")=="normal"){
+                z.chokeSeconds=number("ampeg_release",.001,0,100);
+                warn("Garritan reviewed normal choke uses the authored static release duration as a linear fade.");
+            }
             if(z.chokeGroup||z.offBy){
                 limitedHeader=true;
                 warn("Source timed choke mapped to a linear native fade; original shape/curve is approximate.");
@@ -2221,7 +2376,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                 bend=up;++bendRegions;x.sourceBend=true;x.bendUpCents=up;x.bendDownCents=down;
             }
             sfz::Cc1Gain cc1;
-            try{cc1=sfz::cc1Gain(document,o,fluteFallback,true,recovery->fluteDynamicsFallback);}
+            try{cc1=sfz::cc1Gain(document,o,fluteFallback,true,recovery->fluteDynamicsFallback,recovery->jabbReviewed);}
             catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
             if(cc1.active){
                 x.cc1GainEnabled=true;x.cc1Default=cc1.initial;x.cc1Gain=cc1.gain;x.cc1SmoothMs=cc1.smoothMs;
@@ -2242,8 +2397,18 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
                     if(release.approximate)limitedHeader=true;
                 }
             }catch(const std::exception& e){return Result::fail(String(prefix+e.what()));}
-            const float a=cc1.amplitudeMapped?1.f:number("amplitude",100,.1,2000)*.01f;
-            const float groupA=number("group_amplitude",100,.1,2000)*.01f;
+            const bool worldSilent=recovery->worldReviewed&&sfz::number(get("amplitude"))==std::optional<double>(0)
+                &&z.chokeGroup==99&&trigger=="release_key";
+            const float a=cc1.amplitudeMapped||worldSilent?1.f:number("amplitude",100,.1,2000)*.01f;
+            const bool silentChoke=worldSilent||(recovery->jabbReviewed&&sfz::number(get("group_amplitude"))==std::optional<double>(0)
+                &&z.chokeGroup==3&&z.offBy==2&&trigger=="attack"&&(get("off_mode")=="normal"||get("off_mode")=="fast"));
+            const float groupA=silentChoke?1.f:number("group_amplitude",100,.1,2000)*.01f;
+            z.silentTrigger=silentChoke;
+            if(silentChoke){
+                limitedHeader=true;
+                warn("Reviewed zero-amplitude source choke is an event-only region: verified recording retained, no audible voice or quota consumed.");
+                classifications[worldSilent?"amplitude":"group_amplitude"]="native silent choke event; source sample preserved for direct audition";
+            }
             const float authored=z.gainDb+20.f*std::log10(a*groupA);
             z.gainDb=std::clamp(authored,-60.f,12.f);
             x.sourceGainDb=std::max(0.f,authored-12.f);
@@ -2275,7 +2440,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             warnings.insert("GPO5 parameter 260 mapped to native instrument Offset control; source legato group gating retained. Exact ARIA envelope and portamento behavior require audition.");
             if(!has("set_cc260"))warnings.insert("Parameter 260 has no authored initial value in this region; review fallback 64/127 based on explicit GPO5 long-string controls. Change Offset in Build > Advanced.");
         }
-        if(offsetController>=0) z.offsetDefault=integer("set_cc"+std::to_string(offsetController),0,0,127);
+        if(offsetController==131) z.offsetDefault=0;
+        else if(offsetController>=0) z.offsetDefault=integer("set_cc"+std::to_string(offsetController),0,0,127);
         z.start = integer ("offset", 0, 0, std::numeric_limits<int>::max() - 2);
         if (has ("end")) z.end = integer ("end", 0, 0, std::numeric_limits<int>::max() - 2) + 1;
         const auto mode = sfz::lower (get ("loop_mode"));
@@ -2292,6 +2458,8 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         const auto crossfade = number ("loop_crossfade", 0, 0, 10);
 
         Group g;
+        g.noteOverlap=*overlapGate;
+        if(g.noteOverlap>=0)warn("WORLD2.3: source 264 mapped to physical note overlap; vendor automatic note priority and release shaping are not reproduced.");
         g.releaseTrigger = trigger == "release" || trigger == "release_key";
         g.releaseKey = trigger == "release_key";
         const int lowChannel = integer ("lochan", 1, 1, 16), highChannel = integer ("hichan", 16, 1, 16);
@@ -2322,7 +2490,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             const auto suffix=std::to_string(cc);
             const auto lo=integer("locc"+suffix,0,0,127),hi=integer("hicc"+suffix,127,0,127);
             if(lo>hi)invalid="reversed controller range";
-            const int initial=recovery&&recovery->gosExpression&&has("set_cc"+suffix)
+            const int initial=recovery&&(recovery->gosExpression||recovery->worldReviewed)&&has("set_cc"+suffix)
                 ?integer("set_cc"+suffix,-1,0,127):-1;
             if(initial>=0)classifications["set_cc"+suffix]="authored selection default until explicit MIDI or controller reset";
             if(g.trigger==GroupTrigger::normal){g.trigger=GroupTrigger::controller;g.controller=cc;g.ccLow=lo;g.ccHigh=hi;g.ccInitial=initial;}
@@ -2341,7 +2509,7 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
             + ":" + std::to_string (g.ccLow) + ":" + std::to_string (g.ccHigh) + ":" + std::to_string(g.ccInitial)
             + ":" + std::to_string (g.channel) + ":" + std::to_string (g.releaseTrigger)
             + ":" + get ("group_label") + ":" + get ("sw_label")
-            + ":" + std::to_string(g.keyHigh)+":"+std::to_string(g.switchLow)+":"+std::to_string(g.switchHigh)+":"+std::to_string(g.releaseKey);
+            + ":" + std::to_string(g.keyHigh)+":"+std::to_string(g.switchLow)+":"+std::to_string(g.switchHigh)+":"+std::to_string(g.releaseKey)+":"+std::to_string(g.noteOverlap);
         for(int i=0;i<g.extraCcCount;++i){const auto& cc=g.extraCc[static_cast<std::size_t>(i)];groupKey+=":"+std::to_string(cc.controller)+":"+std::to_string(cc.low)+":"+std::to_string(cc.high)+":"+std::to_string(cc.initial);}
         auto existingGroup = groupIds.find (groupKey);
         if (existingGroup == groupIds.end())
@@ -2589,7 +2757,14 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
         classifications["group"]="source-group polyphony identity, separate from native articulation and choke mapping";
         warnings.insert("Source group and note polyphony translated as native voice quotas: oldest matching live voice fades within 5 ms; channel/source isolated, attack and recorded release cohorts separate, natural tails excluded until global pool exhaustion. Vendor stealing behavior requires A/B.");
         for(const auto& [group,limit]:sourceGroupLimits)
-            if(polyphony&&limit>*polyphony)return Result::fail("Source group quota exceeds global instrument voice limit.");
+            if(polyphony&&limit>*polyphony){
+                // Lite JABB drum kits explicitly author a twelve-voice
+                // global pool with a sixteen-voice cymbal group ceiling.
+                if(recovery&&recovery->jabbReviewed&&*polyphony==12&&group==2&&limit==16
+                   &&std::any_of(converted.zones.begin(),converted.zones.end(),[](const auto& e){return e.mapping.silentTrigger;}))
+                    warnings.insert("JABB Lite drum kit: source global voice limit 12 takes precedence over group 2 ceiling 16; both authored limits retained.");
+                else return Result::fail("Source group quota exceeds global instrument voice limit.");
+            }
     }else for(auto& e:converted.zones)e.mapping.sfz.sourcePolyGroup=0;
     if(extraHeadroom>0){
         converted.settings.gainDb=-extraHeadroom;
@@ -3943,7 +4118,48 @@ Result Plugin::prepareArticulationImport (const Instrument& destination, const I
 Result Plugin::preparePreset (const File& file, const Instrument& cache, Instrument& next, std::atomic<bool>* cancelled)
 {
     if (file.getSize() > maxPresetBytes) return Result::fail ("Studio Sampler preset exceeds the size limit.");
-    if (auto result = readInstrumentDocument (file.loadFileAsString(), file.getParentDirectory(), next); result.failed()) return result;
+    MemoryBlock bytes;
+    if(!file.loadFileAsData(bytes)||bytes.getSize()>static_cast<std::size_t>(maxPresetBytes))
+        return Result::fail("Cannot read Studio Sampler preset.");
+    if (auto result = readInstrumentDocument (String::createStringFromData(bytes.getData(),static_cast<int>(bytes.getSize())), file.getParentDirectory(), next); result.failed()) return result;
+    // IO4.1 compatibility: repair an already assembled IO3.3 FACTORY preset
+    // in memory, only when its exact bytes match its original library
+    // manifest. No files, sample bytes, user-edited presets or other libraries
+    // are changed. Saving the corrected instrument persists ordinary native
+    // modulation fields; there is no new preset schema.
+    if(next.sourceLibrary=="studio.garritan.io.standard"
+        &&next.sourceInstrument.startsWith("Banks/Standard/Instant Orchestra.bank.xml:")){
+        const auto manifestFile=file.getSiblingFile("Library.xml");
+        if(manifestFile.existsAsFile()&&!manifestFile.isSymbolicLink()
+            &&manifestFile.getSize()>0&&manifestFile.getSize()<=64ll*1024*1024){
+            const auto manifestText=manifestFile.loadFileAsString();
+            auto manifest=manifestText.containsIgnoreCase("<!DOCTYPE")?nullptr:XmlDocument::parse(manifestText);
+            if(manifest&&manifest->hasTagName("STUDIO_NATIVE_LIBRARY")
+                &&manifest->getIntAttribute("version")==1
+                &&manifest->getStringAttribute("id")==next.sourceLibrary
+                &&manifest->getStringAttribute("translatorRevision")=="IO3.3"
+                &&manifest->getStringAttribute("sampleStorage")=="per-source-converted"
+                &&manifest->getIntAttribute("programs")==259&&manifest->getIntAttribute("regions")==14441){
+                if(const auto* programs=manifest->getChildByName("INSTRUMENTS")){
+                    for(auto* row:programs->getChildIterator()){
+                        if(!row->hasTagName("INSTRUMENT")||row->getStringAttribute("sourceId")!=next.sourceInstrument
+                            ||row->getStringAttribute("path")!=file.getFileName()
+                            ||row->getStringAttribute("bankSha256")!="3d092ef4ac8d825387f53f712b2400f29d28d95a4aa3905005744d9b6f735107"
+                            ||row->getStringAttribute("sha256")!=SHA256(bytes.getData(),bytes.getSize()).toHexString())continue;
+                        if(row->getIntAttribute("regions")!=static_cast<int>(next.zones.size()))
+                            return Result::fail("IO4.1: original factory preset region count changed.");
+                        for(auto& zone:next.zones){
+                            auto& f=zone.mapping.sfz;
+                            if(!f.enabled||!sfz::appendIoCutoff(f.mod,f.timbre,f.lowpassHz))
+                                return Result::fail("IO4.1: original factory cutoff mapping differs from reviewed source.");
+                            f.lowpassHz=0;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
     prepareSamples (next, cache, cancelled);
     if (cancelled && cancelled->load()) return Result::fail ("Import cancelled.");
     if (next.preset.isEmpty()) next.preset = file.getFileNameWithoutExtension().substring (0, 120);

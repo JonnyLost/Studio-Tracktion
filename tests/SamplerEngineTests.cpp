@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <string_view>
 
@@ -368,16 +369,16 @@ void modulation()
     require(std::abs(frequency(h->render(4800))-880)<15,"live channel pressure pitch");
     // Flexible amplitude envelope and pitch LFO on a constant tone.
     h->engine.panic();z.sample=tone(.5f);p={};p.active=true;
-    p.egs[0].count=3;p.egs[0].sustain=1;p.base[egParam(0,0)]=0;
-    p.base[egParam(0,1)]=.01f;p.base[egParam(0,2)]=.02f;
-    p.base[egParam(0,4)]=0;p.base[egParam(0,5)]=1;p.base[egParam(0,6)]=0;p.base[egParam(0,9)]=100;
+    p.egs[modEnvelopes-1].count=3;p.egs[modEnvelopes-1].sustain=1;p.base[egParam(modEnvelopes-1,0)]=0;
+    p.base[egParam(modEnvelopes-1,1)]=.01f;p.base[egParam(modEnvelopes-1,2)]=.02f;
+    p.base[egParam(modEnvelopes-1,4)]=0;p.base[egParam(modEnvelopes-1,5)]=1;p.base[egParam(modEnvelopes-1,6)]=0;p.base[egParam(modEnvelopes-1,9)]=100;
     z.sfz.release=.1f;h->bank.zones={z};++h->bank.sampleRevision;h->use();h->on();
     require(std::abs(h->render(240).back()-.75f)<.005f,"multi-point amplitude envelope ramps");
     require(h->render(500).back()>.99f,"flex envelope holds at sustain point");
     h->off();require(h->render(960).back()<.5f,"flex release moves to final point while ADSR releases");
     // Sine LFO tremolo at a programmable rate; independent of the mod wheel.
-    h->engine.panic();p={};p.active=true;p.lfos[0].enabled=true;p.lfos[0].wave=1;
-    p.base[lfoParam(0,0)]=5;p.base[lfoParam(0,2)]=6;z.sfz.release=0;
+    h->engine.panic();p={};p.active=true;p.lfos[modLfos-1].enabled=true;p.lfos[modLfos-1].wave=1;
+    p.base[lfoParam(modLfos-1,0)]=5;p.base[lfoParam(modLfos-1,2)]=6;z.sfz.release=0;
     h->bank.zones={z};++h->bank.sampleRevision;h->use();h->on();
     const auto trem=h->render(9600);
     require(*std::max_element(trem.begin(),trem.end())>.98f&&*std::min_element(trem.begin(),trem.end())<.26f,"programmable tremolo");
@@ -938,6 +939,33 @@ int main()
         require(std::abs(h.render(64).back()-1.25f)<1.e-6f,"GOS reset restores authored defaults");
         auto invalid=high;invalid.extraCc[0].initial=128;
         require(!validGroup(invalid),"invalid GOS gate default rejected");
+    }
+    {
+        auto fixture=std::make_unique<Harness>();auto& h=*fixture;Zone a,b;a.sample=tone(.25f);b.sample=tone(.5f);
+        a.randomHigh=.5;b.randomLow=.5;
+        h.bank.zones={a,b};h.use();
+        bool low=false,high=false;
+        for(int i=0;i<80;++i){
+            h.on();const auto value=h.render(32).back();
+            require(std::abs(value-.25f)<1.e-6f||std::abs(value-.5f)<1.e-6f,"JABB random layers mutually exclusive");
+            low|=value<.3f;high|=value>.3f;
+            h.off();h.render(600);
+        }
+        require(low&&high,"JABB event random reaches both layers");
+        a.randomLow=.6;require(!validMapping(a),"JABB invalid random range rejected");
+    }
+    {
+        auto fixture=std::make_unique<Harness>();auto& h=*fixture;Zone cymbal,choke;
+        cymbal.low=cymbal.high=60;cymbal.sample=tone(.5f);
+        cymbal.oneShot=true;cymbal.chokeGroup=2;cymbal.offBy=3;cymbal.chokeSeconds=.01f;
+        choke.low=choke.high=61;choke.sample=tone(1.f);
+        choke.chokeGroup=3;choke.offBy=2;choke.silentTrigger=true;
+        h.bank.zones={cymbal,choke};h.use();
+        h.on(60);require(std::abs(h.render(64).back()-.5f)<1.e-6f,"JABB cymbal starts");
+        h.on(61,127,1);require(std::abs(h.render(600).back()-.5f)<1.e-6f,"silent choke isolated by channel");
+        h.on(61);require(std::abs(h.render(600).back())<1.e-6f,"silent choke ends cymbal without sounding sample");
+        h.on(61);require(std::abs(h.render(64).back())<1.e-6f,"standalone choke remains silent");
+        choke.chokeGroup=0;require(!validMapping(choke),"silent trigger must have a choke identity");
     }
     std::cout << "Sampler playback, expression, mapping and offline render passed.\n";
 }

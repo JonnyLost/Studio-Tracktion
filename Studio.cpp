@@ -20,6 +20,7 @@ using namespace tracktion::literals;
 #include "PianoRoll.h"
 #include "AudioEditor.h"
 #include "StudioTrackAutomation.h"
+#include "StudioAutomationLane.h"
 #include "MusicalRuler.h"
 #include "MusicalTransport.h"
 #include "ComposerMidi.h"
@@ -1785,7 +1786,9 @@ public:
             m.px (effectiveTransport == 0 ? 47 : (effectiveTransport == 2 ? 78 : 64)),
             m.interfacePercent()<100 ? m.transportRowHeight()+2*m.px(5) : 0 });
         refreshSamplerTransport();
-        const int instrumentRowHeight = samplerTransportView != nullptr ? m.control (58, 20) : 0;
+        // Separate shallow authored performance strip. It never consumes
+        // space inside the lower Sampler editor or overlays playback controls.
+        const int instrumentRowHeight = samplerTransportView != nullptr ? m.control (80, 20) : 0;
         topBar = area.removeFromTop (projectHeight + transportHeight + m.px (6) + instrumentRowHeight);
         auto commands = topBar.withHeight (projectHeight).reduced (m.px (10), m.px (2));
        #if JUCE_MAC
@@ -10826,6 +10829,7 @@ int StudioView::runInstrumentWorkspaceReview (const File& output)
     devices.dispatchPendingUpdates();
     const ScopeGuard resetDevice { [&]
     {
+        clearSamplerTransport();
         instrumentWorkspace.clear();
         piano.setClip (nullptr);
         selection.deselectAll();
@@ -10985,6 +10989,92 @@ int StudioView::runInstrumentWorkspaceReview (const File& output)
         return sampler->loadSample (sample).wasOk();
     };
     if (! makeSample ("Studio Keys C4.wav", 261.626f)) return fail ("load sampler fixture");
+    {
+        // Verify the actual production hosts, not just the designer preview.
+        // A pinned control lives in the selected track's right Inspector and a
+        // separate top transport strip while the full editor owns its own
+        // whole lower workspace. Switching tracks and Track Settings must
+        // reclaim these surfaces without reloading the instrument.
+        const auto savedDesign = sampler->instrument().design;
+        auto design = savedDesign;
+        studio::sampler::InstrumentDesignControl control;
+        control.id = "host-review-control";
+        control.label = "Dynamics";
+        control.showFull = control.showDock = control.showTransport = true;
+        design.controls.push_back (control);
+        if (sampler->editInstrumentDesign (design).failed())
+            return fail ("author a pinned sampler control");
+        const auto savedInspectorOpen = inspectorOpen;
+        const auto savedWidth = getWidth(), savedHeight = getHeight();
+        selection.selectOnly (trackById (samplerTrack));
+        setInspectorOpen (true, false);
+        auto refreshHosts = [&]
+        {
+            timerCallback();
+            timerCallback();
+            resized();
+        };
+        refreshHosts();
+        auto* fullEditor = instrumentWorkspace.getEditor();
+        if (fullEditor == nullptr || instrumentWorkspace.getPlugin() != sampler)
+            return fail ("full sampler editor retained");
+        for (auto size : std::array<std::pair<int, int>, 2> {{ {1366, 768}, {1920, 1080} }})
+        {
+            setSize (size.first, size.second);
+            refreshHosts();
+            auto* content = fullEditor->getParentComponent();
+            if (! inspectorDrawer.verifySamplerDock (sampler)
+                || samplerTransportPlugin.get() != sampler || ! samplerTransportView
+                || ! samplerTransportView->isVisible() || ! samplerTransportOpen.isVisible()
+                || ! topBar.contains (samplerTransportView->getBounds())
+                || samplerTransportView->getY() < play.getBottom()
+                || samplerTransportView->getBounds().intersects (samplerTransportOpen.getBounds())
+                || samplerTransportView->getBounds().intersects (inspectorDrawer.getBounds())
+                || samplerTransportView->getBounds().intersects (workspacePanel)
+                || content == nullptr || fullEditor != instrumentWorkspace.getEditor()
+                || fullEditor->getWidth() != content->getWidth()
+                || (instrumentWorkspace.hasDockedHeader() && fullEditor->getHeight() != content->getHeight()))
+                return fail ("sampler views occupy three separate production hosts");
+            const auto caption = String ("sampler-authored-surfaces-") + String (size.first)
+                + "x" + String (size.second);
+            if (! snapshot (*this, caption)) return fail ("capture real sampler surfaces");
+        }
+        inspectorDrawer.toggleInstrumentSurfaceForTest();
+        refreshHosts();
+        if (! inspectorDrawer.verifySamplerDock (nullptr)
+            || ! inspectorDrawer.areDetailsExpanded() || ! samplerTransportView)
+            return fail ("sampler Track Settings fallback and independent transport");
+        inspectorDrawer.toggleInstrumentSurfaceForTest();
+        refreshHosts();
+        if (! inspectorDrawer.verifySamplerDock (sampler))
+            return fail ("return to authored sampler Dock");
+        setInspectorOpen (false, false);
+        refreshHosts();
+        if (! inspectorDrawer.verifySamplerDock (nullptr) || ! samplerTransportView)
+            return fail ("hide dock without removing the transport strip");
+        setInspectorOpen (true, false);
+        refreshHosts();
+        selection.selectOnly (trackById (synthTrack));
+        refreshHosts();
+        if (! inspectorDrawer.verifySamplerDock (nullptr) || samplerTransportView)
+            return fail ("sampler design does not leak to another selected track");
+        selection.selectOnly (trackById (samplerTrack));
+        refreshHosts();
+        if (! inspectorDrawer.verifySamplerDock (sampler) || ! samplerTransportView)
+            return fail ("authored sampler surfaces follow selected track");
+        samplerTransportOpen.onClick();
+        if (instrumentWorkspace.getPlugin() != sampler || instrumentWorkspace.getEditor() == nullptr
+            || instrumentWorkspace.getEditor()->viewState() != "5")
+            return fail ("Open panel still opens the selected sampler Play view");
+        if (sampler->editInstrumentDesign (savedDesign).failed())
+            return fail ("restore default sampler design");
+        refreshHosts();
+        if (! inspectorDrawer.verifySamplerDock (nullptr) || samplerTransportView)
+            return fail ("unconfigured instruments use the ordinary Inspector");
+        setInspectorOpen (savedInspectorOpen, false);
+        setSize (savedWidth, savedHeight);
+        refreshHosts();
+    }
     instrumentWorkspace.getEditor()->restoreView ("0");
     edit->dispatchPendingUpdatesSynchronously();
     edit->getTransport().ensureContextAllocated (true);

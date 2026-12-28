@@ -56,7 +56,7 @@ static void writeReport(NSDictionary* report,const fs::path& dest,NSString* labe
     NSTextView* logView;
     NSProgressIndicator* progress;
     NSPopUpButton *bits,*channels,*rates,*order,*formatGroup,*profileMenu;
-    NSButton *raw,*autoFormat,*approveGroup,*chooseSource,*chooseDest,*scan,*audition,*convertButton,*cancelButton,*verifyButton;
+    NSButton *raw,*autoFormat,*approveGroup,*chooseSource,*chooseDest,*scan,*audition,*convertButton,*cancelButton,*verifyButton,*worldBatchButton;
     NSSound* sound;
     std::unique_ptr<TempDirectory> preview;
     std::atomic<bool> cancelled;
@@ -75,7 +75,7 @@ static void writeReport(NSDictionary* report,const fs::path& dest,NSString* labe
     (void)n;
     auditionIndex=0;
     window=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,850,700) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
-    window.title=@"Studio Sample Converter — NL7.2";
+    window.title=@"Studio Sample Converter — HARPS1";
     window.delegate=self;window.minSize=NSMakeSize(690,640);
     NSStackView* stack=[[NSStackView alloc]init];stack.orientation=NSUserInterfaceLayoutOrientationVertical;stack.alignment=NSLayoutAttributeLeading;stack.spacing=9;stack.translatesAutoresizingMaskIntoConstraints=NO;
     [window.contentView addSubview:stack];
@@ -114,9 +114,10 @@ static void writeReport(NSDictionary* report,const fs::path& dest,NSString* labe
     auto review=[NSStackView stackViewWithViews:@[formatGroup,approveGroup]];review.orientation=NSUserInterfaceLayoutOrientationHorizontal;[stack addArrangedSubview:review];
     verifyButton=button(@"Verify Conversion Report…",self,@selector(verifyReport:));
     auto actions=[NSStackView stackViewWithViews:@[scan,audition,convertButton,verifyButton,cancelButton]];actions.orientation=NSUserInterfaceLayoutOrientationHorizontal;[stack addArrangedSubview:actions];
+    worldBatchButton=button(@"Convert World Percussion Exceptions…",self,@selector(worldBatch:));
     auto recoveryActions=[NSStackView stackViewWithViews:@[
         button(@"Consolidate Reports…",self,@selector(consolidate:)),
-        button(@"Review One Recording…",self,@selector(reviewOne:))]];
+        button(@"Review One Recording…",self,@selector(reviewOne:)),worldBatchButton]];
     recoveryActions.orientation=NSUserInterfaceLayoutOrientationHorizontal;
     [stack addArrangedSubview:recoveryActions];
     progress=[[NSProgressIndicator alloc]init];progress.indeterminate=NO;progress.minValue=0;progress.maxValue=100;[stack addArrangedSubview:progress];[progress.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active=YES;
@@ -186,6 +187,7 @@ static void writeReport(NSDictionary* report,const fs::path& dest,NSString* labe
     profileMenu.enabled=!busy;
     familyFilter.enabled=!busy&&!automatic&&raw.state==NSControlStateValueOn;
     verifyButton.enabled=!busy&&ready;
+    worldBatchButton.enabled=!busy&&ready&&std::string_view(profiles[(std::size_t)profileMenu.indexOfSelectedItem].id)=="WORLD";
     autoFormat.enabled=!busy&&profiles[(std::size_t)profileMenu.indexOfSelectedItem].gpo4Proposals&&raw.state==NSControlStateValueOn;
     for(NSPopUpButton* b in @[bits,channels,rates,order])b.enabled=!busy&&raw.state==NSControlStateValueOn;
     formatGroup.enabled=!busy&&automatic&&!groups.empty();
@@ -390,6 +392,59 @@ static void writeReport(NSDictionary* report,const fs::path& dest,NSString* labe
         }
         const std::shared_ptr<const RecoveryInventory> result=gathered;
         dispatch_async(dispatch_get_main_queue(), ^{if(result)previousRecovery=result;busy=NO;[self append:message];[self refresh];});
+      }
+    });
+}
+-(void)worldBatch:(id)sender{
+    (void)sender;
+    if(busy||std::string_view(profiles[(std::size_t)profileMenu.indexOfSelectedItem].id)!="WORLD")return;
+    auto confirm=[[NSAlert alloc]init];confirm.messageText=@"Approve the 27 World percussion exceptions?";
+    confirm.informativeText=@"Convert only the named stereo percussion recordings at 16-bit, 44100 Hz, little endian. Low signal-continuity scores will not block these files. Structural checks and checksums remain mandatory. Individual listening is deferred; 207 TbtnBowl is excluded. Existing files will never be overwritten.";
+    [confirm addButtonWithTitle:@"Approve Batch and Convert"];[confirm addButtonWithTitle:@"Cancel"];
+    if([confirm runModal]!=NSAlertFirstButtonReturn)return;
+    const auto sourcePath=path(source.stringValue),destinationPath=path(destination.stringValue);
+    busy=YES;cancelled.store(false);[self refresh];status.stringValue=@"Converting World percussion exceptions…";
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+      @autoreleasepool {
+        NSString* message=nil;
+        try{
+            checkRoots(sourcePath,destinationPath);
+            const auto root=fs::canonical(sourcePath),dest=fs::canonical(destinationPath);
+            const auto items=inventory(root,dest,cancelled,profiles[6]);
+            std::map<std::string,Item> indexed;
+            for(const auto& item:items)if(isWorldException(item.relative))indexed.emplace(lower(item.relative.generic_string()),item);
+            const auto bounds=loopEvidence(root,items,cancelled);
+            auto rows=[NSMutableArray array];unsigned passed=0,failed=0;
+            for(const auto* stem:worldPercussionExceptions){
+                if(cancelled.load())break;
+                const auto rel=worldExceptionPath(stem);
+                auto output=rel;output.replace_extension(".wav");
+                auto row=[NSMutableDictionary dictionary];row[@"source"]=ns(rel.generic_string());row[@"output"]=ns(output.generic_string());
+                try{
+                    const auto it=indexed.find(lower(rel.generic_string()));
+                    if(it==indexed.end())throw std::runtime_error("Recording not found.");
+                    const auto& item=it->second;
+                    const auto r=convertWorldException(item,sha,cancelled,bounds.required(item.source));
+                    verifyHashes(root,dest,item.relative.generic_string(),item.output.lexically_relative(dest).generic_string(),r.sourceHash,r.outputHash,sha);
+                    row[@"source"]=ns(item.relative.generic_string());
+                    row[@"output"]=ns(item.output.lexically_relative(dest).generic_string());
+                    row[@"status"]=r.reused?@"reused":@"converted";
+                    row[@"bits"]=@(r.format.pcm.bits);row[@"channels"]=@(r.format.pcm.channels);
+                    row[@"rate"]=@(r.format.pcm.rate);row[@"frames"]=@(r.format.pcm.frames);row[@"byte_order"]=@"little";
+                    row[@"signal_score"]=@(r.format.score);row[@"source_sha256"]=ns(r.sourceHash);row[@"wav_sha256"]=ns(r.outputHash);
+                    row[@"approval_scope"]=@"World percussion exception batch";row[@"approval_evidence"]=ns(worldBatchEvidence);++passed;
+                }catch(const std::exception& e){row[@"status"]=@"skipped";row[@"reason"]=ns(e.what());++failed;}
+                [rows addObject:row];
+                NSString* line=[NSString stringWithFormat:@"%@ | %@%@",row[@"status"],row[@"source"],row[@"reason"]?[NSString stringWithFormat:@" — %@",row[@"reason"]]:@""];
+                double percent=100.*rows.count/worldPercussionExceptions.size();
+                dispatch_async(dispatch_get_main_queue(),^{progress.doubleValue=percent;[self append:line];});
+            }
+            writeReport(@{@"operation":@"convert",@"report_type":@"World percussion exception batch",@"library_profile":@"WORLD",
+                @"source_root":ns(root.string()),@"destination_root":ns(dest.string()),@"cancelled":@(cancelled.load()),
+                @"discovered":@(worldPercussionExceptions.size()),@"recordings":rows},dest,@"Conversion");
+            message=[NSString stringWithFormat:@"%u checksum-verified, %u skipped. New conversion JSON saved in World Converted; verify it using Verify Conversion Report.",passed,failed];
+        }catch(const std::exception& e){message=ns(e.what());}
+        dispatch_async(dispatch_get_main_queue(),^{busy=NO;status.stringValue=@"World percussion batch finished";[self append:message];[self refresh];});
       }
     });
 }

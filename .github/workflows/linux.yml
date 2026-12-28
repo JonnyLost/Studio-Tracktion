@@ -25,6 +25,7 @@ on:
       - integration/studio-unified-u26
       - integration/studio-unified-u27
       - integration/studio-unified-u28
+      - integration/studio-unified-gu1
       - fix/studio-p1-piano-streaming
       - fix/studio-p11-piano-fidelity
       - feature/studio-sampler-zone-lasso
@@ -38,6 +39,7 @@ on:
       - feature/studio-sampler-control-skins
       - feature/studio-sampler-mod-wheel-volume
       - feature/studio-sampler-play-effects
+      - feature/studio-sampler-designer-surfaces
       - feature/studio-native-audio-editor
       - feature/studio-native-track-automation
       - feature/studio-native-library-gpo5-nl73
@@ -67,6 +69,9 @@ on:
       - feature/studio-native-library-gpo4-nl5
       - feature/studio-native-library-gos4
       - feature/studio-native-library-io
+      - feature/studio-native-library-jabb
+      - feature/studio-native-library-world
+      - feature/studio-native-library-comb
       - integration/studio-0.2-complete-stage-instruments
       - feature/studio-stage-designer-usability
       - integration/studio-unified
@@ -254,6 +259,8 @@ jobs:
           "$RUNNER_TEMP/studio-sfz-parser-tests"
           clang++ -std=c++20 -O2 -Wall -Wextra -pthread tests/SfzPlaybackTests.cpp SamplerEngine.cpp -o "$RUNNER_TEMP/studio-sfz-playback-tests"
           "$RUNNER_TEMP/studio-sfz-playback-tests"
+          clang++ -std=c++20 -O2 -Wall -Wextra -pthread tests/WorldOverlapTests.cpp SamplerEngine.cpp -o "$RUNNER_TEMP/studio-world-overlap-tests"
+          "$RUNNER_TEMP/studio-world-overlap-tests"
       - name: Check native bank parser with synthetic bank fixtures
         run: |
           clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra tests/SoundBankTests.cpp -o "$RUNNER_TEMP/studio-bank-tests"

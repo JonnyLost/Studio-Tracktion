@@ -115,7 +115,7 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
         }
         const int id=libraryView.getSelectedId();
         nativeOnly=id==1||id>=6;
-        packageFilter=id==6?String(nativeLibrary::gpo4.id):id==7?String(nativeLibrary::gpo5.id):id==8?String("other"):id==9?String("allVersions"):id==10?String(nativeLibrary::gos.id):id==11?String(nativeLibrary::io.id):String();
+        packageFilter=id==6?String(nativeLibrary::gpo4.id):id==7?String(nativeLibrary::gpo5.id):id==8?String("other"):id==9?String("allVersions"):id==10?String(nativeLibrary::gos.id):id==11?String(nativeLibrary::io.id):id==12?String(nativeLibrary::jabb.id):id==13?String(nativeLibrary::comb.id):id==14?String(nativeLibrary::world.id):id==15?String(nativeLibrary::harps.id):String();
         collection=id==2?Collection::appleSounds:id==3?Collection::appleEffects:Collection::instruments;
         sourceFilter.clear();
         family = "All Instruments";
@@ -268,6 +268,10 @@ int InstrumentBrowser::librarySelectionId() const
     if(packageFilter==nativeLibrary::gpo5.id)return 7;
     if(packageFilter==nativeLibrary::gos.id)return 10;
     if(packageFilter==nativeLibrary::io.id)return 11;
+    if(packageFilter==nativeLibrary::jabb.id)return 12;
+    if(packageFilter==nativeLibrary::comb.id)return 13;
+    if(packageFilter==nativeLibrary::world.id)return 14;
+    if(packageFilter==nativeLibrary::harps.id)return 15;
     if(packageFilter=="other")return 8;
     if(packageFilter=="allVersions")return 9;
     return nativeOnly?1:5;
@@ -275,14 +279,14 @@ int InstrumentBrowser::librarySelectionId() const
 bool InstrumentBrowser::matchesPackage(const Entry& e) const
 {
     if(packageFilter.isEmpty()||packageFilter=="allVersions")return true;
-    if(packageFilter=="other")return e.packageId.isNotEmpty()&&e.packageId!=nativeLibrary::gpo4.id&&e.packageId!=nativeLibrary::gpo5.id&&e.packageId!=nativeLibrary::gos.id&&e.packageId!=nativeLibrary::io.id;
+    if(packageFilter=="other")return e.packageId.isNotEmpty()&&e.packageId!=nativeLibrary::gpo4.id&&e.packageId!=nativeLibrary::gpo5.id&&e.packageId!=nativeLibrary::gos.id&&e.packageId!=nativeLibrary::io.id&&e.packageId!=nativeLibrary::jabb.id&&e.packageId!=nativeLibrary::comb.id&&e.packageId!=nativeLibrary::world.id&&e.packageId!=nativeLibrary::harps.id;
     return e.packageId==packageFilter;
 }
 void InstrumentBrowser::rebuildLibraryChoices()
 {
     // Use the complete native catalog, not the current search/family results.
     // A registered but offline package must remain visible for relinking.
-    bool gpo4=false, gpo5=false, gos=false, io=false, other=false;
+    bool gpo4=false, gpo5=false, gos=false, io=false, jabb=false, comb=false, world=false, harps=false, other=false;
     for (const auto& entry : entries)
     {
         if (entry.packageId.isEmpty()) continue;
@@ -290,9 +294,13 @@ void InstrumentBrowser::rebuildLibraryChoices()
         else if (entry.packageId == nativeLibrary::gpo5.id) gpo5=true;
         else if (entry.packageId == nativeLibrary::gos.id) gos=true;
         else if (entry.packageId == nativeLibrary::io.id) io=true;
+        else if (entry.packageId == nativeLibrary::jabb.id) jabb=true;
+        else if (entry.packageId == nativeLibrary::comb.id) comb=true;
+        else if (entry.packageId == nativeLibrary::world.id) world=true;
+        else if (entry.packageId == nativeLibrary::harps.id) harps=true;
         else other=true;
     }
-    const bool any = gpo4 || gpo5 || gos || io || other;
+    const bool any = gpo4 || gpo5 || gos || io || jabb || comb || world || harps || other;
     libraryView.clear (dontSendNotification);
     libraryView.addItem ("Native Studio", 1);
     libraryView.addItem ("Apple Sounds", 2);
@@ -306,6 +314,10 @@ void InstrumentBrowser::rebuildLibraryChoices()
         if (gpo5) libraryView.addItem ("GPO5 Standard", 7);
         if (gos) libraryView.addItem ("Garritan Orchestral Strings (GOS)", 10);
         if (io) libraryView.addItem ("Garritan Instant Orchestra", 11);
+        if (jabb) libraryView.addItem ("Garritan Jazz and Big Band 3", 12);
+        if (comb) libraryView.addItem ("Garritan Concert and Marching Band 2", 13);
+        if (world) libraryView.addItem ("Garritan World Instruments", 14);
+        if (harps) libraryView.addItem ("Garritan Harps", 15);
         if (other) libraryView.addItem ("Other Native Libraries", 8);
         libraryView.addItem ("All Native Versions", 9);
     }

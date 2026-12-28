@@ -15,7 +15,7 @@ struct BankProgram
     juce::String id,gui; // Exact source program identity for NL4.
     int registrations=1; // GOS may register the exact same program more than once.
 };
-enum class BankProfile { legacy, gpo5Standard, gosStandard, ioStandard };
+enum class BankProfile { legacy, gpo5Standard, gosStandard, ioStandard, jabbStandard, combStandard, worldStandard, harpsStandard };
 inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStandard=false,
                                          BankProfile profile=BankProfile::legacy)
 {
@@ -24,6 +24,10 @@ inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStand
     auto input=file.loadFileAsString().toStdString();
     const bool gos=profile==BankProfile::gosStandard;
     const bool io=profile==BankProfile::ioStandard;
+    const bool jabb=profile==BankProfile::jabbStandard;
+    const bool comb=profile==BankProfile::combStandard;
+    const bool world=profile==BankProfile::worldStandard;
+    const bool harps=profile==BankProfile::harpsStandard;
     // Some legacy banks contain literal <midi> inside a quoted XML
     // attribute. Escape only a literal '<' within an attribute, not tags.
     // Ignore comments as a unit so comment quotes cannot affect the parser.
@@ -56,14 +60,19 @@ inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStand
     auto xml=juce::XmlDocument::parse(juce::String::fromUTF8(escaped.data(),int(escaped.size())));
     if(!xml||!xml->hasTagName("AriaBank")||!xml->getStringAttribute("vendor").equalsIgnoreCase("Garritan"))
         throw std::runtime_error("Not a readable Garritan AriaBank.");
-    const bool ordered=profile==BankProfile::gpo5Standard||gos||io;
+    const bool ordered=profile==BankProfile::gpo5Standard||gos||io||jabb||comb||world||harps;
     if((strictStandard||ordered)&&!xml->getStringAttribute("product").equalsIgnoreCase(
-        gos?"Orchestral Strings":io?"Instant Orchestra":ordered?"Personal Orchestra 5":"Personal Orchestra 4"))
+        gos?"Orchestral Strings":io?"Instant Orchestra":jabb?"Jazz and Big Band 3":comb?"Concert and Marching Band 2":world?"World Instruments":harps?"Harps":ordered?"Personal Orchestra 5":"Personal Orchestra 4"))
         throw std::runtime_error("Bank product does not match the selected Standard profile.");
     strictStandard|=ordered;
-    auto define=[](const juce::XmlElement& child,sfz::MacroBindings& macros){
+    auto define=[world](const juce::XmlElement& child,sfz::MacroBindings& macros){
         auto key=child.getStringAttribute("name").toStdString();
         auto value=child.getStringAttribute("value").toStdString();
+        // WORLD Standard has two explicitly namespaced roll-control overrides.
+        // Only these audited names are normalized; no other slash-containing
+        // keys are accepted, and the existing per-element scope is retained.
+        if(world&&(key=="Standard/$rollOff"||key=="Standard/$rollOn"))
+            key=key.substr(std::string("Standard/").size());
         if(key.size()<2||key.size()>128||key.front()!='$'||!std::all_of(key.begin()+1,key.end(),sfz::ident)
            ||value.size()>8192||(!macros.count(key)&&macros.size()>=1024))throw std::runtime_error("Invalid bank macro.");
         macros[key]=std::move(value);
@@ -80,7 +89,7 @@ inline std::vector<BankProgram> readBank(const juce::File& file,bool strictStand
         if(!program->hasTagName("AriaProgram"))continue;
         auto name=program->getStringAttribute("name");
         auto category=program->getStringAttribute("category");
-        const int priority=(gos||io)?2:name.startsWithIgnoreCase("Standard/")?2:name.startsWithIgnoreCase("Notation/")?1:0;
+        const int priority=(gos||io||jabb||harps)?2:name.startsWithIgnoreCase("Standard/")?2:name.startsWithIgnoreCase("Notation/")?1:0;
         if(strictStandard&&priority!=2)throw std::runtime_error("Non-Standard program in selected Standard bank.");
         const auto id=ordered?name:program->getStringAttribute("id");
         if(strictStandard&&id.isEmpty())throw std::runtime_error("Missing Standard program ID.");

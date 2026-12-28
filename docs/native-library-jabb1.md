@@ -1,0 +1,9 @@
+# JABB1 — Jazz & Big Band 3 source audit and sample conversion
+
+Audited owner-supplied Standard bank: Banks/1Standard/JABB_STD.bank.xml (SHA-256 b6b442893f17222ff94ac36b18a34e68607c2b5b400a706d12b1432feb7a6be6). All 343 named programs resolve to 343 source SFZ definitions; 57,615 expanded regions, no sampleless regions, 5,545 distinct referenced .audio paths. Largest definition: 1,190 regions. Standard is the primary target; alternative Tom and Notation banks have the same 343-name scale but duplicate numeric IDs, and the Tom variant differs in five authored paths. Do not count them as additional unique instruments.
+
+Two filename families are referenced: 4,358 paths ending 0001102c (proposed mono 16-bit PCM 44.1 kHz LE), 1,187 ending 0002102c (proposed stereo 16-bit PCM 44.1 kHz LE). These are source-reference counts, not physical-sample inventory or verified PCM. The existing converter requires separate JABB-specific auditions/approvals; unknown suffixes have no automatic layout. Preserve channel count, raw bytes, source path, and verification receipts. The actual sample files remain on the owner's Mac.
+
+Source programming includes 5,649 regions with explicit one- or four-pole low-pass cutoffs and live CC1/CC16 modulation, extensive EQ, vibrato, legato, keyswitches, and percussion mappings. Preserve the actual controller defaults and compare tone to ARIA; do not reuse IO's special CC25 correction. Native instrument translation and assembly are later phases.
+
+On Mac select Garritan Jazz & Big Band 3, original sample root, a new separate JABB Converted destination, and Analyze. Audition/approve each detected family before Convert All. Return the full conversion JSON (plus approved individual JSON receipts if necessary).

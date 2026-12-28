@@ -86,6 +86,7 @@ private:
 
 class InspectorChannelStrip;
 class AtelierInspectorPanel;
+namespace sampler { class SamplerInstrumentView; }
 
 // A lightweight, non-modal right-side drawer. It reuses the existing
 // ChannelInspector controls and selected-track model, avoiding a second set
@@ -105,10 +106,13 @@ public:
     void setDetailsExpanded (bool expanded);
     bool areDetailsExpanded() const noexcept { return detailsOpen; }
     bool isShowingAtelier() const noexcept { return atelierMode; }
+    bool isShowingSamplerDock() const noexcept { return samplerDockView != nullptr; }
     void suspendAtelier();
     void reflectPerformance (tracktion::EditItemID, const KeyboardPerformanceValues&);
    #if STUDIO_SPATIAL_TESTS
     bool verifyAtelierInspector();
+    bool verifySamplerDock (tracktion::Plugin* expected) const;
+    void toggleInstrumentSurfaceForTest() { if (instrumentSurface.onClick) instrumentSurface.onClick(); }
    #endif
     void resized() override;
     void paint (juce::Graphics&) override;
@@ -125,9 +129,12 @@ private:
     ChannelInspector inspector;
     std::unique_ptr<InspectorChannelStrip> channelStrip;
     std::unique_ptr<AtelierInspectorPanel> atelier;
+    tracktion::Plugin::Ptr samplerDockPlugin;
+    std::unique_ptr<sampler::SamplerInstrumentView> samplerDockView;
+    void clearSamplerDock();
     juce::Viewport scroll, atelierScroll;
     juce::Label title;
-    juce::TextButton close { "Close" }, details { "Track Settings" }, quickFx { "FX..." }, recordInput { "Input..." }, instrumentSurface { "Track Settings" };
+    juce::TextButton close { "Close" }, details { "Track Settings" }, quickFx { "FX..." }, recordInput { "Input..." }, instrumentSurface { "Track Settings" }, openSamplerPanel { "Open panel" };
     tracktion::EditItemID selectedTrackId;
     bool detailsOpen = false, atelierMode = false, atelierEligible = false, preferTrackSettings = false;
 };

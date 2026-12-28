@@ -31,7 +31,7 @@ public:
         setLookAndFeel(&look);
 
         for (auto* b:{&addButton,&addKnob,&addFader,&wallpaper,&clearWallpaper,&erase,&left,&top,&distribute,
-                      &edit,&full,&dock,&transport,&apply,&close})
+                      &edit,&full,&dock,&transport,&apply,&close,&controlText,&titleText})
             addAndMakeVisible(*b);
         for (auto* b:{&snap,&guides,&pinFull,&pinDock,&pinTransport}) addAndMakeVisible(*b);
         for (auto* c : std::initializer_list<juce::Component*>{&canvas,&label,&binding,&x,&y,&w,&h,&status,&labelCaption,&bindingCaption,&positionCaption,&pinsCaption,&skinBox,&colourBox,&orientationBox,&swatch,&effectBinding})
@@ -64,16 +64,18 @@ public:
         addKnob.onClick=[this]{ add(Kind::Knob); };
         addFader.onClick=[this]{ add(Kind::Fader); };
         erase.onClick=[this]{ removeSelection(); };
+        controlText.onClick=[this]{ editControlTypography(); };
+        titleText.onClick=[this]{ editTitleTypography(); };
         left.onClick=[this]{ shape([](std::span<Geo> r){return designGeometry::alignLeft(r);}); };
         top.onClick=[this]{ shape([](std::span<Geo> r){return designGeometry::alignTop(r);}); };
         distribute.onClick=[this]{ shape([](std::span<Geo> r){return designGeometry::distributeHorizontally(r);}); };
-        edit.onClick=[this]{setPreview({});};
-        full.onClick=[this]{setPreview(DesignSurface::full);};
-        dock.onClick=[this]{setPreview(DesignSurface::dock);};
-        transport.onClick=[this]{setPreview(DesignSurface::transport);};
+        edit.onClick=[this]{setPreview(preview?std::optional<DesignSurface>{}:std::optional<DesignSurface>{editingSurface});};
+        full.onClick=[this]{ selectSurface(DesignSurface::full); };
+        dock.onClick=[this]{ selectSurface(DesignSurface::dock); };
+        transport.onClick=[this]{ selectSurface(DesignSurface::transport); };
         wallpaper.onClick=[this]{ chooseWallpaper(); };
         clearWallpaper.onClick=[this]{
-            design.wallpaper.reset(); canvas.image={}; canvas.repaint();
+            design.setWallpaper(editingSurface,{}); canvas.decode(); canvas.repaint();
             if (preview) preview->refresh();
         };
         close.onClick=[this]{ if(auto* win=findParentComponentOfClass<juce::DialogWindow>()) win->exitModalState(0); };
@@ -121,7 +123,7 @@ public:
         toolArea=b.removeFromLeft(148); b.removeFromLeft(8);
         inspector=b.removeFromRight(230); b.removeFromRight(8);
         auto tools=toolArea.reduced(7);
-        for (auto* c:{&addButton,&addKnob,&addFader,&wallpaper,&clearWallpaper,&erase})
+        for (auto* c:{&addButton,&addKnob,&addFader,&wallpaper,&clearWallpaper,&erase,&controlText,&titleText})
             c->setBounds(tools.removeFromTop(38).reduced(1,3));
         auto prop=inspector.reduced(10);
         labelCaption.setBounds(prop.removeFromTop(25));
@@ -149,9 +151,7 @@ public:
         canvas.setBounds(b);
         if (preview)
         {
-            if (previewSurface==DesignSurface::dock) b=b.withSizeKeepingCentre(juce::jmin(340,b.getWidth()),b.getHeight());
-            else if (previewSurface==DesignSurface::transport) b=b.withSizeKeepingCentre(b.getWidth(),76);
-            preview->setBounds(b);
+            preview->setBounds(b.reduced(20));
         }
     }
 private:
@@ -163,21 +163,21 @@ private:
         }
         void decode()
         {
-            const auto& bytes=owner.design.wallpaper;
+            const auto& bytes=owner.design.wallpaperFor(owner.editingSurface);
             image=bytes.getSize() ? juce::ImageFileFormat::loadFrom(bytes.getData(),bytes.getSize()) : juce::Image{};
         }
         Bounds area() const
         {
             const auto b=getLocalBounds().reduced(20);
-            const auto h=juce::jmin(b.getHeight(),juce::roundToInt(b.getWidth()*InstrumentDesign::canvasHeight/float(InstrumentDesign::canvasWidth)));
-            const auto w=juce::jmin(b.getWidth(),juce::roundToInt(h*InstrumentDesign::canvasWidth/float(InstrumentDesign::canvasHeight)));
+            const auto h=juce::jmin(b.getHeight(),juce::roundToInt(b.getWidth()*owner.canvasH()/float(owner.canvasW())));
+            const auto w=juce::jmin(b.getWidth(),juce::roundToInt(h*owner.canvasW()/float(owner.canvasH())));
             return b.withSizeKeepingCentre(w,h);
         }
         juce::Point<int> toGrid(juce::Point<int> point) const
         {
             const auto b=area();
-            return {juce::roundToInt((point.x-b.getX())*InstrumentDesign::canvasWidth/float(juce::jmax(1,b.getWidth()))),
-                    juce::roundToInt((point.y-b.getY())*InstrumentDesign::canvasHeight/float(juce::jmax(1,b.getHeight())))};
+            return {juce::roundToInt((point.x-b.getX())*owner.canvasW()/float(juce::jmax(1,b.getWidth()))),
+                    juce::roundToInt((point.y-b.getY())*owner.canvasH()/float(juce::jmax(1,b.getHeight())))};
         }
         void paint(juce::Graphics& g) override
         {
@@ -191,20 +191,24 @@ private:
                 g.drawImage(image,b.toFloat(),juce::RectanglePlacement::fillDestination);
                 g.setColour(samplerColours::rail.withAlpha(.35f));g.fillRect(b);
             }
-            const auto fx=[b](int x){return b.getX()+juce::roundToInt(x*b.getWidth()/float(InstrumentDesign::canvasWidth));};
-            const auto fy=[b](int y){return b.getY()+juce::roundToInt(y*b.getHeight()/float(InstrumentDesign::canvasHeight));};
-            for(int i=0;i<InstrumentDesign::canvasWidth;i+=16)
+            if(owner.design.titleFor(owner.editingSurface)!=DesignTitle{})
+                SamplerInstrumentView::drawTitle(g,owner.design,owner.plugin.instrument().name,b,owner.editingSurface);
+            const auto fx=[b,this](int x){return b.getX()+juce::roundToInt(x*b.getWidth()/float(owner.canvasW()));};
+            const auto fy=[b,this](int y){return b.getY()+juce::roundToInt(y*b.getHeight()/float(owner.canvasH()));};
+            for(int i=0;i<owner.canvasW();i+=16)
             {
                 if(owner.snap.getToggleState())
                 { g.setColour(samplerColours::text.withAlpha(.12f));g.drawVerticalLine(fx(i),float(b.getY()),float(b.getBottom())); }
                 if(i%96==0)
                 {g.setColour(samplerColours::secondary);g.setFont(juce::FontOptions(10.0f));g.drawText(String(i),fx(i),b.getY()-16,26,15,juce::Justification::centredLeft);}
             }
-            if(owner.snap.getToggleState()) for(int i=0;i<InstrumentDesign::canvasHeight;i+=16)
+            if(owner.snap.getToggleState()) for(int i=0;i<owner.canvasH();i+=16)
             {g.setColour(samplerColours::text.withAlpha(.12f));g.drawHorizontalLine(fy(i),float(b.getX()),float(b.getRight()));}
             for(std::size_t i=0;i<owner.design.controls.size();++i)
             {
-                const auto& c=owner.design.controls[i]; const auto r=SamplerInstrumentView::project(c.bounds,b);
+                const auto& c=owner.design.controls[i];
+                if(!shownOn(c,owner.editingSurface)) continue;
+                const auto r=SamplerInstrumentView::project(owner.boundsFor(i),b,owner.editingSurface);
                 const bool picked=owner.picked(i);
                 const bool skinned=c.skin!=DesignSkin::Standard;
                 if(skinned && c.type==Kind::Button)
@@ -214,16 +218,18 @@ private:
                 g.fillRoundedRectangle(r.toFloat(),4);
                 g.setColour(picked?samplerColours::action:samplerColours::outline);
                 g.drawRoundedRectangle(r.toFloat(),4,picked?2.0f:1.0f);
-                g.setColour(samplerColours::text);g.setFont(juce::FontOptions(13.0f));
+                g.setColour(c.typography.labelColour?juce::Colour(*c.typography.labelColour):samplerColours::text);
+                g.setFont(juce::FontOptions(13.0f));
                 auto previewArea=r.reduced(4);
                 if(c.type!=Kind::Button && (skinned || c.vertical) && r.getHeight()>24)
                 {
-                    const auto name=previewArea.removeFromTop(16);
-                    g.drawFittedText(c.label,name,juce::Justification::centred,1);
+                    if(c.typography.showLabel)
+                        g.drawFittedText(c.label,previewArea.removeFromTop(16),juce::Justification::centred,1);
                     SamplerControlLook(c).paintPreview(g,previewArea.toFloat(),c.type,c.vertical);
                     continue;
                 }
-                g.drawFittedText(c.label,r.reduced(5),juce::Justification::centred,1);
+                if(c.typography.showLabel)
+                    g.drawFittedText(c.label,r.reduced(5),juce::Justification::centred,1);
                 if (c.type!=Kind::Button && r.getHeight()>27)
                 {
                     g.setColour(samplerColours::action.withAlpha(.7f));
@@ -242,7 +248,7 @@ private:
             const auto& controls=owner.design.controls;
             bool hit=false;
             for (std::size_t i=controls.size();i>0;--i)
-                if (controls[i-1].bounds.contains(origin))
+                if (shownOn(controls[i-1],owner.editingSurface) && owner.boundsFor(i-1).contains(origin))
                 {
                     hit=true;
                     if (e.mods.isShiftDown()) owner.toggle(i-1);
@@ -253,8 +259,8 @@ private:
             initial=owner.selectedGeometry();
             siblings.clear();
             for (std::size_t i=0;i<controls.size();++i)
-                if (!owner.picked(i))
-                    siblings.push_back(asGeo(controls[i].bounds));
+                if (!owner.picked(i) && shownOn(controls[i],owner.editingSurface))
+                    siblings.push_back(asGeo(owner.boundsFor(i)));
             owner.refreshInspector();
             repaint();
         }
@@ -263,7 +269,7 @@ private:
             if (initial.empty() || initial.size()!=owner.selection.size()) return;
             const auto delta=toGrid(e.getPosition())-origin;
             const auto m=designGeometry::move(initial,siblings,delta.x,delta.y,
-                InstrumentDesign::canvasWidth,InstrumentDesign::canvasHeight,
+                owner.canvasW(),owner.canvasH(),
                 owner.snap.getToggleState()?8:0,owner.guides.getToggleState()?5:-1);
             auto next=initial;
             for (auto& r:next){r.x+=m.dx;r.y+=m.dy;}
@@ -284,7 +290,7 @@ private:
             else if(k.getKeyCode()==juce::KeyPress::deleteKey || k.getKeyCode()==juce::KeyPress::backspaceKey) {owner.removeSelection();return true;}
             else return false;
             auto rr=owner.selectedGeometry();
-            const auto m=designGeometry::move(rr,{},dx,dy,InstrumentDesign::canvasWidth,InstrumentDesign::canvasHeight,0,-1);
+            const auto m=designGeometry::move(rr,{},dx,dy,owner.canvasW(),owner.canvasH(),0,-1);
             for(auto& r:rr){r.x+=m.dx;r.y+=m.dy;}
             owner.setGeometry(rr);owner.refreshInspector();repaint();
             return true;
@@ -296,17 +302,63 @@ private:
         std::vector<Geo> initial,siblings;
         std::optional<int> guideX,guideY;
     };
+    int canvasW() const noexcept {return InstrumentDesign::width(editingSurface);}
+    int canvasH() const noexcept {return InstrumentDesign::height(editingSurface);}
+    Bounds boundsFor(std::size_t i) const {return surfaceControlBounds(design,i,editingSurface);}
+    void putBounds(std::size_t i,Bounds b) {setSurfaceControlBounds(design.controls[i],editingSurface,b);}
+    void materialize(DesignSurface surface)
+    {
+        if(surface==DesignSurface::full) return;
+        for(std::size_t i=0;i<design.controls.size();++i)
+            if(shownOn(design.controls[i],surface))
+                setSurfaceControlBounds(design.controls[i],surface,surfaceControlBounds(design,i,surface));
+    }
+    void selectSurface(DesignSurface next)
+    {
+        if(next!=editingSurface)
+        {
+            storeFields();
+            editingSurface=next;
+            std::erase_if(selection,[&](auto i){return !shownOn(design.controls[i],next);});
+            canvas.decode();
+            refreshInspector();
+        }
+        setPreview({});
+        tell("Editing "+String(canvasW())+" × "+String(canvasH())+" surface. Pin controls from other views.");
+    }
+    Bounds availableBounds(Kind type,DesignSurface surface,std::size_t excluding=std::numeric_limits<std::size_t>::max()) const
+    {
+        const int cw=InstrumentDesign::width(surface),ch=InstrumentDesign::height(surface);
+        const int ww=surface==DesignSurface::full?(type==Kind::Button?160:192)
+            :surface==DesignSurface::dock?(type==Kind::Knob?108:224):(type==Kind::Knob?80:144);
+        const int hh=surface==DesignSurface::full?(type==Kind::Button?48:96)
+            :surface==DesignSurface::dock?(type==Kind::Button?40:96):56;
+        const int sy=surface==DesignSurface::full?72:surface==DesignSurface::dock?64:8;
+        const int sx=surface==DesignSurface::full?48:8;
+        for(int yy=sy;yy+hh<=ch;yy+=8)
+            for(int xx=sx;xx+ww<=cw;xx+=8)
+            {
+                const Bounds candidate{xx,yy,ww,hh};
+                bool blocked=false;
+                for(std::size_t i=0;i<design.controls.size() && !blocked;++i)
+                    if(i!=excluding && shownOn(design.controls[i],surface))
+                        blocked=surfaceControlBounds(design,i,surface).expanded(3).intersects(candidate);
+                if(!blocked) return candidate;
+            }
+        return {};
+    }
     static Geo asGeo(Bounds r){return {r.getX(),r.getY(),r.getWidth(),r.getHeight()};}
     void setGeometry(std::span<const Geo> next)
     {
         if(next.size()!=selection.size()) return;
+        materialize(editingSurface);
         for(std::size_t i=0;i<next.size();++i)
-            design.controls[selection[i]].bounds={next[i].x,next[i].y,next[i].w,next[i].h};
+            putBounds(selection[i],{next[i].x,next[i].y,next[i].w,next[i].h});
     }
     std::vector<Geo> selectedGeometry() const
     {
         std::vector<Geo> rr;
-        for(const auto i:selection) rr.push_back(asGeo(design.controls[i].bounds));
+        for(const auto i:selection) rr.push_back(asGeo(boundsFor(i)));
         return rr;
     }
     bool picked(std::size_t i) const
@@ -323,7 +375,9 @@ private:
     void add(Kind type)
     {
         InstrumentDesignControl next;
-        next.bounds = Bounds{};
+        next.showFull=editingSurface==DesignSurface::full;
+        next.showDock=editingSurface==DesignSurface::dock;
+        next.showTransport=editingSurface==DesignSurface::transport;
         next.id=juce::Uuid().toString();
         next.type=type;
         next.label=type==Kind::Button?"Articulation":type==Kind::Knob?"Knob":"Fader";
@@ -335,20 +389,11 @@ private:
                 if(route.message==studio::ArticulationMessage::keyswitch)
                 {next.number=route.number;next.label=route.name;break;}
         }
-        // Find an open grid cell instead of piling new widgets on top of
-        // previous ones. Authoring can still intentionally overlap by drag.
-        const int width=type==Kind::Button?160:192;
-        const int height=type==Kind::Button?48:96;
-        for (int yy=72;yy+height<=InstrumentDesign::canvasHeight-8 && next.bounds.isEmpty();yy+=8)
-            for (int xx=48;xx+width<=InstrumentDesign::canvasWidth-8;xx+=8)
-            {
-                const Bounds candidate{xx,yy,width,height};
-                const bool blocked=std::any_of(design.controls.begin(),design.controls.end(),[&](const auto& c)
-                {return c.bounds.expanded(7).intersects(candidate);});
-                if(!blocked) {next.bounds=candidate;break;}
-            }
-        if(next.bounds.isEmpty())
+        materialize(editingSurface);
+        const auto available=availableBounds(type,editingSurface);
+        if(available.isEmpty())
         {tell("No room for a new control. Move or resize a control first.");return;}
+        setSurfaceControlBounds(next,editingSurface,available);
         design.controls.push_back(next);
         if (const auto r=validateInstrumentDesign(design); r.failed())
         {design.controls.pop_back();tell(r.getErrorMessage());return;}
@@ -370,26 +415,42 @@ private:
         if (writing || selection.size()!=1) return;
         auto& c=design.controls[selection.front()];
         const auto val=[](juce::TextEditor& f,int previous){return f.getText().isEmpty()?previous:f.getText().getIntValue();};
-        const int width=juce::jlimit(40,InstrumentDesign::canvasWidth,val(w,c.bounds.getWidth()));
-        const int height=juce::jlimit(28,InstrumentDesign::canvasHeight,val(h,c.bounds.getHeight()));
-        c.bounds={juce::jlimit(0,InstrumentDesign::canvasWidth-width,val(x,c.bounds.getX())),
-                  juce::jlimit(32,InstrumentDesign::canvasHeight-height>32?InstrumentDesign::canvasHeight-height:32,
-                    val(y,c.bounds.getY())),
-                  width,juce::jmin(height,InstrumentDesign::canvasHeight-32)};
+        const auto current=boundsFor(selection.front());
+        const int width=juce::jlimit(16,canvasW(),val(w,current.getWidth()));
+        const int height=juce::jlimit(16,canvasH(),val(h,current.getHeight()));
+        const Bounds changed{juce::jlimit(0,canvasW()-width,val(x,current.getX())),
+                  juce::jlimit(0,canvasH()-height,val(y,current.getY())),width,height};
+        if(changed!=current) {materialize(editingSurface);putBounds(selection.front(),changed);}
         c.number=juce::jlimit(0,127,val(binding,c.number));
         if(label.getText().trim().isNotEmpty()) c.label=label.getText().trim();
         canvas.repaint();
+        if(preview) preview->refresh();
     }
     void storePin(const juce::ToggleButton& button)
     {
         if(writing || selection.empty())return;
+        const auto target=&button==&pinFull?DesignSurface::full:&button==&pinDock?DesignSurface::dock:DesignSurface::transport;
+        materialize(target);
         for(auto i:selection)
         {
             auto& c=design.controls[i];
-            if(&button==&pinFull)c.showFull=button.getToggleState();
-            else if(&button==&pinDock)c.showDock=button.getToggleState();
-            else if(&button==&pinTransport)c.showTransport=button.getToggleState();
+            const bool enabled=button.getToggleState();
+            if(enabled && !shownOn(c,target))
+            {
+                const bool prior=target==DesignSurface::full?c.bounds!=Bounds{0,0,160,48}:(target==DesignSurface::dock?c.dockBounds.has_value():c.transportBounds.has_value());
+                if(!prior)
+                {
+                    auto b=availableBounds(c.type,target,i);
+                    if(b.isEmpty()) {tell("No free room on that surface. Move existing controls first.");continue;}
+                    setSurfaceControlBounds(c,target,b);
+                }
+            }
+            if(target==DesignSurface::full)c.showFull=enabled;
+            else if(target==DesignSurface::dock)c.showDock=enabled;
+            else c.showTransport=enabled;
         }
+        std::erase_if(selection,[&](auto i){return !shownOn(design.controls[i],editingSurface);});
+        refreshInspector();canvas.repaint();
         if(preview) preview->refresh();
     }
     void storeAppearance(const juce::ComboBox& changed)
@@ -410,13 +471,14 @@ private:
             if(c.vertical!=old)
             {
                 // Fit the rotated control when the area is free; don't move its neighbours.
-                const int ww=c.bounds.getHeight(), hh=c.bounds.getWidth();
-                const Bounds turned{juce::jlimit(0,juce::jmax(0,InstrumentDesign::canvasWidth-ww),c.bounds.getX()),
-                    juce::jlimit(0,juce::jmax(0,InstrumentDesign::canvasHeight-hh),c.bounds.getY()),ww,hh};
-                bool free=ww<=InstrumentDesign::canvasWidth && hh<=InstrumentDesign::canvasHeight;
+                const auto current=boundsFor(i);
+                const int ww=current.getHeight(), hh=current.getWidth();
+                const Bounds turned{juce::jlimit(0,juce::jmax(0,canvasW()-ww),current.getX()),
+                    juce::jlimit(0,juce::jmax(0,canvasH()-hh),current.getY()),ww,hh};
+                bool free=ww<=canvasW() && hh<=canvasH();
                 for(std::size_t j=0;j<design.controls.size() && free;++j)
-                    if(j!=i && turned.intersects(design.controls[j].bounds))free=false;
-                if(free)c.bounds=turned;
+                    if(j!=i && shownOn(design.controls[j],editingSurface) && turned.intersects(boundsFor(j)))free=false;
+                if(free){materialize(editingSurface);putBounds(i,turned);}
             }
         }
         refreshInspector();
@@ -486,6 +548,7 @@ private:
         for (auto* t:{&label,&binding,&x,&y,&w,&h}) t->setEnabled(one);
         for (auto* t:{&pinFull,&pinDock,&pinTransport})t->setEnabled(!selection.empty());
         erase.setEnabled(!selection.empty());
+        controlText.setEnabled(one);
         left.setEnabled(selection.size()>=2);
         top.setEnabled(selection.size()>=2);
         distribute.setEnabled(selection.size()>=3);
@@ -539,10 +602,11 @@ private:
         binding.setVisible(!effect);
         bindingCaption.setText(effect?"Effect binding":one?(c.type==Kind::Button?"Keyswitch MIDI note (0-127)":"MIDI CC number (0-127)"):"Multiple controls",n);
         binding.setText(one?String(c.number):String{},false);
-        x.setText(one?String(c.bounds.getX()):String{},false);
-        y.setText(one?String(c.bounds.getY()):String{},false);
-        w.setText(one?String(c.bounds.getWidth()):String{},false);
-        h.setText(one?String(c.bounds.getHeight()):String{},false);
+        const auto b=boundsFor(selection.back());
+        x.setText(one?String(b.getX()):String{},false);
+        y.setText(one?String(b.getY()):String{},false);
+        w.setText(one?String(b.getWidth()):String{},false);
+        h.setText(one?String(b.getHeight()):String{},false);
         pinFull.setToggleState(c.showFull,n);
         pinDock.setToggleState(c.showDock,n);
         pinTransport.setToggleState(c.showTransport,n);
@@ -551,11 +615,13 @@ private:
     {
         previewSurface=next;
         preview.reset();
-        edit.setToggleState(!next,juce::dontSendNotification);
-        full.setToggleState(next==DesignSurface::full,juce::dontSendNotification);
-        dock.setToggleState(next==DesignSurface::dock,juce::dontSendNotification);
-        transport.setToggleState(next==DesignSurface::transport,juce::dontSendNotification);
+        edit.setToggleState(next.has_value(),juce::dontSendNotification);
+        edit.setButtonText(next?"Back to edit":"Preview");
+        full.setToggleState(editingSurface==DesignSurface::full,juce::dontSendNotification);
+        dock.setToggleState(editingSurface==DesignSurface::dock,juce::dontSendNotification);
+        transport.setToggleState(editingSurface==DesignSurface::transport,juce::dontSendNotification);
         canvas.setVisible(!next);
+        canvas.repaint();
         if(next)
         {
             preview=std::make_unique<SamplerInstrumentView>(plugin,*next,&design);
@@ -563,16 +629,118 @@ private:
         }
         resized();
     }
+    void editControlTypography()
+    {
+        if(selection.size()!=1) return;
+        storeFields();
+        const auto c=design.controls[selection.front()];
+        auto* dialog=new juce::AlertWindow("Control text", "Use hexadecimal RGB colours (for example 482D70 or FFFFFF). Leave a colour blank for the original skin/theme colour.",
+            juce::MessageBoxIconType::NoIcon,this);
+        const juce::StringArray choices{"Show","Hide"};
+        dialog->addComboBox("labelVisible",choices,"Label / button title");
+        dialog->getComboBoxComponent("labelVisible")->setSelectedItemIndex(c.typography.showLabel?0:1,juce::dontSendNotification);
+        dialog->addTextEditor("labelInk",designTextColourString(c.typography.labelColour),"Label colour (RGB)");
+        const bool hasValue=c.type!=Kind::Button;
+        if(hasValue)
+        {
+            dialog->addComboBox("valueVisible",choices,"Numeric value");
+            dialog->getComboBoxComponent("valueVisible")->setSelectedItemIndex(c.typography.showValue?0:1,juce::dontSendNotification);
+            dialog->addTextEditor("valueInk",designTextColourString(c.typography.valueColour),"Number colour (RGB)");
+        }
+        dialog->addButton("Apply",1,juce::KeyPress(juce::KeyPress::returnKey));
+        dialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
+        const auto safe=juce::Component::SafePointer<SamplerInstrumentDesigner>(this);
+        dialog->enterModalState(true,juce::ModalCallbackFunction::create([safe,dialog,id=c.id,hasValue](int answer)
+        {
+            if(answer!=1 || !safe) return;
+            const auto it=std::find_if(safe->design.controls.begin(),safe->design.controls.end(),[&](const auto& x){return x.id==id;});
+            if(it==safe->design.controls.end()) return;
+            auto typography=it->typography;
+            typography.showLabel=dialog->getComboBoxComponent("labelVisible")->getSelectedItemIndex()==0;
+            if(!parseDesignTextColour(dialog->getTextEditorContents("labelInk"),typography.labelColour))
+            {safe->tell("Enter a six-character RGB label colour, or leave it blank.");return;}
+            if(hasValue)
+            {
+                typography.showValue=dialog->getComboBoxComponent("valueVisible")->getSelectedItemIndex()==0;
+                if(!parseDesignTextColour(dialog->getTextEditorContents("valueInk"),typography.valueColour))
+                {safe->tell("Enter a six-character RGB number colour, or leave it blank.");return;}
+            }
+            it->typography=typography;
+            safe->canvas.repaint();
+            if(safe->preview)safe->preview->refresh();
+            safe->tell("Control text updated. Apply design and save the preset.");
+        }),true);
+    }
+    void editTitleTypography()
+    {
+        auto t=design.titleFor(editingSurface);
+        if(t==DesignTitle{} && editingSurface==DesignSurface::transport) t.bounds={8,16,260,480};
+        if(t==DesignTitle{} && editingSurface==DesignSurface::dock) t.bounds={8,4,944,58};
+        auto* dialog=new juce::AlertWindow("Instrument title",
+            "Choose an installed font (e.g. Snell Roundhand on Mac). Blank title follows the preset name. Title position uses relative X, Y, width, height in a 960 × 540 grid for this selected view.",
+            juce::MessageBoxIconType::NoIcon,this);
+        dialog->addTextEditor("title",t.text,"Title text");
+        dialog->getTextEditor("title")->setInputRestrictions(120);
+        auto fonts=juce::Font::findAllTypefaceNames();
+        fonts.sort(true); fonts.insert(0,"Default (system)");
+        if(t.font.isNotEmpty()&&!fonts.contains(t.font)) fonts.add(t.font);
+        dialog->addComboBox("font",fonts,"Font");
+        dialog->getComboBoxComponent("font")->setSelectedItemIndex(t.font.isEmpty()?0:fonts.indexOf(t.font),juce::dontSendNotification);
+        dialog->addTextEditor("size",String(t.size),"Text size (8–96)");
+        dialog->addTextEditor("colour",designTextColourString(t.colour),"Colour (RGB; blank = default)");
+        dialog->addComboBox("visible",juce::StringArray{"Show","Hide"},"Title visibility");
+        dialog->getComboBoxComponent("visible")->setSelectedItemIndex(t.visible?0:1,juce::dontSendNotification);
+        dialog->addComboBox("align",juce::StringArray{"Left","Centre","Right"},"Alignment");
+        dialog->getComboBoxComponent("align")->setSelectedItemIndex(t.alignment,juce::dontSendNotification);
+        const auto r=t.bounds;
+        dialog->addTextEditor("position",String(r.getX())+", "+String(r.getY())+", "+String(r.getWidth())+", "+String(r.getHeight()),"X, Y, Width, Height (960 × 540 relative)");
+        dialog->addButton("Apply",1,juce::KeyPress(juce::KeyPress::returnKey));
+        dialog->addButton("Reset",2);
+        dialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
+        const auto safe=juce::Component::SafePointer<SamplerInstrumentDesigner>(this);
+        const auto target=editingSurface;
+        dialog->enterModalState(true,juce::ModalCallbackFunction::create([safe,dialog,fonts,target](int answer)
+        {
+            if(!safe || answer==0)return;
+            DesignTitle next;
+            if(answer==1)
+            {
+                next.text=dialog->getTextEditorContents("title");
+                const int font=dialog->getComboBoxComponent("font")->getSelectedItemIndex();
+                if(font>0 && font<fonts.size())next.font=fonts[font];
+                const auto size=dialog->getTextEditorContents("size").trim();
+                const auto position=juce::StringArray::fromTokens(dialog->getTextEditorContents("position"),",","");
+                const auto numeric=[](const String& v){return v.trim().length()>0 && v.trim().length()<=4 && v.trim().containsOnly("0123456789");};
+                bool okay=position.size()==4 && numeric(size);
+                for(const auto& value:position) okay=okay && numeric(value);
+                if(!okay||!parseDesignTextColour(dialog->getTextEditorContents("colour"),next.colour))
+                {safe->tell("Use whole numbers for size/position, and six-digit RGB colour or blank.");return;}
+                next.size=size.getIntValue();
+                next.bounds={position[0].getIntValue(),position[1].getIntValue(),position[2].getIntValue(),position[3].getIntValue()};
+                next.visible=dialog->getComboBoxComponent("visible")->getSelectedItemIndex()==0;
+                next.alignment=dialog->getComboBoxComponent("align")->getSelectedItemIndex();
+            }
+            auto& dest=safe->design.titleFor(target);
+            auto saved=dest;
+            dest=next;
+            if(auto result=validateInstrumentDesign(safe->design);result.failed())
+            {dest=saved;safe->tell(result.getErrorMessage());return;}
+            safe->canvas.repaint();
+            if(safe->preview)safe->preview->refresh();
+            safe->tell("Title updated. Apply design and save the preset.");
+        }),true);
+    }
     void chooseWallpaper()
     {
         if(chooser) return;
         chooser=std::make_unique<juce::FileChooser>("Choose a PNG wallpaper",juce::File(),"*.png");
         auto safe=juce::Component::SafePointer<SamplerInstrumentDesigner>(this);
+        const auto target=editingSurface;
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-            [safe](const juce::FileChooser& fc){
+            [safe,target](const juce::FileChooser& fc){
                 const auto file=fc.getResult();
                 if(!safe) return;
-                juce::MessageManager::callAsync([safe,file]{
+                juce::MessageManager::callAsync([safe,file,target]{
                     if (!safe) return;
                     safe->chooser.reset();
                     if (!file.existsAsFile()) return;
@@ -581,10 +749,11 @@ private:
                     juce::MemoryBlock bytes;
                     if(!file.loadFileAsData(bytes))
                     {safe->tell("Could not read that wallpaper.");return;}
-                    auto old=std::move(safe->design.wallpaper);
-                    safe->design.wallpaper=std::move(bytes);
-                    if(const auto result=validateInstrumentDesign(safe->design); result.failed())
-                    {safe->design.wallpaper=std::move(old);safe->tell(result.getErrorMessage());return;}
+                    auto updated=safe->design;
+                    updated.setWallpaper(target,std::move(bytes));
+                    if(const auto result=validateInstrumentDesign(updated); result.failed())
+                    {safe->tell(result.getErrorMessage());return;}
+                    safe->design=std::move(updated);
                     safe->canvas.decode();safe->canvas.repaint();
                     if(safe->preview)safe->preview->refresh();
                     safe->tell("Wallpaper embedded. The source file will not be needed to reopen it.");
@@ -598,8 +767,8 @@ private:
     Canvas canvas;
     juce::TextButton addButton{"+ Button"},addKnob{"+ Knob"},addFader{"+ Fader"},wallpaper{"Wallpaper..."},clearWallpaper{"Clear wallpaper"},
         erase{"Delete selected"},left{"Align left"},top{"Align tops"},distribute{"Distribute evenly"},
-        edit{"Design canvas"},full{"Full preview"},dock{"Dock preview"},transport{"Transport"},
-        apply{"Apply design"},close{"Close"};
+        edit{"Preview"},full{"Full Play"},dock{"Right Dock"},transport{"Transport"},
+        apply{"Apply design"},close{"Close"},controlText{"Control text..."},titleText{"Title text..."};
     juce::ToggleButton snap{"Snap to 8 px"},guides{"Smart guides"},pinFull{"Full Play panel"},pinDock{"Instrument dock"},pinTransport{"Transport strip"};
     juce::TextEditor label,binding,x,y,w,h;
     juce::ComboBox skinBox,colourBox,orientationBox,effectBinding;
@@ -608,6 +777,7 @@ private:
     juce::Label status,labelCaption{"","Control label"},bindingCaption{"","MIDI binding"},
       positionCaption{"","X / Y / Width / Height"},pinsCaption{"","Show in"};
     std::unique_ptr<juce::FileChooser> chooser;
+    DesignSurface editingSurface=DesignSurface::full;
     std::optional<DesignSurface> previewSurface;
     std::unique_ptr<SamplerInstrumentView> preview;
     std::vector<std::size_t> selection;

@@ -235,10 +235,10 @@ inline GosWave verifyGosWave(std::istream& input,std::uint64_t size,const std::a
     return result;
 }
 
-inline std::optional<Pcm> auditionLayout(std::istream& input,std::uint64_t size,Pcm layout)
+inline std::optional<Pcm> auditionLayout(std::istream& input,std::uint64_t size,Pcm layout,bool individualReview=false)
 {
     if((layout.bits!=16&&layout.bits!=24)||(layout.channels!=1&&layout.channels!=2)
-       ||layout.rate<8000||layout.rate>96000||size<512||size>64*1024*1024||layout.offset!=0)return {};
+       ||layout.rate<8000||layout.rate>96000||size<(individualReview?16u:512u)||size>64*1024*1024||layout.offset!=0)return {};
     const auto width=layout.channels*(layout.bits/8);
     if(size%width)return {};
     input.clear();input.seekg(0);

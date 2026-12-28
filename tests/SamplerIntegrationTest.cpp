@@ -965,6 +965,52 @@ Result run (const File& screenshots)
                 }
                 return nullptr;
             };
+            auto typography=styled;
+            typography.controls.front().typography.showLabel=false;
+            typography.controls.front().typography.labelColour=0xff38254eu;
+            typography.controls.back().typography.showValue=false;
+            typography.controls.back().typography.labelColour=0xff2a193eu;
+            typography.controls.back().typography.valueColour=0xff39334au;
+            typography.title.text="Intimate D";
+            typography.title.font="Snell Roundhand";
+            typography.title.size=36;
+            typography.title.colour=0xff4b2f66u;
+            typography.title.alignment=1;
+            typography.title.bounds={24,24,700,104};
+            const auto typographyFile=directory.getChildFile("Custom Instrument Typography.studiosampler");
+            auto typedRack=rack;
+            assignFxIdentities(typedRack);
+            if(other->editInstrumentDesign(typography).failed() || other->savePreset(typographyFile).failed()
+                || other->loadPreset(typographyFile).failed() || other->instrument().design!=typography
+                || other->instrument().fxRack!=typedRack)
+                return Result::fail("round-trip custom title, independent control text and legacy effect identities");
+            {
+                SamplerInstrumentView typed(*other,DesignSurface::full);
+                typed.setBounds(0,0,960,540);
+                auto* label=findControl.template operator()<Slider>(findControl,typed,"Dynamics");
+                auto* button=findControl.template operator()<TextButton>(findControl,typed,"Sustain");
+                if(!label || !button || label->getTextBoxPosition()!=Slider::NoTextBox
+                    || label->findColour(Slider::textBoxTextColourId)!=Colour(0xff39334au)
+                    || button->getButtonText()!="Sustain" || button->getTooltip()!="Sustain"
+                    || button->findColour(TextButton::textColourOffId)!=Colour(0xff38254eu))
+                    return Result::fail("hidden values and button text retain accessible names and authored colours");
+            }
+            auto typographyXml=XmlDocument::parse(typographyFile);
+            if(!typographyXml || typographyXml->getIntAttribute("version")!=33)
+                return Result::fail("custom instrument typography requires schema 33");
+            auto* typedDesign=typographyXml->getChildByName("DESIGN");
+            if(!typedDesign) return Result::fail("read typography design XML");
+            const auto invalidTypographyFile=directory.getChildFile("Invalid Instrument Typography.studiosampler");
+            typedDesign->getChildElement(0)->setAttribute("labelInk","bad colour");
+            if(!typographyXml->writeTo(invalidTypographyFile) || other->loadPreset(invalidTypographyFile).wasOk()
+                || other->instrument().design!=typography)
+                return Result::fail("reject malformed text color without changing design");
+            auto badTitle=typography;
+            badTitle.title.bounds.setX(960);
+            if(other->editInstrumentDesign(badTitle).wasOk() || other->instrument().design!=typography)
+                return Result::fail("reject out-of-canvas custom title");
+            if(other->editInstrumentDesign(styled).failed() || other->editFxRack(rack).failed())
+                return Result::fail("restore legacy style after typography fixture");
             const auto binding=DesignFxTarget{String(fxIdentity(rack[2][0],2,0)),"mix"};
             auto controlsDesign=styled;
             controlsDesign.controls.push_back({"room","Room",DesignControlType::Knob,{250,60,106,100},
@@ -1008,6 +1054,81 @@ Result run (const File& screenshots)
             if (room->isEnabled() || other->effectTarget(binding) || other->editEffectControl(binding,77.f).wasOk()
                 || other->instrument().fxRack[2][1]!=replacement)
                 return Result::fail("removed effect leaves disabled control; never retarget to replacement");
+        }
+        // Surface layouts are independent authoring canvases, not scaled copies of
+        // the full layout. Embedded wallpaper survives without any source path.
+        {
+            auto surfaces=styled;
+            surfaces.dockTitle.text="Dock instrument";
+            surfaces.dockTitle.font="Snell Roundhand";
+            surfaces.transportTitle.text="Transport instrument";
+            surfaces.transportTitle.bounds={12,8,260,480};
+            surfaces.controls[0].dockBounds=Rectangle<int>{12,112,216,52};
+            surfaces.controls[1].dockBounds=Rectangle<int>{20,220,200,120};
+            surfaces.controls[1].transportBounds=Rectangle<int>{384,8,176,56};
+            surfaces.setWallpaper(DesignSurface::dock,{});
+            Image wallpaper(Image::RGB,3,2,true);
+            wallpaper.clear(wallpaper.getBounds(),Colours::lavender);
+            MemoryBlock strip;
+            MemoryOutputStream imageBytes(strip,false);
+            if(!PNGImageFormat().writeImageToStream(wallpaper,imageBytes))
+                return Result::fail("create independent transport wallpaper");
+            surfaces.setWallpaper(DesignSurface::transport,std::move(strip));
+            if(surfaces.wallpaperFor(DesignSurface::full).getSize()==0
+                || surfaces.wallpaperFor(DesignSurface::dock).getSize()!=0
+                || surfaces.wallpaperFor(DesignSurface::transport).getSize()==0
+                || surfaceControlBounds(surfaces,1,DesignSurface::full)!=styled.controls[1].bounds)
+                return Result::fail("independent artwork and coordinates");
+            if(other->editInstrumentDesign(surfaces).failed())
+                return Result::fail("author independent surface layout");
+            auto savedRack=other->instrument().fxRack;
+            assignFxIdentities(savedRack);
+            const auto file=directory.getChildFile("Independent surfaces.studiosampler");
+            if(other->savePreset(file).failed() || other->loadPreset(file).failed()
+                || other->instrument().design!=surfaces || other->instrument().fxRack!=savedRack)
+                return Result::fail("round-trip independent surfaces and effects");
+            auto xml=XmlDocument::parse(file);
+            if(!xml || xml->getIntAttribute("version")!=34)
+                return Result::fail("independent surfaces require schema 34");
+            const auto invalid=directory.getChildFile("Invalid surface.studiosampler");
+            auto* node=xml->getChildByName("DESIGN");
+            node->getChildElement(1)->setAttribute("transportBounds","900,8,176,56");
+            if(!xml->writeTo(invalid) || other->loadPreset(invalid).wasOk() || other->instrument().design!=surfaces)
+                return Result::fail("reject out of bounds transport field without mutating preset");
+            node->getChildElement(1)->setAttribute("transportBounds","384,8,176,56");
+            node->setAttribute("dockWallpaperPng","999999999.A");
+            if(!xml->writeTo(invalid) || other->loadPreset(invalid).wasOk() || other->instrument().design!=surfaces)
+                return Result::fail("reject oversized secondary wallpaper");
+            node->setAttribute("dockWallpaperPng","");
+            xml->setAttribute("version",32);
+            if(!xml->writeTo(invalid) || other->loadPreset(invalid).wasOk())
+                return Result::fail("old schemas reject new fields");
+
+            auto findSlider=[](auto&& self, Component& b)->Slider*
+            {
+                for(auto* c:b.getChildren()) {
+                    if(auto* slider=dynamic_cast<Slider*>(c);slider && slider->getTitle()=="Dynamics") return slider;
+                    if(auto* nested=self(self,*c)) return nested;
+                }
+                return nullptr;
+            };
+            SamplerInstrumentView fullView(*other,DesignSurface::full), dockView(*other,DesignSurface::dock),
+                stripView(*other,DesignSurface::transport);
+            auto verifyBounds=[&](SamplerInstrumentView& view,DesignSurface surface,int width,int height)
+            {
+                view.setSize(width,height);
+                auto* slider=findSlider(findSlider,view);
+                if(!slider) return false;
+                auto* widget=slider->getParentComponent();
+                return widget->getBounds()==SamplerInstrumentView::project(
+                    surfaceControlBounds(surfaces,1,surface),widget->getParentComponent()->getLocalBounds(),surface);
+            };
+            if(!verifyBounds(fullView,DesignSurface::full,920,520)
+                || !verifyBounds(dockView,DesignSurface::dock,240,640)
+                || !verifyBounds(stripView,DesignSurface::transport,960,80)
+                || !verifyBounds(dockView,DesignSurface::dock,205,490)
+                || !verifyBounds(stripView,DesignSurface::transport,720,60))
+                return Result::fail("surface widgets follow their own coordinates at both canvas sizes");
         }
         other->commitImport(original,original.dirty);
     }

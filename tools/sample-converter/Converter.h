@@ -47,11 +47,15 @@ inline void checkRoots(const fs::path& source,const fs::path& destination) {
 // Filename families are inventory labels. Only profiles with independently
 // established proposals may supply a candidate layout for audition.
 struct LibraryProfile { const char* id; const char* name; bool gpo4Proposals, bodyAssets; };
-inline constexpr std::array<LibraryProfile, 4> profiles{{
+inline constexpr std::array<LibraryProfile, 8> profiles{{
     {"GPO4", "Personal Orchestra 4", true, false},
     {"GPO5", "Personal Orchestra 5", true, true},
     {"CUSTOM", "Custom PCM library", false, false},
-    {"IO", "Garritan Instant Orchestra", true, false}
+    {"IO", "Garritan Instant Orchestra", true, false},
+    {"JABB", "Garritan Jazz & Big Band 3", true, false},
+    {"COMB", "Garritan Concert & Marching Band 2", true, false},
+    {"WORLD", "Garritan World Instruments", true, false},
+    {"HARPS", "Garritan Harps", true, false}
 }};
 inline std::vector<Item> inventory(const fs::path& source,const fs::path& dest,const std::atomic<bool>& cancelled,
                                    const LibraryProfile& profile=profiles.front()) {
@@ -83,7 +87,7 @@ inline std::string garritanSuffix(const fs::path& file){
     return suffix.find_first_not_of("0123456789abcdef")==std::string::npos?suffix:std::string{};
 }
 inline bool requiresRawFamily(const LibraryProfile& profile){
-    return std::string_view(profile.id)=="GPO5"||std::string_view(profile.id)=="IO";
+    return std::string_view(profile.id)=="GPO5"||std::string_view(profile.id)=="IO"||std::string_view(profile.id)=="JABB"||std::string_view(profile.id)=="COMB"||std::string_view(profile.id)=="WORLD"||std::string_view(profile.id)=="HARPS";
 }
 inline std::optional<Pcm> proposedLayout(const fs::path& file,const LibraryProfile& profile=profiles.front()){
     if(!profile.gpo4Proposals)return {};
@@ -91,6 +95,14 @@ inline std::optional<Pcm> proposedLayout(const fs::path& file,const LibraryProfi
     // IO definition audit observed only these three families. The layout
     // remains a proposal until the owner auditions the actual recording.
     if(std::string_view(profile.id)=="IO"&&s=="0001182c")return {};
+    // JABB1: all 5,545 distinct referenced recordings in the audited Standard
+    // bank use these two filename families. Do not propose other layouts;
+    // even these require separate user audition and format approval.
+    // COMB1 and WORLD1 source definitions also reference only these two suffixes.
+    if((std::string_view(profile.id)=="JABB"||std::string_view(profile.id)=="COMB"||std::string_view(profile.id)=="WORLD")&&s!="0001102c"&&s!="0002102c")return {};
+    // HARPS1: the inspected definitions contain only stereo 16-bit and
+    // stereo 24-bit filename families. Keep both original sample depths.
+    if(std::string_view(profile.id)=="HARPS"&&s!="0002102c"&&s!="0002182c")return {};
     if(s!="0001102c"&&s!="0002102c"&&s!="0001182c"&&s!="0002182c")return {};
     return Pcm{s.substr(4,2)=="10"?16u:24u,s[3]=='1'?1u:2u,44100,0,0,false};
 }
@@ -162,7 +174,7 @@ inline Format analyze(const fs::path& file,std::optional<Pcm> approved,const std
         throw std::runtime_error("Unidentified body impulse response container; original format evidence required.");
     if(lower(file.extension().string())!=".audio")throw std::runtime_error("Non-WAV recording with WAV extension.");
     if(!approved)throw std::runtime_error("Raw recording needs an explicitly auditioned format.");
-    auto candidate=recovery::auditionLayout(in,size,*approved);
+    auto candidate=recovery::auditionLayout(in,size,*approved,individualPreview);
     if(!candidate)throw std::runtime_error("Unsupported or incompatible raw PCM candidate.");
     const auto score=recovery::auditionSignalScore(in,*candidate,cancel);
     if(score<.15&&!individualPreview)throw std::runtime_error("Raw signal screening inconclusive; review separately.");
@@ -264,5 +276,40 @@ inline Result convertOne(const Item& item,std::optional<Pcm> approved,const Dige
     fs::create_hard_link(staged,item.output);
     return {format,sourceHash,outputHash,false};
 }
+// Owner-approved low-continuity exception batch for the audited World inventory.
+// Exact recording paths only; the structurally incompatible bowl is excluded.
+inline const std::array<const char*,27> worldPercussionExceptions{{
+    "201 DM-SIS 01","202 Chippli","203 Chippli","205 Chippli","206 Chippli","206 Khartal",
+    "207 Chippli","207 DM-SIS 07","209 DM-SIS 09","210 DM-HAT 10","211 DM-SIS 11",
+    "211 DM-TEL 11","212 DM-HAT 12","213 DM-HAT 13","214 DM-SIS 14","215 DM-SIS 15",
+    "217 DM-SIS 17","218 DM-SIS 18","219 DM-DOI 19","221 DM-SIS 21","221 DM-TEL 21",
+    "223 DM-SIS 23","224 DM-SIS 24","227 DM-SIS 27","228 DM-SIS 28","229 DM-SIS 29","244 DM-SIS 44"
+}};
+inline fs::path worldExceptionPath(const char* stem){
+    return fs::path("Percussion")/(std::string(stem)+"_0002102C.audio");
+}
+inline bool isWorldException(const fs::path& rel){
+    return std::any_of(worldPercussionExceptions.begin(),worldPercussionExceptions.end(),
+        [&](const char* stem){return lower(rel.generic_string())==lower(worldExceptionPath(stem).generic_string());});
+}
+inline constexpr const char* worldBatchEvidence="Operator approved the predefined World percussion batch; individual audition deferred.";
+inline Result convertWorldException(const Item& item,const Digest& digest,const std::atomic<bool>& cancel,
+                                    std::uint64_t minimumFrames=0){
+    if(!isWorldException(item.relative))throw std::runtime_error("Recording is not in the reviewed World exception batch.");
+    checkNoLinks(item.source);
+    if(cancel.load()||!fs::is_regular_file(item.source))throw std::runtime_error("Cancelled or missing recording.");
+    const auto hash=digest(item.source);
+    // Keep the ordinary container, minimum size and frame-alignment checks.
+    // Only the signal-continuity score is waived, not structural validation.
+    const Pcm layout{16,2,44100,0,0,false};
+    std::ifstream in(item.source,std::ios::binary);
+    const auto candidate=recovery::auditionLayout(in,fs::file_size(item.source),layout,false);
+    if(!candidate)throw std::runtime_error("Unsupported or incompatible stereo PCM candidate.");
+    const auto format=analyze(item.source,layout,cancel,true);
+    if(!format.raw||!samePcm(*candidate,format.pcm))throw std::runtime_error("Unexpected PCM layout.");
+    const IndividualApproval approval{item.relative,hash,worldBatchEvidence,format.pcm};
+    return convertOne(item,layout,digest,cancel,minimumFrames,&approval);
+}
+
 }
 

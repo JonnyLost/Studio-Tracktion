@@ -1,0 +1,4 @@
+# JABB2 native review
+Scope: primary JABB_STD.bank.xml in Banks/1Standard, 343 programs. Exclude alternate Tom and Notation registrations. Local source audit: 57,615 regions; 5,545 distinct recording paths; complete 5,707 receipt inventory after the short-click repair. No assets included in this commit.
+
+Select JABB installation root, the JABB Converted directory, and any original full conversion JSON, with both batch reports and individual receipts in the same directory. Move seven short-click WAVs into Basses before translation. Their original Basses-relative receipts are normalized only for the seven explicit matching inventory entries. Require identical duplicate fingerprints and validate each used WAV header, frame count and checksum. Emit review candidates and blocked rows; no production registration or fidelity claim. Existing sampler and IO4.1 repairs unchanged.

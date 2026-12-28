@@ -12,7 +12,7 @@
 #include <iomanip>
 
 namespace studio::sampler {
-constexpr int modLfos=4, modEnvelopes=2, modPoints=4, modRoutes=16;
+constexpr int modLfos=5, modEnvelopes=3, modPoints=4, modRoutes=16;
 enum ModParam { modAttack, modDecay, modSustain, modRelease, modPitch, modVolume, modAmplitude,
     modLfoBase, modEgBase=modLfoBase+modLfos*3, modTimbreBase=modEgBase+modEnvelopes*10, modCutoff=modTimbreBase+9, modCutoffCents, modPan, modWidth, modDrive, modFilterResonance, modTimbreLfoBase, modEqOffsetBase=modTimbreLfoBase+modLfos*3, modParamCount=modEqOffsetBase+3 };
 constexpr int lfoParam(int i,int p){return modLfoBase+i*3+p;} // Hz, cents, dB
@@ -132,26 +132,57 @@ inline bool hasTimbreMod(const ModProgram& p){
     for(int i=0;i<p.count;++i)if(p.routes[i].target>=modTimbreBase)return true;
     return false;
 }
+// Format 1/2 used 4 LFOs and 2 envelopes. Map the old parameter
+// addresses explicitly rather than interpreting them with expanded offsets.
+constexpr int legacyLfos=4,legacyEnvelopes=2,legacyRoutes=16;
+constexpr int legacyEgBase=7+legacyLfos*3,legacyTimbreBase=legacyEgBase+legacyEnvelopes*10;
+constexpr int legacyTimbreLfoBase=legacyTimbreBase+15,legacyEqOffsetBase=legacyTimbreLfoBase+legacyLfos*3;
+constexpr int legacyParamCount=legacyEqOffsetBase+3;
+constexpr int legacyToCurrent(int target){
+    if(target<0||target>=legacyParamCount)return -1;
+    if(target<legacyEgBase)return target;
+    if(target<legacyTimbreBase)return modEgBase+target-legacyEgBase;
+    if(target<legacyTimbreLfoBase)return modTimbreBase+target-legacyTimbreBase;
+    if(target<legacyEqOffsetBase)return modTimbreLfoBase+target-legacyTimbreLfoBase;
+    return modEqOffsetBase+target-legacyEqOffsetBase;
+}
+constexpr int currentToLegacy(int target){
+    for(int i=0;i<legacyParamCount;++i)if(legacyToCurrent(i)==target)return i;
+    return -1;
+}
+inline bool expandedMod(const ModProgram& p){
+    if(p.count>legacyRoutes)return true;
+    for(int i=legacyLfos;i<modLfos;++i)if(p.lfos[i].enabled)return true;
+    for(int i=legacyEnvelopes;i<modEnvelopes;++i)if(p.egs[i].count)return true;
+    for(int i=0;i<modParamCount;++i)if(p.base[i]!=0&&currentToLegacy(i)<0)return true;
+    for(int i=0;i<p.count;++i)if(currentToLegacy(p.routes[i].target)<0)return true;
+    return false;
+}
 inline std::string encodeMod(const ModProgram& p){
     if(!p.active||!validMod(p))return {};
-    std::ostringstream s;s.imbue(std::locale::classic());s<<std::setprecision(std::numeric_limits<float>::max_digits10)<<(hasTimbreMod(p)?2:1)<<' '<<p.count;
-    for(int i=0;i<(hasTimbreMod(p)?modParamCount:modTimbreBase);++i)s<<' '<<p.base[i];
-    for(const auto& l:p.lfos)s<<' '<<int(l.enabled)<<' '<<l.wave<<' '<<l.phase<<' '<<l.delay<<' '<<l.fade;
-    for(const auto& e:p.egs){s<<' '<<e.count<<' '<<e.sustain;for(int j=0;j<modPoints;++j)s<<' '<<e.shape[j]<<' '<<(e.hasCurve[j]?modEncodeCurve(e.curves[j]):"-");}
-    for(int i=0;i<p.count;++i){const auto& r=p.routes[i];s<<' '<<r.target<<' '<<r.source<<' '<<r.initial<<' '<<r.depth<<' '<<r.smoothMs<<' '<<modEncodeCurve(r.curve);}
+    const int version=expandedMod(p)?3:hasTimbreMod(p)?2:1;
+    std::ostringstream s;s.imbue(std::locale::classic());s<<std::setprecision(std::numeric_limits<float>::max_digits10)<<version<<' '<<p.count;
+    const int baseCount=version==3?modParamCount:version==2?legacyParamCount:legacyTimbreBase;
+    for(int i=0;i<baseCount;++i)s<<' '<<p.base[version==3?i:legacyToCurrent(i)];
+    for(int i=0;i<(version==3?modLfos:legacyLfos);++i){const auto& l=p.lfos[i];s<<' '<<int(l.enabled)<<' '<<l.wave<<' '<<l.phase<<' '<<l.delay<<' '<<l.fade;}
+    for(int i=0;i<(version==3?modEnvelopes:legacyEnvelopes);++i){const auto& e=p.egs[i];s<<' '<<e.count<<' '<<e.sustain;for(int j=0;j<modPoints;++j)s<<' '<<e.shape[j]<<' '<<(e.hasCurve[j]?modEncodeCurve(e.curves[j]):"-");}
+    for(int i=0;i<p.count;++i){const auto& r=p.routes[i];s<<' '<<(version==3?r.target:currentToLegacy(r.target))<<' '<<r.source<<' '<<r.initial<<' '<<r.depth<<' '<<r.smoothMs<<' '<<modEncodeCurve(r.curve);}
     return s.str();
 }
 inline bool decodeMod(const std::string& str,ModProgram& out){
     if(str.empty()||str.size()>32768)return false;
     std::istringstream s(str);s.imbue(std::locale::classic());ModProgram p;int version=0;
-    if(!(s>>version>>p.count)||(version!=1&&version!=2)||p.count<0||p.count>modRoutes)return false;
+    if(!(s>>version>>p.count)||version<1||version>3||p.count<0||p.count>(version==3?modRoutes:legacyRoutes))return false;
     p.active=true;
-    for(int i=0;i<(version==1?modTimbreBase:modParamCount);++i)if(!(s>>p.base[i]))return false;
-    for(auto& l:p.lfos){int enabled=0;if(!(s>>enabled>>l.wave>>l.phase>>l.delay>>l.fade)||(enabled!=0&&enabled!=1))return false;l.enabled=enabled!=0;}
-    for(auto& e:p.egs){if(!(s>>e.count>>e.sustain))return false;for(int j=0;j<modPoints;++j){std::string token;if(!(s>>e.shape[j]>>token))return false;if(token!="-"){if(!modDecodeCurve(token,e.curves[j]))return false;e.hasCurve[j]=true;}}}
-    for(int i=0;i<p.count;++i){auto& r=p.routes[i];std::string curve;if(!(s>>r.target>>r.source>>r.initial>>r.depth>>r.smoothMs>>curve)||!modDecodeCurve(curve,r.curve))return false;}
+    const int baseCount=version==3?modParamCount:version==2?legacyParamCount:legacyTimbreBase;
+    for(int i=0;i<baseCount;++i)if(!(s>>p.base[version==3?i:legacyToCurrent(i)]))return false;
+    for(int i=0;i<(version==3?modLfos:legacyLfos);++i){auto& l=p.lfos[i];int enabled=0;if(!(s>>enabled>>l.wave>>l.phase>>l.delay>>l.fade)||(enabled!=0&&enabled!=1))return false;l.enabled=enabled!=0;}
+    for(int i=0;i<(version==3?modEnvelopes:legacyEnvelopes);++i){auto& e=p.egs[i];if(!(s>>e.count>>e.sustain))return false;for(int j=0;j<modPoints;++j){std::string token;if(!(s>>e.shape[j]>>token))return false;if(token!="-"){if(!modDecodeCurve(token,e.curves[j]))return false;e.hasCurve[j]=true;}}}
+    for(int i=0;i<p.count;++i){auto& r=p.routes[i];std::string curve;if(!(s>>r.target>>r.source>>r.initial>>r.depth>>r.smoothMs>>curve)||!modDecodeCurve(curve,r.curve))return false;
+        if(version!=3){if(r.target<0||r.target>=baseCount)return false;r.target=legacyToCurrent(r.target);}}
     std::string trailing;if(s>>trailing)return false;
     if(!validMod(p)||(version==1&&hasTimbreMod(p)))return false;out=p;return true;
 }
+
 
 }

@@ -4346,18 +4346,26 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
         if(!controls[0].vertical || controls[0].skin!=DesignSkin::CrayonGlass || controls[0].colour!=4
             || !controls[0].showDock || !controls[0].showTransport || controls[1].skin!=DesignSkin::SolidCrayon
             || controls[2].skin!=DesignSkin::IceConsole) return reviewFailure(__LINE__);
-        if(output!=File())
+        // Surface tabs now select the independently editable canvas. The Preview
+        // button renders that canvas using the same view as the live host.
+        const auto captureSurface=[&](const String& name,const String& filename)
         {
-            const auto captureSurface=[&](const String& name,const String& filename)
+            if(!press(name) || !press("Preview"))return false;
+            const auto children=designer->getChildren();
+            const bool rendered=std::any_of(children.begin(),children.end(),[](auto* child)
             {
-                if(!press(name))return false;
-                FileOutputStream shot(output.getChildFile(filename));
-                return shot.openedOk() && shot.setPosition(0) && shot.truncate().wasOk()
-                    && PNGImageFormat().writeImageToStream(designer->createComponentSnapshot(designer->getLocalBounds()),shot);
-            };
-            if(!captureSurface("Dock preview","sampler-skinned-dock.png")
-                || !captureSurface("Transport","sampler-skinned-transport.png")) return reviewFailure(__LINE__);
-        }
+                const auto* view=dynamic_cast<SamplerInstrumentView*>(child);
+                return view!=nullptr && view->isVisible() && !view->getBounds().isEmpty();
+            });
+            if(!rendered)return false;
+            if(output==File())return true;
+            FileOutputStream shot(output.getChildFile(filename));
+            return shot.openedOk() && shot.setPosition(0) && shot.truncate().wasOk()
+                && PNGImageFormat().writeImageToStream(designer->createComponentSnapshot(designer->getLocalBounds()),shot);
+        };
+        if(!captureSurface("Full Play","sampler-skinned-full.png")
+            || !captureSurface("Right Dock","sampler-skinned-dock.png")
+            || !captureSurface("Transport","sampler-skinned-transport.png")) return reviewFailure(__LINE__);
         designWindow->exitModalState(0);
         if(!awaitDismissal(designWindow) || !capture("sampler-designed-play.png")) return reviewFailure(__LINE__);
         standardPlayButton.onClick();

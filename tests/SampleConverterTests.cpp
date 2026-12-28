@@ -54,7 +54,50 @@ int main(){
     assert(!proposedLayout("Tone_0001182C.audio",io));
     assert(!proposedLayout("Tone_unknown.audio",io));
     assert(inventory(source,dest,cancel,io).size()==2);
+    // JABB1: independent audited mono/stereo proposals; unknown formats
+    // and non-observed 24-bit suffixes require independent evidence.
+    const auto& jabb=profiles[4];
+    assert(std::string_view(jabb.id)=="JABB"&&requiresRawFamily(jabb));
+    const auto jabbMono=proposedLayout("Tone_0001102C.audio",jabb);
+    const auto jabbStereo=proposedLayout("Tone_0002102C.audio",jabb);
+    assert(jabbMono&&jabbMono->bits==16&&jabbMono->channels==1&&jabbMono->rate==44100&&!jabbMono->bigEndian);
+    assert(jabbStereo&&jabbStereo->bits==16&&jabbStereo->channels==2&&jabbStereo->rate==44100&&!jabbStereo->bigEndian);
+    assert(!proposedLayout("Tone_0001182C.audio",jabb)&&!proposedLayout("Tone_0002182C.audio",jabb));
+    assert(!proposedLayout("Tone_abc123ff.audio",jabb));
+    assert(inventory(source,dest,cancel,jabb).size()==2);
 
+    // COMB1: explicit two-family profile; both proposed formats still
+    // require operator audition and fresh approval in this profile.
+    const auto& comb=profiles[5];
+    assert(std::string_view(comb.id)=="COMB"&&requiresRawFamily(comb));
+    const auto combMono=proposedLayout("Tone_0001102C.audio",comb);
+    const auto combStereo=proposedLayout("Tone_0002102C.audio",comb);
+    assert(combMono&&combMono->bits==16&&combMono->channels==1&&combMono->rate==44100&&!combMono->bigEndian);
+    assert(combStereo&&combStereo->bits==16&&combStereo->channels==2&&combStereo->rate==44100&&!combStereo->bigEndian);
+    assert(!proposedLayout("Tone_0001182C.audio",comb)&&!proposedLayout("Tone_0002182C.audio",comb));
+    assert(!proposedLayout("Tone_unknown.audio",comb));
+    assert(inventory(source,dest,cancel,comb).size()==2);
+
+    // WORLD1: source-definition audit found only these two PCM proposals.
+    const auto& world=profiles[6];
+    assert(std::string_view(world.id)=="WORLD"&&requiresRawFamily(world));
+    const auto worldMono=proposedLayout("Tone_0001102C.audio",world);
+    const auto worldStereo=proposedLayout("Tone_0002102C.audio",world);
+    assert(worldMono&&worldMono->bits==16&&worldMono->channels==1&&worldMono->rate==44100&&!worldMono->bigEndian);
+    assert(worldStereo&&worldStereo->bits==16&&worldStereo->channels==2&&worldStereo->rate==44100&&!worldStereo->bigEndian);
+    assert(!proposedLayout("Tone_0001182C.audio",world)&&!proposedLayout("Tone_0002182C.audio",world));
+    assert(!proposedLayout("Tone_unknown.audio",world));
+    assert(inventory(source,dest,cancel,world).size()==2);
+
+    // HARPS1: both audited families remain stereo, with separate depth proposals.
+    const auto& harps=profiles[7];
+    assert(std::string_view(harps.id)=="HARPS"&&requiresRawFamily(harps));
+    const auto harp16=proposedLayout("Tone_0002102C.audio",harps);
+    const auto harp24=proposedLayout("Tone_0002182C.audio",harps);
+    assert(harp16&&harp16->bits==16&&harp16->channels==2&&harp16->rate==44100&&!harp16->bigEndian);
+    assert(harp24&&harp24->bits==24&&harp24->channels==2&&harp24->rate==44100&&!harp24->bigEndian);
+    assert(!proposedLayout("Tone_0001102C.audio",harps)&&!proposedLayout("Tone_0001182C.audio",harps));
+    assert(!proposedLayout("Tone_unknown.audio",harps));
     assert(garritanSuffix("Tone_abc123ff.audio")=="abc123ff");
     assert(!proposedLayout("Tone_abc123ff.audio",profiles[0]));
     verifyHashes(source,dest,"Woodwinds/Flute.audio","Woodwinds/Flute.wav",b.sourceHash,b.outputHash,hash);
@@ -91,6 +134,28 @@ int main(){
     assert(fails([&]{convertOne(hit,pcm,hash,cancel,0,&rejected);}));
     const auto approvedHit=convertOne(hit,pcm,hash,cancel,0,&approval);
     assert(approvedHit.format.pcm.frames==8192&&readAll(perc)==noise);
+    // JABB1.1: a 368-byte raw click is 184 mono frames. Only an
+    // individually approved recording may bypass the bulk size floor.
+    std::string click(368, '\0');
+    click[0]=char(0x24); click[1]=char(0x10); click[2]=char(0x90);
+    const auto clickFile=source/"BsClick_0001102C.audio";
+    put(clickFile,click);
+    const auto mono=*jabbMono;
+    assert(fails([&]{analyze(clickFile,mono,cancel);}));
+    const auto shortPreview=analyze(clickFile,mono,cancel,true);
+    assert(shortPreview.raw&&shortPreview.pcm.frames==184);
+    const Item shortHit{clickFile,"BsClick_0001102C.audio",dest/"BsClick_0001102C.wav"};
+    IndividualApproval shortApproval{shortHit.relative,hash(clickFile),"Review fixture",shortPreview.pcm};
+    assert(fails([&]{convertOne(shortHit,mono,hash,cancel);}));
+    assert(fails([&]{convertOne(shortHit,mono,hash,cancel,185,&shortApproval);}));
+    const auto shortResult=convertOne(shortHit,mono,hash,cancel,0,&shortApproval);
+    assert(shortResult.format.pcm.frames==184&&readAll(clickFile)==click);
+    assert(readAll(shortHit.output).substr(44)==click);
+    const auto misaligned=source/"OddClick.audio";put(misaligned,click+"x");
+    assert(fails([&]{analyze(misaligned,mono,cancel,true);}));
+    const auto empty=source/"EmptyClick.audio";put(empty,"");
+    assert(fails([&]{analyze(empty,mono,cancel,true);}));
+    fs::remove(misaligned);fs::remove(empty);fs::remove(clickFile);
     auto fakeSha=[](const fs::path& p){return std::string(64,p.extension()==".wav"?'b':'a');};
     Receipt hitReceipt{"Perc.audio","Perc.wav",fakeSha(perc),fakeSha(hit.output),approval.evidence,inspection.pcm};
     RecoveryInventory libraryRecovery;
@@ -147,6 +212,83 @@ int main(){
         assert(convertOne(item,p,hash,cancel,bounds.required(item.source)).reused);
     }
     std::cout<<"NL1.2: mixed suffix layout, no unapproved raw conversion, loop bounds and preservation checks passed.\n";
+    // Independently varying L/R fixture: preserve stereo interleaving and
+    // source bytes; no normalization or mono fold-down.
+    auto combSource=tmp.path/"COMB"/"Samples",combDest=tmp.path/"COMB-WAV";
+    fs::create_directories(combSource);fs::create_directories(combDest);
+    const auto combFile=combSource/"Stereo_0002102C.audio";
+    std::string stereoBytes;
+    for(unsigned i=0;i<12000;++i){
+        const int v[2]={int(9000*std::sin(i*.06)),int(5000*std::sin(i*.04))};
+        for(int ch:v){stereoBytes.push_back(char(ch&255));stereoBytes.push_back(char((ch>>8)&255));}
+    }
+    put(combFile,stereoBytes);
+    const auto combItems=inventory(combSource,combDest,cancel,comb);
+    assert(combItems.size()==1);
+    assert(fails([&]{convertOne(combItems.front(),std::nullopt,hash,cancel);}));
+    const auto combResult=convertOne(combItems.front(),combStereo,hash,cancel);
+    assert(combResult.format.pcm.frames==12000&&combResult.format.pcm.channels==2);
+    assert(readAll(combItems.front().output).substr(44)==stereoBytes&&readAll(combFile)==stereoBytes);
+    std::cout<<"COMB1: scoped mono/stereo proposals and lossless stereo preservation passed.\n";
+    // Same stereo payload through the World profile, without downmix or gain changes.
+    const auto worldDest=tmp.path/"WORLD-WAV";fs::create_directories(worldDest);
+    const auto worldItems=inventory(combSource,worldDest,cancel,world);
+    assert(worldItems.size()==1);
+    assert(fails([&]{convertOne(worldItems.front(),std::nullopt,hash,cancel);}));
+    const auto worldResult=convertOne(worldItems.front(),worldStereo,hash,cancel);
+    assert(worldResult.format.pcm.frames==12000&&worldResult.format.pcm.channels==2);
+    assert(readAll(worldItems.front().output).substr(44)==stereoBytes&&readAll(combFile)==stereoBytes);
+    std::cout<<"WORLD1: scoped mono/stereo proposals and lossless stereo preservation passed.\n";
+    // HARPS1: independently varying L/R, including the low 8 bits of 24-bit
+    // samples, must survive the WAV conversion byte for byte.
+    {
+        const auto src=tmp.path/"HARPS"/"Samples",wavDest=tmp.path/"HARPS-WAV";
+        fs::create_directories(src);fs::create_directories(wavDest);
+        const auto raw16=src/"Stereo16_0002102C.audio",raw24=src/"Stereo24_0002182C.audio";
+        put(raw16,stereoBytes);
+        std::string payload24;
+        for(unsigned i=0;i<12000;++i){
+            const int lr[2]={int(3072000*std::sin(i*.06)),int(1536279*std::sin(i*.04))};
+            for(int v:lr)for(unsigned k=0;k<3;++k)payload24.push_back(char((unsigned(v)>>(8*k))&255));
+        }
+        put(raw24,payload24);
+        const auto items=inventory(src,wavDest,cancel,harps);
+        assert(items.size()==2);
+        for(const auto& item:items){
+            const auto proposal=proposedLayout(item.source,harps);
+            assert(proposal&&fails([&]{convertOne(item,std::nullopt,hash,cancel);}));
+            const auto expected=proposal->bits==24?payload24:stereoBytes;
+            const auto result=convertOne(item,proposal,hash,cancel);
+            assert(result.format.pcm.frames==12000&&result.format.pcm.channels==2&&result.format.pcm.bits==proposal->bits);
+            assert(readAll(item.output).substr(44)==expected&&readAll(item.source)==expected);
+            assert(convertOne(item,proposal,hash,cancel).reused);
+        }
+        std::cout<<"HARPS1: original 16/24-bit stereo sample payloads preserved.\n";
+    }
+    // WORLD1.1: low-scoring stereo fixture is permitted only by the exact
+    // approved batch, with identical payload and no short/misaligned bypass.
+    {
+    auto exceptionSource=tmp.path/"WorldExceptions",exceptionDest=tmp.path/"WorldExceptions-WAV";
+    fs::create_directories(exceptionSource/"Percussion");fs::create_directories(exceptionDest);
+    auto rel=worldExceptionPath(worldPercussionExceptions.front());auto relOut=rel;relOut.replace_extension(".wav");
+    Item exception{exceptionSource/rel,rel,exceptionDest/relOut};
+    std::string noise(5120,'\0');for(size_t i=0;i<noise.size();i+=4){const int v=(i/4)%2?12000:-12000;for(int k=0;k<2;++k){noise[i+2*k]=char(v&255);noise[i+2*k+1]=char((v>>8)&255);}}
+    put(exception.source,noise);
+    assert(fails([&]{convertOne(exception,worldStereo,hash,cancel);}));
+    auto converted=convertWorldException(exception,hash,cancel);
+    assert(converted.format.pcm.channels==2&&readAll(exception.output).substr(44)==noise);
+    assert(convertWorldException(exception,hash,cancel).reused);
+    assert(!isWorldException("Percussion/207 TbtnBowl_0002102C.audio"));
+    assert(!isWorldException("Percussion/201 DM-SIS 01_0001102C.audio"));
+    assert(!isWorldException("Other/201 DM-SIS 01_0002102C.audio"));
+    put(exception.source,noise.substr(0,511));
+    assert(fails([&]{convertWorldException(exception,hash,cancel);}));
+    put(exception.source,noise.substr(0,128));
+    assert(fails([&]{convertWorldException(exception,hash,cancel);}));
+    put(exception.source,std::string("RIFF")+noise.substr(4));
+    assert(fails([&]{convertWorldException(exception,hash,cancel);}));
+    std::cout<<"WORLD1.1: scoped batch exceptions and structural guards passed.\n";
+    }
     cancel.store(true);assert(fails([&]{convertOne(items[0],pcm,hash,cancel);}));
     std::cout<<"NL1: verified WAV copy, raw PCM, byte equality, non-overwrite, collision, symlink and cancellation checks passed.\n";
 }

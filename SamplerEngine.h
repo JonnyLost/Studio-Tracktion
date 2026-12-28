@@ -15,7 +15,7 @@
 
 namespace studio::sampler
 {
-constexpr int maxVoices = 128, maxZones = 8192, maxGroups = 512, maxSequences = 1024;
+constexpr int maxVoices = 128, maxZones = 9216, maxGroups = 512, maxSequences = 1024;
 constexpr int previousSequenceCapacity = 128;
 constexpr std::size_t maxSampleBytes = 64 * 1024 * 1024;
 constexpr std::size_t maxBankBytes = 256 * 1024 * 1024;
@@ -126,11 +126,13 @@ struct Zone
     int folder = 0, loopCrossfade = -1; // -1 preserves legacy 64-frame smoothing.
     int fadeIn = 0, fadeOut = 0; // Velocity steps inside the zone range.
     ControllerFades controllerFades;
-    int offsetController = -1, offsetDepth = 0, offsetDefault = 0; // Trigger-time linear MIDI CC, in frames.
+    int offsetController = -1, offsetDepth = 0, offsetDefault = 0; // Trigger-time linear MIDI CC or velocity 131, in frames.
     int randomOffsetDepth = 0; // SFZ extended source 135: signed unipolar random offset at trigger.
     int sourceOffsetDepth = 0, sourceOffsetDefault = 64; // GPO5 GUI Offset (260); not an external MIDI CC.
     int chokeGroup=0, offBy=0; // Independent of articulation folder and sequence.
     float chokeSeconds=.01f; // Native timed linear fade; zero uses a one-frame cutoff.
+    bool silentTrigger=false; // Source zero-amplitude choke: event only, no allocated voice.
+    double randomLow=0,randomHigh=1; // Shared event random gate; defaults are inert.
     std::shared_ptr<const Sample> sample;
     SfzRegion sfz;
 };
@@ -158,6 +160,7 @@ struct Group
     std::array<CcCondition,maxAdditionalConditions> extraCc {};
     int extraCcCount = 0;
     int ccInitial = -1;
+    int noteOverlap = -1; // -1 any, 0 detached, 1 another physical note held.
 };
 bool validGroup (const Group&) noexcept;
 float velocityWeight (const Zone&, int velocity) noexcept;
@@ -298,7 +301,7 @@ private:
     std::atomic<std::uint64_t> liveMisses { 0 }, stolenVoices { 0 };
     const Bank* bank = nullptr; // Borrowed only during the current render call.
     std::uint64_t age = 0, revision = 0;
-    std::uint32_t offsetRng = 0x9e3779b9u;
+    std::uint32_t offsetRng = 0x9e3779b9u, gateRng = 0x85ebca6bu;
     double outputRate = 44100, vibratoPhase = 0, renderedSeconds = 0;
     float instrumentGain = 0;
     std::array<float,128> modWheelAmplitude {};
@@ -313,13 +316,13 @@ private:
 
     const Group* groupFor (int id) const noexcept;
     bool audible (int id) const noexcept;
-    bool groupMatches (const Group&, int channel, bool deferPianoPedals = false) const noexcept;
+    bool groupMatches (const Group&, int channel, bool deferPianoPedals = false, bool noteOverlap = false) const noexcept;
     bool pianoReleasePedalsMatch (const Group&, int channel) const noexcept;
     GroupMask matchingLiveLayers (int channel, const GroupMask&) const noexcept;
     void updateLiveLayers (int channel, const GroupMask& before, const GroupMask& after) noexcept;
     bool controlNote (int channel, int note, bool on) noexcept;
     void releaseSamples (int source, int channel, int note, bool keyOnly = false) noexcept;
-    void playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato = false, float inheritedReleaseGain = -1, bool keyOnly = false, double releaseAge = 0) noexcept;
+    void playZones (int source, int channel, int note, int velocity, bool releasing, const GroupMask& mask, bool legato = false, float inheritedReleaseGain = -1, bool keyOnly = false, double releaseAge = 0, bool noteOverlap = false) noexcept;
     void start (int source, int channel, int note, int velocity) noexcept;
     void stop (int source, int channel, int note) noexcept;
     float modulationValue(const ModRoute&,const Voice&,const Channel&) const noexcept;

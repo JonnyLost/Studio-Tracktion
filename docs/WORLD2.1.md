@@ -1,0 +1,4 @@
+# WORLD2.1 — Standard bank macro compatibility
+WORLD2 accepted the reconciled sample inventory but failed at bank enumeration because 41 Standard programs contain 82 scoped roll-control definitions named Standard/$rollOff and Standard/$rollOn. WORLD2.1 maps only these two exact keys to their unqualified equivalents within the World profile and existing program/element scope. All other malformed names remain rejected. The original World bank is read-only. No sampler or recording changes; known missing bowl remains excluded.
+
+Regression: two synthetic programs verify override/default isolation, wrong-profile rejection and rejection of an unknown namespace. Local metadata audit checks every original Standard bank entry. Repeat WORLD2 workflow with the same nine receipts, WAV folder and installation root. Translation remains review-only.
