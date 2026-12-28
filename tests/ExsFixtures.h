@@ -67,20 +67,30 @@ inline Bytes make(bool big=false,bool extended=false,bool badLink=false,bool mod
     block(out,4,0,"Parameters",Bytes(64),big,extended);
     return out;
 }
-inline Bytes makeAppleCombined(bool mixed=false,bool collision=false,bool duplicateParameter=false)
+inline Bytes makeAppleCombined(bool mixed=false,bool collision=false,bool duplicateParameter=false,bool advanced=false)
     {
         Bytes out;
         block(out,0,-1,"Combined Fixture",Bytes(40),false,false);
         number(out,12,64,false);
         auto z=zone(0,0,false);
         if(collision)z[6]=0;
+        if(advanced){z[9]=32;z[10]=64;}
         block(out,1,0,"First",z,false,false);
         z=zone(0,1,false);
+        if(advanced){z=zone(0,0,false);z[9]=65;z[10]=100;}
         block(out,1,1,"Second",z,false,false);
+        if(advanced)
+        {
+            z=zone(0,1,false,false);
+            z[33]=1;number(z,20,196608,false);number(z,24,196608,false);
+            block(out,1,2,"Empty end loop",z,false,false);
+        }
         auto g=group(false,6);
         g[88]=0;g[89]=127;g[91]=1;
+        if(advanced){g[2]=4;number(g,56,25,false);number(g,60,static_cast<std::uint32_t>(-100),false);number(g,64,10,false);number(g,68,160,false);}
         block(out,2,42,"Legato",g,false,false);
         g[84]=mixed?0:6;g[91]=2;
+        if(advanced){g[73]=1;g[2]=1;}
         block(out,2,7,"Staccato",g,false,false);
         auto start=out.size();
         block(out,3,0,"Long C4.wav",sample(false,"Long C4.wav"),false,false);
@@ -95,6 +105,7 @@ inline Bytes makeAppleCombined(bool mixed=false,bool collision=false,bool duplic
         add(0,7,-1);add(1,0x52,0);add(2,0x54,127);add(3,0x51,64);
         add(4,0x55,37);add(5,0x5a,-30);add(6,0x53,19);
         if(duplicateParameter)add(7,7,-2);
+        if(advanced)add(8,0x61,8);
         block(out,4,0,"Parameters",params,false,false);
         return out;
 }

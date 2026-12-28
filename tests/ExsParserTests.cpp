@@ -72,6 +72,15 @@ int main()
     assert(Parser::parse(fixtures::makeAppleCombined(true)).articulationSwitches.empty());
     assert(Parser::parse(fixtures::makeAppleCombined(false,true)).articulationSwitches.empty());
     assert(!Parser::parse(fixtures::makeAppleCombined(false,false,true)).amplitude.gainKnown);
+    const auto advanced=Parser::parse(fixtures::makeAppleCombined(false,false,false,true));
+    const std::array<int,4> expectedOffsets{25,-100,10,160};
+    assert(advanced.groups.at(0).envelopeOffset==expectedOffsets);
+    assert(advanced.groups.at(0).polyphony==4&&advanced.groups.at(1).release);
+    assert(advanced.regions.size()==3&&!advanced.regions[2].loop&&!advanced.regions[2].unsupported);
+    assert(advanced.regions[0].soft==32&&advanced.regions[0].hard==72);
+    assert(advanced.regions[1].soft==57&&advanced.regions[1].hard==100);
+    assert(advanced.regions[0].fadeOutLow==57&&advanced.regions[0].fadeOutHigh==72);
+    assert(advanced.regions[1].fadeInLow==57&&advanced.regions[1].fadeInHigh==72);
     std::puts("EXS: little/big endian, extended blocks, legacy/long names, groups, loops, bounds and malformed links passed.");
 }
 

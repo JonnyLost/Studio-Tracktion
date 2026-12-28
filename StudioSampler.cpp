@@ -2978,7 +2978,17 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         z.sfz.enabled=true; z.sfz.sustainLoop=r.releaseTail; z.sfz.keyTrack=r.pitch?100:0;
         z.sfz.attack=converted.settings.attack; z.sfz.decay=converted.settings.decay;
         z.sfz.sustain=converted.settings.sustain; z.sfz.release=converted.settings.release;
-        if(source.amplitude.envelopeKnown)z.sfz.hold=source.amplitude.hold;
+        if(source.amplitude.envelopeKnown)
+        {
+            z.sfz.hold=source.amplitude.hold;
+            z.sfz.attack=std::clamp(z.sfz.attack+g.envelopeOffset[0]/1000.f,0.f,100.f);
+            z.sfz.decay=std::clamp(z.sfz.decay+g.envelopeOffset[1]/1000.f,0.f,100.f);
+            z.sfz.sustain=std::clamp(z.sfz.sustain+g.envelopeOffset[2]/100.f,0.f,1.f);
+            z.sfz.release=std::clamp(z.sfz.release+g.envelopeOffset[3]/1000.f,0.f,100.f);
+        }
+        
+        z.sfz.fadeInLow=r.fadeInLow;z.sfz.fadeInHigh=r.fadeInHigh;
+        z.sfz.fadeOutLow=r.fadeOutLow;z.sfz.fadeOutHigh=r.fadeOutHigh;
         if(source.amplitude.velocityKnown)z.sfz.velocityTrack=source.amplitude.velocity;
         const int cents=r.fine+100*r.coarse;
         z.sfz.transpose=cents/100; z.cents=static_cast<float>(cents%100);
@@ -2992,7 +3002,7 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         {
             if(converted.groups.size()>=maxGroups) return Result::fail("EXS exceeds Studio's articulation-group limit.");
             const int id=static_cast<int>(converted.groups.size());
-            Group playback; playback.id=id; playback.mute=g.mute; playback.releaseTrigger=g.release;
+            Group playback; playback.id=id; playback.mute=g.mute; playback.releaseTrigger=g.release;playback.releaseKey=g.release;
             if(g.condition==1){playback.trigger=GroupTrigger::keyswitch;playback.key=g.key;playback.switchDefault=-1;}
             else if(g.condition==3){playback.trigger=GroupTrigger::controller;playback.controller=g.controller;playback.ccLow=g.ccLow;playback.ccHigh=g.ccHigh;}
             else if(g.condition==5)playback.channel=g.channel;
@@ -3009,6 +3019,7 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         }
         else entry.folder=existing->second;
         z.folder=entry.folder;
+        if(g.polyphony>0){z.sfz.sourcePolyGroup=entry.folder+1;z.sfz.sourcePolyphony=g.polyphony;}
         const auto& sample=source.samples.at(r.source);
         if (!resolved.count(r.source)) resolved.emplace(r.source,resolve(sample));
         const auto& found=resolved.at(r.source);

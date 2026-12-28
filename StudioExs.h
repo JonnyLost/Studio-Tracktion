@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <algorithm>
+#include <array>
+#include <tuple>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -24,6 +26,8 @@ struct Group
     std::string name;
     int volume=0, pan=0, soft=1, hard=127, low=0, high=127;
     int condition=0, key=0, controller=0, ccLow=0, ccHigh=127, channel=0, sequence=-1, articulationId=0;
+    int polyphony=0;
+    std::array<int,4> envelopeOffset{}; // attack/decay/release milliseconds, sustain percentage points
     bool mute=false, release=false, unsupported=false;
 };
 struct Region
@@ -32,6 +36,8 @@ struct Region
     int source=-1, group=-1, root=60, low=0, high=127, soft=1, hard=127;
     int start=0, end=0, loopStart=0, loopEnd=0, crossfadeMs=0, fine=0, coarse=0, gain=0, pan=0;
     bool pitch=true, oneShot=false, loop=false, releaseTail=false, equalPower=false, unsupported=false;
+    bool emptyEndLoop=false;
+    int fadeInLow=0, fadeInHigh=0, fadeOutLow=127, fadeOutHigh=127;
 };
 struct Amplitude
 {
@@ -46,6 +52,7 @@ struct Document
     std::vector<Region> regions;
     std::set<std::string> warnings;
     Amplitude amplitude;
+    int velocityCrossfade=0;
     std::map<int,int> articulationSwitches; // Source articulation ID -> assigned native MIDI note.
 };
 class Parser
@@ -104,7 +111,10 @@ public:
                 if(r.loop)
                 {
                     r.loopStart=frame(field(20));r.loopEnd=frame(field(24));r.crossfadeMs=frame(field(28));
-                    if(r.loopEnd-r.loopStart<2||r.loopStart<r.start||(r.end&&r.loopEnd>r.end))
+                    // Some Apple files mark an empty loop exactly at the recorded end.
+                    // Only resolve after independent source metadata validation below.
+                    r.emptyEndLoop=appleFactory && r.end>r.start && r.loopStart==r.end && r.loopEnd==r.end && body[34]==0;
+                    if(!r.emptyEndLoop&&(r.loopEnd-r.loopStart<2||r.loopStart<r.start||(r.end&&r.loopEnd>r.end)))
                     {
                         if(!appleFactory) fail("Invalid EXS forward loop bounds");
                         r.unsupported=true;
@@ -133,14 +143,22 @@ public:
                 g.mute=(body[3]&16)!=0;g.release=body[73]!=0;
                 g.soft=std::max(1,int(body[5]));g.hard=body[6];
                 if(g.soft>g.hard||g.hard>127)fail("Invalid EXS group velocity range");
-                if(body[2]!=0)out.warnings.insert("Group polyphony not converted");
+                g.polyphony=body[2];
+                if(g.polyphony>128){g.polyphony=128;out.warnings.insert("Group voice limit capped at 128 native voices");}
                 if(body[4]!=0)out.warnings.insert("Exclusive/choke groups not converted");
                 if(body[7]!=0||(body[3]&128))
                 {g.unsupported=true;out.warnings.insert("Random/fixed sample selection group omitted");}
                 if(g.release&&(body[3]&64))out.warnings.insert("Release-trigger decay approximated by native release playback");
-                if(body[32]!=128||body[35]!=128)out.warnings.insert("Group velocity/key crossfades not converted");
-                if(appleFactory && (field(56)||field(60)||field(64)||field(68)))
-                    out.warnings.insert("Apple group envelope offsets not converted; original unit/curve needs verification");
+                if((body[32]!=128||body[35]!=128)&&!(appleFactory&&body[32]==0&&body[35]==0))
+                    out.warnings.insert("Group velocity/key crossfades not converted");
+                if(appleFactory)
+                {
+                    const std::array<int,4> offset{signed32(field(56)),signed32(field(60)),signed32(field(64)),signed32(field(68))};
+                    if(offset[0]>=-9999&&offset[0]<=9999&&offset[1]>=-9999&&offset[1]<=9999
+                        &&offset[2]>=-50&&offset[2]<=50&&offset[3]>=-9999&&offset[3]<=9999)
+                        g.envelopeOffset=offset;
+                    else out.warnings.insert("Group envelope offsets outside documented bounds; native base retained");
+                }
                 g.key=body[75];
                 if(body.size()>76)
                 {
@@ -193,15 +211,81 @@ public:
         if(!instrument||out.regions.empty()||out.samples.empty())fail("No supported EXS binary zones/sample references");
         // Apple factory files use block order; legacy EXS uses explicit object IDs.
         // Reject missing references in either layout.
-        for(const auto& r:out.regions)
+        for(auto& r:out.regions)
         {
             if(r.source>=0&&!out.samples.count(r.source))fail("EXS zone references missing sample object");
             if(r.group>=0&&!out.groups.count(r.group))fail("EXS zone references missing group object");
+            if(r.emptyEndLoop)
+            {
+                if(r.source>=0&&out.samples.at(r.source).frames==r.end&&!r.oneShot)
+                {
+                    r.loop=false;r.releaseTail=false;r.loopStart=0;r.loopEnd=0;r.crossfadeMs=0;
+                    out.warnings.insert("Empty loop at verified source end treated as unlooped playback");
+                }
+                else {r.unsupported=true;out.warnings.insert("Empty loop without matching source length omitted");}
+            }
         }
-        if(appleFactory) assignArticulations(out);
+        if(appleFactory)
+        {
+            assignArticulations(out);
+            if(out.amplitude.envelopeKnown)
+            {
+                for(const auto& [id,g]:out.groups)
+                    if(g.envelopeOffset!=std::array<int,4>{})
+                    {out.warnings.insert("Group amplitude offsets applied in milliseconds / percentage points; curve approximated");break;}
+            }
+            else for(auto& [id,g]:out.groups)
+                if(g.envelopeOffset!=std::array<int,4>{})
+                {g.envelopeOffset={};out.warnings.insert("Group envelope offsets not applied without source base envelope");}
+            applyVelocityCrossfades(out);
+        }
         return out;
     }
 private:
+    // Only exact adjacent velocity stacks within one group, identical key ranges,
+    // no RR/unsupported rule. Avoid inventing links between different groups.
+    static void applyVelocityCrossfades(Document& out)
+    {
+        if(out.velocityCrossfade<=0)return;
+        using Key=std::tuple<int,int,int>;
+        std::map<Key,std::vector<Region*>> stacks;
+        for(auto& r:out.regions)
+            if(!r.unsupported&&r.source>=0&&r.group>=0)
+                stacks[{r.group,r.low,r.high}].push_back(&r);
+        bool applied=false, skipped=false;
+        for(auto& [key,list]:stacks)
+        {
+            const auto& g=out.groups.at(std::get<0>(key));
+            if(g.unsupported||g.release||g.condition==2||list.size()<2){skipped=true;continue;}
+            std::sort(list.begin(),list.end(),[](auto a,auto b){return a->soft<b->soft;});
+            bool safe=true;
+            // Require all actual key ranges in this group to be disjoint or
+            // identical; differently shaped overlaps have ambiguous neighbors.
+            for(const auto& [other,unused]:stacks)
+                if(other!=key&&std::get<0>(other)==std::get<0>(key)
+                   &&std::get<1>(other)<=std::get<2>(key)&&std::get<2>(other)>=std::get<1>(key))
+                    {safe=false;break;}
+            for(std::size_t i=0;i<list.size();++i)
+                if(list[i]->soft<g.soft||list[i]->hard>g.hard||
+                   (i&&list[i-1]->hard+1!=list[i]->soft))safe=false;
+            if(!safe){skipped=true;continue;}
+            // Bound the overlap by both adjacent layer widths. No three-way fade.
+            for(std::size_t i=1;i<list.size();++i)
+            {
+                auto& a=*list[i-1];auto& b=*list[i];
+                const int left=a.hard, right=b.soft;
+                const int originalSoft=a.fadeInHigh>a.fadeInLow ? (a.fadeInLow+a.fadeInHigh+1)/2 : a.soft;
+                const int width=std::min({out.velocityCrossfade,(left-originalSoft+1)/2,(b.hard-right+1)/2});
+                if(width<=0){skipped=true;continue;}
+                const int lo=left-width+1,hi=right+width-1;
+                a.hard=hi;a.fadeOutLow=lo;a.fadeOutHigh=hi;
+                b.soft=lo;b.fadeInLow=lo;b.fadeInHigh=hi;
+                applied=true;
+            }
+        }
+        if(applied)out.warnings.insert("Adjacent velocity layers use approximate native equal-power crossfades");
+        if(skipped||!applied)out.warnings.insert("Some velocity crossfade stacks could not be safely mapped; original ranges retained where unresolved");
+    }
     // A native keyswitch is not Apple's articulation ID event. Offer a
     // deterministic mapping only when every referenced group is exclusively
     // articulation-selected, and an unused low-note domain exists.
@@ -272,6 +356,8 @@ private:
             if(it==p.end()||it->second<lo||it->second>hi) return false;
             value=it->second;return true;
         };
+        int crossfade=0;
+        if(get(0x61,0,127,crossfade))out.velocityCrossfade=crossfade;
         auto& a=out.amplitude;
         int gain=0,attack=0,decay=0,sustain=0,release=0,hold=0,velocity=0,lowAttack=0;
         if(get(0x07,-60,0,gain)){a.gainKnown=true;a.gainDb=static_cast<float>(gain);}

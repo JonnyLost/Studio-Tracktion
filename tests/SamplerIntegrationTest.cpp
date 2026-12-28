@@ -406,6 +406,33 @@ Result verifyExsImport (const File& directory, Plugin& sampler, WavAudioFormat& 
         ||sampler.instrument().groups[1].playback.key!=1)
         return Result::fail("EXS2 native articulation and amplitude persistence");
     sampler.commitImport({},false);
+    // EXS3: signed envelope offsets, voice limits, mutually adjacent
+    // velocity layers, physical key-release mapping, empty EOF loop.
+    const auto advancedFile=definitions.getChildFile("Advanced fixture.exs");
+    try { studio::exs::fixtures::write(std::filesystem::u8path(advancedFile.getFullPathName().toStdString()),
+                                       studio::exs::fixtures::makeAppleCombined(false,false,false,true)); }
+    catch(...) { return Result::fail("write advanced EXS fixture"); }
+    Instrument advanced;
+    if(auto r=Plugin::prepareExs(advancedFile,media,{},advanced,report);r.failed())return r;
+    if(advanced.zones.size()!=3||advanced.groups.size()!=2)
+        return Result::fail("EXS3 advanced zones/groups");
+    const auto& az=advanced.zones[0].mapping;
+    if(std::abs(az.sfz.attack-0.025f)>0.0001f||std::abs(az.sfz.decay-9.9f)>0.0001f
+        ||az.sfz.release<0.23f||az.sfz.release>0.24f
+        ||az.sfz.sourcePolyphony!=4||az.sfz.sourcePolyGroup!=1
+        ||az.hard!=72||advanced.zones[1].mapping.soft!=57
+        ||velocityWeight(az,72)!=0||velocityWeight(advanced.zones[1].mapping,57)!=0
+        ||advanced.zones[2].mapping.loop||!advanced.groups[1].playback.releaseKey)
+        return Result::fail("EXS3 envelope, fade, voice and release rules");
+    sampler.commitImport(advanced);
+    const auto advancedPreset=definitions.getChildFile("Advanced.studiosampler");
+    if(sampler.savePreset(advancedPreset).failed()||sampler.loadPreset(advancedPreset).failed()
+        ||sampler.instrument().zones.size()!=3||sampler.instrument().groups.size()!=2
+        ||sampler.instrument().zones[0].mapping.sfz.sourcePolyphony!=4
+        ||sampler.instrument().zones[0].mapping.sfz.fadeOutHigh!=72
+        ||!sampler.instrument().groups[1].playback.releaseKey)
+        return Result::fail("EXS3 native advanced mapping persistence");
+    sampler.commitImport({},false);
     // Move the WAV below a chosen root, then add another copy. The importer
     // must resolve unique names but never arbitrarily choose a duplicate.
     const auto a=media.getChildFile("A"), b=media.getChildFile("B");
