@@ -28,5 +28,39 @@ int main()
     auto data=fixtures::make();data.pop_back();reject(data);
     data=fixtures::make();data[16]='X';reject(data);
     data=fixtures::make();fixtures::number(data,4,0xffffffffu,false);reject(data);
+    // Synthetic Apple factory profile: unrelated editor IDs, ordinal
+    // references, and repeated zero sample IDs. No factory files in CI.
+    auto factory=[](bool invalidLink=false)
+    {
+        Bytes out;
+        fixtures::block(out,0,-1,"Factory Fixture",Bytes(40),false,false);
+        fixtures::number(out,12,64,false);
+        fixtures::block(out,1,90,"First",fixtures::zone(1,0,false),false,false);
+        fixtures::block(out,1,12,"Second",fixtures::zone(invalidLink?2:0,1,false),false,false);
+        auto loop=fixtures::zone(0,0,false);
+        fixtures::number(loop,24,200000,false);
+        fixtures::block(out,1,13,"Unresolved trim",loop,false,false);
+        auto g=fixtures::group(false,3);
+        fixtures::block(out,2,42,"First group",g,false,false);
+        g[84]=5;g[90]=0;
+        fixtures::block(out,2,7,"Unresolved condition",g,false,false);
+        for(auto name:{"A.wav","B.wav"})
+        {
+            const auto start=out.size();
+            fixtures::block(out,3,0,name,fixtures::sample(false,name),false,false);
+            fixtures::number(out,start+12,0x00020000,false);
+        }
+        return out;
+    };
+    const auto apple=Parser::parse(factory());
+    assert(apple.samples.size()==2&&apple.groups.size()==2&&apple.regions.size()==3);
+    assert(apple.samples.at(apple.regions[0].source).filename=="B.wav");
+    assert(apple.groups.at(apple.regions[0].group).name=="First group");
+    assert(apple.samples.at(apple.regions[1].source).filename=="A.wav");
+    assert(apple.groups.at(apple.regions[1].group).unsupported);
+    assert(apple.regions[2].unsupported);
+    reject(factory(true));
+    auto legacy=factory();fixtures::number(legacy,12,0,false);reject(legacy);
     std::puts("EXS: little/big endian, extended blocks, legacy/long names, groups, loops, bounds and malformed links passed.");
 }
+

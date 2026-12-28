@@ -49,6 +49,7 @@ public:
         if(data.size()<84 || data.size()>32u*1024u*1024u || limit<1) fail("EXS file size or region limit invalid");
         Document out;
         bool instrument=false;
+        const bool appleFactory=isAppleFactory(data);
         int blocks=0;
         std::set<int> ids;
         for(std::size_t p=0;p<data.size();)
@@ -97,7 +98,11 @@ public:
                 {
                     r.loopStart=frame(field(20));r.loopEnd=frame(field(24));r.crossfadeMs=frame(field(28));
                     if(r.loopEnd-r.loopStart<2||r.loopStart<r.start||(r.end&&r.loopEnd>r.end))
-                        fail("Invalid EXS forward loop bounds");
+                    {
+                        if(!appleFactory) fail("Invalid EXS forward loop bounds");
+                        r.unsupported=true;
+                        out.warnings.insert("Apple extended loop/trim bounds unresolved; affected regions omitted");
+                    }
                 }
                 r.coarse=signed8(body[80]);r.group=signed32(field(88));r.source=signed32(field(92));
                 if(r.root>127||r.low>r.high||r.high>127||r.soft>r.hard||r.hard>127||
@@ -115,7 +120,8 @@ public:
             else if(type==2)
             {
                 require(76);
-                if(id<0||out.groups.count(id))fail("Duplicate/invalid EXS group ID");
+                const int groupIndex=appleFactory?static_cast<int>(out.groups.size()):id;
+                if(id<0||out.groups.count(groupIndex))fail("Duplicate/invalid EXS group ID");
                 Group g;g.name=name;g.volume=signed8(body[0]);g.pan=signed8(body[1]);
                 g.mute=(body[3]&16)!=0;g.release=body[73]!=0;
                 g.soft=std::max(1,int(body[5]));g.hard=body[6];
@@ -137,7 +143,12 @@ public:
                     if(g.low==0&&g.high==0)g.high=127;
                     if(g.low>g.high||g.high>127)fail("Invalid EXS group key range");
                 }
-                if(g.condition==1)
+                if(appleFactory && (g.condition==5 || (body.size()>92 && body[92]!=0)))
+                {
+                    g.unsupported=true;
+                    out.warnings.insert("Apple extended or combined group condition unresolved; affected regions omitted");
+                }
+                else if(g.condition==1)
                 {if(g.key>127)fail("Invalid EXS switch key");out.warnings.insert("Note-enabled groups use Studio's latched keyswitch behavior");}
                 else if(g.condition==3)
                 {if(g.controller>=120||g.ccLow>g.ccHigh||g.ccHigh>127)fail("Invalid EXS controller range");}
@@ -146,26 +157,29 @@ public:
                 else if(g.condition!=0&&g.condition!=2)
                 {g.unsupported=true;out.warnings.insert("Unsupported bend, tempo or articulation-ID group omitted");}
                 if(g.condition==2 && g.sequence < -1)fail("Invalid EXS round-robin index");
-                out.groups.emplace(id,std::move(g));
+                out.groups.emplace(groupIndex,std::move(g));
             }
             else if(type==3)
             {
                 require(336);
-                if(id<0||out.samples.count(id))fail("Duplicate/invalid EXS sample ID");
+                const int sampleIndex=appleFactory?static_cast<int>(out.samples.size()):id;
+                if(id<0||out.samples.count(sampleIndex))fail("Duplicate/invalid EXS sample ID");
+                if(appleFactory && (u32(data,p+12,big)&0x00020000u)==0)
+                    fail("Unrecognized Apple sample reference layout");
                 Source s;s.name=name;s.frames=frame(field(4));s.rate=frame(field(8));s.channels=frame(field(16));
                 s.directory=string(body,80,256);
                 if(body.size()>=592)s.filename=string(body,336,256);
                 if(s.filename.empty())s.filename=name;
                 if(s.filename.empty())fail("EXS sample has no filename");
-                out.samples.emplace(id,std::move(s));
+                out.samples.emplace(sampleIndex,std::move(s));
             }
             else if(type==4)out.warnings.insert("Instrument-wide EXS synthesis parameters not converted");
             else out.warnings.insert("Unrecognized or extended EXS block type "+std::to_string(type)+" not converted");
             p=begin+length;
         }
         if(!instrument||out.regions.empty()||out.samples.empty())fail("No supported EXS binary zones/sample references");
-        // Sample references in standard files are zero-based indices. Accept
-        // explicit object IDs only; ambiguous/missing links cannot be guessed.
+        // Apple factory files use block order; legacy EXS uses explicit object IDs.
+        // Reject missing references in either layout.
         for(const auto& r:out.regions)
         {
             if(r.source>=0&&!out.samples.count(r.source))fail("EXS zone references missing sample object");
@@ -174,6 +188,32 @@ public:
         return out;
     }
 private:
+    // Require the observed Apple factory header *and* zero-ID sample
+    // blocks with the Apple sample-reference flag. Preserve the legacy
+    // explicit-ID parser for any other layout. The full parse independently
+    // validates object sizes, markers and links.
+    static bool isAppleFactory(const Bytes& data)
+    {
+        if(data.size()<84 || u32(data,12,false)!=64) return false;
+        bool sample=false;
+        int blocks=0;
+        for(std::size_t p=0;p<data.size();)
+        {
+            if(++blocks>65536 || data.size()-p<84) return false;
+            const auto magic=std::string(data.begin()+p+16,data.begin()+p+20);
+            if(magic!="TBOS" && magic!="JBOS") return false;
+            auto length=u32(data,p+4,false);
+            if(data[p+3]&0x80) length&=0x7fffu;
+            if(length>data.size()-p-84) return false;
+            if((data[p+3]&15)==3)
+            {
+                if(u32(data,p+8,false)!=0 || !(u32(data,p+12,false)&0x00020000u)) return false;
+                sample=true;
+            }
+            p+=84+length;
+        }
+        return sample;
+    }
     [[noreturn]] static void fail(const char* message){throw std::runtime_error(message);}
     static std::uint32_t u32(const Bytes& b,std::size_t p,bool big)
     {
@@ -196,3 +236,4 @@ private:
     }
 };
 }
+
