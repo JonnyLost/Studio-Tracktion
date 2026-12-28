@@ -61,6 +61,18 @@ int main()
     assert(apple.regions[2].unsupported);
     reject(factory(true));
     auto legacy=factory();fixtures::number(legacy,12,0,false);reject(legacy);
+    auto program=Parser::parse(fixtures::makeAppleCombined());
+    assert(program.articulationSwitches.size()==2&&program.articulationSwitches.at(1)==0&&program.articulationSwitches.at(2)==1);
+    assert(!program.groups.at(0).unsupported&&!program.groups.at(1).unsupported&&program.groups.at(1).key==1);
+    assert(program.amplitude.gainKnown&&program.amplitude.gainDb==-1);
+    assert(program.amplitude.envelopeKnown&&program.amplitude.attack==0&&program.amplitude.decay==10);
+    assert(program.amplitude.release>0.07f&&program.amplitude.release<0.08f);
+    assert(program.amplitude.sustain>0.5f&&program.amplitude.sustain<0.51f);
+    assert(program.amplitude.velocityKnown&&program.amplitude.velocity==50);
+    assert(Parser::parse(fixtures::makeAppleCombined(true)).articulationSwitches.empty());
+    assert(Parser::parse(fixtures::makeAppleCombined(false,true)).articulationSwitches.empty());
+    assert(!Parser::parse(fixtures::makeAppleCombined(false,false,true)).amplitude.gainKnown);
     std::puts("EXS: little/big endian, extended blocks, legacy/long names, groups, loops, bounds and malformed links passed.");
 }
+
 

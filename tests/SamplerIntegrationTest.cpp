@@ -384,6 +384,28 @@ Result verifyExsImport (const File& directory, Plugin& sampler, WavAudioFormat& 
         ||sampler.instrument().zones[0].mapping.loopEnd!=100000)
         return Result::fail("save and reopen converted EXS instrument");
     sampler.commitImport({},false);
+    // EXS2 synthetic factory profile: two articulation IDs, one streamed
+    // source and authored amplitude parameters. No Apple media in tests.
+    const auto combinedFile=definitions.getChildFile("Combined fixture.exs");
+    try { studio::exs::fixtures::write(std::filesystem::u8path(combinedFile.getFullPathName().toStdString()),studio::exs::fixtures::makeAppleCombined()); }
+    catch(...) { return Result::fail("write combined EXS fixture"); }
+    Instrument combined;
+    if(auto r=Plugin::prepareExs(combinedFile,media,{},combined,report);r.failed())return r;
+    if(combined.zones.size()!=2||combined.groups.size()!=2
+        ||combined.settings.gainDb!=-1||combined.zones[0].mapping.sfz.velocityTrack!=50
+        ||combined.zones[0].mapping.sfz.release<0.07f||combined.zones[0].mapping.sfz.release>0.08f
+        ||combined.groups[0].playback.trigger!=GroupTrigger::keyswitch||combined.groups[0].playback.key!=0
+        ||combined.groups[1].playback.key!=1||combined.groups[1].playback.switchDefault!=0
+        ||!report.contains("Source articulation ID 2"))
+        return Result::fail("EXS2 amplitude and articulation translation");
+    sampler.commitImport(combined);
+    const auto combinedPreset=definitions.getChildFile("Combined.studiosampler");
+    if(sampler.savePreset(combinedPreset).failed()||sampler.loadPreset(combinedPreset).failed()
+        ||sampler.instrument().settings.gainDb!=-1||sampler.instrument().zones.size()!=2
+        ||sampler.instrument().zones[0].mapping.sfz.velocityTrack!=50
+        ||sampler.instrument().groups[1].playback.key!=1)
+        return Result::fail("EXS2 native articulation and amplitude persistence");
+    sampler.commitImport({},false);
     // Move the WAV below a chosen root, then add another copy. The importer
     // must resolve unique names but never arbitrarily choose a duplicate.
     const auto a=media.getChildFile("A"), b=media.getChildFile("B");

@@ -2934,7 +2934,12 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
     std::map<int,int> groupIds;
     Instrument converted;
     converted.name = definition.getFileNameWithoutExtension().substring (0,120);
-    converted.settings.gainDb = -6;
+    converted.settings.gainDb = source.amplitude.gainKnown ? source.amplitude.gainDb : -6.f;
+    if(source.amplitude.envelopeKnown)
+    {
+        converted.settings.attack=source.amplitude.attack; converted.settings.decay=source.amplitude.decay;
+        converted.settings.sustain=source.amplitude.sustain; converted.settings.release=source.amplitude.release;
+    }
     converted.groups.clear();
     int playable=0, missing=0, omitted=0, streaming=0;
     struct Sequence { std::map<int,int> positions; };
@@ -2973,6 +2978,8 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         z.sfz.enabled=true; z.sfz.sustainLoop=r.releaseTail; z.sfz.keyTrack=r.pitch?100:0;
         z.sfz.attack=converted.settings.attack; z.sfz.decay=converted.settings.decay;
         z.sfz.sustain=converted.settings.sustain; z.sfz.release=converted.settings.release;
+        if(source.amplitude.envelopeKnown)z.sfz.hold=source.amplitude.hold;
+        if(source.amplitude.velocityKnown)z.sfz.velocityTrack=source.amplitude.velocity;
         const int cents=r.fine+100*r.coarse;
         z.sfz.transpose=cents/100; z.cents=static_cast<float>(cents%100);
         z.gainDb=static_cast<float>(std::clamp(r.gain+g.volume,-60,12));
@@ -2989,6 +2996,11 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
             if(g.condition==1){playback.trigger=GroupTrigger::keyswitch;playback.key=g.key;playback.switchDefault=-1;}
             else if(g.condition==3){playback.trigger=GroupTrigger::controller;playback.controller=g.controller;playback.ccLow=g.ccLow;playback.ccHigh=g.ccHigh;}
             else if(g.condition==5)playback.channel=g.channel;
+            else if(g.condition==6 && !source.articulationSwitches.empty())
+            {
+                playback.trigger=GroupTrigger::keyswitch;playback.key=g.key;
+                playback.switchDefault=source.articulationSwitches.begin()->second;
+            }
             if(!validGroup(playback))return Result::fail("Invalid EXS group mapping.");
             auto name=String(g.name).trim();
             if(name.isEmpty())name=r.group<0?"Ungrouped":"Group "+String(r.group);
@@ -3084,10 +3096,18 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         converted.zones=std::move(ordered);
         warnings.insert("Round robin uses native matched-range counters, not Logic's complete group rule engine.");
     }
-    warnings.insert("Native ADSR, velocity response and -6 dB headroom are used; EXS synth parameters and modulation are not reproduced.");
+    if(!source.amplitude.gainKnown)warnings.insert("Original master level unavailable; native -6 dB headroom used.");
+    if(!source.amplitude.envelopeKnown)warnings.insert("Native ADSR is used; original amplitude envelope unavailable.");
+    if(!source.amplitude.velocityKnown)warnings.insert("Native velocity response used; original velocity sensitivity unavailable.");
+    warnings.insert("Untranslated EXS synthesis and modulation parameters may affect sound.");
+    if(omitted>0)warnings.insert("Partial import only: do not treat omitted playback rules as a finished translation.");
+    if(!source.articulationSwitches.empty())
+        for(const auto& [id,key]:source.articulationSwitches)
+            warnings.insert("Source articulation ID "+std::to_string(id)+" -> Studio MIDI keyswitch "+std::to_string(key)+(id==source.articulationSwitches.begin()->first?" (default)":""));
     report="EXS24: "+converted.name+"\n"+String(playable)+" playable zones | "+String(streaming)+" streamed | "
         +String(missing)+" unavailable | "+String(omitted)+" omitted.\n"
         +String(static_cast<int>(converted.groups.size()))+" groups, "+String(static_cast<int>(sequences.size()))+" round-robin sequences.\n"
+        +"Master level: "+String(converted.settings.gainDb,1)+" dB"+(source.amplitude.gainKnown?" (source parameter)":" (Studio default)")+"\n"
         +"Original recordings are referenced directly; no files are copied or modified.\n"
         +"Confirm to replace this instrument only.\n\nCompatibility notes:\n";
     for(const auto& w:warnings)report+=String(w)+"\n";

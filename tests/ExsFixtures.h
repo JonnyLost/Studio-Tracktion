@@ -67,6 +67,37 @@ inline Bytes make(bool big=false,bool extended=false,bool badLink=false,bool mod
     block(out,4,0,"Parameters",Bytes(64),big,extended);
     return out;
 }
+inline Bytes makeAppleCombined(bool mixed=false,bool collision=false,bool duplicateParameter=false)
+    {
+        Bytes out;
+        block(out,0,-1,"Combined Fixture",Bytes(40),false,false);
+        number(out,12,64,false);
+        auto z=zone(0,0,false);
+        if(collision)z[6]=0;
+        block(out,1,0,"First",z,false,false);
+        z=zone(0,1,false);
+        block(out,1,1,"Second",z,false,false);
+        auto g=group(false,6);
+        g[88]=0;g[89]=127;g[91]=1;
+        block(out,2,42,"Legato",g,false,false);
+        g[84]=mixed?0:6;g[91]=2;
+        block(out,2,7,"Staccato",g,false,false);
+        auto start=out.size();
+        block(out,3,0,"Long C4.wav",sample(false,"Long C4.wav"),false,false);
+        number(out,start+12,0x00020000,false);
+        Bytes params(304);number(params,0,100,false);
+        const auto add=[&](int at,int id,int value)
+        {
+            params[4+at]=static_cast<unsigned char>(id);
+            params[104+2*at]=static_cast<unsigned char>(value);
+            params[105+2*at]=static_cast<unsigned char>(static_cast<unsigned>(value)>>8);
+        };
+        add(0,7,-1);add(1,0x52,0);add(2,0x54,127);add(3,0x51,64);
+        add(4,0x55,37);add(5,0x5a,-30);add(6,0x53,19);
+        if(duplicateParameter)add(7,7,-2);
+        block(out,4,0,"Parameters",params,false,false);
+        return out;
+}
 inline void write(const std::filesystem::path& path,const Bytes& data)
 {
     std::ofstream stream(path,std::ios::binary);
@@ -74,3 +105,4 @@ inline void write(const std::filesystem::path& path,const Bytes& data)
         throw std::runtime_error("Cannot create EXS fixture");
 }
 }
+
