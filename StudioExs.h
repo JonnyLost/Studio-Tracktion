@@ -36,7 +36,9 @@ struct Region
     int source=-1, group=-1, root=60, low=0, high=127, soft=1, hard=127;
     int start=0, end=0, loopStart=0, loopEnd=0, crossfadeMs=0, fine=0, coarse=0, gain=0, pan=0;
     bool pitch=true, oneShot=false, loop=false, releaseTail=false, equalPower=false, unsupported=false;
-    bool emptyEndLoop=false;
+    bool emptyEndLoop=false, splitCandidate=false;
+    int tailStart=0,tailEnd=0; // physical second segment, loop normalized after reference audit
+    
     int fadeInLow=0, fadeInHigh=0, fadeOutLow=127, fadeOutHigh=127;
 };
 struct Amplitude
@@ -117,8 +119,15 @@ public:
                     if(!r.emptyEndLoop&&(r.loopEnd-r.loopStart<2||r.loopStart<r.start||(r.end&&r.loopEnd>r.end)))
                     {
                         if(!appleFactory) fail("Invalid EXS forward loop bounds");
-                        r.unsupported=true;
-                        out.warnings.insert("Apple extended loop/trim bounds unresolved; affected regions omitted");
+                        if((body.size()==128||body.size()==148)&&r.end>r.start&&r.loopStart>=r.end
+                            &&r.loopEnd-r.loopStart>=2&&flags==0&&loopFlags==1&&body[34]==0&&body[77]==0&&body[79]==0)
+                        {
+                            r.tailStart=frame(field(116));r.tailEnd=frame(field(120));
+                            r.splitCandidate=r.tailEnd>r.tailStart&&
+                                (r.tailStart>=r.end||r.tailEnd<=r.start);
+                        }
+                        if(!r.splitCandidate)
+                        {r.unsupported=true;out.warnings.insert("Apple extended loop/trim bounds unresolved; affected regions omitted");}
                     }
                 }
                 r.coarse=signed8(body[80]);r.group=signed32(field(88));r.source=signed32(field(92));
@@ -227,6 +236,7 @@ public:
         }
         if(appleFactory)
         {
+            resolveSplitTails(out);
             assignArticulations(out);
             if(out.amplitude.envelopeKnown)
             {
@@ -242,6 +252,59 @@ public:
         return out;
     }
 private:
+    // Apple's consolidated-piano layouts use an attack plus a separately
+    // addressed sustain segment. Sibling zones share the same physical tail
+    // while their loop coordinates are translated by the attack displacement.
+    // Require a same-source/same-root anchor with physical loop bounds; never
+    // guess a destination by extending into the next recording.
+    static void resolveSplitTails(Document& out)
+    {
+        using Key=std::tuple<int,int,int,int>;
+        std::map<Key,const Region*> anchors;
+        std::set<Key> ambiguous;
+        auto key=[](const Region& r){return Key{r.source,r.root,r.tailStart,r.tailEnd};};
+        for(const auto& r:out.regions)
+            if(r.splitCandidate&&!r.unsupported&&r.source>=0&&r.tailStart>=r.end
+                &&r.tailEnd<=out.samples.at(r.source).frames&&r.tailStart<=r.loopStart&&r.loopEnd<=r.tailEnd)
+            {
+                const auto k=key(r);
+                if(auto [it,inserted]=anchors.emplace(k,&r);!inserted&&
+                   (it->second->start!=r.start||it->second->end!=r.end||
+                    it->second->loopStart!=r.loopStart||it->second->loopEnd!=r.loopEnd))ambiguous.insert(k);
+            }
+        // Anchors are read-only until all candidates have been normalized.
+        std::vector<std::pair<int,int>> mapped(out.regions.size(),{-1,-1});
+        for(std::size_t i=0;i<out.regions.size();++i)
+        {
+            const auto& r=out.regions[i];if(!r.splitCandidate||r.unsupported)continue;
+            const auto k=key(r);const auto it=anchors.find(k);
+            if(it==anchors.end()||ambiguous.count(k)||r.source<0||
+               r.tailEnd>out.samples.at(r.source).frames||r.end>out.samples.at(r.source).frames)continue;
+            const auto& a=*it->second;
+            // Equal attack lengths corroborate the displacement. Keep each
+            // layer's authored loop length, including intentional variations.
+            if(r.end-r.start!=a.end-a.start)continue;
+            const auto delta=std::int64_t(r.end)-a.end;
+            const auto lo=std::int64_t(r.loopStart)-delta,hi=std::int64_t(r.loopEnd)-delta;
+            if(lo<r.tailStart||hi>r.tailEnd||hi-lo<2)continue;
+            mapped[i]={int(lo),int(hi)};
+        }
+        for(std::size_t i=0;i<out.regions.size();++i)
+        {
+            auto& r=out.regions[i];if(!r.splitCandidate)continue;
+            const auto [lo,hi]=mapped[i];
+            if(lo<0)
+            {
+                r.unsupported=true;r.tailStart=r.tailEnd=0;
+                out.warnings.insert("Uncorroborated consolidated sustain segment omitted");
+            }
+            else
+            {
+                r.loopStart=lo;r.loopEnd=hi;
+                out.warnings.insert("Consolidated attack and shared sustain segments mapped directly; splice needs auditory verification");
+            }
+        }
+    }
     // Only exact adjacent velocity stacks within one group, identical key ranges,
     // no RR/unsupported rule. Avoid inventing links between different groups.
     static void applyVelocityCrossfades(Document& out)

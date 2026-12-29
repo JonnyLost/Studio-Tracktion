@@ -124,6 +124,7 @@ struct Zone
     int loopStart = 0, loopEnd = 0, group = 0; // End is exclusive, group zero layers.
     int sequenceLength=0,sequencePosition=0; // Explicit positions can contain multiple simultaneous layers.
     int folder = 0, loopCrossfade = -1; // -1 preserves legacy 64-frame smoothing.
+    int splitStart=0, splitEnd=0; // optional physical continuation after exclusive attack end
     int fadeIn = 0, fadeOut = 0; // Velocity steps inside the zone range.
     ControllerFades controllerFades;
     int offsetController = -1, offsetDepth = 0, offsetDefault = 0; // Trigger-time linear MIDI CC or velocity 131, in frames.
@@ -273,6 +274,7 @@ private:
         std::uint64_t age = 0;
         bool down = false, oneShot = false, loop = false, muted = false;
         int end = 0, loopStart = 0, loopEnd = 0, blend = 0, folder = 0, previewFrames = 0;
+        int splitStart=0, splitEnd=0; // pending splice; cleared after transition
         double holdFrames = 0;
         double envelopeFrame = 0, shapedReleaseFrames = 0;
         float releaseStart = 0, pianoTailGain = 1;

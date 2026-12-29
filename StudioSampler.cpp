@@ -24,7 +24,7 @@ namespace
 {
 const Identifier presetState { "studioSamplerState" };
 constexpr auto documentTag = "STUDIO_SAMPLER";
-constexpr int version = 35;
+constexpr int version = 36;
 constexpr int previousZoneCapacity = 2048;
 constexpr int previousGroupCapacity = 128;
 
@@ -96,7 +96,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         [](const auto& c){return c.binding==DesignBinding::Effect;});
     const bool hasTypography=model.design.hasTypography();
     const bool hasSurfaceLayouts=model.design.hasSurfaceLayouts();
-    xml.setAttribute ("version", (expandedModulation||randomGates||silentTriggers||overlapGates||worldExpanded)?35:hasSurfaceLayouts?34:hasTypography?33:hasEffectControls?32:model.settings.modWheelDepthDb>0.f?31:hasControlAppearance?30:!model.design.empty()?29:fxRackSize(model.fxRack)>0?28:hasLayerMix?27:model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:(gateInitials||envelopeShape)?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
+    const bool splitSegments=std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.splitEnd!=0;});
+    xml.setAttribute ("version", splitSegments?36:(expandedModulation||randomGates||silentTriggers||overlapGates||worldExpanded)?35:hasSurfaceLayouts?34:hasTypography?33:hasEffectControls?32:model.settings.modWheelDepthDb>0.f?31:hasControlAppearance?30:!model.design.empty()?29:fxRackSize(model.fxRack)>0?28:hasLayerMix?27:model.hybrid.factoryId.isNotEmpty()?26:model.settings.velocityVolumeAmount!=100.f?25:instrumentEq?24:stackedFades?23:controllerFades?22:(gateInitials||envelopeShape)?21:releaseDecay?20:(expandedSequences||model.compactStreaming)?19:sourceOffsets?18:randomOffsets?17:model.settings.pedalMode==PedalMode::liveLayers?16:model.settings.pedalMode==PedalMode::piano?15:nl73?14:nl42?13:nl41?12:timbre?11:modulation?10:extended?9:expression?8:model.settings.pedalMode!=PedalMode::sustain?7:cc1?6:std::any_of(model.zones.begin(),model.zones.end(),[](const auto& e){return e.mapping.sfz.hold!=0||e.mapping.sfz.lowpassHz!=0;})?5:4);
     if (hasLayerMix)
     {
         xml.setAttribute("mixSamplesLevelDb", model.mix.samplesLevelDb);
@@ -290,6 +291,7 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         node.setAttribute ("loop", z.loop);
         node.setAttribute ("loopStart", z.loopStart);
         node.setAttribute ("loopEnd", z.loopEnd);
+        if(z.splitEnd){node.setAttribute("splitStart",z.splitStart);node.setAttribute("splitEnd",z.splitEnd);}
         node.setAttribute ("group", z.group);
         if(z.sequenceLength){node.setAttribute("sequenceLength",z.sequenceLength);node.setAttribute("sequencePosition",z.sequencePosition);}
         if(z.chokeGroup||z.offBy){
@@ -779,6 +781,14 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
         z.loop = child->getBoolAttribute ("loop");
         z.loopStart = child->getIntAttribute ("loopStart");
         z.loopEnd = child->getIntAttribute ("loopEnd");
+        if(child->hasAttribute("splitStart")||child->hasAttribute("splitEnd"))
+        {
+            const auto a=sfz::integer(child->getStringAttribute("splitStart").toStdString());
+            const auto b=sfz::integer(child->getStringAttribute("splitEnd").toStdString());
+            if(xml->getIntAttribute("version")<36||!a||!b||*a<0||*b<=*a)
+                return Result::fail("Invalid split recording continuation.");
+            z.splitStart=*a;z.splitEnd=*b;
+        }
         z.group = child->getIntAttribute ("group");
         if(z.group>(xml->getIntAttribute("version")>=19?maxSequences:previousSequenceCapacity))return Result::fail("Round-robin group exceeds preset schema capacity.");
         if(child->hasAttribute("sequenceLength")||child->hasAttribute("sequencePosition")){
@@ -1165,7 +1175,7 @@ Result readSample (const File& file, std::size_t budget, std::shared_ptr<const S
 
 bool primeZone (const Zone& z)
 {
-    if (! validStartRange(z)) return false;
+    if (! validStartRange(z) || (z.splitEnd && z.sample && !validLoop(z,z.sample->frameCount()))) return false;
     if (! z.sample || ! z.sample->stream) return true;
     auto& stream = *z.sample->stream;
     const auto pageFrames=stream.framesPerPage();
@@ -1175,7 +1185,7 @@ bool primeZone (const Zone& z)
             && (frame > z.sample->frameCount() - pageFrames - 1 || stream.prime (frame + pageFrames));
     };
     const auto boundary=static_cast<int>(z.sample->left.size());
-    return prime (z.start) && (! z.loop || (prime (z.loopStart)
+    return prime (z.start) && (!z.splitEnd || (prime(z.splitStart)&&stream.prime(z.end-1))) && (! z.loop || (prime (z.loopStart)
         && stream.prime (std::max (z.loopStart, z.loopEnd - 1))))
         && (requiredOffsetPreload(z)==0 || boundary>=z.sample->frameCount() || prime(boundary));
 }
@@ -2974,6 +2984,7 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         { ++omitted; warnings.insert(prefix+"empty intersection of group and zone ranges."); continue; }
         z.start=r.start; z.end=r.end;
         z.oneShot=r.oneShot; z.loop=r.loop; z.loopStart=r.loopStart; z.loopEnd=r.loopEnd;
+        z.splitStart=r.tailStart; z.splitEnd=r.tailEnd;
         z.loopCrossfade=0;
         z.sfz.enabled=true; z.sfz.sustainLoop=r.releaseTail; z.sfz.keyTrack=r.pitch?100:0;
         z.sfz.attack=converted.settings.attack; z.sfz.decay=converted.settings.decay;
@@ -3769,6 +3780,9 @@ Result Plugin::editZones (const std::vector<std::pair<int, Zone>>& edits)
     {
         if (! isPositiveAndBelow (i, static_cast<int> (next.zones.size())) || ! validMapping (z)) return Result::fail ("Invalid note or velocity boundaries.");
         auto& entry = next.zones[static_cast<std::size_t> (i)];
+        if(entry.mapping.splitEnd&&(z.start!=entry.mapping.start||z.end!=entry.mapping.end||
+           z.loopStart!=entry.mapping.loopStart||z.loopEnd!=entry.mapping.loopEnd||z.splitStart!=entry.mapping.splitStart||z.splitEnd!=entry.mapping.splitEnd))
+            return Result::fail("Split recording boundaries are read-only; reimport the source definition.");
         if (z.sample != entry.mapping.sample || z.start < 0 || z.end < 0 || (z.end && z.end <= z.start)
             || z.loopStart < 0 || z.loopEnd < z.loopStart
             || (z.sample && (z.start >= z.sample->frameCount() || z.end > z.sample->frameCount()))
@@ -3793,6 +3807,8 @@ void Plugin::editZone (int index, const Zone& z)
     if (! isPositiveAndBelow (index, static_cast<int> (model.zones.size())) || ! validMapping (z)) return;
     auto next = model;
     auto& entry = next.zones[static_cast<std::size_t> (index)];
+    if(entry.mapping.splitEnd&&(z.start!=entry.mapping.start||z.end!=entry.mapping.end||
+       z.loopStart!=entry.mapping.loopStart||z.loopEnd!=entry.mapping.loopEnd||z.splitStart!=entry.mapping.splitStart||z.splitEnd!=entry.mapping.splitEnd))return;
     if (z.start < 0 || (z.end && z.end <= z.start) || (z.sample && (z.start >= z.sample->frameCount() || z.end > z.sample->frameCount()))) return;
     if (z.sample != entry.mapping.sample || z.loopStart < 0 || z.loopEnd < z.loopStart) return;
     if (z.loop && z.sample && ! validLoop (z, z.sample->frameCount())

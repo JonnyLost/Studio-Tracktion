@@ -109,6 +109,29 @@ inline Bytes makeAppleCombined(bool mixed=false,bool collision=false,bool duplic
         block(out,4,0,"Parameters",params,false,false);
         return out;
 }
+inline Bytes makeAppleSplit(bool invalid=false)
+{
+    Bytes out;
+    block(out,0,-1,"Split fixture",Bytes(40),false,false);
+    number(out,12,64,false);
+    for(int i=0;i<2;++i)
+    {
+        auto z=zone(0,0,false);
+        z[0]=0;z[33]=1;z[34]=0;z[80]=0;
+        z[9]=i?64:1;z[10]=i?127:63;
+        const int delta=i?34464:0;
+        number(z,12,65536+delta,false);number(z,16,66536+delta,false);
+        number(z,20,69000+delta,false);number(z,24,69500+delta,false);
+        number(z,116,68000,false);number(z,120,invalid&&i?200000:70000,false);
+        block(out,1,i,"Attack",z,false,false);
+    }
+    auto g=group(false);g[88]=0;g[89]=127;
+    block(out,2,42,"Piano",g,false,false);
+    auto start=out.size();
+    block(out,3,0,"Long C4.wav",sample(false),false,false);
+    number(out,start+12,0x00020000,false);
+    return out;
+}
 inline void write(const std::filesystem::path& path,const Bytes& data)
 {
     std::ofstream stream(path,std::ios::binary);

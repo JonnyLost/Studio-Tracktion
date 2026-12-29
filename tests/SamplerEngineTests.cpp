@@ -967,5 +967,23 @@ int main()
         h.on(61);require(std::abs(h.render(64).back())<1.e-6f,"standalone choke remains silent");
         choke.chokeGroup=0;require(!validMapping(choke),"silent trigger must have a choke identity");
     }
+    {
+        for(bool backward:{false,true})
+        {
+            Harness h;Zone z;z.sample=tone(.99f);auto mutableSample=tone(.99f);
+            z.start=1000;z.end=1100;z.splitStart=backward?100:2000;z.splitEnd=z.splitStart+200;
+            z.loop=true;z.loopStart=z.splitStart+100;z.loopEnd=z.splitStart+180;z.loopCrossfade=0;
+            std::fill(mutableSample->left.begin()+z.start,mutableSample->left.begin()+z.end,.25f);
+            std::fill(mutableSample->left.begin()+z.splitStart,mutableSample->left.begin()+z.splitEnd,.5f);
+            z.sample=mutableSample;
+            require(validMapping(z)&&validLoop(z,z.sample->frameCount()),"EXS4 valid disjoint segment");
+            h.bank.zones={z};h.use();h.on();
+            const auto out=h.render(350);
+            require(std::abs(out[90]-.25f)<1.e-6f&&std::abs(out[110]-.5f)<1.e-6f&&std::abs(out[349]-.5f)<1.e-6f,"EXS4 attack and shared-tail loop playback");
+            auto bad=z;bad.splitStart=z.start;require(!validMapping(bad),"EXS4 overlapping segment rejected");
+            bad=z;bad.splitEnd=25000;require(!validMapping(bad),"EXS4 out of range tail rejected");
+            bad=z;bad.loopStart=z.splitStart-1;require(!validMapping(bad),"EXS4 invalid tail loop rejected");
+        }
+    }
     std::cout << "Sampler playback, expression, mapping and offline render passed.\n";
 }

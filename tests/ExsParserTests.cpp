@@ -81,6 +81,11 @@ int main()
     assert(advanced.regions[1].soft==57&&advanced.regions[1].hard==100);
     assert(advanced.regions[0].fadeOutLow==57&&advanced.regions[0].fadeOutHigh==72);
     assert(advanced.regions[1].fadeInLow==57&&advanced.regions[1].fadeInHigh==72);
+    const auto split=Parser::parse(fixtures::makeAppleSplit());
+    assert(split.regions.size()==2);
+    for(const auto& r:split.regions)
+        assert(!r.unsupported&&r.loop&&r.tailStart==68000&&r.tailEnd==70000&&r.loopStart==69000&&r.loopEnd==69500);
+    assert(Parser::parse(fixtures::makeAppleSplit(true)).regions[1].unsupported);
     std::puts("EXS: little/big endian, extended blocks, legacy/long names, groups, loops, bounds and malformed links passed.");
 }
 

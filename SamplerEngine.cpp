@@ -333,6 +333,16 @@ float shapedLevel (float start, float end, double progress, float shape) noexcep
 }
 }
 
+// Optional physical continuation must be wholly disjoint from the attack.
+static bool validSplit(const Zone& z,int frames) noexcept
+{
+    if(z.splitStart==0&&z.splitEnd==0)return true;
+    return z.loop&&!z.oneShot&&z.start>=0&&z.end>z.start&&z.end<=frames
+        &&z.splitStart>=0&&z.splitEnd>z.splitStart&&z.splitEnd<=frames
+        &&(z.splitStart>=z.end||z.splitEnd<=z.start)
+        &&z.loopStart>=z.splitStart&&z.loopEnd<=z.splitEnd&&std::int64_t(z.loopEnd)-z.loopStart>=2
+        &&z.offsetController<0&&z.randomOffsetDepth==0&&z.sourceOffsetDepth==0;
+}
 bool validMapping (const Zone& z) noexcept
 {
     const auto shapeValid = [] (float x) { return std::isfinite (x) && std::abs (x) <= 25.f; };
@@ -342,7 +352,7 @@ bool validMapping (const Zone& z) noexcept
     if (! shapeValid (z.sfz.shape.attack) || ! shapeValid (z.sfz.shape.decay)
         || ! shapeValid (z.sfz.shape.release) || (! z.sfz.enabled && z.sfz.shape.active())) return false;
     if(!std::all_of(z.sfz.releaseDecay.begin(),z.sfz.releaseDecay.end(),[](float v){return std::isfinite(v)&&v>=0&&v<=200;}))return false;
-    return validStartRange(z) && z.root >= 0 && z.root <= 127 && z.low >= 0 && z.low <= z.high && z.high <= 127
+    return validSplit(z,z.sample?z.sample->frameCount():std::numeric_limits<int>::max()) && validStartRange(z) && z.root >= 0 && z.root <= 127 && z.low >= 0 && z.low <= z.high && z.high <= 127
         && z.soft >= 1 && z.soft <= z.hard && z.hard <= 127 && z.group >= 0 && z.group <= maxSequences
         && ((z.sequenceLength==0&&z.sequencePosition==0)||(z.group>0&&z.sequenceLength>=2&&z.sequenceLength<=100&&z.sequencePosition>=1&&z.sequencePosition<=z.sequenceLength))
         && z.folder >= 0 && z.folder < maxGroups && z.loopCrossfade >= -1 && z.loopCrossfade <= 1000000
@@ -371,6 +381,7 @@ bool validMapping (const Zone& z) noexcept
 
 bool validLoop (const Zone& z, int frames) noexcept
 {
+    if(z.splitStart||z.splitEnd)return validSplit(z,frames);
     return z.start>=0 && z.start<z.loopEnd && z.loopStart >= 0 && z.loopEnd >= 2 && z.loopEnd <= (z.end > 0 ? std::min (z.end, frames) : frames) && z.loopStart <= z.loopEnd - 2;
 }
 
@@ -525,7 +536,7 @@ void Engine::release (Voice& voice) noexcept
         // Turning off a blended sustain loop can abruptly replace the
         // blended waveform with the unblended recording. Bridge that
         // discontinuity, then continue the original physical tail.
-        if(voice.orchestral&&voice.blend>0&&voice.position>=voice.loopEnd-voice.blend){
+        if(voice.orchestral&&!voice.splitEnd&&voice.blend>0&&voice.position>=voice.loopEnd-voice.blend){
             voice.exitL=voice.lastOutputL;voice.exitR=voice.lastOutputR;
             voice.exitTotal=voice.exitFrames=std::max(1,int(outputRate*.003));
         }
@@ -535,7 +546,7 @@ void Engine::release (Voice& voice) noexcept
 
 void Engine::trigger (const Zone& zone, int source, int channel, int note, int velocity, bool releasing, int firstOverride, int endOverride, bool direct, bool legato, float inheritedReleaseGain, bool liveLayerStart, double releaseAge) noexcept
 {
-    if (! zone.sample || !validStartRange(zone) || zone.sample->frameCount() < 2 || zone.start < 0 || zone.start >= zone.sample->frameCount()
+    if (! zone.sample || !validSplit(zone,zone.sample->frameCount()) || !validStartRange(zone) || zone.sample->frameCount() < 2 || zone.start < 0 || zone.start >= zone.sample->frameCount()
         || zone.end < 0 || (zone.end && (zone.end <= zone.start || zone.end > zone.sample->frameCount()))) return;
     if (zone.sfz.pianoReleaseSample && settings.pianoReleaseVolume < 1.f) return;
     // The choke prepass already released matching voices. A silent event
@@ -609,6 +620,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     }
     voice->position = startFrame;
     voice->end = zone.end > 0 ? std::clamp (zone.end, zone.start + 1, frames) : frames;
+    voice->splitStart=zone.splitStart;voice->splitEnd=zone.splitEnd;
     voice->channel = channel;
     voice->note = note;
     voice->source = source;
@@ -704,7 +716,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     // Manual legato is an attack approximation, not a sustain latch or
     // monophonic choke. Limit the offset to the actual playable range and
     // avoid skipping across a loop boundary; retain a short anti-click ramp.
-    if(legato && zone.offsetController < 0 && !zone.sourceOffsetDepth && !voice->authoredLegato && !releasing && !voice->oneShot && voice->sfz.enabled){
+    if(legato && !zone.splitEnd && zone.offsetController < 0 && !zone.sourceOffsetDepth && !voice->authoredLegato && !releasing && !voice->oneShot && voice->sfz.enabled){
         auto limit=voice->loop?std::min(voice->end,voice->loopEnd):voice->end;
         if(zone.randomOffsetDepth && zone.sample->stream)
             limit=std::min(limit,static_cast<int>(zone.sample->left.size()));
@@ -717,7 +729,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
         voice->sfz.attack=std::max(.005f,voice->sfz.attack);
     }
     if (firstOverride >= 0 && endOverride > firstOverride && endOverride <= frames)
-    { voice->position = firstOverride; voice->end = endOverride; voice->loop = false; voice->oneShot = true; }
+    { voice->position = firstOverride; voice->end = endOverride; voice->loop = false; voice->oneShot = true; voice->splitStart=voice->splitEnd=0; }
     if(liveLayerStart){
         // Existing output transition ramp fades the newly opened layer
         // in from silence without changing its programmed envelope.
@@ -1148,7 +1160,7 @@ void Engine::renderDry (float* left, float* right, int frames, bool offline) noe
             modTarget[m]=modulationValue(r,v,channel);
             modSlew[m]=r.smoothMs>0?float(1-std::exp(-1.0/(r.smoothMs*.001*outputRate))):1.f;
         }
-        const int length = v.end;
+        int length = v.end;
         const int blend = v.blend;
         auto phase = basePhase;
         auto* stream = v.sample->stream.get();
@@ -1171,10 +1183,17 @@ void Engine::renderDry (float* left, float* right, int frames, bool offline) noe
             // horizon. Eagerly fetching two pages for every distinct
             // cursor can evict pages still needed by overlapping notes.
             const auto nextPage = (std::int64_t (position) / pageFrames + 1) * pageFrames;
-            const int sequentialEnd = v.loop ? v.loopEnd : v.end;
+            const int sequentialEnd = v.loop&&!v.splitEnd ? v.loopEnd : v.end;
             for (auto page = nextPage; page < sequentialEnd && page < nextPage + 2 * pageFrames; page += pageFrames)
                 requestAhead (static_cast<int> (page), static_cast<int> (page - position));
-            if (v.loop)
+            if(v.splitEnd)
+            {
+                const int distance=std::max(0,v.end-position);
+                requestAhead(v.splitStart,distance);
+                const auto tailPage=(std::int64_t(v.splitStart)/pageFrames+1)*pageFrames;
+                if(tailPage<v.splitEnd)requestAhead(int(tailPage),distance+tailPage-v.splitStart);
+            }
+            else if (v.loop)
             {
                 const int distance = std::max (0, v.loopEnd - blend - position);
                 const int head = v.loopStart + std::max (0, position - (v.loopEnd - blend));
@@ -1240,12 +1259,13 @@ void Engine::renderDry (float* left, float* right, int frames, bool offline) noe
             }
 
             const int first = static_cast<int> (v.position);
-            const int next = v.loop && first + 1 == v.loopEnd && blend == 0 ? v.loopStart : std::min (first + 1, length - 1);
+            const int next = v.splitEnd && first+1==length ? v.splitStart
+                : v.loop && !v.splitEnd && first + 1 == v.loopEnd && blend == 0 ? v.loopStart : std::min (first + 1, length - 1);
             const auto fraction = static_cast<float> (v.position - first);
             const auto input = [&] (const std::vector<float>& samples)
             {
                 const float x = interpolate (samples, first, next, fraction);
-                if (! v.loop || blend <= 0 || first < v.loopEnd - blend) return x;
+                if (! v.loop || v.splitEnd || blend <= 0 || first < v.loopEnd - blend) return x;
                 const int head = v.loopStart + first - (v.loopEnd - blend);
                 const auto y = interpolate (samples, head, head + 1, fraction);
                 return std::lerp (x, y, (static_cast<float> (first - (v.loopEnd - blend)) + fraction) / static_cast<float> (blend));
@@ -1276,7 +1296,7 @@ void Engine::renderDry (float* left, float* right, int frames, bool offline) noe
                 advance*=pitchRatio(std::clamp(pitch,-9600.f,9600.f)*.01);
                 modGain=amp*amplitude(std::clamp(db,-60.f,24.f));
             }
-            const auto endFade = v.loop ? 1.0 : std::min (1.0, (length - v.position) / (32 * advance));
+            const auto endFade = v.loop || v.splitEnd ? 1.0 : std::min (1.0, (length - v.position) / (32 * advance));
             if(dynamicGain)v.controllerGain+=gainSlew*(targetGain-v.controllerGain);
             if (authoredFade) v.controllerFadeGain += crossfadeSlew * (fadeTarget - v.controllerFadeGain);
             if (v.pianoTailGain != tailGain)
@@ -1304,7 +1324,7 @@ void Engine::renderDry (float* left, float* right, int frames, bool offline) noe
                 };
                 float x = 0, y = 0;
                 bool ready = pair (first, next, mainCursor, nextCursor, x, y);
-                if (v.loop && blend > 0 && first >= v.loopEnd - blend)
+                if (v.loop && !v.splitEnd && blend > 0 && first >= v.loopEnd - blend)
                 {
                     const int head = v.loopStart + first - (v.loopEnd - blend);
                     float hl = 0, hr = 0;
@@ -1344,7 +1364,13 @@ void Engine::renderDry (float* left, float* right, int frames, bool offline) noe
             if (right != nullptr) right[i] += r;
 
             v.position += advance;
-            if (v.loop && v.position >= v.loopEnd)
+            if(v.splitEnd && v.position>=v.end)
+            {
+                v.position=v.splitStart+(v.position-v.end);
+                length=v.end=v.splitEnd;
+                v.splitStart=v.splitEnd=0;
+            }
+            if (v.loop && !v.splitEnd && v.position >= v.loopEnd)
             {
                 const auto firstFrame = v.loopStart + blend;
                 v.position = firstFrame + std::fmod (v.position - v.loopEnd, v.loopEnd - firstFrame);

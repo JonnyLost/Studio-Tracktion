@@ -432,6 +432,19 @@ Result verifyExsImport (const File& directory, Plugin& sampler, WavAudioFormat& 
         ||sampler.instrument().zones[0].mapping.sfz.fadeOutHigh!=72
         ||!sampler.instrument().groups[1].playback.releaseKey)
         return Result::fail("EXS3 native advanced mapping persistence");
+    const auto splitFile=definitions.getChildFile("Consolidated fixture.exs");
+    try { studio::exs::fixtures::write(std::filesystem::u8path(splitFile.getFullPathName().toStdString()),studio::exs::fixtures::makeAppleSplit()); }
+    catch(...) { return Result::fail("write consolidated EXS fixture"); }
+    Instrument split;
+    if(auto r=Plugin::prepareExs(splitFile,media,{},split,report);r.failed())return r;
+    if(split.zones.size()!=2||split.zones[1].mapping.splitStart!=68000||split.zones[1].mapping.loopStart!=69000)
+        return Result::fail("EXS4 consolidated sustain translation");
+    sampler.commitImport(split);
+    const auto splitPreset=definitions.getChildFile("Consolidated.studiosampler");
+    if(sampler.savePreset(splitPreset).failed()||sampler.loadPreset(splitPreset).failed()
+       ||sampler.instrument().zones.size()!=2||sampler.instrument().zones[1].mapping.splitEnd!=70000
+       ||sampler.instrument().zones[1].mapping.loopEnd!=69500)
+        return Result::fail("EXS4 native split segment persistence");
     sampler.commitImport({},false);
     // Move the WAV below a chosen root, then add another copy. The importer
     // must resolve unique names but never arbitrarily choose a duplicate.

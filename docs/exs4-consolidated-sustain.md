@@ -1,0 +1,10 @@
+# EXS4 — consolidated piano sustain segments
+
+Based on accepted EXS3. Some local Apple piano definitions contain several physically separate attack recordings sharing one sustain segment in the same source. The importer recognizes this layout only when a matching source/root/segment anchor independently corroborates the physical loop displacement, attack size and sample bounds. Ambiguous or incompatible tails remain excluded. The source recording's metadata must match before playback.
+
+Native preset schema 36 is emitted only for split mappings. The renderer reads the original attack then jumps into the physical shared sustain segment, looping within that segment. It interpolates at the boundary, prefetches the relevant stream pages, and does not copy or rewrite the source. Split mappings reject overlapping/out-of-range segments or incompatible start-offset programming. Normal presets retain their existing schema and playback path. Generic sample-boundary edits of split regions are deliberately locked until a split-aware editor is available.
+
+## Verification
+Read-only local audit: 60 definitions and 7,851 zones parsed; 3,752 zones unflagged (EXS3: 3,257), 43 definitions fully unflagged (EXS3: 41), two partial, 15 entirely flagged. 495 previously flagged consolidated Steinway piano zones resolved. These are parser counts, not evidence of acoustic fidelity. Seven loop offsets differ slightly from the matching anchor but remain within the corroborated tail; source-authored loop length and displaced start are kept.
+
+Synthetic parser and native playback tests cover disjoint forward/backward segments, normalized loop positions, invalid bounds and ambiguity safeguards; native integration tests cover original-file import and save/reopen. Actual piano playback, seamless transition, velocity layers and pedal behavior require user listening tests with locally installed recordings. More complex guitar/percussion conditions and remaining modulation mappings are not inferred. No commercial recordings or definitions are included in this commit.
