@@ -501,10 +501,26 @@ Result verifyExsImport (const File& directory, Plugin& sampler, WavAudioFormat& 
             || ! batch.report.loadFileAsString().contains ("1 omitted"))
             return Result::fail ("EXS6 complete-only nested conversion and report: " + batch.report.loadFileAsString());
         Instrument model;
-        if (Plugin::preparePreset (second, {}, model).failed() || model.zones.size() != 2
-            || model.zones.front().file != sample || model.zones[1].mapping.splitStart != 68000
-            || sample.getSize() != originalSize || sample.getLastModificationTime() != originalTime)
-            return Result::fail ("EXS6 preserved source and split mapping");
+        if (auto r = Plugin::preparePreset (second, {}, model); r.failed())
+            return Result::fail ("EXS6 reopen batch preset: " + r.getErrorMessage());
+        if (model.zones.size() != 2 || model.zones[1].mapping.splitStart != 68000)
+            return Result::fail ("EXS6 preserved split mapping");
+        // The batch importer canonicalizes recording roots; on macOS the
+        // test's /var/folders path may resolve to /private/var/folders.
+        // Require the very same file, not merely the same path spelling.
+        for (const auto& zone : model.zones)
+        {
+            std::error_code ec;
+            if (! std::filesystem::equivalent (
+                    std::filesystem::u8path (zone.file.getFullPathName().toStdString()),
+                    std::filesystem::u8path (sample.getFullPathName().toStdString()), ec) || ec)
+                return Result::fail ("EXS6 original recording identity: " + zone.file.getFullPathName()
+                    + " != " + sample.getFullPathName());
+            if (! zone.mapping.sample || zone.problem.isNotEmpty())
+                return Result::fail ("EXS6 reopened zone unplayable: " + zone.problem);
+        }
+        if (sample.getSize() != originalSize || sample.getLastModificationTime() != originalTime)
+            return Result::fail ("EXS6 original recording modified");
         if (auto r = importExsLibrary (defs, media, catalog, progress, batch); r.failed()) return r;
         if (batch.installed != 0 || batch.reused != 2 || batch.blocked != 1)
             return Result::fail ("EXS6 idempotent batch: " + batch.report.loadFileAsString());
