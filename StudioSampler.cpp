@@ -2974,6 +2974,7 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         const auto prefix="Region "+std::to_string(n+1)+": ";
         exs::Group g;
         if (r.group>=0) g=source.groups.at(r.group);
+        else if(source.ungroupedSelector>=0){g.nativeSelector=source.ungroupedSelector;g.name="Chord bank";}
         if (r.unsupported || g.unsupported || r.source<0)
         { ++omitted; warnings.insert(prefix+"unsupported playback rule or empty zone omitted."); continue; }
         SampleZone entry;
@@ -3014,7 +3015,17 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
             if(converted.groups.size()>=maxGroups) return Result::fail("EXS exceeds Studio's articulation-group limit.");
             const int id=static_cast<int>(converted.groups.size());
             Group playback; playback.id=id; playback.mute=g.mute; playback.releaseTrigger=g.release;playback.releaseKey=g.release;
-            if(g.condition==1){playback.trigger=GroupTrigger::keyswitch;playback.key=g.key;playback.switchDefault=-1;}
+            if(g.nativeSelector>=0)
+            {
+                playback.trigger=GroupTrigger::controller;playback.controller=20;
+                playback.ccLow=g.nativeSelector*9;playback.ccHigh=g.nativeSelector==13?127:playback.ccLow+8;playback.ccInitial=0;
+                if(g.extendedRule==3)
+                {
+                    playback.extraCc[0]={g.controller,g.ccLow,g.ccHigh,0};
+                    playback.extraCcCount=1;
+                }
+            }
+            else if(g.condition==1){playback.trigger=GroupTrigger::keyswitch;playback.key=g.key;playback.switchDefault=-1;}
             else if(g.condition==3){playback.trigger=GroupTrigger::controller;playback.controller=g.controller;playback.ccLow=g.ccLow;playback.ccHigh=g.ccHigh;}
             else if(g.condition==5)playback.channel=g.channel;
             else if(g.condition==6 && !source.articulationSwitches.empty())

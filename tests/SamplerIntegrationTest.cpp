@@ -445,6 +445,29 @@ Result verifyExsImport (const File& directory, Plugin& sampler, WavAudioFormat& 
        ||sampler.instrument().zones.size()!=2||sampler.instrument().zones[1].mapping.splitEnd!=70000
        ||sampler.instrument().zones[1].mapping.loopEnd!=69500)
         return Result::fail("EXS4 native split segment persistence");
+    for(int profile=0;profile<3;++profile)
+    {
+        const auto file=definitions.getChildFile("Performance "+String(profile)+".exs");
+        try { studio::exs::fixtures::write(std::filesystem::u8path(file.getFullPathName().toStdString()),studio::exs::fixtures::makeApplePerformance(profile)); }
+        catch(...) { return Result::fail("write EXS5 performance fixture"); }
+        Instrument perf;
+        if(auto r=Plugin::prepareExs(file,media,{},perf,report);r.failed())return r;
+        const auto check=[&](const Instrument& model)
+        {
+            if(profile==0)return model.zones.size()==9&&model.zones[0].mapping.low==69&&model.zones[8].mapping.high==77;
+            if(profile==1)return model.zones.size()==21&&model.groups.size()==21
+                &&model.groups[0].playback.controller==20&&model.groups[0].playback.ccHigh==8
+                &&model.groups[1].playback.extraCcCount==1&&model.groups[1].playback.extraCc[0].low==80
+                &&model.groups[20].playback.ccLow==117&&model.groups[20].playback.ccHigh==127;
+            return model.zones.size()==8&&model.groups.size()==8&&model.groups[0].playback.trigger==GroupTrigger::normal
+                &&model.groups[1].playback.controller==4&&model.groups[7].playback.ccHigh==127;
+        };
+        if(!check(perf))return Result::fail("EXS5 native performance mappings");
+        sampler.commitImport(perf);
+        const auto preset=definitions.getChildFile("Performance "+String(profile)+".studiosampler");
+        if(sampler.savePreset(preset).failed()||sampler.loadPreset(preset).failed()||!check(sampler.instrument()))
+            return Result::fail("EXS5 native performance persistence");
+    }
     sampler.commitImport({},false);
     // Move the WAV below a chosen root, then add another copy. The importer
     // must resolve unique names but never arbitrarily choose a duplicate.

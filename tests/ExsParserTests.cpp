@@ -86,6 +86,23 @@ int main()
     for(const auto& r:split.regions)
         assert(!r.unsupported&&r.loop&&r.tailStart==68000&&r.tailEnd==70000&&r.loopStart==69000&&r.loopEnd==69500);
     assert(Parser::parse(fixtures::makeAppleSplit(true)).regions[1].unsupported);
+    const auto percussion=Parser::parse(fixtures::makeApplePerformance(0));
+    assert(percussion.regions.size()==9);
+    for(int i=0;i<9;++i)
+    {
+        assert(!percussion.groups.at(i).unsupported&&percussion.groups.at(i).condition==0);
+        assert(percussion.regions[i].low==69+i&&percussion.regions[i].high==69+i&&!percussion.regions[i].pitch);
+    }
+    assert(Parser::parse(fixtures::makeApplePerformance(0,true)).groups.at(0).unsupported);
+    const auto guitar=Parser::parse(fixtures::makeApplePerformance(1));
+    assert(guitar.ungroupedSelector==13&&guitar.groups.at(0).nativeSelector==0&&guitar.groups.at(1).ccLow==80);
+    assert(guitar.groups.at(14).nativeSelector==7&&guitar.groups.at(19).nativeSelector==12);
+    assert(Parser::parse(fixtures::makeApplePerformance(1,true)).groups.at(0).unsupported);
+    const auto hat=Parser::parse(fixtures::makeApplePerformance(2));
+    assert(hat.groups.at(0).condition==0);
+    assert(hat.groups.at(1).condition==3&&hat.groups.at(1).controller==4&&hat.groups.at(1).ccLow==0);
+    assert(hat.groups.at(7).condition==3&&hat.groups.at(7).ccHigh==127);
+    assert(Parser::parse(fixtures::makeApplePerformance(2,true)).groups.at(1).unsupported);
     std::puts("EXS: little/big endian, extended blocks, legacy/long names, groups, loops, bounds and malformed links passed.");
 }
 

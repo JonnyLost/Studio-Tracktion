@@ -27,6 +27,9 @@ struct Group
     int volume=0, pan=0, soft=1, hard=127, low=0, high=127;
     int condition=0, key=0, controller=0, ccLow=0, ccHigh=127, channel=0, sequence=-1, articulationId=0;
     int polyphony=0;
+    int extendedRule=-1, nativeSelector=-1, nativePercussionNote=-1;
+    bool extendedOnly=false; // No other unresolved group condition was found.
+
     std::array<int,4> envelopeOffset{}; // attack/decay/release milliseconds, sustain percentage points
     bool mute=false, release=false, unsupported=false;
 };
@@ -54,7 +57,7 @@ struct Document
     std::vector<Region> regions;
     std::set<std::string> warnings;
     Amplitude amplitude;
-    int velocityCrossfade=0;
+    int velocityCrossfade=0, ungroupedSelector=-1;
     std::map<int,int> articulationSwitches; // Source articulation ID -> assigned native MIDI note.
 };
 class Parser
@@ -181,6 +184,9 @@ public:
                 }
                 if(appleFactory && (g.condition==5 || (body.size()>92 && body[92]!=0)))
                 {
+                    g.extendedRule=body.size()>92?body[92]:-1;
+                    g.extendedOnly=!g.unsupported&&g.condition==5&&body.size()>92&&
+                        std::all_of(body.begin()+93,body.end(),[](unsigned char v){return v==0;});
                     g.unsupported=true;
                     out.warnings.insert("Apple extended or combined group condition unresolved; affected regions omitted");
                 }
@@ -237,6 +243,8 @@ public:
         if(appleFactory)
         {
             resolveSplitTails(out);
+            resolvePerformanceProfiles(out);
+            resolveHiHatProfile(out);
             assignArticulations(out);
             if(out.amplitude.envelopeKnown)
             {
@@ -252,6 +260,192 @@ public:
         return out;
     }
 private:
+    // Do not interpret the factory selector byte as a MIDI channel. The
+    // corroborated extended profiles use selector / articulation pairs.
+    // Expose these via ordinary Studio MIDI rather than emulate the source
+    // performance engine. No original recording data is changed.
+    static void resolvePerformanceProfiles(Document& out)
+    {
+        std::map<int,std::vector<Region*>> referenced;
+        std::vector<Region*> ungrouped;
+        for(auto& r:out.regions)
+        {
+            if(r.source<0)return;
+            if(r.group<0)ungrouped.push_back(&r);
+            else referenced[r.group].push_back(&r);
+        }
+        if(referenced.empty())return;
+        const auto eligible=[&](int id){const auto& g=out.groups.at(id);return g.extendedOnly&&!g.mute&&!g.release;};
+        if(!std::all_of(referenced.begin(),referenced.end(),[&](const auto& e){return eligible(e.first);}))return;
+        const auto clearWarning=[&]{
+            // Unreferenced groups do not contribute playback.
+            out.warnings.erase("Apple extended or combined group condition unresolved; affected regions omitted");
+        };
+
+        // Percussion: complete three-tempo matrix per articulation, with
+        // unpitched one-shot zones and an exact 1..127 velocity partition.
+        // Assign consecutive trigger notes; original note remains the
+        // middle-tempo variant of the first articulation.
+        std::map<std::pair<int,int>,int> matrix;
+        std::map<int,int> tempos;
+        int original=-1;
+        bool percussion=ungrouped.empty();
+        for(const auto& [id,regions]:referenced)
+        {
+            const auto& g=out.groups.at(id);
+            if(g.extendedRule!=6||g.channel<0||g.channel>2||g.articulationId<1||g.articulationId>4||
+               g.controller!=0||g.ccLow!=0||g.ccHigh!=0||g.low!=0||g.high!=127||g.soft!=1||g.hard!=127||
+               !matrix.emplace(std::pair{g.articulationId,g.channel},id).second){percussion=false;break;}
+            const auto t=g.name.rfind(" tempo");
+            if(t==std::string::npos||t+6>=g.name.size()||g.name.back()!=':'){percussion=false;break;}
+            const auto digits=g.name.substr(t+6,g.name.size()-t-7);
+            if(digits.empty()||digits.size()>3||!std::all_of(digits.begin(),digits.end(),[](char c){return c>='0'&&c<='9';})){percussion=false;break;}
+            const int bpm=std::stoi(digits);
+            if(bpm<20||bpm>300){percussion=false;break;}
+            if(auto [it,newTempo]=tempos.emplace(g.channel,bpm);!newTempo&&it->second!=bpm){percussion=false;break;}
+            std::array<int,128> coverage{};
+            for(const auto* r:regions)
+            {
+                if(original<0)original=r->low;
+                if(r->unsupported||r->pitch||!r->oneShot||r->loop||r->low!=original||r->high!=original||r->root!=original)
+                {percussion=false;break;}
+                for(int v=r->soft;v<=r->hard;++v)++coverage[static_cast<std::size_t>(v)];
+            }
+            if(!percussion||!std::all_of(coverage.begin()+1,coverage.end(),[](int v){return v==1;})){percussion=false;break;}
+        }
+        if(percussion&&tempos.size()==3&&tempos.at(0)<tempos.at(1)&&tempos.at(1)<tempos.at(2)&&
+           (matrix.size()==9||matrix.size()==12)&&original>=1&&original+int(matrix.size())-2<=127)
+        {
+            const int articulations=int(matrix.size()/3);
+            for(int a=1;a<=articulations;++a)for(int v=0;v<3;++v)
+                if(!matrix.count({a,v}))return;
+            for(const auto& [pair,id]:matrix)
+            {
+                auto& g=out.groups.at(id);
+                g.nativePercussionNote=original-1+(pair.first-1)*3+pair.second;
+                g.condition=0;g.unsupported=false;
+                for(auto* r:referenced.at(id))r->low=r->high=g.nativePercussionNote;
+                out.warnings.insert("MIDI note "+std::to_string(g.nativePercussionNote)+" -> "+g.name);
+            }
+            clearWarning();
+            out.warnings.insert("Percussion tempo/stroke variants mapped to separate MIDI notes; automatic performance and tempo switching not reproduced");
+            return;
+        }
+
+        // Guitar: seven main/mute selector cohorts, six independent tap
+        // cohorts, optional unconditioned chord zones. CC20 picks a cohort;
+        // original CC1 range is an independent, note-on-only condition.
+        std::array<std::array<int,2>,7> pairs{};
+        std::array<bool,6> taps{};
+        bool guitar=true;
+        for(const auto& [id,regions]:referenced)
+        {
+            const auto& g=out.groups.at(id);
+            if(g.articulationId!=1||g.channel<0||g.channel>12||
+               (g.extendedRule!=0&&g.extendedRule!=3)){guitar=false;break;}
+            if(g.extendedRule==3)
+            {
+                if(g.channel>6||g.controller!=1||
+                   !((g.ccLow==0&&g.ccHigh==79)||(g.ccLow==80&&g.ccHigh==127))){guitar=false;break;}
+                ++pairs[static_cast<std::size_t>(g.channel)][g.ccLow==80?1:0];
+            }
+            else if(g.channel>=7)
+            {
+                if(g.controller!=1||g.ccLow!=0||g.ccHigh!=60){guitar=false;break;}
+                taps[static_cast<std::size_t>(g.channel-7)]=true;
+            }
+            else if(g.channel!=0||g.controller!=0||g.ccLow!=0||g.ccHigh!=0){guitar=false;break;}
+            for(const auto* r:regions)if(!r->pitch||r->oneShot){guitar=false;break;}
+            if(!guitar)break;
+        }
+        if(!guitar||!std::all_of(pairs.begin(),pairs.end(),[](const auto& p){return p[0]==1&&p[1]==1;})||
+           !std::all_of(taps.begin(),taps.end(),[](bool v){return v;}))return;
+        // A chord or split tap subgroup must not unintentionally double an
+        // existing cohort. Only compare effective key ranges across groups.
+        std::array<std::array<int,128>,13> regular{},unconditional{};
+        for(const auto& [id,regions]:referenced)
+        {
+            const auto& g=out.groups.at(id);
+            std::array<bool,128> keys{};
+            for(const auto* r:regions)
+                for(int k=std::max(r->low,g.low);k<=std::min(r->high,g.high);++k)keys[static_cast<std::size_t>(k)]=true;
+            auto& mask=g.extendedRule==3?regular[static_cast<std::size_t>(g.channel)]:unconditional[static_cast<std::size_t>(g.channel)];
+            for(int k=0;k<128;++k)if(keys[static_cast<std::size_t>(k)])++mask[static_cast<std::size_t>(k)];
+        }
+        for(int c=0;c<13;++c)for(int k=0;k<128;++k)
+            if(unconditional[c][k]>1||(unconditional[c][k]&&regular[c][k]))return;
+        if(!ungrouped.empty())
+        {
+            // A separate low-key chord bank overlaps the low strings. Keep
+            // it on its own selector rather than double-triggering chords.
+            if(!std::all_of(ungrouped.begin(),ungrouped.end(),[](const Region* r){
+                return !r->unsupported&&r->pitch&&!r->oneShot&&r->high<40;
+            }))return;
+            out.ungroupedSelector=13;
+            out.warnings.insert("CC20 117-127 -> separate low-key chord bank");
+        }
+        for(const auto& [id,regions]:referenced)
+        {
+            auto& g=out.groups.at(id);
+            g.nativeSelector=g.channel;g.unsupported=false;
+            const int lo=g.nativeSelector*9,hi=lo+8;
+            out.warnings.insert("CC20 "+std::to_string(lo)+"-"+std::to_string(hi)+" -> "+g.name+
+                (g.extendedRule==3?"; CC1 "+std::to_string(g.ccLow)+"-"+std::to_string(g.ccHigh):""));
+        }
+        clearWarning();
+        out.warnings.insert("Guitar: CC20 selects keyboard/string/tap cohort (0-8 default); CC1 selects normal/muted for matching cohorts; automatic guitar performance not reproduced");
+    }
+
+    // A mixed drum kit can expose seven isolated hi-hat openness banks
+    // without blocking its other drums. Use CC4 as manual selection; the
+    // uniform thresholds are a native approximation, not source pedal DSP.
+    static void resolveHiHatProfile(Document& out)
+    {
+        std::map<int,std::set<int>> keys;
+        std::map<int,std::set<std::pair<int,int>>> coverage;
+        std::map<int,int> groupById;
+        std::set<int> ordinary;
+        std::string family;
+        for(const auto& r:out.regions)
+        {
+            if(r.source<0||r.unsupported)return;
+            if(r.group<0)return;
+            const auto& g=out.groups.at(r.group);
+            if(g.unsupported||g.mute||g.release)return;
+            if(g.condition==0)
+            {
+                for(int k=std::max(r.low,g.low);k<=std::min(r.high,g.high);++k)ordinary.insert(k);
+                continue;
+            }
+            if(g.condition!=6||g.articulationId<1||g.articulationId>7||
+               r.pitch||!r.oneShot||r.loop||r.low!=r.high||g.low!=0||g.high!=127||g.soft!=1||g.hard!=127)return;
+            const auto token=":HH:o"+std::to_string(g.articulationId)+":Pr";
+            if(!g.name.ends_with(token))return;
+            const auto name=g.name.substr(0,g.name.size()-token.size());
+            if(family.empty())family=name;
+            if(name.empty()||family!=name)return;
+            if(auto [it,inserted]=groupById.emplace(g.articulationId,r.group);!inserted&&it->second!=r.group)return;
+            keys[r.group].insert(r.low);
+            for(int v=r.soft;v<=r.hard;++v)if(!coverage[r.group].emplace(r.low,v).second)return;
+        }
+        if(groupById.size()!=7||ordinary.empty())return;
+        const auto& first=keys.at(groupById.at(1));
+        if(first.empty()||std::any_of(first.begin(),first.end(),[&](int k){return ordinary.count(k)!=0;}))return;
+        for(int id=1;id<=7;++id)
+        {
+            const int group=groupById.at(id);
+            if(keys.at(group)!=first||coverage.at(group).size()!=first.size()*127)return;
+        }
+        for(const auto& [id,group]:groupById)
+        {
+            auto& g=out.groups.at(group);
+            g.condition=3;g.controller=4;
+            g.ccLow=(id-1)*128/7;g.ccHigh=id*128/7-1;
+            out.warnings.insert("CC4 "+std::to_string(g.ccLow)+"-"+std::to_string(g.ccHigh)+" -> "+g.name);
+        }
+        out.warnings.insert("Hi-hat openness banks use manual CC4 selection on note-on; uniform thresholds approximate source performance control");
+    }
+
     // Apple's consolidated-piano layouts use an attack plus a separately
     // addressed sustain segment. Sibling zones share the same physical tail
     // while their loop coordinates are translated by the attack displacement.

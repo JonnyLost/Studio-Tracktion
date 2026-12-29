@@ -132,6 +132,57 @@ inline Bytes makeAppleSplit(bool invalid=false)
     number(out,start+12,0x00020000,false);
     return out;
 }
+// Entirely synthetic profiles: no vendor definitions or recordings.
+inline Bytes makeApplePerformance(int profile,bool invalid=false)
+{
+    Bytes out;
+    block(out,0,-1,"Performance Fixture",Bytes(40),false,false);
+    number(out,12,64,false);
+    std::vector<std::pair<std::string,Bytes>> groups;
+    int zoneId=0;
+    const auto addZone=[&](int groupId,int key,bool drum)
+    {
+        auto z=zone(0,groupId,false,false);
+        z[0]=drum?11:8;z[1]=key;z[6]=key;z[7]=key;z[9]=1;z[10]=127;
+        block(out,1,zoneId++,"Synthetic zone",z,false,false);
+    };
+    const auto add=[&](std::string label,int key,bool drum,int condition,int channel,int articulation,int extendedRule,int cc,int lo,int hi)
+    {
+        addZone(int(groups.size()),key,drum);
+        auto g=group(false,condition);
+        g[5]=1;g[6]=127;g[85]=cc;g[86]=lo;g[87]=hi;
+        g[88]=0;g[89]=127;g[90]=channel;g[91]=articulation;g[92]=extendedRule;
+        groups.emplace_back(std::move(label),std::move(g));
+    };
+    if(profile==0)
+    {
+        for(int a=1;a<=3;++a)for(int t=0;t<3;++t)
+            add("Stroke "+std::to_string(a)+" tempo"+std::to_string(60+40*t)+":",70,true,5,t,a,6,0,0,0);
+        if(invalid)addZone(0,70,true); // duplicate full velocity range
+    }
+    else if(profile==1)
+    {
+        for(int c=0;c<7;++c)
+        {
+            add("Normal "+std::to_string(c),60,false,5,c,1,3,1,0,79);
+            add("Muted "+std::to_string(c),60,false,5,c,1,3,1,80,127);
+        }
+        for(int c=7;c<13;++c)add("Tap "+std::to_string(c),60,false,5,c,1,0,1,0,60);
+        addZone(-1,34,false);
+        if(invalid)groups[0].second[92]=9;
+    }
+    else
+    {
+        add("Other drum",36,true,0,0,1,0,0,0,0);
+        for(int a=1;a<=7;++a)add("Fixture:HH:o"+std::to_string(a)+":Pr",42,true,6,0,a,0,0,0,0);
+        if(invalid)addZone(0,42,true); // overlaps the selectable cohort
+    }
+    for(int i=0;i<int(groups.size());++i)block(out,2,100+i,groups[i].first,groups[i].second,false,false);
+    auto start=out.size();
+    block(out,3,0,"Long C4.wav",sample(false),false,false);
+    number(out,start+12,0x00020000,false);
+    return out;
+}
 inline void write(const std::filesystem::path& path,const Bytes& data)
 {
     std::ofstream stream(path,std::ios::binary);

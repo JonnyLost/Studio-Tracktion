@@ -985,5 +985,21 @@ int main()
             bad=z;bad.loopStart=z.splitStart-1;require(!validMapping(bad),"EXS4 invalid tail loop rejected");
         }
     }
+    {
+        Harness h;
+        Group normal;normal.id=0;normal.trigger=GroupTrigger::controller;normal.controller=20;normal.ccHigh=8;normal.ccInitial=0;
+        normal.extraCc[0]={1,0,79,0};normal.extraCcCount=1;
+        auto muted=normal;muted.id=1;muted.extraCc[0]={1,80,127,0};
+        auto string=normal;string.id=2;string.ccLow=9;string.ccHigh=17;string.extraCcCount=0;
+        h.bank.groups={normal,muted,string};
+        Zone a;a.folder=0;a.sample=tone(.25f);auto b=a;b.folder=1;b.sample=tone(.5f);auto c=a;c.folder=2;c.sample=tone(.75f);
+        h.bank.zones={a,b,c};h.use();h.on();
+        require(std::abs(h.render(64).back()-.25f)<1.e-6f,"EXS5 guitar default cohort only");
+        h.off();h.render(600);h.cc(1,80);h.on();
+        require(std::abs(h.render(64).back()-.5f)<1.e-6f,"EXS5 muted cohort only");
+        h.off();h.render(600);h.cc(20,9);h.on();
+        require(std::abs(h.render(64).back()-.75f)<1.e-6f,"EXS5 isolated manual string");
+        h.off();h.render(600);
+    }
     std::cout << "Sampler playback, expression, mapping and offline render passed.\n";
 }
