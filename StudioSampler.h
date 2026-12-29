@@ -226,9 +226,18 @@ public:
     static juce::Result prepareSfz (const juce::File&, const Instrument& cache, Instrument&, juce::String& report,
                                    std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr,
                                    const SfzRecovery* recovery = nullptr);
+    // Worker-local shared index for batches using one explicit recording root.
+    struct ExsBatchIndex
+    {
+        juce::File root;
+        std::map<juce::String, std::vector<juce::File>> files;
+        bool indexed = false, truncated = false;
+    };
+    struct ExsImportSummary { int playable = 0, unavailable = 0, omitted = 0; };
     static juce::Result prepareExs (const juce::File&, const juce::File& sampleRoot, const Instrument& cache,
                                    Instrument&, juce::String& report, std::atomic<bool>* cancelled = nullptr,
-                                   std::atomic<int>* progress = nullptr);
+                                   std::atomic<int>* progress = nullptr, ExsImportSummary* summary = nullptr,
+                                   ExsBatchIndex* batchIndex = nullptr);
     static juce::Result prepareXmlInstrument (const juce::File&, const Instrument& cache, Instrument&,
         juce::String& report, BankImportMedia&, std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr);
     static juce::Result catalogSoundBank (const juce::File&, std::vector<BankProgram>&,

@@ -1155,6 +1155,104 @@ Result convert (const Inventory& inventory, const Definition& definition, const 
     return result;
 }
 
+Result importExsLibrary (const File& definitions, const File& recordings, const File& catalog,
+                         Progress& progress, ExsBatchResult& output)
+{
+    output = {};
+    progress.completed.store (0); progress.total.store (0); progress.instrumentPercent.store (0);
+    if (progress.cancelled.load()) return Result::fail ("EXS import cancelled.");
+    if (definitions == File() || recordings == File() || catalog == File())
+        return Result::fail ("Choose both instrument and recording folders.");
+    const auto source = realPath (definitions), media = realPath (recordings), destination = realPath (catalog);
+    const auto overlap = [](const File& a, const File& b)
+    { return a == b || a.isAChildOf (b) || b.isAChildOf (a); };
+    if (! source.isDirectory() || ! media.isDirectory() || destination == File()
+        || overlap (source, destination) || overlap (media, destination)
+        || source == source.getParentDirectory() || media == media.getParentDirectory())
+        return Result::fail ("Choose accessible source folders separate from Studio's imported instrument catalog.");
+
+    std::vector<File> files;
+    int visited = 0;
+    for (const auto& item : RangedDirectoryIterator (source, true, "*", File::findFiles, File::FollowSymlinks::no))
+    {
+        if (progress.cancelled.load()) return Result::fail ("EXS import cancelled.");
+        if (++visited > 100000) return Result::fail ("EXS discovery limit reached; choose a smaller instrument folder.");
+        const auto f = item.getFile();
+        if (f.hasFileExtension ("exs") && ! f.isSymbolicLink() && realPath (f) == f)
+            files.push_back (f);
+        if (files.size() > 10000) return Result::fail ("More than 10,000 EXS instruments; import individual library folders.");
+    }
+    if (files.empty()) return Result::fail ("No .exs instruments found in the selected definitions folder.");
+    std::sort (files.begin(), files.end());
+    progress.total.store (static_cast<int> (files.size()));
+    const auto label = File::createLegalFileName (source.getFileName()).substring (0, 100);
+    const auto id = String::toHexString (source.getFullPathName().hashCode64()).paddedLeft ('0', 16);
+    const auto root = destination.getChildFile ("EXS Libraries").getChildFile (label + "-" + id);
+    if (realPath (root) != root) return Result::fail ("EXS catalog folder redirects outside its expected location.");
+    if (auto r = root.createDirectory(); r.failed()) return r;
+    output.directory = root;
+    const auto receipt = root.getNonexistentChildFile ("EXS Import Report", ".txt");
+    FileOutputStream log (receipt);
+    if (! log.openedOk()) return Result::fail ("Cannot create EXS import report.");
+    output.report = receipt;
+    log.writeText ("EXS6 batch import\nDefinitions: " + source.getFullPathName()
+        + "\nRecordings: " + media.getFullPathName()
+        + "\nOriginal recordings are referenced in place. Missing and omitted zones block registration.\n\n", false, false, nullptr);
+    sampler::Plugin::ExsBatchIndex index;
+    for (const auto& file : files)
+    {
+        if (progress.cancelled.load()) break;
+        progress.instrumentPercent.store (0);
+        const auto relative = file.getRelativePathFrom (source);
+        auto target = root.getChildFile (relative).withFileExtension ("studiosampler");
+        sampler::Instrument model;
+        sampler::Plugin::ExsImportSummary counts;
+        String notes, status;
+        const auto converted = sampler::Plugin::prepareExs (file, media, {}, model, notes,
+            &progress.cancelled, &progress.instrumentPercent, &counts, &index);
+        if (progress.cancelled.load()) break;
+        if (converted.failed()) status = converted.getErrorMessage();
+        else if (counts.unavailable || counts.omitted || ! counts.playable)
+            status = "Incomplete mapping: " + String (counts.unavailable) + " unavailable, "
+                + String (counts.omitted) + " omitted.";
+        else if (! target.isAChildOf (root) || realPath (target) != target)
+            status = "Unsafe destination path.";
+        else
+        {
+            model.sourceLibrary = "EXS: " + source.getFullPathName();
+            model.sourceInstrument = relative;
+            model.preset = target.getFileNameWithoutExtension().substring (0, 120);
+            model.dirty = false;
+            if (target.exists())
+            {
+                const auto base = target.getParentDirectory();
+                const auto previousText = target.existsAsFile() && target.getSize() <= sampler::maxPresetBytes
+                    ? target.loadFileAsString() : String();
+                const auto previous = previousText.containsIgnoreCase ("<!DOCTYPE")
+                    ? nullptr : XmlDocument::parse (previousText);
+                const auto expected = XmlDocument::parse (sampler::instrumentDocument (model, base));
+                if (! previous || ! expected || ! previous->isEquivalentTo (expected.get(), true))
+                    status = "Existing preset differs; retained unchanged.";
+                else { ++output.reused; status = "REUSED"; }
+            }
+            else if (auto r = target.getParentDirectory().createDirectory(); r.failed()) status = r.getErrorMessage();
+            else if (progress.cancelled.load()) break;
+            else if (auto r = sampler::Plugin::writeConvertedPreset (model, target); r.failed()) status = r.getErrorMessage();
+            else { ++output.installed; status = "INSTALLED"; }
+        }
+        if (status != "INSTALLED" && status != "REUSED") { ++output.blocked; status = "BLOCKED: " + status; }
+        log.writeText (relative + " | " + status + "\n" + notes.replace ("Confirm to replace this instrument only.\n", "") + "\n", false, false, nullptr);
+        log.flush();
+        if (log.getStatus().failed()) return Result::fail ("Could not write the complete EXS report.");
+        ++progress.completed;
+    }
+    log.writeText ("Installed: " + String (output.installed) + " | Reused: " + String (output.reused)
+        + " | Blocked: " + String (output.blocked) + " | Unprocessed: "
+        + String (progress.total.load() - progress.completed.load()) + "\n", false, false, nullptr);
+    log.flush();
+    return log.getStatus();
+}
+
 Result relinkPreset (const File& preset, const File& originalRoot, const File& newRoot, const File& catalog,
                      Progress& progress, File& output)
 {

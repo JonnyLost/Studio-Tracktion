@@ -22,11 +22,12 @@ public:
 private:
     struct Task
     {
-        enum class Kind { scan, convert, relink, verify, auditionProbe, auditionPreview, auditionSave, nativeGpo, nativeAssembly };
+        enum class Kind { scan, convert, relink, verify, auditionProbe, auditionPreview, auditionSave, nativeGpo, nativeAssembly, exsBatch };
         Progress progress;
         std::thread worker;
         std::atomic<bool> done { false };
         Inventory inventory;
+        ExsBatchResult exs;
         std::shared_ptr<recovery::AuditionReview> audition;
         juce::File report;
         juce::String error;
@@ -39,6 +40,8 @@ private:
     void choosePath (const juce::String& title, bool folder, std::function<void (juce::File)>);
     void startScan (const juce::File& source, bool build = false, const juce::File& sampleRoot = {}, bool recover = false);
     void startConversion (bool batch);
+    void chooseExsLibrary();
+    void startExsLibrary (juce::File definitions, juce::File recordings);
     void chooseNativeGpo();
     void chooseNativeGpoSource(bool gos,bool pilot);
     void chooseNativeAssembly();
@@ -78,7 +81,7 @@ private:
     juce::TextButton choose { "Import Library Folder" }, recoverGarritan { "Import Garritan Library" }, chooseInstrument { "Import Instrument" },
         builder { "Build from Samples" }, resume { "Rescan / Resume" }, locate { "Locate Missing Samples" },
         relink { "Relink Studio Preset" }, convertOne { "Convert Selected" }, batchConvert { "Batch Convert" },
-        nativeGpo { "GPO / GOS / IO / JABB Native Translator" }, nativeAssembly { "Assemble Native Garritan Library" }, cancel { "Cancel" }, reveal { "View Compatibility Report" }, contentFolder { "Content Folder" };
+        nativeGpo { "GPO / GOS / IO / JABB Native Translator" }, nativeAssembly { "Assemble Native Garritan Library" }, exsLibrary { "Import EXS Library" }, cancel { "Cancel" }, reveal { "View Compatibility Report" }, contentFolder { "Content Folder" };
     juce::ToggleButton partial { "Approve partial mappings" };
     juce::ComboBox libraryProfile;
     juce::Label definitionPath,recordingPath,destinationPath;

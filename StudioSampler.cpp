@@ -2844,8 +2844,10 @@ Result Plugin::prepareSfz (const File& definition, const Instrument& cache, Inst
 }
 
 Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const Instrument& cache,
-                           Instrument& next, String& report, std::atomic<bool>* cancelled, std::atomic<int>* progress)
+                           Instrument& next, String& report, std::atomic<bool>* cancelled, std::atomic<int>* progress,
+                           ExsImportSummary* summary, ExsBatchIndex* batchIndex)
 {
+    if (summary) *summary = {};
     const auto aborted = [&] { return cancelled && cancelled->load(); };
     if (aborted()) return Result::fail ("Import cancelled.");
     if (! definition.existsAsFile() || ! definition.hasFileExtension ("exs") || definition.getSize() > 32*1024*1024)
@@ -2868,8 +2870,12 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
     const auto normalized = [] (const std::string& s) { return String (s).replaceCharacter ('\\','/'); };
     // A bounded local index is built lazily only when stored paths fail.
     // Never scan an entire disk, follow symlinks or pick among duplicate names.
-    std::map<String, std::vector<File>> localFiles;
-    bool indexed = false, truncated = false;
+    ExsBatchIndex privateIndex;
+    auto& index = batchIndex && sampleRoot.isDirectory() ? *batchIndex : privateIndex;
+    if (index.root != sampleRoot) { index = {}; index.root = sampleRoot; }
+    auto& localFiles = index.files;
+    auto& indexed = index.indexed;
+    auto& truncated = index.truncated;
     auto indexLocal = [&]
     {
         if (indexed) return;
@@ -2894,7 +2900,7 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
             for (const auto& item : RangedDirectoryIterator (root, true, "*", File::findFiles, File::FollowSymlinks::no))
             {
                 if (aborted()) return;
-                if (++count > 20000) { truncated = true; return; }
+                if (++count > (batchIndex ? 100000 : 20000)) { truncated = true; return; }
                 const auto file = item.getFile();
                 if (! file.hasFileExtension ("wav;wave;aif;aiff;aifc;caf;flac")) continue;
                 if (seen.insert (file.getFullPathName()).second)
@@ -3101,6 +3107,7 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         converted.zones.push_back(std::move(entry));
     }
     if(aborted())return Result::fail("Import cancelled.");
+    if(summary) *summary = {playable, missing, omitted};
     if(playable==0)
     {
         report="No playable EXS zones. "+String(missing)+" unavailable, "+String(omitted)+" omitted.\n";
@@ -3860,10 +3867,9 @@ Result Plugin::writeConvertedPreset (const Instrument& instrument, const File& f
     next.preset = file.getFileNameWithoutExtension().substring (0, 120);
     next.dirty = false;
     TemporaryFile temp (file);
-    if (! writeBoundedPreset(encode (next, file.getParentDirectory(), false), temp.getFile())
-        || file.exists() || ! temp.overwriteTargetFileWithTemporary())
+    if (! writeBoundedPreset(encode (next, file.getParentDirectory(), false), temp.getFile()))
         return Result::fail ("Could not write converted native preset.");
-    return Result::ok();
+    return publishNewFile (temp.getFile(), file);
 }
 
 String instrumentDocument (const Instrument& model, const File& base)

@@ -36,7 +36,7 @@ ImportWindow::ImportWindow (File catalogDirectory, File externalRecoveryDirector
     for (Component* component : std::initializer_list<Component*> { &status, &results, &instruments,
          &choose, &recoverGarritan, &chooseInstrument, &builder, &resume, &locate, &relink, &convertOne,
          &batchConvert, &cancel, &reveal, &partial, &contentFolder, &libraryProfile, &definitionPath,&recordingPath,&destinationPath,
-         &chooseDefinitions,&chooseRecordings,&sameFolder,&analyzeLibrary,&backToGeneral,&advancedRecovery,&nativeGpo,&nativeAssembly })
+         &chooseDefinitions,&chooseRecordings,&sameFolder,&analyzeLibrary,&backToGeneral,&advancedRecovery,&nativeGpo,&nativeAssembly,&exsLibrary })
         content.addAndMakeVisible (*component);
     setResizable (true, false);
     setResizeLimits (650, 520, 1100, 850);
@@ -53,6 +53,8 @@ ImportWindow::ImportWindow (File catalogDirectory, File externalRecoveryDirector
     recoverGarritan.onClick=[this]{setGarritanMode(true);};
     nativeGpo.onClick=[this]{chooseNativeGpo();};
     nativeAssembly.onClick=[this]{chooseNativeAssembly();};
+    exsLibrary.setTooltip("Translate EXS instruments in a folder using the native sampler. Recordings stay in place.");
+    exsLibrary.onClick=[this]{chooseExsLibrary();};
     for(int i=0;i<int(recovery::profiles.size());++i)libraryProfile.addItem(recovery::profiles[size_t(i)].name,i+1);
     libraryProfile.setSelectedId(1,dontSendNotification);
     libraryProfile.onChange=[this]{const auto n=libraryProfile.getSelectedId()-1;if(isPositiveAndBelow(n,int(recovery::profiles.size()))){
@@ -140,7 +142,7 @@ void ImportWindow::resized()
         row ({ &chooseInstrument, &choose, &builder, &resume });
         row ({ &recoverGarritan, &locate, &relink });
         row ({ &nativeGpo, &nativeAssembly });
-        row ({ &contentFolder, &reveal, &cancel });
+        row ({ &exsLibrary, &contentFolder, &reveal, &cancel });
     }
     status.setBounds (area.removeFromTop (height).reduced (2));
     instruments.setBounds (area.removeFromTop (height).reduced (2));
@@ -222,7 +224,7 @@ void ImportWindow::setGarritanMode(bool enabled){
     if(task)return;garritanMode=enabled;
     for(Component* c:std::initializer_list<Component*>{&libraryProfile,&definitionPath,&recordingPath,&destinationPath,&chooseDefinitions,&chooseRecordings,
         &sameFolder,&analyzeLibrary,&backToGeneral,&advancedRecovery})c->setVisible(enabled);
-    for(Component* c:std::initializer_list<Component*>{&chooseInstrument,&choose,&builder,&recoverGarritan,&locate,&relink,&nativeGpo,&nativeAssembly})c->setVisible(!enabled);
+    for(Component* c:std::initializer_list<Component*>{&chooseInstrument,&choose,&builder,&recoverGarritan,&locate,&relink,&nativeGpo,&nativeAssembly,&exsLibrary})c->setVisible(!enabled);
     convertOne.setButtonText(enabled?"Convert Selected Instruments":"Convert Selected");
     batchConvert.setButtonText(enabled?"Convert Entire Library":"Batch Convert");
     contentFolder.setButtonText(enabled?"Destination Library Folder":"Content Folder");
@@ -232,6 +234,44 @@ void ImportWindow::setGarritanMode(bool enabled){
     else {inventory={};instruments.clear(dontSendNotification);report=File();lastSource=File();lastWasRecovery=false;
         results.setText("Choose an instrument, library folder, or a folder of recordings.",false);}
     resized();refreshButtons();
+}
+
+void ImportWindow::chooseExsLibrary()
+{
+    choosePath ("Choose EXS Instrument Definitions Folder", true, [this](File definitions)
+    {
+        choosePath ("Choose Original EXS Sample Recordings Folder", true, [this,definitions](File recordings)
+        {
+            auto* dialog = new AlertWindow ("Import EXS Library",
+                "Definitions: " + definitions.getFullPathName() + "\nRecordings: " + recordings.getFullPathName()
+                + "\n\nStudio will translate complete mappings into native presets and leave the original recordings in place. "
+                  "Missing or omitted zones block that instrument. Unchanged presets are reused; edited presets are never overwritten.",
+                MessageBoxIconType::InfoIcon, this);
+            dialog->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
+            dialog->addButton ("Import Library", 1);
+            dialog->enterModalState (true, ModalCallbackFunction::create (
+                [safe=Component::SafePointer<ImportWindow>(this),definitions,recordings](int answer)
+                { if (safe && answer==1) safe->startExsLibrary (definitions,recordings); }), true);
+            dialog->setVisible (true);
+        });
+    });
+}
+
+void ImportWindow::startExsLibrary (File definitions, File recordings)
+{
+    if (task) return;
+    inventory = {}; instruments.clear (dontSendNotification); report = File();
+    lastSource = File();
+    results.setText ("Checking EXS definitions and source recordings. Complete presets will appear in the Instrument Library.", false);
+    task = std::make_unique<Task>();
+    auto* job = task.get(); job->kind = Task::Kind::exsBatch;
+    job->worker = std::thread ([job,definitions,recordings,destination=catalog]
+    {
+        try { job->error = importExsLibrary (definitions, recordings, destination, job->progress, job->exs).getErrorMessage(); }
+        catch (const std::exception& e) { job->error = String (e.what()); }
+        job->done.store (true, std::memory_order_release);
+    });
+    refreshButtons(); startTimer (100);
 }
 
 void ImportWindow::chooseVerification(){
@@ -713,6 +753,9 @@ void ImportWindow::timerCallback()
         status.setText (task->progress.cancelled.load() ? "Cancelling..."
             : task->kind == Task::Kind::nativeAssembly ? "Native library assembly checks and copies: "+completed
             : task->kind == Task::Kind::nativeGpo ? "Native translation: processed "+completed+" Standard programs"
+             : task->kind == Task::Kind::exsBatch ? (task->progress.total.load() == 0 ? String ("Discovering EXS instruments...")
+                : "EXS import: " + completed + " of " + String (task->progress.total.load())
+                    + " | current " + String (task->progress.instrumentPercent.load()) + "%")
             : task->kind == Task::Kind::scan ? "Scanned " + completed + " entries"
             : task->kind == Task::Kind::relink ? "Checking relocated samples..."
             : task->kind == Task::Kind::verify ? "Comparing representative recordings..."
@@ -740,6 +783,20 @@ void ImportWindow::timerCallback()
             startScan(definitionFolder,false,recordingFolder,true);
         }
         return;
+    }
+    if (finished->kind == Task::Kind::exsBatch)
+    {
+        const auto& exs = finished->exs;
+        report = exs.report;
+        status.setText ((cancelled ? String ("Cancelled. ") : finished->error.isNotEmpty() ? String ("Stopped. ") : String ("EXS import finished. "))
+            + String (exs.installed) + " installed, " + String (exs.reused) + " reused, "
+            + String (exs.blocked) + " blocked.", dontSendNotification);
+        results.setText (finished->error + "\n" + status.getText() + "\n"
+            + "Unprocessed: " + String (finished->progress.total.load() - finished->progress.completed.load())
+            + "\nPresets: " + exs.directory.getFullPathName() + "\nReport: " + report.getFullPathName()
+            + "\nUse View Compatibility Report for per-instrument details. Browse Native Studio or All Instruments and select the EXS source.", false);
+        if ((exs.installed || exs.reused) && onCatalogChanged) onCatalogChanged();
+        refreshButtons(); return;
     }
     if(finished->kind==Task::Kind::nativeAssembly)
     {
@@ -794,7 +851,7 @@ void ImportWindow::timerCallback()
 
 void ImportWindow::refreshButtons()
 {
-    for (auto* button : { &choose, &recoverGarritan, &chooseInstrument, &builder, &relink, &contentFolder, &nativeGpo, &nativeAssembly }) button->setEnabled (! task);
+    for (auto* button : { &choose, &recoverGarritan, &chooseInstrument, &builder, &relink, &contentFolder, &nativeGpo, &nativeAssembly, &exsLibrary }) button->setEnabled (! task);
     const bool ready=definitionFolder.isDirectory()&&recordingFolder.isDirectory();
     for(auto* b:{&chooseDefinitions,&chooseRecordings,&backToGeneral})b->setEnabled(!task);
     libraryProfile.setEnabled(!task);sameFolder.setEnabled(!task&&definitionFolder.isDirectory());

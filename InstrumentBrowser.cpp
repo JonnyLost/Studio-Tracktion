@@ -442,6 +442,27 @@ void InstrumentBrowser::rebuildCatalog()
     entries.push_back ({ "studio-soundfont", "Studio SoundFont", "Studio", "SoundFont", "Studio | Native instrument", "Play SF2 and SF3 banks directly with FluidSynth. Open a bank in the instrument editor.", {}, true });
     entries.push_back ({ "studio-sampler", "Studio Sampler", "Studio", "Sampler", "Studio | Native instrument",
                          "Play WAV and AIFF samples, edit the sound, and build multisample instruments.", {}, true });
+    // EXS batch presets live in their own hierarchy. Include them in Native
+    // Studio as well as the universal browser; use relative paths as identities.
+    const auto exsRoot = importedDirectory.getChildFile ("EXS Libraries");
+    if (exsRoot.isDirectory() && ! exsRoot.isSymbolicLink())
+        for (const auto& libraryFolder : RangedDirectoryIterator (exsRoot, false, "*", File::findDirectories, File::FollowSymlinks::no))
+        {
+            const auto folder = libraryFolder.getFile();
+            const auto stem = folder.getFileName();
+            const auto suffix = stem.fromLastOccurrenceOf ("-", false, false);
+            if (suffix.length() != 16 || ! suffix.containsOnly ("0123456789abcdef")) continue;
+            const auto label = stem.upToLastOccurrenceOf ("-", false, false);
+            for (const auto& item : RangedDirectoryIterator (folder, true, "*.studiosampler", File::findFiles, File::FollowSymlinks::no))
+            {
+                const auto file = item.getFile();
+                const auto name = file.getFileNameWithoutExtension();
+                entries.push_back ({ "imported:" + file.getRelativePathFrom (importedDirectory), name,
+                    "Imported Libraries", "Studio Sampler", "EXS | " + label,
+                    "EXS native preset | " + file.getRelativePathFrom (folder), {}, true, false, false, -1, file });
+                entries.back().source = "EXS: " + label;
+            }
+        }
     if (!nativeOnly)
     {
     if (importedDirectory.isDirectory())

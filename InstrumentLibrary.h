@@ -45,8 +45,17 @@ struct Inventory
 struct Progress
 {
     std::atomic<bool> cancelled { false };
-    std::atomic<int> completed { 0 }, instrumentPercent { 0 };
+    std::atomic<int> completed { 0 }, instrumentPercent { 0 }, total { 0 };
 };
+
+// EXS6 uses the same verified translator as the sampler's single-file review.
+struct ExsBatchResult
+{
+    int installed = 0, reused = 0, blocked = 0;
+    juce::File report, directory;
+};
+juce::Result importExsLibrary (const juce::File& definitions, const juce::File& recordings,
+                               const juce::File& catalog, Progress&, ExsBatchResult&);
 
 bool canConvert (Compatibility, bool allowPartial);
 Inventory scan (const juce::File& selection, Progress&, const juce::File& indexDirectory = {},

@@ -6,6 +6,7 @@
 #include "../StudioInstrumentHelp.h"
 #include "LegacyBankFixtures.h"
 #include "ExsFixtures.h"
+#include "../InstrumentLibrary.h"
 #include "../SpatialRouting.h"
 #include "../SpatialState.h"
 #include "../StudioMixing.h"
@@ -469,6 +470,50 @@ Result verifyExsImport (const File& directory, Plugin& sampler, WavAudioFormat& 
             return Result::fail("EXS5 native performance persistence");
     }
     sampler.commitImport({},false);
+    // EXS6: actual accepted translator, nested duplicate names, incomplete
+    // mapping rejection, original sample references, repeat import and cancellation.
+    {
+        using namespace studio::instrumentimport;
+        const auto defs = directory.getChildFile ("EXS batch definitions");
+        const auto catalog = directory.getChildFile ("EXS batch catalog");
+        const auto one = defs.getChildFile ("Brass/Performance.exs");
+        const auto two = defs.getChildFile ("Keys/Performance.exs");
+        const auto incomplete = defs.getChildFile ("Incomplete.exs");
+        if (one.getParentDirectory().createDirectory().failed() || two.getParentDirectory().createDirectory().failed())
+            return Result::fail ("EXS6 create batch fixture folders");
+        try
+        {
+            studio::exs::fixtures::write (std::filesystem::u8path (one.getFullPathName().toStdString()), studio::exs::fixtures::makeApplePerformance (0));
+            studio::exs::fixtures::write (std::filesystem::u8path (two.getFullPathName().toStdString()), studio::exs::fixtures::makeAppleSplit());
+            studio::exs::fixtures::write (std::filesystem::u8path (incomplete.getFullPathName().toStdString()), studio::exs::fixtures::make());
+        }
+        catch (...) { return Result::fail ("EXS6 write batch fixtures"); }
+        const auto originalTime = sample.getLastModificationTime();
+        const auto originalSize = sample.getSize();
+        Progress progress;
+        ExsBatchResult batch;
+        if (auto r = importExsLibrary (defs, media, catalog, progress, batch); r.failed()) return r;
+        auto first = batch.directory.getChildFile ("Brass/Performance.studiosampler");
+        auto second = batch.directory.getChildFile ("Keys/Performance.studiosampler");
+        if (batch.installed != 2 || batch.blocked != 1 || progress.completed.load() != 3
+            || ! first.existsAsFile() || ! second.existsAsFile()
+            || batch.directory.getChildFile ("Incomplete.studiosampler").exists()
+            || ! batch.report.loadFileAsString().contains ("1 omitted"))
+            return Result::fail ("EXS6 complete-only nested conversion and report: " + batch.report.loadFileAsString());
+        Instrument model;
+        if (Plugin::preparePreset (second, {}, model).failed() || model.zones.size() != 2
+            || model.zones.front().file != sample || model.zones[1].mapping.splitStart != 68000
+            || sample.getSize() != originalSize || sample.getLastModificationTime() != originalTime)
+            return Result::fail ("EXS6 preserved source and split mapping");
+        if (auto r = importExsLibrary (defs, media, catalog, progress, batch); r.failed()) return r;
+        if (batch.installed != 0 || batch.reused != 2 || batch.blocked != 1)
+            return Result::fail ("EXS6 idempotent batch: " + batch.report.loadFileAsString());
+        if (importExsLibrary (defs, media, defs.getChildFile ("disallowed"), progress, batch).wasOk())
+            return Result::fail ("EXS6 overlapping destination rejection");
+        progress.cancelled.store (true);
+        if (importExsLibrary (defs, media, catalog, progress, batch).wasOk())
+            return Result::fail ("EXS6 cancellation");
+    }
     // Move the WAV below a chosen root, then add another copy. The importer
     // must resolve unique names but never arbitrarily choose a duplicate.
     const auto a=media.getChildFile("A"), b=media.getChildFile("B");
