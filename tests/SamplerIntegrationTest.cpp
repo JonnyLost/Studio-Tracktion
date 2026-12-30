@@ -470,6 +470,33 @@ Result verifyExsImport (const File& directory, Plugin& sampler, WavAudioFormat& 
             return Result::fail("EXS5 native performance persistence");
     }
     sampler.commitImport({},false);
+    // EXS8: import and persist isolated strokes and explicit choir CC ranges.
+    for(bool choir:{false,true})
+    {
+        const auto file=definitions.getChildFile(choir?"Synthetic vowels.exs":"Synthetic strokes.exs");
+        try { studio::exs::fixtures::write(std::filesystem::u8path(file.getFullPathName().toStdString()),
+            studio::exs::fixtures::makeFullRangeArticulations(choir)); }
+        catch(...) { return Result::fail("write EXS8 fixture"); }
+        Instrument mapped;
+        if(auto r=Plugin::prepareExs(file,media,{},mapped,report);r.failed())return r;
+        const auto check=[&](const Instrument& i)
+        {
+            if(i.zones.size()!=4)return false;
+            if(choir)return i.groups.size()==4&&i.groups[0].playback.trigger==GroupTrigger::controller
+                &&i.groups[0].playback.controller==1&&i.groups[0].playback.ccHigh==9
+                &&i.groups[1].playback.ccLow==10&&i.groups[3].playback.ccHigh==127
+                &&i.zones[0].mapping.low==0&&i.zones[0].mapping.high==127;
+            return i.groups.size()==2&&i.groups[0].playback.trigger==GroupTrigger::normal
+                &&i.zones[0].mapping.low==37&&i.zones[1].mapping.soft==64
+                &&i.zones[2].mapping.low==36&&i.zones[3].mapping.hard==127;
+        };
+        if(!check(mapped))return Result::fail("EXS8 articulation mapping");
+        sampler.commitImport(mapped);
+        const auto preset=file.withFileExtension("studiosampler");
+        if(sampler.savePreset(preset).failed()||sampler.loadPreset(preset).failed()||!check(sampler.instrument()))
+            return Result::fail("EXS8 native articulation persistence");
+        sampler.commitImport({},false);
+    }
     // EXS6: actual accepted translator, nested duplicate names, incomplete
     // mapping rejection, original sample references, repeat import and cancellation.
     {

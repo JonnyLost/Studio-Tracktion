@@ -185,6 +185,37 @@ inline Bytes makeApplePerformance(int profile,bool invalid=false)
     number(out,start+12,0x00020000,false);
     return out;
 }
+// Synthetic full-range percussion and vowel profiles; no vendor media.
+inline Bytes makeFullRangeArticulations(bool choir=false,int invalid=0)
+{
+    Bytes out;
+    block(out,0,-1,"Full-range fixture",Bytes(40),false,false);
+    number(out,12,64,false);
+    const int n=choir?4:2;
+    for(int i=0;i<n;++i)
+        for(int layer=0;layer<(choir?1:2);++layer)
+        {
+            auto z=zone(0,i,false,false);
+            z[0]=choir?0:11;z[1]=60;z[6]=0;z[7]=127;z[80]=0;
+            if(!choir){z[9]=layer?(invalid==1?63:64):1;z[10]=layer?127:63;}
+            block(out,1,i*2+layer,"Synthetic",z,false,false);
+        }
+    const std::array<std::string,4> names{"Aa","Oo","Uu","Mm"};
+    const std::array<int,4> ids{1,3,2,4},lo{0,10,64,118},hi{9,63,117,127};
+    for(int i=0;i<n;++i)
+    {
+        auto g=group(false,6);g.resize(choir?124:132);
+        g[5]=1;g[6]=127;g[85]=1;g[86]=choir?lo[i]:0;g[87]=choir?hi[i]:0;
+        g[88]=0;g[89]=127;g[90]=0;g[91]=choir?ids[i]:2-i;
+        if(invalid==2&&i==0)g[92]=7;
+        if(choir&&invalid==1&&i==0)g[87]=10;
+        block(out,2,i,choir?names[i]:"Synthetic stroke "+std::to_string(i),g,false,false);
+    }
+    auto start=out.size();
+    block(out,3,0,"Long C4.wav",sample(false),false,false);
+    number(out,start+12,0x00020000,false);
+    return out;
+}
 inline void write(const std::filesystem::path& path,const Bytes& data)
 {
     std::ofstream stream(path,std::ios::binary);

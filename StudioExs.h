@@ -28,6 +28,7 @@ struct Group
     int condition=0, key=0, controller=0, ccLow=0, ccHigh=127, channel=0, sequence=-1, articulationId=0;
     int polyphony=0;
     int extendedRule=-1, nativeSelector=-1, nativePercussionNote=-1;
+    bool simpleArticulation=false; // Audited condition-6 layout with no secondary rule.
     bool extendedOnly=false; // No other unresolved group condition was found.
 
     std::array<int,4> envelopeOffset{}; // attack/decay/release milliseconds, sustain percentage points
@@ -197,6 +198,11 @@ public:
                     if(g.low==0&&g.high==0)g.high=127;
                     if(g.low>g.high||g.high>127)fail("Invalid EXS group key range");
                 }
+                if(appleFactory && g.condition==6 && g.articulationId>0 &&
+                   (body.size()==124||body.size()==132) && (body[3]==0||body[3]==1) &&
+                   body[7]==0 && !g.release && g.channel==0 &&
+                   std::all_of(body.begin()+92,body.end(),[](unsigned char v){return v==0;}))
+                    g.simpleArticulation=true;
                 if(appleFactory && (g.condition==5 || (body.size()>92 && body[92]!=0)))
                 {
                     g.extendedRule=body.size()>92?body[92]:-1;
@@ -260,6 +266,7 @@ public:
             resolveSplitTails(out);
             resolvePerformanceProfiles(out);
             resolveHiHatProfile(out);
+            resolveFullRangeArticulationProfiles(out);
             assignArticulations(out);
             if(out.amplitude.envelopeKnown)
             {
@@ -461,6 +468,87 @@ private:
         out.warnings.insert("Hi-hat openness banks use manual CC4 selection on note-on; uniform thresholds approximate source performance control");
     }
 
+    // Fully velocity-partitioned, unpitched strokes occupy the whole keyboard
+    // in some factory definitions. There is no unused keyswitch domain.
+    // Preserve each stroke and its dynamic samples on a separate MIDI note.
+    // Separately, four named choir vowels have explicit, contiguous CC1 ranges.
+    // Preserve these ranges rather than consuming playable notes as switches.
+    static void resolveFullRangeArticulationProfiles(Document& out)
+    {
+        std::map<int,std::vector<Region*>> refs;
+        for(auto& r:out.regions)
+        {
+            if(r.source<0||r.unsupported||r.group<0)return;
+            const auto& g=out.groups.at(r.group);
+            if(g.condition!=6||!g.simpleArticulation||g.unsupported||g.mute||g.release||
+               g.controller!=1||g.low!=0||g.high!=127||g.soft!=1||g.hard!=127)return;
+            refs[r.group].push_back(&r);
+        }
+        if(refs.empty())return;
+        std::map<int,int> strokeIds;
+        bool strokes=refs.size()<=32;
+        int commonHigh=-1;
+        for(const auto& [id,regions]:refs)
+        {
+            const auto& g=out.groups.at(id);
+            if(g.ccLow!=0||g.ccHigh!=0||(g.sequence!=-1&&g.sequence!=0)||g.name.empty()||
+               !strokeIds.emplace(g.articulationId,id).second){strokes=false;break;}
+            std::array<int,128> coverage{};
+            for(const auto* r:regions)
+            {
+                if(commonHigh<0)commonHigh=r->high;
+                if(r->pitch||!r->oneShot||r->loop||r->low!=0||r->high!=commonHigh||
+                   (r->high!=126&&r->high!=127)){strokes=false;break;}
+                for(int v=r->soft;v<=r->hard;++v)++coverage[static_cast<std::size_t>(v)];
+            }
+            if(!strokes||!std::all_of(coverage.begin()+1,coverage.end(),[](int n){return n==1;}))
+            {strokes=false;break;}
+        }
+        if(strokes)
+        {
+            int note=36;
+            for(const auto& [art,id]:strokeIds)
+            {
+                auto& g=out.groups.at(id);
+                g.condition=0;g.nativePercussionNote=note;
+                for(auto* r:refs.at(id))r->low=r->high=note;
+                out.warnings.insert("MIDI note "+std::to_string(note++)+" -> "+g.name);
+            }
+            out.warnings.insert("Full-range percussion articulations mapped to consecutive MIDI notes starting at 36; source velocity layers preserved, automatic articulation selection not reproduced");
+            return;
+        }
+        // The audited choir vowels must be present once each, or as complete
+        // male and female banks. No unknown groups, ranges or rules are accepted.
+        const std::map<int,std::tuple<std::string,int,int>> vowels{
+            {1,{"Aa",0,9}},{2,{"Uu",64,117}},{3,{"Oo",10,63}},{4,{"Mm",118,127}}};
+        std::map<std::string,std::set<int>> banks;
+        if(refs.size()!=4&&refs.size()!=8)return;
+        for(const auto& [id,regions]:refs)
+        {
+            const auto& g=out.groups.at(id);
+            auto v=vowels.find(g.articulationId);
+            if(v==vowels.end()||g.sequence!=-1)return;
+            const auto& [name,lo,hi]=v->second;
+            if(g.ccLow!=lo||g.ccHigh!=hi)return;
+            std::string bank;
+            if(g.name==name)bank="";
+            else if(g.name==name+":Male")bank="Male";
+            else if(g.name==name+":Female")bank="Female";
+            else return;
+            if(!banks[bank].insert(g.articulationId).second)return;
+            for(const auto* r:regions)if(!r->pitch||r->oneShot)return;
+        }
+        if(!((banks.size()==1&&banks.begin()->first.empty())||
+             (banks.size()==2&&banks.count("Male")&&banks.count("Female"))))return;
+        for(const auto& [name,ids]:banks)if(ids.size()!=4)return;
+        for(const auto& [id,regions]:refs)
+        {
+            auto& g=out.groups.at(id);g.condition=3;
+            out.warnings.insert("CC1 "+std::to_string(g.ccLow)+"-"+std::to_string(g.ccHigh)+" -> "+g.name);
+        }
+        out.warnings.insert("Choir vowels selected by original CC1 ranges at note-on; original articulation events and continuous vowel transitions not reproduced");
+    }
+
     // Apple's consolidated-piano layouts use an attack plus a separately
     // addressed sustain segment. Sibling zones share the same physical tail
     // while their loop coordinates are translated by the attack displacement.
@@ -564,8 +652,6 @@ private:
     static void assignArticulations(Document& out)
     {
         std::set<int> ids;
-        std::set<Bytes> appleZeroZoneBodies;
-        bool appleZeroZoneProfile=true;
         int firstPlayable=128;
         bool mixed=false;
         for(const auto& r:out.regions)

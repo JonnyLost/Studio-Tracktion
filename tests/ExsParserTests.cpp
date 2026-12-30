@@ -125,6 +125,27 @@ int main()
     assert(hat.groups.at(1).condition==3&&hat.groups.at(1).controller==4&&hat.groups.at(1).ccLow==0);
     assert(hat.groups.at(7).condition==3&&hat.groups.at(7).ccHigh==127);
     assert(Parser::parse(fixtures::makeApplePerformance(2,true)).groups.at(1).unsupported);
+    const auto strokes=Parser::parse(fixtures::makeFullRangeArticulations());
+    assert(strokes.regions.size()==4&&strokes.articulationSwitches.empty());
+    for(int i=0;i<4;++i)
+    {
+        const auto& r=strokes.regions[i];const auto& g=strokes.groups.at(r.group);
+        assert(!g.unsupported&&g.condition==0&&r.low==37-i/2&&r.high==r.low&&!r.pitch);
+        assert(r.soft==(i%2?64:1)&&r.hard==(i%2?127:63));
+    }
+    assert(Parser::parse(fixtures::makeFullRangeArticulations(false,1)).groups.at(0).unsupported);
+    assert(Parser::parse(fixtures::makeFullRangeArticulations(false,2)).groups.at(0).unsupported);
+    const auto choir=Parser::parse(fixtures::makeFullRangeArticulations(true));
+    assert(choir.regions.size()==4&&choir.articulationSwitches.empty());
+    for(int i=0;i<4;++i)
+    {
+        const auto& g=choir.groups.at(i);
+        assert(!g.unsupported&&g.condition==3&&g.controller==1);
+        assert(choir.regions[i].low==0&&choir.regions[i].high==127);
+    }
+    assert(choir.groups.at(0).ccHigh==9&&choir.groups.at(1).ccLow==10&&choir.groups.at(3).ccHigh==127);
+    assert(Parser::parse(fixtures::makeFullRangeArticulations(true,1)).groups.at(0).unsupported);
+    assert(Parser::parse(fixtures::makeFullRangeArticulations(true,2)).groups.at(0).unsupported);
     std::puts("EXS: little/big endian, extended blocks, legacy/long names, groups, loops, bounds and malformed links passed.");
 }
 
