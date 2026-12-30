@@ -52,6 +52,28 @@ int main()
         }
         return out;
     };
+    auto zeroZones=[](bool modern, bool identical, int repeatedId, bool invalidLink)
+    {
+        Bytes out;
+        fixtures::block(out,0,-1,"Ordinal fixture",Bytes(40),false,false);
+        if(modern)fixtures::number(out,12,64,false);
+        auto z=fixtures::zone(0,-1,false,false);
+        fixtures::block(out,1,repeatedId,"First",z,false,false);
+        if(!identical){z[1]=61;z[6]=61;z[7]=61;}
+        if(invalidLink)fixtures::number(z,92,3,false);
+        fixtures::block(out,1,repeatedId,"Second",z,false,false);
+        auto start=out.size();
+        fixtures::block(out,3,0,"Sample",fixtures::sample(false),false,false);
+        if(modern)fixtures::number(out,start+12,0x00020000,false);
+        return out;
+    };
+    auto ordinal=Parser::parse(zeroZones(true,false,0,false));
+    assert(ordinal.regions.size()==2&&ordinal.regions[0].root==60&&ordinal.regions[1].root==61);
+    reject(zeroZones(false,false,0,false));
+    reject(zeroZones(true,true,0,false));
+    reject(zeroZones(true,false,7,false));
+    reject(zeroZones(true,false,0,true));
+    reject(zeroZones(true,false,-1,false));
     const auto apple=Parser::parse(factory());
     assert(apple.samples.size()==2&&apple.groups.size()==2&&apple.regions.size()==3);
     assert(apple.samples.at(apple.regions[0].source).filename=="B.wav");

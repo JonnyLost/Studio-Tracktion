@@ -71,6 +71,8 @@ public:
         const bool appleFactory=isAppleFactory(data);
         int blocks=0;
         std::set<int> ids;
+        std::set<Bytes> appleZeroZoneBodies;
+        bool appleZeroZoneProfile=true;
         for(std::size_t p=0;p<data.size();)
         {
             if(++blocks>65536 || data.size()-p<84) fail("Truncated or excessive EXS blocks");
@@ -103,7 +105,20 @@ public:
             else if(type==1)
             {
                 require(96);
-                if(id<0||!ids.insert(id).second)fail("Duplicate/invalid EXS zone ID");
+                // Modern Apple 148-byte zones may use zero as an unset editor ID.
+                // They have no incoming zone-ID links; regions retain their file order.
+                // Only accept repeated zero IDs in the audited ordinal format with
+                // distinct zone bodies. Legacy IDs and nonzero duplicates stay strict.
+                const bool repeated=!ids.insert(id).second;
+                if(id==0)
+                {
+                    const auto headerFlags=u32(data,p+12,big);
+                    appleZeroZoneProfile=appleZeroZoneProfile && appleFactory && magic=="TBOS"
+                        && body.size()==148 && (headerFlags==0||headerFlags==1||headerFlags==2049);
+                    if(appleZeroZoneProfile && !appleZeroZoneBodies.insert(body).second)
+                        fail("Duplicate Apple zone body");
+                }
+                if(id<0||(repeated&&!(id==0&&appleZeroZoneProfile)))fail("Duplicate/invalid EXS zone ID");
                 if(static_cast<int>(out.regions.size())>=limit)fail("EXS exceeds Studio zone limit; no partial import");
                 Region r;
                 r.name=name;r.root=body[1];r.fine=signed8(body[2]);r.pan=signed8(body[3]);r.gain=signed8(body[4]);
@@ -549,6 +564,8 @@ private:
     static void assignArticulations(Document& out)
     {
         std::set<int> ids;
+        std::set<Bytes> appleZeroZoneBodies;
+        bool appleZeroZoneProfile=true;
         int firstPlayable=128;
         bool mixed=false;
         for(const auto& r:out.regions)
