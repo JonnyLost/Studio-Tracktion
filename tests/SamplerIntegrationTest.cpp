@@ -98,12 +98,12 @@ bool testSample (const File& file, AudioFormat& format, double frequency, int ch
     return writer->writeFromAudioSampleBuffer (data, 0, data.getNumSamples());
 }
 
-bool longSample (const File& file, AudioFormat& format, int frames, int channels)
+bool longSample (const File& file, AudioFormat& format, int frames, int channels, double sampleRate=48000, int bits=24)
 {
     std::unique_ptr<OutputStream> stream = file.createOutputStream();
     if (! stream) return false;
-    auto writer = format.createWriterFor (stream, AudioFormatWriterOptions().withSampleRate (48000)
-        .withNumChannels (channels).withBitsPerSample (24));
+    auto writer = format.createWriterFor (stream, AudioFormatWriterOptions().withSampleRate (sampleRate)
+        .withNumChannels (channels).withBitsPerSample (bits));
     if (! writer) return false;
     constexpr int chunk = 8192;
     AudioBuffer<float> data (channels, chunk);
@@ -479,6 +479,15 @@ Result verifyExsImport (const File& directory, Plugin& sampler, WavAudioFormat& 
         const auto one = defs.getChildFile ("Brass/Performance.exs");
         const auto two = defs.getChildFile ("Keys/Performance.exs");
         const auto incomplete = defs.getChildFile ("Incomplete.exs");
+        const auto legacy = defs.getChildFile ("Keys/Legacy.exs");
+        const auto legacySample = media.getChildFile ("Legacy/EXTENSIONLESS");
+        AiffAudioFormat aiff;
+        if (legacySample.getParentDirectory().createDirectory().failed()
+            || ! longSample (legacySample, aiff, 196608, 2, 44100, 16))
+            return Result::fail ("EXS6.1 create extensionless AIFF recording");
+        const auto garbage = media.getChildFile ("Legacy/NOTAUDIO");
+        if (! garbage.replaceWithText ("Not an audio container") || openSampleReader (garbage))
+            return Result::fail ("EXS6.1 reject non-AIFF extensionless file");
         if (one.getParentDirectory().createDirectory().failed() || two.getParentDirectory().createDirectory().failed())
             return Result::fail ("EXS6 create batch fixture folders");
         try
@@ -486,16 +495,19 @@ Result verifyExsImport (const File& directory, Plugin& sampler, WavAudioFormat& 
             studio::exs::fixtures::write (std::filesystem::u8path (one.getFullPathName().toStdString()), studio::exs::fixtures::makeApplePerformance (0));
             studio::exs::fixtures::write (std::filesystem::u8path (two.getFullPathName().toStdString()), studio::exs::fixtures::makeAppleSplit());
             studio::exs::fixtures::write (std::filesystem::u8path (incomplete.getFullPathName().toStdString()), studio::exs::fixtures::make());
+            studio::exs::fixtures::write (std::filesystem::u8path (legacy.getFullPathName().toStdString()), studio::exs::fixtures::makeAppleSplit (false, "EXTENSIONLESS", true));
         }
         catch (...) { return Result::fail ("EXS6 write batch fixtures"); }
         const auto originalTime = sample.getLastModificationTime();
         const auto originalSize = sample.getSize();
+        const auto legacyTime = legacySample.getLastModificationTime();
+        const auto legacySize = legacySample.getSize();
         Progress progress;
         ExsBatchResult batch;
         if (auto r = importExsLibrary (defs, media, catalog, progress, batch); r.failed()) return r;
         auto first = batch.directory.getChildFile ("Brass/Performance.studiosampler");
         auto second = batch.directory.getChildFile ("Keys/Performance.studiosampler");
-        if (batch.installed != 2 || batch.blocked != 1 || progress.completed.load() != 3
+        if (batch.installed != 3 || batch.blocked != 1 || progress.completed.load() != 4
             || ! first.existsAsFile() || ! second.existsAsFile()
             || batch.directory.getChildFile ("Incomplete.studiosampler").exists()
             || ! batch.report.loadFileAsString().contains ("1 omitted"))
@@ -521,8 +533,25 @@ Result verifyExsImport (const File& directory, Plugin& sampler, WavAudioFormat& 
         }
         if (sample.getSize() != originalSize || sample.getLastModificationTime() != originalTime)
             return Result::fail ("EXS6 original recording modified");
+        Instrument reopenedLegacy;
+        const auto legacyPreset = batch.directory.getChildFile ("Keys/Legacy.studiosampler");
+        if (auto r = Plugin::preparePreset (legacyPreset, {}, reopenedLegacy); r.failed())
+            return Result::fail ("EXS6.1 reopen legacy preset: " + r.getErrorMessage());
+        if (reopenedLegacy.zones.size() != 2) return Result::fail ("EXS6.1 legacy zones");
+        for (const auto& zone : reopenedLegacy.zones)
+        {
+            std::error_code ec;
+            if (! std::filesystem::equivalent (std::filesystem::u8path (zone.file.getFullPathName().toStdString()),
+                    std::filesystem::u8path (legacySample.getFullPathName().toStdString()), ec) || ec
+                || ! zone.mapping.sample || ! zone.mapping.sample->stream
+                || zone.mapping.sample->frameCount() != 196608 || ! zone.mapping.sample->stereo()
+                || zone.mapping.sample->rate != 44100 || zone.problem.isNotEmpty())
+                return Result::fail ("EXS6.1 extensionless AIFF source and streaming");
+        }
+        if (legacySample.getSize() != legacySize || legacySample.getLastModificationTime() != legacyTime)
+            return Result::fail ("EXS6.1 extensionless AIFF source modified");
         if (auto r = importExsLibrary (defs, media, catalog, progress, batch); r.failed()) return r;
-        if (batch.installed != 0 || batch.reused != 2 || batch.blocked != 1)
+        if (batch.installed != 0 || batch.reused != 3 || batch.blocked != 1)
             return Result::fail ("EXS6 idempotent batch: " + batch.report.loadFileAsString());
         if (importExsLibrary (defs, media, defs.getChildFile ("disallowed"), progress, batch).wasOk())
             return Result::fail ("EXS6 overlapping destination rejection");

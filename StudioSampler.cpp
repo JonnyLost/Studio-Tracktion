@@ -2902,7 +2902,7 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
                 if (aborted()) return;
                 if (++count > (batchIndex ? 100000 : 20000)) { truncated = true; return; }
                 const auto file = item.getFile();
-                if (! file.hasFileExtension ("wav;wave;aif;aiff;aifc;caf;flac")) continue;
+                if (! file.hasFileExtension ("wav;wave;aif;aiff;aifc;caf;flac") && ! extensionlessAiffStream (file)) continue;
                 if (seen.insert (file.getFullPathName()).second)
                     localFiles[file.getFileName().toLowerCase()].push_back (file);
             }

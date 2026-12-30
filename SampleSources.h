@@ -7,9 +7,28 @@ namespace studio::sampler
 {
 inline constexpr auto audioExtensions = "wav;wave;aif;aiff;aifc;flac;caf";
 
+// GarageBand's legacy EXS recordings sometimes have no extension. Identify
+// actual IFF AIFF/AIFC containers before offering them to the AIFF decoder.
+inline std::unique_ptr<juce::FileInputStream> extensionlessAiffStream (const juce::File& file)
+{
+    if (file.getFileExtension().isNotEmpty()) return {};
+    auto input = file.createInputStream();
+    char header[12] {};
+    if (! input || input->read (header, 12) != 12
+        || std::memcmp (header, "FORM", 4) != 0
+        || (std::memcmp (header + 8, "AIFF", 4) != 0 && std::memcmp (header + 8, "AIFC", 4) != 0)
+        || ! input->setPosition (0)) return {};
+    return input;
+}
+
 inline std::unique_ptr<juce::AudioFormatReader> openSampleReader (const juce::File& file)
 {
     using namespace juce;
+    if (auto input = extensionlessAiffStream (file))
+    {
+        AiffAudioFormat aiff;
+        return std::unique_ptr<AudioFormatReader> (aiff.createReaderFor (input.release(), true));
+    }
     AudioFormatManager formats;
     formats.registerFormat (new WavAudioFormat(), true);
     formats.registerFormat (new AiffAudioFormat(), false);

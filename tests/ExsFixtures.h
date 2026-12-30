@@ -109,7 +109,7 @@ inline Bytes makeAppleCombined(bool mixed=false,bool collision=false,bool duplic
         block(out,4,0,"Parameters",params,false,false);
         return out;
 }
-inline Bytes makeAppleSplit(bool invalid=false)
+inline Bytes makeAppleSplit(bool invalid=false, const std::string& filename="Long C4.wav", bool legacyAiff=false)
 {
     Bytes out;
     block(out,0,-1,"Split fixture",Bytes(40),false,false);
@@ -128,7 +128,9 @@ inline Bytes makeAppleSplit(bool invalid=false)
     auto g=group(false);g[88]=0;g[89]=127;
     block(out,2,42,"Piano",g,false,false);
     auto start=out.size();
-    block(out,3,0,"Long C4.wav",sample(false),false,false);
+    auto source=sample(false,filename);
+    if(legacyAiff){number(source,8,44100,false);number(source,12,16,false);name(source,28,4,"AIFF");}
+    block(out,3,0,filename,source,false,false);
     number(out,start+12,0x00020000,false);
     return out;
 }
