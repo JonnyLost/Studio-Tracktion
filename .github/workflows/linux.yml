@@ -35,6 +35,7 @@ on:
       - feature/studio-exs7
       - feature/studio-exs8
       - feature/studio-exs9
+      - feature/studio-exs10
       - fix/studio-p1-piano-streaming
       - fix/studio-p11-piano-fidelity
       - feature/studio-sampler-zone-lasso

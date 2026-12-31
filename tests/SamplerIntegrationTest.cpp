@@ -446,7 +446,7 @@ Result verifyExsImport (const File& directory, Plugin& sampler, WavAudioFormat& 
        ||sampler.instrument().zones.size()!=2||sampler.instrument().zones[1].mapping.splitEnd!=70000
        ||sampler.instrument().zones[1].mapping.loopEnd!=69500)
         return Result::fail("EXS4 native split segment persistence");
-    for(int profile=0;profile<3;++profile)
+    for(int profile=0;profile<4;++profile)
     {
         const auto file=definitions.getChildFile("Performance "+String(profile)+".exs");
         try { studio::exs::fixtures::write(std::filesystem::u8path(file.getFullPathName().toStdString()),studio::exs::fixtures::makeApplePerformance(profile)); }
@@ -496,6 +496,16 @@ Result verifyExsImport (const File& directory, Plugin& sampler, WavAudioFormat& 
         if(sampler.savePreset(preset).failed()||sampler.loadPreset(preset).failed()||!check(sampler.instrument()))
             return Result::fail("EXS8 native articulation persistence");
         sampler.commitImport({},false);
+    }
+    // EXS10: edited single-snare ordinal layout resolves to native note 38.
+    {
+        const auto file=definitions.getChildFile("Synthetic edited snare.exs");
+        studio::exs::fixtures::write(std::filesystem::u8path(file.getFullPathName().toStdString()),
+            studio::exs::fixtures::makeEditedSnare());
+        Instrument mapped;
+        if(auto r=Plugin::prepareExs(file,media,{},mapped,report);r.failed())return r;
+        if(mapped.zones.size()!=1||mapped.groups.size()!=1||mapped.zones[0].mapping.low!=38)
+            return Result::fail("EXS10 edited snare ordinal mapping");
     }
     // EXS9: linked note-specific round robin, complete-only and persistence.
     {

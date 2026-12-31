@@ -30,6 +30,7 @@ struct Group
     int extendedRule=-1, nativeSelector=-1, nativePercussionNote=-1;
     int rrChain=-1, rrPosition=-1, rrLength=0;
     bool simpleRoundRobin=false;
+    bool stereoKitOpenness=false; // Audited older stereo-kit group layout.
     bool simpleArticulation=false; // Audited condition-6 layout with no secondary rule.
     bool extendedOnly=false; // No other unresolved group condition was found.
 
@@ -205,6 +206,16 @@ public:
                    g.channel==0 && g.controller<=1 && g.ccLow==0 && g.ccHigh==0 &&
                    std::all_of(body.begin()+92,body.end(),[](unsigned char v){return v==0;}))
                     g.simpleRoundRobin=true;
+                // Older stereo kit openness banks have a 120-byte group
+                // layout, no secondary selector, and the same static 1200
+                // field for every bank. Treat only the corroborated layout
+                // as eligible for the seven-position CC4 profile.
+                if(appleFactory && g.condition==6 && g.articulationId>=1 && g.articulationId<=7 &&
+                   body.size()==120 && body[3]==1 && body[7]==0 && !g.release &&
+                   g.sequence==-1 && g.channel==0 && g.controller==0 && g.ccLow==0 && g.ccHigh==0 &&
+                   field(92)==0 && field(96)==1200 &&
+                   std::all_of(body.begin()+100,body.end(),[](unsigned char v){return v==0;}))
+                    g.stereoKitOpenness=true;
                 if(appleFactory && g.condition==6 && g.articulationId>0 &&
                    (body.size()==124||body.size()==132) && (body[3]==0||body[3]==1) &&
                    body[7]==0 && !g.release && g.channel==0 &&
@@ -496,7 +507,7 @@ private:
         std::map<int,std::set<std::pair<int,int>>> coverage;
         std::map<int,int> groupById;
         std::set<int> ordinary;
-        std::string family;
+        std::string family,suffix;
         for(const auto& r:out.regions)
         {
             if(r.source<0||r.unsupported)return;
@@ -510,11 +521,19 @@ private:
             }
             if(g.condition!=6||g.articulationId<1||g.articulationId>7||
                r.pitch||!r.oneShot||r.loop||r.low!=r.high||g.low!=0||g.high!=127||g.soft!=1||g.hard!=127)return;
-            const auto token=":HH:o"+std::to_string(g.articulationId)+":Pr";
-            if(!g.name.ends_with(token))return;
-            const auto name=g.name.substr(0,g.name.size()-token.size());
-            if(family.empty())family=name;
-            if(name.empty()||family!=name)return;
+            const auto token=":HH:o"+std::to_string(g.articulationId)+":";
+            if(g.name.size()<token.size()+3)return;
+            const auto at=g.name.size()-token.size()-2;
+            if(g.name.compare(at,token.size(),token)!=0)return;
+            const auto name=g.name.substr(0,at),variant=g.name.substr(g.name.size()-2);
+            const auto letter=[](char c){return (c>='A'&&c<='Z')||(c>='a'&&c<='z');};
+            // Retain the established Pr profile. Other stereo kit suffixes
+            // require the independently validated older layout and naming.
+            if(variant!="Pr"&&(!g.stereoKitOpenness||name.size()!=6||
+                !name.starts_with("AnKit")||name.back()<'1'||name.back()>'9'||
+                !std::all_of(variant.begin(),variant.end(),letter)))return;
+            if(family.empty()){family=name;suffix=variant;}
+            if(name.empty()||family!=name||suffix!=variant)return;
             if(auto [it,inserted]=groupById.emplace(g.articulationId,r.group);!inserted&&it->second!=r.group)return;
             keys[r.group].insert(r.low);
             for(int v=r.soft;v<=r.hard;++v)if(!coverage[r.group].emplace(r.low,v).second)return;
@@ -808,9 +827,14 @@ private:
     // validates object sizes, markers and links.
     static bool isAppleFactory(const Bytes& data)
     {
-        if(data.size()<84 || u32(data,12,false)!=64) return false;
+        if(data.size()<84)return false;
+        const auto header=u32(data,12,false);
+        if(header!=64&&header!=576)return false;
+        // Alternate edited stereo snare header: accept only the complete
+        // single-group/recording ordinal profile; do not weaken legacy IDs.
+        const bool editedSnare=header==576;
         bool sample=false;
-        int blocks=0;
+        int blocks=0, zones=0, groups=0, samples=0;
         for(std::size_t p=0;p<data.size();)
         {
             if(++blocks>65536 || data.size()-p<84) return false;
@@ -819,14 +843,36 @@ private:
             auto length=u32(data,p+4,false);
             if(data[p+3]&0x80) length&=0x7fffu;
             if(length>data.size()-p-84) return false;
-            if((data[p+3]&15)==3)
+            const int type=data[p+3]&15;
+            const auto body=p+84;
+            if(editedSnare)
             {
+                if(magic!="TBOS")return false;
+                if(type==0&&(p!=0||length!=40||u32(data,p+8,false)!=0xffffffffu))return false;
+                if(type==1)
+                {
+                    ++zones;
+                    if(length!=128||u32(data,p+12,false)!=0x80000000u||
+                       data[body]!=11||data[body+6]!=data[body+7]||
+                       u32(data,body+88,false)!=0||u32(data,body+92,false)!=0)return false;
+                }
+                if(type==2)
+                {
+                    ++groups;
+                    if(length!=120||u32(data,p+8,false)!=1||u32(data,p+12,false)!=0x20000000u||
+                       data[body+84]!=0||data[body+73]!=0)return false;
+                }
+                if(type==3&&(length!=592||u32(data,p+12,false)!=0x20020000u))return false;
+            }
+            if(type==3)
+            {
+                ++samples;
                 if(u32(data,p+8,false)!=0 || !(u32(data,p+12,false)&0x00020000u)) return false;
                 sample=true;
             }
             p+=84+length;
         }
-        return sample;
+        return sample&&(!editedSnare||(zones>0&&groups==1&&samples==1));
     }
     [[noreturn]] static void fail(const char* message){throw std::runtime_error(message);}
     static std::uint32_t u32(const Bytes& b,std::size_t p,bool big)

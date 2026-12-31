@@ -146,6 +146,19 @@ int main()
     assert(choir.groups.at(0).ccHigh==9&&choir.groups.at(1).ccLow==10&&choir.groups.at(3).ccHigh==127);
     assert(Parser::parse(fixtures::makeFullRangeArticulations(true,1)).groups.at(0).unsupported);
     assert(Parser::parse(fixtures::makeFullRangeArticulations(true,2)).groups.at(0).unsupported);
+    const auto editSnare=Parser::parse(fixtures::makeEditedSnare());
+    assert(editSnare.groups.count(0)&&editSnare.regions.size()==1&&editSnare.regions[0].group==0);
+    reject(fixtures::makeEditedSnare(true));
+    const auto stereoKit=Parser::parse(fixtures::makeApplePerformance(3));
+    for(int i=1;i<=7;++i)
+    {
+        const auto& g=stereoKit.groups.at(i);
+        assert(g.stereoKitOpenness&&!g.unsupported&&g.condition==3&&g.controller==4);
+        assert(g.ccLow==(i-1)*128/7&&g.ccHigh==i*128/7-1);
+    }
+    assert(!stereoKit.groups.at(0).unsupported&&stereoKit.groups.at(0).condition==0);
+    assert(Parser::parse(fixtures::makeApplePerformance(3,true)).groups.at(1).unsupported);
+    assert(Parser::parse(fixtures::makeApplePerformance(4)).groups.at(1).unsupported);
     const auto linked=Parser::parse(fixtures::makeLinkedRoundRobin());
     for(int i=0;i<4;++i)
     {

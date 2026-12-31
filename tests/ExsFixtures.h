@@ -176,7 +176,17 @@ inline Bytes makeApplePerformance(int profile,bool invalid=false)
     else
     {
         add("Other drum",36,true,0,0,1,0,0,0,0);
-        for(int a=1;a<=7;++a)add("Fixture:HH:o"+std::to_string(a)+":Pr",42,true,6,0,a,0,0,0,0);
+        for(int a=1;a<=7;++a)
+        {
+            add((profile==2?"Fixture":"AnKit1")+std::string(":HH:o")+std::to_string(a)+(profile==2?":Pr":":Xy"),42,true,6,0,a,0,0,0,0);
+            if(profile==3)
+            {
+                auto& b=groups.back().second;b.resize(120);b[3]=1;b[4]=4;b[74]=4;
+                number(b,96,1200,false);
+            }
+            if(profile==4) // Similar names but uncorroborated group layout.
+                groups.back().second[93]=5;
+        }
         if(invalid)addZone(0,42,true); // overlaps the selectable cohort
     }
     for(int i=0;i<int(groups.size());++i)block(out,2,100+i,groups[i].first,groups[i].second,false,false);
@@ -242,6 +252,24 @@ inline Bytes makeLinkedRoundRobin(int invalid=0)
     auto start=out.size();
     block(out,3,0,"Long C4.wav",sample(false),false,false);
     number(out,start+12,0x00020000,false);
+    return out;
+}
+inline Bytes makeEditedSnare(bool badReference=false)
+{
+    Bytes out;
+    block(out,0,-1,"Edited snare fixture",Bytes(40),false,false);
+    number(out,12,576,false);
+    auto z=zone(0,badReference?2:0,false,false);
+    z.resize(128);z[0]=11;z[1]=z[6]=z[7]=38;z[9]=1;z[10]=127;
+    auto start=out.size();block(out,1,0,"Snare",z,false,false);
+    number(out,start+12,0x80000000u,false);
+    auto g=group(false,0);g.resize(120);g[5]=1;g[6]=127;
+    g[85]=g[86]=g[87]=g[88]=g[90]=0;g[89]=127;
+    start=out.size();block(out,2,1,"Snare group",g,false,false);
+    number(out,start+12,0x20000000u,false);
+    auto media=sample(false);media.resize(592);
+    start=out.size();block(out,3,0,"Long C4.wav",media,false,false);
+    number(out,start+12,0x20020000u,false);
     return out;
 }
 inline void write(const std::filesystem::path& path,const Bytes& data)
