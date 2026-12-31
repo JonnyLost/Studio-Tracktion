@@ -30,10 +30,22 @@ int main()
     auto sample=std::make_shared<Sample>();sample->rate=48000;sample->left.resize(8192,0.01f);
     Bank bank;bank.sampleRevision=1;bank.settings.polyphony=maxVoices;bank.settings.attack=0;bank.settings.gainDb=0;
     constexpr int layers=maxZones/128;
-    static_assert(maxZones%128==0&&layers<=127);
+    static_assert(maxZones%128==0&&layers>0);
+    constexpr int velocityLayers=layers<=127?layers:127;
+    constexpr int overlapVelocity=32;
+    // MIDI note-on has 127 nonzero velocities. At larger bank limits,
+    // keep all bins valid and put surplus zones at a deliberate overlap,
+    // away from the velocity-100 playback/stress workload.
     for(int note=0;note<128;++note)for(int layer=0;layer<layers;++layer)
     {
-        Zone z;z.sample=sample;z.root=z.low=z.high=note;z.soft=layer*127/layers+1;z.hard=(layer+1)*127/layers;bank.zones.push_back(z);
+        Zone z;z.sample=sample;z.root=z.low=z.high=note;
+        if(layer<velocityLayers)
+        {
+            z.soft=layer*127/velocityLayers+1;z.hard=(layer+1)*127/velocityLayers;
+        }
+        else z.soft=z.hard=overlapVelocity;
+        assert(z.soft>=1&&z.soft<=z.hard&&z.hard<=127);
+        bank.zones.push_back(z);
     }
     assert(bank.zones.size()==maxZones);
     {
@@ -57,6 +69,18 @@ int main()
         if(t==0)assert(indexed.activeVoices()==128);
         for(int i=0;i<block;++i)assert(std::abs(il[i]-rl[i])<1e-7f);
     }
+    // Exercise the intentional overlap separately: both the indexed and
+    // reference paths must select every matching zone, with audible parity.
+    indexed.panic();reference.panic();
+    indexed.use(bank);reference.use(slow);
+    indexed.midi(0x90,60,overlapVelocity);reference.midi(0x90,60,overlapVelocity);
+    il.fill(0);rl.fill(0);indexed.render(il.data(),nullptr,block);reference.render(rl.data(),nullptr,block);
+    indexed.publishMeters();reference.publishMeters();
+    assert(indexed.activeVoices()==1+layers-velocityLayers);
+    assert(indexed.activeVoices()==reference.activeVoices());
+    bool audible=false;
+    for(int i=0;i<block;++i){assert(std::abs(il[i]-rl[i])<1e-7f);audible=audible||std::abs(il[i])>0;}
+    assert(audible);
     // 32 sampler instances, same immutable mapped recording and bank.
     // This is an engine workload, not an actual DAW/SSD benchmark.
     std::vector<std::unique_ptr<Engine>> tracks;
