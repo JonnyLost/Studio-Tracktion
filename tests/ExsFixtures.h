@@ -232,6 +232,40 @@ inline Bytes makeKeyboardStrokeProfile(int profile,int invalid=0)
     number(out,start+12,0x00020000,false);
     return out;
 }
+// Explicit manual banks, synthetic only; no factory recordings.
+inline Bytes makeIsolatedPercussionProfile(bool snaps=false,int invalid=0)
+{
+    Bytes out;
+    block(out,0,-1,"Percussion fixture",Bytes(40),false,false);
+    number(out,12,64,false);
+    int zoneId=0;
+    for(int i=0;i<(snaps?3:12);++i)
+        for(int j=0;j<(snaps&&i==2?2:1);++j)
+        {
+            auto z=zone(0,i,false,false);
+            z[0]=11;z[6]=0;z[7]=127;z[9]=1;z[10]=127;
+            if(invalid==1&&i==1)z[10]=126;
+            block(out,1,zoneId++,"Synthetic",z,false,false);
+        }
+    for(int i=0;i<(snaps?3:12);++i)
+    {
+        auto g=group(false,snaps?6:5,0);g.resize(132);
+        g[3]=snaps?64:0;g[7]=snaps?0:231+5*(i%4);
+        g[5]=1;g[6]=127;g[74]=g[75]=0;
+        g[85]=1;g[86]=0;g[87]=snaps?127:0;g[88]=0;g[89]=127;
+        g[90]=snaps?15:i%4;g[91]=snaps?i+1:i/4+1;g[92]=snaps?0:6;
+        if(snaps){g[94]=128;g[95]=127;}
+        if(invalid==2&&i==1)g[96]=1;
+        const std::array<std::string,3> labels{"small","big","layered"},actions{"fwd","bwd","acc"};
+        auto label=snaps?"Snaps:"+labels[i]:"ShakerStudio:"+actions[i/4]+std::to_string(60+30*(i%4));
+        if(invalid==3&&i==1)label+=" unknown";
+        block(out,2,i,label,g,false,false);
+    }
+    auto start=out.size();
+    block(out,3,0,"Long C4.wav",sample(false),false,false);
+    number(out,start+12,0x00020000,false);
+    return out;
+}
 // Synthetic full-range percussion and vowel profiles; no vendor media.
 inline Bytes makeFullRangeArticulations(bool choir=false,int invalid=0)
 {

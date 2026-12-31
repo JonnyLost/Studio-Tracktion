@@ -33,6 +33,8 @@ struct Group
     bool stereoKitOpenness=false; // Audited older stereo-kit group layout.
     bool simpleArticulation=false; // Audited condition-6 layout with no secondary rule.
     bool simpleGuitarCC=false, manualStroke=false, manualChime=false;
+    bool isolatedTempo=false, isolatedStroke=false;
+    int sourceSelection=0, sourceGroupFlags=0;
     bool extendedOnly=false; // No other unresolved group condition was found.
 
     std::array<int,4> envelopeOffset{}; // attack/decay/release milliseconds, sustain percentage points
@@ -243,6 +245,24 @@ public:
                     g.manualChime=body[92]==7 && zeroTail && body[3]==4 &&
                         g.channel<=3 && (g.articulationId==1||g.articulationId==2);
                 }
+                // EXS12: bounded source layouts for explicit manual stroke
+                // banks; the source's automatic selector is not emulated.
+                if(appleFactory && body.size()==132 && !g.release && !g.mute
+                    && g.controller==1 && g.ccLow==0 && g.low==0 && g.high==127
+                    && g.soft==1 && g.hard==127 && body[74]==0 && body[75]==0)
+                {
+                    const bool plain=body[3]==0 && g.ccHigh==0 &&
+                        std::all_of(body.begin()+93,body.end(),[](unsigned char v){return v==0;});
+                    const bool extended=body[3]==64 && g.ccHigh==127 && body[93]==0
+                        && body[94]==128 && body[95]==127 &&
+                        std::all_of(body.begin()+96,body.end(),[](unsigned char v){return v==0;});
+                    g.sourceSelection=body[7];g.sourceGroupFlags=body[3];
+                    g.isolatedTempo=(plain||extended) && g.condition==5 && body[92]==6
+                        && g.sequence==0 && g.channel<=3 && g.articulationId>=1 && g.articulationId<=3
+                        && body[7]>=226 && body[7]<=246;
+                    g.isolatedStroke=(plain||extended) && g.condition==6 && body[92]==0
+                        && (g.sequence==0||g.sequence==-1) && ((plain&&g.channel==0)||(extended&&g.channel==15));
+                }
                 if(appleFactory && (g.condition==5 || (body.size()>92 && body[92]!=0)))
                 {
                     g.extendedRule=body.size()>92?body[92]:-1;
@@ -306,6 +326,7 @@ public:
             resolveSplitTails(out);
             resolvePerformanceProfiles(out);
             resolveKeyboardAndStrokeProfiles(out);
+            resolveIsolatedPercussionBanks(out);
             resolveHiHatProfile(out);
             resolveFullRangeArticulationProfiles(out);
             assignArticulations(out);
@@ -620,6 +641,135 @@ private:
             out.warnings.insert("Manual percussion stroke variants use separate MIDI notes; automatic stroke selection not reproduced");
             return;
         }
+    }
+
+    // All banks must match a complete known matrix; a manual note selects
+    // exactly one recorded variant (or an explicitly named layered stroke).
+    // Source random / tempo / performance events and choke behavior are not
+    // silently interpreted as native playback rules.
+    static void resolveIsolatedPercussionBanks(Document& out)
+    {
+        std::map<int,std::vector<Region*>> refs;
+        for(auto& r:out.regions)
+        {
+            if(r.source<0||r.unsupported||r.group<0)return;
+            refs[r.group].push_back(&r);
+        }
+        if(refs.empty()||refs.size()>13)return;
+        std::string family;
+        for(const auto& [id,regions]:refs)
+        {
+            const auto& name=out.groups.at(id).name;
+            const auto colon=name.find(':');
+            if(colon==std::string::npos)return;
+            const auto f=name.substr(0,colon);
+            if(family.empty())family=f;
+            if(f!=family)return;
+        }
+        const std::set<std::string> tempoFamilies{
+            "Maracas","Maracas Dark","Shaker Caxixi","ShakerHeavy","ShakerStudio",
+            "Tambourine","Tambourine Vintage","Tambourine Dimple","Shekere"};
+        const bool tempo=tempoFamilies.count(family)!=0;
+        const bool shekere=family=="Shekere";
+        const bool dimple=family=="Tambourine Dimple";
+        const bool snaps=family=="Snaps", stomps=family=="Stomps", cabasa=family=="Cabasa";
+        const bool conga=family=="Conga Bright High";
+        if(!tempo&&!snaps&&!stomps&&!cabasa&&!conga)return;
+        if(refs.size()!=(tempo?(shekere?13u:12u):(cabasa?4u:(conga?12u:3u))))return;
+        std::map<int,int> bank;
+        for(const auto& [id,regions]:refs)
+        {
+            const auto& g=out.groups.at(id);
+            if(g.mute||g.release)return;
+            auto suffix=g.name.substr(family.size()+1);
+            suffix.erase(std::remove(suffix.begin(),suffix.end(),' '),suffix.end());
+            int order=-1;
+            bool oneShot=true;
+            int maxLayers=1,minLayers=1;
+            if(tempo)
+            {
+                if(shekere&&suffix=="hit")
+                {
+                    if(!g.isolatedStroke||g.articulationId!=4||g.channel!=0||g.sourceSelection!=226)return;
+                    order=12;
+                }
+                else
+                {
+                    if(!g.isolatedTempo)return;
+                    const std::array<std::string,3> actions=shekere?std::array<std::string,3>{"dn","up","acc"}:
+                        family=="Shaker Caxixi"?std::array<std::string,3>{"dn","up","hit"}:
+                        std::array<std::string,3>{"fwd","bwd","acc"};
+                    const int a=g.articulationId-1,t=g.channel;
+                    const auto label=actions[a];
+                    if(suffix.rfind(label,0)!=0)return;
+                    auto digits=suffix.substr(label.size());
+                    const int expectedBpm=(shekere&&t==0)?70:60+30*t;
+                    const int selection=shekere?std::array<int,4>{226,231,236,246}[t]:231+5*t;
+                    if(digits.empty()||digits.size()>3||
+                        !std::all_of(digits.begin(),digits.end(),[](char c){return c>='0'&&c<='9';})||
+                        std::stoi(digits)!=expectedBpm||g.sourceSelection!=selection)return;
+                    order=a*4+t;
+                }
+            }
+            else
+            {
+                if(!g.isolatedStroke)return;
+                if(snaps||stomps)
+                {
+                    if(g.channel!=15||g.sourceSelection!=0||g.sourceGroupFlags!=64)return;
+                    if(snaps)
+                    {
+                        if(suffix=="small"&&g.articulationId==1)order=0;
+                        if(suffix=="big"&&g.articulationId==2)order=1;
+                        if(suffix=="layered"&&g.articulationId==3){order=2;minLayers=maxLayers=2;}
+                    }
+                    else
+                    {
+                        if(suffix=="tight(main)"&&g.articulationId==20)order=0;
+                        if(suffix=="loose(main)"&&g.articulationId==21)order=1;
+                        if(suffix=="loose&add"&&g.articulationId==1){order=2;maxLayers=2;}
+                    }
+                }
+                else if(cabasa)
+                {
+                    if(g.channel!=15||g.sourceSelection!=231||g.sourceGroupFlags!=64)return;
+                    const std::array<std::string,4> names{"accshort","acclong","acc_rollshort","acc_rolllong"};
+                    if(g.articulationId>=1&&g.articulationId<=4&&suffix==names[g.articulationId-1])
+                    {order=g.articulationId-1;oneShot=order<2;}
+                }
+                else if(conga)
+                {
+                    if(g.sourceSelection!=0)return;
+                    const std::map<std::string,int> names{{"qt_opentone_s1",1},{"qt_openslap_s1",2},
+                        {"qt_closeslap_s1",3},{"qt_muffledslap",4},{"qt_basstone",5},{"qt_fh_heel",6},
+                        {"qt_fh_fingertip",7},{"qt_tiptones_oc",8},{"qt_tiptones_rim",9},
+                        {"qt_opentone_s3",101},{"qt_openslap_s3",102},{"qt_closeslap_s3",103}};
+                    const auto it=names.find(suffix);
+                    if(it==names.end()||it->second!=g.articulationId||
+                       g.channel!=((g.articulationId==5||g.articulationId==9)?15:0))return;
+                    order=g.articulationId;
+                }
+            }
+            if(order<0||!bank.emplace(order,id).second)return;
+            std::array<int,128> coverage{};
+            for(const auto* r:regions)
+            {
+                if(r->pitch||r->loop||r->low!=0||r->high!=(dimple?126:127)||r->oneShot!=oneShot)return;
+                for(int v=r->soft;v<=r->hard;++v)++coverage[v];
+            }
+            if(!std::all_of(coverage.begin()+1,coverage.end(),[&](int n){return n>=minLayers&&n<=maxLayers;}))return;
+        }
+        if(bank.size()!=refs.size())return;
+        int note=36;
+        for(const auto& [order,id]:bank)
+        {
+            auto& g=out.groups.at(id);g.condition=0;g.unsupported=false;g.nativePercussionNote=note;
+            for(auto* r:refs.at(id))r->low=r->high=note;
+            out.warnings.insert("MIDI note "+std::to_string(note++)+" -> "+g.name);
+        }
+        out.warnings.erase("Apple extended or combined group condition unresolved; affected regions omitted");
+        out.warnings.erase("Random/fixed sample selection group omitted");
+        out.warnings.insert("Manual percussion banks preserve velocity layers; automatic tempo, selection and performance events not reproduced");
     }
 
     // A mixed drum kit can expose seven isolated hi-hat openness banks

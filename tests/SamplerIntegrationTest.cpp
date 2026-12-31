@@ -533,6 +533,31 @@ Result verifyExsImport (const File& directory, Plugin& sampler, WavAudioFormat& 
             return Result::fail("EXS11 mapping persistence");
         sampler.commitImport({},false);
     }
+    // EXS12: isolated manual percussion banks survive native preset reload.
+    for(bool snaps:{false,true})
+    {
+        const auto file=definitions.getChildFile(snaps?"EXS12 snaps.exs":"EXS12 shaker.exs");
+        studio::exs::fixtures::write(std::filesystem::u8path(file.getFullPathName().toStdString()),
+            studio::exs::fixtures::makeIsolatedPercussionProfile(snaps));
+        Instrument mapped;
+        if(auto r=Plugin::prepareExs(file,media,{},mapped,report);r.failed())return r;
+        const auto check=[&](const Instrument& i)
+        {
+            if(i.zones.size()!=(snaps?4u:12u)||i.groups.size()!=(snaps?3u:12u))return false;
+            for(size_t n=0;n<i.zones.size();++n)
+            {
+                const int note=36+int(snaps&&n==3?2:n);
+                if(i.zones[n].mapping.low!=note||i.zones[n].mapping.high!=note)return false;
+            }
+            return true;
+        };
+        if(!check(mapped))return Result::fail("EXS12 manual percussion mappings");
+        sampler.commitImport(mapped);
+        const auto preset=file.withFileExtension("studiosampler");
+        if(sampler.savePreset(preset).failed()||sampler.loadPreset(preset).failed()||!check(sampler.instrument()))
+            return Result::fail("EXS12 mapping persistence");
+        sampler.commitImport({},false);
+    }
     // EXS9: linked note-specific round robin, complete-only and persistence.
     {
         const auto file=definitions.getChildFile("Synthetic linked RR.exs");

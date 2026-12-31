@@ -179,6 +179,21 @@ int main()
             const auto rejected=Parser::parse(fixtures::makeKeyboardStrokeProfile(profile,invalid));
             assert(rejected.groups.at(0).condition!=(profile==0?3:0));
         }
+    for(bool snaps:{false,true})
+    {
+        const auto banks=Parser::parse(fixtures::makeIsolatedPercussionProfile(snaps));
+        assert(banks.regions.size()==(snaps?4u:12u));
+        for(const auto& r:banks.regions)
+        {
+            assert(!banks.groups.at(r.group).unsupported&&banks.groups.at(r.group).condition==0);
+            assert(r.low==36+r.group&&r.high==r.low&&r.soft==1&&r.hard==127&&r.oneShot&&!r.pitch);
+        }
+        for(int invalid=1;invalid<=3;++invalid)
+        {
+            const auto bad=Parser::parse(fixtures::makeIsolatedPercussionProfile(snaps,invalid));
+            assert(bad.groups.at(0).condition!=0);
+        }
+    }
     const auto linked=Parser::parse(fixtures::makeLinkedRoundRobin());
     for(int i=0;i<4;++i)
     {
