@@ -507,6 +507,32 @@ Result verifyExsImport (const File& directory, Plugin& sampler, WavAudioFormat& 
         if(mapped.zones.size()!=1||mapped.groups.size()!=1||mapped.zones[0].mapping.low!=38)
             return Result::fail("EXS10 edited snare ordinal mapping");
     }
+    // EXS11: preserve native controller ranges and manual stroke mapping.
+    for(int profile=0;profile<3;++profile)
+    {
+        const auto file=definitions.getChildFile("EXS11 fixture "+String(profile)+".exs");
+        studio::exs::fixtures::write(std::filesystem::u8path(file.getFullPathName().toStdString()),
+            studio::exs::fixtures::makeKeyboardStrokeProfile(profile));
+        Instrument mapped;
+        if(auto r=Plugin::prepareExs(file,media,{},mapped,report);r.failed())return r;
+        const auto check=[&](const Instrument& i)
+        {
+            const auto count=profile==2?8u:2u;
+            if(i.zones.size()!=count||i.groups.size()!=count)return false;
+            if(profile==0)return i.groups[0].playback.trigger==GroupTrigger::controller
+                &&i.groups[0].playback.controller==1&&i.groups[0].playback.ccHigh==79
+                &&i.groups[1].playback.ccLow==80&&i.groups[1].playback.ccHigh==127;
+            for(unsigned n=0;n<count;++n)
+                if(i.zones[n].mapping.low!=int(36+n)||i.zones[n].mapping.high!=int(36+n))return false;
+            return true;
+        };
+        if(!check(mapped))return Result::fail("EXS11 native controller/stroke mappings");
+        sampler.commitImport(mapped);
+        const auto preset=file.withFileExtension("studiosampler");
+        if(sampler.savePreset(preset).failed()||sampler.loadPreset(preset).failed()||!check(sampler.instrument()))
+            return Result::fail("EXS11 mapping persistence");
+        sampler.commitImport({},false);
+    }
     // EXS9: linked note-specific round robin, complete-only and persistence.
     {
         const auto file=definitions.getChildFile("Synthetic linked RR.exs");

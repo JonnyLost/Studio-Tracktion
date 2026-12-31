@@ -32,6 +32,7 @@ struct Group
     bool simpleRoundRobin=false;
     bool stereoKitOpenness=false; // Audited older stereo-kit group layout.
     bool simpleArticulation=false; // Audited condition-6 layout with no secondary rule.
+    bool simpleGuitarCC=false, manualStroke=false, manualChime=false;
     bool extendedOnly=false; // No other unresolved group condition was found.
 
     std::array<int,4> envelopeOffset{}; // attack/decay/release milliseconds, sustain percentage points
@@ -221,6 +222,27 @@ public:
                    body[7]==0 && !g.release && g.channel==0 &&
                    std::all_of(body.begin()+92,body.end(),[](unsigned char v){return v==0;}))
                     g.simpleArticulation=true;
+                // Corroborated two-bank keyboard guitar layout. Rule 3 carries
+                // the same CC1 ranges as native condition 3, no other selector.
+                if(appleFactory && body.size()==132 && body[3]==1 && body[7]==0
+                    && !g.release && g.condition==0 && g.sequence==-1
+                    && g.channel==0 && g.articulationId==1 && g.controller==1
+                    && body[92]==3 && std::all_of(body.begin()+93,body.end(),[](unsigned char v){return v==0;}))
+                    g.simpleGuitarCC=true;
+                // Named Cajon stroke variants use an isolated full-key-range
+                // bank (including the performance variant with selector 15).
+                // Chime direction/speed banks have another explicit layout.
+                if(appleFactory && body.size()==132 && body[7]==0 && !g.release
+                    && g.condition==6 && g.controller==1 && g.ccLow==0 && g.ccHigh==0
+                    && g.low==0 && g.high==127 && g.soft==1 && g.hard==127
+                    && (g.sequence==0||g.sequence==-1))
+                {
+                    const auto zeroTail=std::all_of(body.begin()+93,body.end(),[](unsigned char v){return v==0;});
+                    g.manualStroke=body[92]==0 && zeroTail &&
+                        ((body[3]==0 && g.channel==0)||(body[3]==64 && g.channel==15));
+                    g.manualChime=body[92]==7 && zeroTail && body[3]==4 &&
+                        g.channel<=3 && (g.articulationId==1||g.articulationId==2);
+                }
                 if(appleFactory && (g.condition==5 || (body.size()>92 && body[92]!=0)))
                 {
                     g.extendedRule=body.size()>92?body[92]:-1;
@@ -283,6 +305,7 @@ public:
         {
             resolveSplitTails(out);
             resolvePerformanceProfiles(out);
+            resolveKeyboardAndStrokeProfiles(out);
             resolveHiHatProfile(out);
             resolveFullRangeArticulationProfiles(out);
             assignArticulations(out);
@@ -496,6 +519,107 @@ private:
         }
         clearWarning();
         out.warnings.insert("Guitar: CC20 selects keyboard/string/tap cohort (0-8 default); CC1 selects normal/muted for matching cohorts; automatic guitar performance not reproduced");
+    }
+
+    // EXS11: preserve all zones and isolate explicitly identified manual
+    // stroke variants. Never enable a group with an unknown selection rule.
+    static void resolveKeyboardAndStrokeProfiles(Document& out)
+    {
+        std::map<int,std::vector<Region*>> refs;
+        for(auto& r:out.regions)
+        {
+            if(r.source<0||r.unsupported||r.group<0)return;
+            refs[r.group].push_back(&r);
+        }
+        if(refs.empty())return;
+        using Grid=std::array<int,128*128>;
+        Grid normal{},muted{};
+        bool guitar=refs.size()==2;
+        std::map<int,int> banks;
+        for(const auto& [id,regions]:refs)
+        {
+            const auto& g=out.groups.at(id);
+            if(!g.simpleGuitarCC||g.mute||g.release||g.soft!=1||g.hard!=127||
+                !((g.name=="GB_Main"&&g.ccLow==0&&g.ccHigh==79)||
+                  (g.name=="Mute_GB"&&g.ccLow==80&&g.ccHigh==127))||
+                !banks.emplace(g.ccLow,id).second){guitar=false;break;}
+            auto& grid=g.ccLow==0?normal:muted;
+            for(const auto* r:regions)
+            {
+                if(!r->pitch||r->oneShot||r->loop){guitar=false;break;}
+                for(int k=std::max(g.low,r->low);k<=std::min(g.high,r->high);++k)
+                    for(int v=r->soft;v<=r->hard;++v)
+                        if(++grid[k*128+v]!=1)guitar=false;
+            }
+        }
+        if(guitar&&banks.size()==2&&normal==muted&&
+            std::any_of(normal.begin(),normal.end(),[](int n){return n==1;}))
+        {
+            for(const auto& [lo,id]:banks)
+            {
+                auto& g=out.groups.at(id);g.condition=3;g.unsupported=false;
+            }
+            out.warnings.erase("Apple extended or combined group condition unresolved; affected regions omitted");
+            out.warnings.insert("Keyboard guitar normal/mute banks retain authored CC1 note-on ranges");
+            return;
+        }
+        // Only these fully corroborated named variants; no arbitrary groups
+        // or partial subsets. Native notes select strokes instead of invoking
+        // Apple's performance logic.
+        const std::map<std::string,int> cajonBass{{"CajonBass:CajonBass",1},{"CajonBass:CajonBass3",101}};
+        const std::map<std::string,int> cajonSnare{{"CajonSnare:CenterHit",1},{"CajonSnare:SideHit",2},
+            {"CajonSnare:TipTone",3},{"CajonSnare:CenterHit3",101}};
+        const std::map<std::string,std::pair<int,int>> chimes{
+            {"Chimes:up_sl",{1,0}},{"Chimes:up_md",{1,1}},{"Chimes:up_ft",{1,2}},{"Chimes:up_sh",{1,3}},
+            {"Chimes:dn_sl",{2,0}},{"Chimes:dn_md",{2,1}},{"Chimes:dn_ft",{2,2}},{"Chimes:dn_sh",{2,3}}};
+        for(int profile=0;profile<3;++profile)
+        {
+            const auto& names=profile==0?cajonBass:cajonSnare;
+            if(refs.size()!=(profile==2?chimes.size():names.size()))continue;
+            std::map<int,int> ordered;
+            bool valid=true;
+            for(const auto& [id,regions]:refs)
+            {
+                const auto& g=out.groups.at(id);
+                if(g.mute||g.release){valid=false;break;}
+                int order=0;
+                if(profile==2)
+                {
+                    auto it=chimes.find(g.name);
+                    if(!g.manualChime||it==chimes.end()||it->second!=std::pair{g.articulationId,g.channel})
+                    {valid=false;break;}
+                    order=(g.articulationId-1)*4+g.channel;
+                }
+                else
+                {
+                    auto it=names.find(g.name);
+                    if(!g.manualStroke||it==names.end()||it->second!=g.articulationId||
+                        g.channel!=(g.articulationId==101?15:0)){valid=false;break;}
+                    order=g.articulationId;
+                }
+                if(!ordered.emplace(order,id).second){valid=false;break;}
+                std::array<int,128> coverage{};
+                for(const auto* r:regions)
+                {
+                    if(r->pitch||r->loop||r->low!=0||r->high!=127||r->oneShot!=(profile!=2))
+                    {valid=false;break;}
+                    for(int v=r->soft;v<=r->hard;++v)++coverage[v];
+                }
+                if(!valid||!std::all_of(coverage.begin()+1,coverage.end(),[](int n){return n==1;}))
+                {valid=false;break;}
+            }
+            if(!valid)continue;
+            int note=36;
+            for(const auto& [order,id]:ordered)
+            {
+                auto& g=out.groups.at(id);g.condition=0;g.unsupported=false;g.nativePercussionNote=note;
+                for(auto* r:refs.at(id))r->low=r->high=note;
+                out.warnings.insert("MIDI note "+std::to_string(note++)+" -> "+g.name);
+            }
+            out.warnings.erase("Apple extended or combined group condition unresolved; affected regions omitted");
+            out.warnings.insert("Manual percussion stroke variants use separate MIDI notes; automatic stroke selection not reproduced");
+            return;
+        }
     }
 
     // A mixed drum kit can expose seven isolated hi-hat openness banks

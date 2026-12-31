@@ -159,6 +159,26 @@ int main()
     assert(!stereoKit.groups.at(0).unsupported&&stereoKit.groups.at(0).condition==0);
     assert(Parser::parse(fixtures::makeApplePerformance(3,true)).groups.at(1).unsupported);
     assert(Parser::parse(fixtures::makeApplePerformance(4)).groups.at(1).unsupported);
+    const auto keyboard=Parser::parse(fixtures::makeKeyboardStrokeProfile(0));
+    assert(keyboard.groups.at(0).condition==3&&keyboard.groups.at(1).condition==3);
+    assert(!keyboard.groups.at(0).unsupported&&!keyboard.groups.at(1).unsupported);
+    assert(keyboard.groups.at(0).ccHigh==79&&keyboard.groups.at(1).ccLow==80);
+    for(int profile=1;profile<=2;++profile)
+    {
+        auto strokes=Parser::parse(fixtures::makeKeyboardStrokeProfile(profile));
+        for(int i=0;i<int(strokes.regions.size());++i)
+        {
+            assert(!strokes.groups.at(i).unsupported&&strokes.groups.at(i).condition==0);
+            assert(strokes.regions[i].low==36+i&&strokes.regions[i].high==36+i);
+            assert(strokes.regions[i].oneShot==(profile==1));
+        }
+    }
+    for(int profile=0;profile<=2;++profile)
+        for(int invalid=1;invalid<=3;++invalid)
+        {
+            const auto rejected=Parser::parse(fixtures::makeKeyboardStrokeProfile(profile,invalid));
+            assert(rejected.groups.at(0).condition!=(profile==0?3:0));
+        }
     const auto linked=Parser::parse(fixtures::makeLinkedRoundRobin());
     for(int i=0;i<4;++i)
     {

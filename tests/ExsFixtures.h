@@ -195,6 +195,43 @@ inline Bytes makeApplePerformance(int profile,bool invalid=false)
     number(out,start+12,0x00020000,false);
     return out;
 }
+// Two explicit CC1 banks or two full-range manual percussion variants.
+inline Bytes makeKeyboardStrokeProfile(int profile,int invalid=0)
+{
+    Bytes out;
+    block(out,0,-1,"Keyboard/stroke fixture",Bytes(40),false,false);
+    number(out,12,64,false);
+    const int count=profile==2?8:2;
+    for(int i=0;i<count;++i)
+    {
+        auto z=zone(0,i,false,false);
+        z[0]=profile==0?8:(profile==1?11:10);
+        z[6]=profile==0?38:0;z[7]=127;z[9]=1;z[10]=127;
+        if(invalid==1&&i==1)z[10]=126;
+        if(invalid==3&&i==1)z[0]|=4;
+        block(out,1,i,"Synthetic zone",z,false,false);
+    }
+    const std::array<std::string,4> speed{"sl","md","ft","sh"};
+    for(int i=0;i<count;++i)
+    {
+        auto g=group(false,profile==0?0:6,profile==0?-1:0);g.resize(132);
+        g[3]=profile==0?1:(profile==1?(i?64:0):4);
+        g[5]=1;g[6]=127;g[85]=1;
+        g[86]=profile==0&&i?80:0;g[87]=profile==0?(i?127:79):0;
+        g[88]=0;g[89]=127;g[90]=profile==1?(i?15:0):(profile==2?i%4:0);
+        g[91]=profile==1?(i?101:1):(profile==2?i/4+1:1);
+        g[92]=profile==0?3:(profile==2?7:0);
+        if(invalid==2&&i==1)g[93]=1;
+        const std::string label=profile==0?(i?"Mute_GB":"GB_Main"):
+            (profile==1?(i?"CajonBass:CajonBass3":"CajonBass:CajonBass"):
+                std::string("Chimes:")+(i<4?"up_":"dn_")+speed[i%4]);
+        block(out,2,i,label,g,false,false);
+    }
+    auto start=out.size();
+    block(out,3,0,"Long C4.wav",sample(false),false,false);
+    number(out,start+12,0x00020000,false);
+    return out;
+}
 // Synthetic full-range percussion and vowel profiles; no vendor media.
 inline Bytes makeFullRangeArticulations(bool choir=false,int invalid=0)
 {
