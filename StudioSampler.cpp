@@ -300,6 +300,8 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
         if(z.silentTrigger)node.setAttribute("silentTrigger",1);
         if(z.randomLow!=0||z.randomHigh!=1){node.setAttribute("randomLow",z.randomLow);node.setAttribute("randomHigh",z.randomHigh);}
         node.setAttribute ("loopCrossfade", z.loopCrossfade);
+        if(z.reverse)node.setAttribute("reverse",true);
+        if(z.pingPong)node.setAttribute("pingPong",true);
         node.setAttribute ("fadeIn", z.fadeIn); node.setAttribute ("fadeOut", z.fadeOut);
         for (std::size_t i = 0; i < z.controllerFades.size(); ++i)
         {
@@ -779,6 +781,7 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
         z.cents = bounded (*child, "cents", z.cents, -100, 100);
         z.oneShot = child->getBoolAttribute ("oneShot");
         z.loop = child->getBoolAttribute ("loop");
+        z.reverse=child->getBoolAttribute("reverse");z.pingPong=child->getBoolAttribute("pingPong");
         z.loopStart = child->getIntAttribute ("loopStart");
         z.loopEnd = child->getIntAttribute ("loopEnd");
         if(child->hasAttribute("splitStart")||child->hasAttribute("splitEnd"))
@@ -1185,7 +1188,7 @@ bool primeZone (const Zone& z)
             && (frame > z.sample->frameCount() - pageFrames - 1 || stream.prime (frame + pageFrames));
     };
     const auto boundary=static_cast<int>(z.sample->left.size());
-    return prime (z.start) && (!z.splitEnd || (prime(z.splitStart)&&stream.prime(z.end-1))) && (! z.loop || (prime (z.loopStart)
+    return (!z.reverse ? prime(z.start) : (stream.prime(z.end-1)&&stream.prime(std::max(z.start,z.end-1-pageFrames)))) && (!z.splitEnd || (prime(z.splitStart)&&stream.prime(z.end-1))) && (! z.loop || (prime (z.loopStart)
         && stream.prime (std::max (z.loopStart, z.loopEnd - 1))))
         && (requiredOffsetPreload(z)==0 || boundary>=z.sample->frameCount() || prime(boundary));
 }
@@ -2990,7 +2993,7 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         if (z.low>z.high || z.soft>z.hard)
         { ++omitted; warnings.insert(prefix+"empty intersection of group and zone ranges."); continue; }
         z.start=r.start; z.end=r.end;
-        z.oneShot=r.oneShot; z.loop=r.loop; z.loopStart=r.loopStart; z.loopEnd=r.loopEnd;
+        z.oneShot=r.oneShot; z.loop=r.loop;z.reverse=r.reverse;z.pingPong=r.pingPong; z.loopStart=r.loopStart; z.loopEnd=r.loopEnd;
         z.splitStart=r.tailStart; z.splitEnd=r.tailEnd;
         z.loopCrossfade=0;
         z.sfz.enabled=true; z.sfz.sustainLoop=r.releaseTail; z.sfz.keyTrack=r.pitch?100:0;

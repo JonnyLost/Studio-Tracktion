@@ -36,6 +36,7 @@ struct Group
     bool isolatedTempo=false, isolatedStroke=false;
     int sourceSelection=0, sourceGroupFlags=0, sourceRule=0;
     bool manualBankLayout=false, classicDrumLayout=false;
+    bool manual15Edited=false;
     bool manual14Drum=false, manual14World=false, manual14Shaker=false, manual14Liverpool=false, manual14Keyboard=false;
     bool extendedOnly=false; // No other unresolved group condition was found.
 
@@ -48,6 +49,7 @@ struct Region
     int source=-1, group=-1, root=60, low=0, high=127, soft=1, hard=127;
     int start=0, end=0, loopStart=0, loopEnd=0, crossfadeMs=0, fine=0, coarse=0, gain=0, pan=0;
     bool pitch=true, oneShot=false, loop=false, releaseTail=false, equalPower=false, unsupported=false;
+    bool reverse=false, pingPong=false, inactive=false;
     bool emptyEndLoop=false, splitCandidate=false, oneShotLoopCandidate=false;
     int tailStart=0,tailEnd=0; // physical second segment, loop normalized after reference audit
     
@@ -136,6 +138,10 @@ public:
                 r.pitch=(flags&2)==0;r.oneShot=(flags&1)!=0;r.loop=(loopFlags&1)!=0;
                 r.releaseTail=(loopFlags&4)!=0;r.equalPower=(loopFlags&2)!=0;
                 if(flags&8){r.soft=std::max(1,int(body[9]));r.hard=body[10];}
+                // MIDI note-on velocity zero is note-off, never a playable region.
+                r.inactive=appleFactory && out.name=="(null)" && body.size()==136 && id==361
+                    && (flags&8) && body[9]==0 && body[10]==0;
+                if(r.inactive)r.soft=r.hard=1;
                 r.start=frame(field(12));r.end=frame(field(16));
                 if(r.loop)
                 {
@@ -162,7 +168,13 @@ public:
                    (r.end&&r.start>=r.end)||r.group< -1||r.source< -1)
                     fail("Invalid EXS zone mapping");
                 r.oneShotLoopCandidate=appleFactory && flags==9 && loopFlags==1 && body[34]==0 && r.loop && r.oneShot && !r.unsupported && !r.emptyEndLoop;
-                if((flags&4)||(r.loop&&body[34]!=0)||(r.oneShot&&r.loop))
+                // Only Apple ordinal files with valid trims can opt into the native modes.
+                r.reverse=appleFactory && (out.name=="Deep End Kit"||out.name=="Muted Clank Keys"||out.name=="Pop Producer Keys") && (flags&4) && !r.loop && r.end>r.start;
+                r.pingPong=appleFactory && (out.name=="Dreamy Smooth Vox"||out.name=="Washington Street Credit Synth") && r.loop && body[34]==2 && !(flags&4) && !r.oneShot
+                    && !r.splitCandidate && r.loopStart>=r.start && r.loopEnd<=r.end && r.loopEnd-r.loopStart>=2;
+                if(r.pingPong&&r.crossfadeMs)
+                {r.crossfadeMs=0;out.warnings.insert("Alternating loop direction retained; source loop crossfade not reproduced");}
+                if(((flags&4)&&!r.reverse)||(r.loop&&body[34]!=0&&!r.pingPong)||(r.oneShot&&r.loop))
                 {r.unsupported=true;out.warnings.insert("Reverse, non-forward or one-shot loop region omitted");}
                 if(flags&64)out.warnings.insert("Zone output assignment not converted");
                 if(body[77]!=0)out.warnings.insert("Flex playback parameters not converted");
@@ -292,6 +304,12 @@ public:
                         && (body[7]==0||body[7]==246) && (g.condition==0||g.condition==6)
                         && body[92]==0 && plainTail && zero(98,std::min<std::size_t>(132,body.size()))
                         && (field(96)==800||field(96)==1200||field(96)==1600||field(96)==2400||field(96)==9600);
+                    g.manual15Edited=body.size()==132 && (body[3]==64||body[3]==68) && body[7]==0
+                        && (g.condition==2||g.condition==5||g.condition==6)
+                        && (body[92]==0||body[92]==5||body[92]==6) && plainTail &&
+                        (zero(96,132)||((body[3]==68||body[3]==64) && g.condition==6 &&
+                        (body[96]==0||body[96]==70||body[96]==89)&&zero(97,124)&&
+                        (body[124]==0||body[124]==90||body[124]==20)&&zero(125,132)));
                     g.manual14World=body.size()==132 && !g.release
                         && (body[3]==2||body[3]==64||body[3]==66||body[3]==96)
                         && body[7]==0 && (g.condition==2||g.condition==5||g.condition==6)
@@ -355,6 +373,8 @@ public:
         // Reject missing references in either layout.
         for(auto& r:out.regions)
         {
+            if((r.reverse||r.pingPong) && (r.source<0||!out.samples.count(r.source)||out.samples.at(r.source).frames<r.end))
+                {r.unsupported=true;r.reverse=r.pingPong=false;out.warnings.insert("Directional playback requires verified source trim");}
             if(r.source>=0&&!out.samples.count(r.source))fail("EXS zone references missing sample object");
             if(r.group>=0&&!out.groups.count(r.group))fail("EXS zone references missing group object");
             if(r.emptyEndLoop)
@@ -375,6 +395,18 @@ public:
             resolveIsolatedPercussionBanks(out);
             resolveConsolidatedBanks(out);
             resolveRemainingBanks(out);
+            resolveLargeBank(out);
+            if(std::any_of(out.regions.begin(),out.regions.end(),[](const Region& r){return r.inactive;}))
+                fail("Unverified velocity-zero-only region");
+            if(out.regions.size()==24 && out.name=="Absolute Zero")
+            {
+                const auto empty=[](const Region& r){return r.source==-1 && r.start==0 && r.end==0 && !r.loop;};
+                if(std::count_if(out.regions.begin(),out.regions.end(),empty)==1)
+                {
+                    std::erase_if(out.regions,empty);
+                    out.warnings.insert("Explicit empty source-less pad left silent");
+                }
+            }
             resolveHiHatProfile(out);
             resolveFullRangeArticulationProfiles(out);
             assignArticulations(out);
@@ -997,6 +1029,88 @@ private:
         out.warnings.insert("Manual EXS performance banks; automatic gestures, tempo, sample selection and slot blending not reproduced");
     }
 
+    // Explicit manual selectors for audited combined group layouts. Never
+    // layer unrelated gestures; reject overlapping velocity maps inside a group.
+    static void resolveLargeBank(Document& out)
+    {
+        if(out.groups.empty())return;
+        const auto n=out.groups.size(),z=out.regions.size();
+        const auto& first=out.groups.begin()->second.name;
+        const bool guzheng=out.name=="(null)"&&n==161&&z==12514&&first=="Tremolo Notes [up String 20]";
+        const bool chinese=out.name=="Chinese Kit.exs"&&n==45&&z==1081&&first=="Mu Yu 3-01";
+        const bool taiko=out.name=="(null)"&&n==145&&z==748&&first=="GB Taiko-01";
+        const bool pbass=out.name=="(null)"&&n==30&&z==2106&&first=="~S3 Middle - Post Attack";
+        const bool upright=out.name=="Upright iOS small.exs"&&n==86&&z==5758&&first=="~Rattle-d66-rr-01";
+        if(!guzheng&&!chinese&&!taiko&&!pbass&&!upright)return;
+        std::map<int,std::set<int>> keys,velocities;
+        const auto unreachable=[&](const Region& r){return upright&&r.group==65&&out.groups.at(65).name=="Slap"&&r.low>out.groups.at(65).high;};
+        if(upright&&std::count_if(out.regions.begin(),out.regions.end(),unreachable)!=3)return;
+        for(const auto& [id,g]:out.groups)
+            if(g.mute||g.name.empty()||!(guzheng?g.manual14World:g.manual15Edited))return;
+        for(const auto& r:out.regions)
+        {
+            if(r.inactive){if(!taiko)return;continue;}
+            if(unreachable(r))continue;
+            if(r.group<0||r.source<0||r.unsupported)return;
+            const auto& g=out.groups.at(r.group);
+            const int lo=std::max(r.low,g.low),hi=std::min(r.high,g.high);
+            const int soft=std::max(g.soft,r.soft),hard=std::min(g.hard,r.hard);
+            if(lo>hi||soft>hard)return;
+            for(int k=lo;k<=hi;++k)
+            {
+                keys[r.group].insert(k);
+                for(int v=soft;v<=hard;++v)if(!velocities[r.group].insert(k*128+v).second)return;
+            }
+        }
+        std::vector<int> order;
+        for(const auto& [id,g]:out.groups)if(keys.count(id))order.push_back(id);
+        if(order.empty())return;
+        const auto priority=[&](int id){
+            const auto& g=out.groups.at(id);
+            if(g.name=="Standard"||g.name=="Main Notes Plucked"||g.name=="GB Taiko-01")return 0;
+            if(g.name.rfind("GB ",0)==0||g.name.find("Sustain")!=std::string::npos)return 1;
+            return g.release?3:2;
+        };
+        std::stable_sort(order.begin(),order.end(),[&](int a,int b){return priority(a)<priority(b);});
+        std::vector<std::set<int>> occupied;
+        std::vector<std::vector<int>> pages;
+        for(int id:order)
+        {
+            std::size_t page=0;
+            if(!chinese&&!taiko)page=pages.size();
+            else for(;page<pages.size();++page)
+            {
+                bool overlap=false;
+                for(int k:keys.at(id))if(occupied[page].count(k)){overlap=true;break;}
+                if(!overlap)break;
+            }
+            if(page==pages.size()){pages.emplace_back();occupied.emplace_back();}
+            pages[page].push_back(id);occupied[page].insert(keys.at(id).begin(),keys.at(id).end());
+        }
+        if(pages.empty()||pages.size()>256)return;
+        const size_t banks=pages.size()>128?2:1;
+        for(size_t p=0;p<pages.size();++p)
+        {
+            const size_t bank=p*banks/pages.size();
+            const size_t begin=(bank*pages.size()+banks-1)/banks,end=((bank+1)*pages.size()+banks-1)/banks;
+            for(int id:pages[p])
+            {
+                auto& g=out.groups.at(id);
+                const bool release=g.release;g.release=false;g.unsupported=false;g.condition=3;
+                g.controller=banks==1?20:21;g.ccLow=int((p-begin)*128/(end-begin));g.ccHigh=int((p+1-begin)*128/(end-begin))-1;
+                g.nativeSelector=banks==1?-1:int(bank);g.extendedRule=banks==1?-1:3;
+                out.warnings.insert((banks==1?std::string{}:"CC20 "+std::to_string(bank*9)+"-"+std::to_string(bank*9+8)+", ")+"CC"+std::to_string(g.controller)+" "+std::to_string(g.ccLow)+"-"+std::to_string(g.ccHigh)+" -> "+g.name+(release?" (manual release stroke)":""));
+            }
+        }
+        if(upright){std::erase_if(out.regions,unreachable);out.warnings.insert("Three Slap zones outside the authored group key range remain silent");}
+        if(taiko&&std::count_if(out.regions.begin(),out.regions.end(),[](const Region& r){return r.inactive;})==1)
+        {std::erase_if(out.regions,[](const Region& r){return r.inactive;});out.warnings.insert("Velocity-zero-only region remains silent");}
+        out.warnings.erase("Apple extended or combined group condition unresolved; affected regions omitted");
+        out.warnings.erase("Unsupported bend, tempo or articulation-ID group omitted");
+        out.warnings.erase("Apple articulation-ID groups require a safe exclusive native switch domain; unresolved groups omitted");
+        out.warnings.insert("EXS15 manual performance banks: automatic gestures/round robin/channel selection not reproduced");
+    }
+
     // EXS14: recover bounded, independently corroborated performance layouts.
     // Source note/velocity/sample ranges are retained; manual selection is explicit.
     static void resolveRemainingBanks(Document& out)
@@ -1499,9 +1613,10 @@ private:
         const auto header=u32(data,12,false);
         const bool editedKeyboard=header==0x10000040u;
         if(header!=64&&header!=576&&!editedKeyboard)return false;
-        if(editedKeyboard&&(string(data,20,64)!="(null)"||u32(data,4,false)!=80))return false;
+        const auto instrumentName=string(data,20,64);
+        if(editedKeyboard&&((instrumentName!="(null)"&&instrumentName!="Chinese Kit.exs"&&instrumentName!="Upright iOS small.exs")||u32(data,4,false)!=80))return false;
         std::set<int> editedZoneIds,editedGroupIds;
-        std::set<std::string> editedGroupNames;
+        std::set<std::string> editedGroupNames;std::string firstEditedGroup;bool ordinalIds=true;
         // Alternate edited stereo snare header: accept only the complete
         // single-group/recording ordinal profile; do not weaken legacy IDs.
         const bool editedSnare=header==576;
@@ -1527,8 +1642,10 @@ private:
                 }
                 if(type==2)
                 {
-                    if(length!=132||u32(data,p+8,false)!=static_cast<unsigned>(groups++)||
-                       !editedGroupIds.insert(signed32(u32(data,p+8,false))).second)return false;
+                    if(groups==0)firstEditedGroup=string(data,p+20,64);
+                    ordinalIds=ordinalIds&&u32(data,p+8,false)==static_cast<unsigned>(groups);
+                    ++groups;
+                    if(length!=132||!editedGroupIds.insert(signed32(u32(data,p+8,false))).second)return false;
                     editedGroupNames.insert(string(data,p+20,64));
                 }
                 if(type==3&&length!=592)return false;
@@ -1564,8 +1681,13 @@ private:
         {
             const std::set<std::string> toy{"Toy Piano Sus","Toy Piano Atk","Toy Piano Rel","Toy Piano Res"};
             const std::set<std::string> xylo{"Xylo Keyboard Sus","Xylo Keyboard Atk","Xylo Keyboard Rel"};
-            return sample&&samples==1&&((zones==232&&groups==4&&editedGroupNames==toy)||
-                (zones==810&&groups==3&&editedGroupNames==xylo));
+            return sample&&samples==1&&(
+                (ordinalIds&&((zones==232&&groups==4&&editedGroupNames==toy)||
+                (zones==810&&groups==3&&editedGroupNames==xylo)||
+                (instrumentName=="Chinese Kit.exs"&&zones==1081&&groups==45&&firstEditedGroup=="Mu Yu 3-01")||
+                (instrumentName=="Upright iOS small.exs"&&zones==5758&&groups==86&&firstEditedGroup=="~Rattle-d66-rr-01")||
+                (instrumentName=="(null)"&&zones==748&&groups==145&&firstEditedGroup=="GB Taiko-01")))||
+                (instrumentName=="(null)"&&zones==2106&&groups==30&&firstEditedGroup=="~S3 Middle - Post Attack"));
         }
         return sample&&(!editedSnare||(zones>0&&groups==1&&samples==1));
     }

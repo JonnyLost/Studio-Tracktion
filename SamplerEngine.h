@@ -15,7 +15,7 @@
 
 namespace studio::sampler
 {
-constexpr int maxVoices = 128, maxZones = 9216, maxGroups = 512, maxSequences = 1024;
+constexpr int maxVoices = 128, maxZones = 16384, maxGroups = 512, maxSequences = 1024;
 constexpr int previousSequenceCapacity = 128;
 constexpr std::size_t maxSampleBytes = 64 * 1024 * 1024;
 constexpr std::size_t maxBankBytes = 256 * 1024 * 1024;
@@ -120,6 +120,7 @@ struct Zone
     int root = 60, low = 0, high = 127, soft = 1, hard = 127;
     float gainDb = 0, cents = 0;
     bool oneShot = false, loop = false;
+    bool reverse = false, pingPong = false;
     int start = 0, end = 0; // Zero end means the complete sample (legacy presets).
     int loopStart = 0, loopEnd = 0, group = 0; // End is exclusive, group zero layers.
     int sequenceLength=0,sequencePosition=0; // Explicit positions can contain multiple simultaneous layers.
@@ -273,6 +274,8 @@ private:
         double position = 0, baseStep = 0;
         std::uint64_t age = 0;
         bool down = false, oneShot = false, loop = false, muted = false;
+        bool reverse=false, pingPong=false, pingBackward=false;
+        int reverseStart=0;
         int end = 0, loopStart = 0, loopEnd = 0, blend = 0, folder = 0, previewFrames = 0;
         int splitStart=0, splitEnd=0; // pending splice; cleared after transition
         double holdFrames = 0;

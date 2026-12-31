@@ -1001,5 +1001,29 @@ int main()
         require(std::abs(h.render(64).back()-.75f)<1.e-6f,"EXS5 isolated manual string");
         h.off();h.render(600);
     }
+    {
+        Harness h;auto sample=tone();Zone z;z.sample=sample;
+        for(int i=0;i<24000;++i)sample->left[i]=i/24000.f;
+        z.start=100;z.end=500;z.reverse=true;
+        require(validMapping(z),"EXS15 reverse mapping");
+        h.bank.zones={z};h.use();h.on();
+        auto result=h.render(250);
+        require(std::abs(result[10]-sample->left[489])<1.e-6f&&
+                std::abs(result[200]-sample->left[299])<1.e-6f,"EXS15 reverse trimmed audio order");
+        z.loop=true;require(!validMapping(z),"EXS15 reverse loop remains unsupported");
+    }
+    {
+        Harness h;auto sample=tone();Zone z;z.sample=sample;
+        for(int i=0;i<24000;++i)sample->left[i]=i/24000.f;
+        z.start=100;z.end=500;z.loop=true;z.loopStart=120;z.loopEnd=141;z.loopCrossfade=0;z.pingPong=true;
+        require(validMapping(z)&&validLoop(z,sample->frameCount()),"EXS15 alternating loop mapping");
+        h.bank.zones={z};h.use();h.on();
+        auto result=h.render(125);
+        require(std::abs(result[40]-sample->left[140])<1.e-6f&&
+                std::abs(result[50]-sample->left[130])<1.e-6f&&
+                std::abs(result[60]-sample->left[120])<1.e-6f&&
+                std::abs(result[80]-sample->left[140])<1.e-6f,"EXS15 alternating loop reflects at both inclusive endpoints");
+        z.oneShot=true;require(!validMapping(z),"EXS15 one-shot alternating loop rejected");
+    }
     std::cout << "Sampler playback, expression, mapping and offline render passed.\n";
 }

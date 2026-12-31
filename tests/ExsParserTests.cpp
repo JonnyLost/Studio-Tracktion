@@ -67,6 +67,20 @@ int main()
         if(modern)fixtures::number(out,start+12,0x00020000,false);
         return out;
     };
+    for(bool reverseMode:{false,true})
+    {
+        Bytes out;
+        fixtures::block(out,0,-1,reverseMode?"Deep End Kit":"Dreamy Smooth Vox",Bytes(40),false,false);
+        fixtures::number(out,12,64,false);
+        auto z=fixtures::zone(0,-1,false,!reverseMode,reverseMode);
+        if(!reverseMode){z[34]=2;fixtures::number(z,28,0,false);}
+        fixtures::block(out,1,1,"Directional",z,false,false);
+        const auto start=out.size();
+        fixtures::block(out,3,0,"Sample",fixtures::sample(false),false,false);
+        fixtures::number(out,start+12,0x00020000,false);
+        const auto d=Parser::parse(out);
+        assert(d.regions[0].reverse==reverseMode&&d.regions[0].pingPong!=reverseMode&&!d.regions[0].unsupported);
+    }
     auto ordinal=Parser::parse(zeroZones(true,false,0,false));
     assert(ordinal.regions.size()==2&&ordinal.regions[0].root==60&&ordinal.regions[1].root==61);
     reject(zeroZones(false,false,0,false));

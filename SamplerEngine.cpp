@@ -352,6 +352,8 @@ bool validMapping (const Zone& z) noexcept
     if (! shapeValid (z.sfz.shape.attack) || ! shapeValid (z.sfz.shape.decay)
         || ! shapeValid (z.sfz.shape.release) || (! z.sfz.enabled && z.sfz.shape.active())) return false;
     if(!std::all_of(z.sfz.releaseDecay.begin(),z.sfz.releaseDecay.end(),[](float v){return std::isfinite(v)&&v>=0&&v<=200;}))return false;
+    if(z.reverse&&(z.loop||z.splitEnd||z.end<=z.start||z.offsetController>=0||z.randomOffsetDepth||z.sourceOffsetDepth))return false;
+    if(z.pingPong&&(!z.loop||z.reverse||z.oneShot||z.splitEnd||z.loopCrossfade!=0))return false;
     return validSplit(z,z.sample?z.sample->frameCount():std::numeric_limits<int>::max()) && validStartRange(z) && z.root >= 0 && z.root <= 127 && z.low >= 0 && z.low <= z.high && z.high <= 127
         && z.soft >= 1 && z.soft <= z.hard && z.hard <= 127 && z.group >= 0 && z.group <= maxSequences
         && ((z.sequenceLength==0&&z.sequencePosition==0)||(z.group>0&&z.sequenceLength>=2&&z.sequenceLength<=100&&z.sequencePosition>=1&&z.sequencePosition<=z.sequenceLength))
@@ -374,7 +376,7 @@ bool validMapping (const Zone& z) noexcept
             && std::isfinite(z.sfz.lowpassHz) && (z.sfz.lowpassHz==0 || (z.sfz.lowpassHz>=20 && z.sfz.lowpassHz<=20000))
             && std::isfinite (z.sfz.velocityTrack) && z.sfz.velocityTrack >= -100 && z.sfz.velocityTrack <= 100
             && std::isfinite (z.sfz.pan) && z.sfz.pan >= -100 && z.sfz.pan <= 100
-            && z.sfz.transpose >= -48 && z.sfz.transpose <= 48 && z.sfz.keyTrack >= 0 && z.sfz.keyTrack <= 200
+            && z.sfz.transpose >= -60 && z.sfz.transpose <= 60 && z.sfz.keyTrack >= 0 && z.sfz.keyTrack <= 200
             && z.sfz.fadeInLow >= 0 && z.sfz.fadeInHigh >= z.sfz.fadeInLow && z.sfz.fadeInHigh <= 127
             && z.sfz.fadeOutLow >= 0 && z.sfz.fadeOutHigh >= z.sfz.fadeOutLow && z.sfz.fadeOutHigh <= 127));
 }
@@ -620,6 +622,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
     }
     voice->position = startFrame;
     voice->end = zone.end > 0 ? std::clamp (zone.end, zone.start + 1, frames) : frames;
+    voice->reverse=zone.reverse;voice->reverseStart=zone.start;voice->pingPong=zone.pingPong;voice->pingBackward=false;
     voice->splitStart=zone.splitStart;voice->splitEnd=zone.splitEnd;
     voice->channel = channel;
     voice->note = note;
@@ -729,7 +732,7 @@ void Engine::trigger (const Zone& zone, int source, int channel, int note, int v
         voice->sfz.attack=std::max(.005f,voice->sfz.attack);
     }
     if (firstOverride >= 0 && endOverride > firstOverride && endOverride <= frames)
-    { voice->position = firstOverride; voice->end = endOverride; voice->loop = false; voice->oneShot = true; voice->splitStart=voice->splitEnd=0; }
+    { voice->position = firstOverride; voice->reverseStart=firstOverride; voice->end = endOverride; voice->loop = false; voice->oneShot = true; voice->splitStart=voice->splitEnd=0; }
     if(liveLayerStart){
         // Existing output transition ramp fades the newly opened layer
         // in from silence without changing its programmed envelope.
@@ -1168,7 +1171,7 @@ void Engine::renderDry (float* left, float* right, int frames, bool offline) noe
         bool missed = false;
         if (stream && ! offline && v.position < length)
         {
-            const auto position = static_cast<int> (v.position);
+            const auto position = v.reverse ? v.end-1-(static_cast<int>(v.position)-v.reverseStart) : static_cast<int> (v.position);
             const int pageFrames = stream->framesPerPage();
             const double estimatedStep = step * (modulated ? pitchRatio (std::clamp (v.modValues[modPitch], -9600.f, 9600.f) * .01) : 1.0);
             const double leadFrames = std::max (2.0 * frames, stream->readAheadMs() * .001 * outputRate) * estimatedStep;
@@ -1179,6 +1182,15 @@ void Engine::renderDry (float* left, float* right, int frames, bool offline) noe
                         std::clamp (1000.0 * distance / (estimatedStep * outputRate), 1.0, 4095.0)));
             };
             stream->requestFrame (position);
+            if(v.reverse || (v.pingPong&&v.loop))
+            {
+                const int lower=v.reverse?v.reverseStart:v.loopStart;
+                auto page=std::int64_t(position)/pageFrames*pageFrames-1;
+                for(int j=0;j<2&&page>=lower;++j,page-=pageFrames)
+                    requestAhead(static_cast<int>(page),position-page);
+            }
+            if(!v.reverse)
+            {
             // Request only pages this voice can reach within the read
             // horizon. Eagerly fetching two pages for every distinct
             // cursor can evict pages still needed by overlapping notes.
@@ -1201,6 +1213,7 @@ void Engine::renderDry (float* left, float* right, int frames, bool offline) noe
                 const auto headPage = (std::int64_t (head) / pageFrames + 1) * pageFrames;
                 if (headPage < v.loopEnd)
                     requestAhead (static_cast<int> (headPage), distance + headPage - head);
+            }
             }
         }
 
@@ -1260,11 +1273,12 @@ void Engine::renderDry (float* left, float* right, int frames, bool offline) noe
 
             const int first = static_cast<int> (v.position);
             const int next = v.splitEnd && first+1==length ? v.splitStart
-                : v.loop && !v.splitEnd && first + 1 == v.loopEnd && blend == 0 ? v.loopStart : std::min (first + 1, length - 1);
+                : v.loop && !v.pingPong && !v.splitEnd && first + 1 == v.loopEnd && blend == 0 ? v.loopStart : std::min (first + 1, length - 1);
             const auto fraction = static_cast<float> (v.position - first);
+            const auto physical=[&](int frame){return v.reverse?v.end-1-(frame-v.reverseStart):frame;};
             const auto input = [&] (const std::vector<float>& samples)
             {
-                const float x = interpolate (samples, first, next, fraction);
+                const float x = interpolate (samples, physical(first), physical(next), fraction);
                 if (! v.loop || v.splitEnd || blend <= 0 || first < v.loopEnd - blend) return x;
                 const int head = v.loopStart + first - (v.loopEnd - blend);
                 const auto y = interpolate (samples, head, head + 1, fraction);
@@ -1323,7 +1337,7 @@ void Engine::renderDry (float* left, float* right, int frames, bool offline) noe
                     return true;
                 };
                 float x = 0, y = 0;
-                bool ready = pair (first, next, mainCursor, nextCursor, x, y);
+                bool ready = pair (physical(first), physical(next), mainCursor, nextCursor, x, y);
                 if (v.loop && !v.splitEnd && blend > 0 && first >= v.loopEnd - blend)
                 {
                     const int head = v.loopStart + first - (v.loopEnd - blend);
@@ -1363,7 +1377,15 @@ void Engine::renderDry (float* left, float* right, int frames, bool offline) noe
             left[i] += right != nullptr ? l : (l + r) * 0.5f;
             if (right != nullptr) right[i] += r;
 
-            v.position += advance;
+            if(v.pingPong&&v.loop&&(v.pingBackward||v.position+advance>=v.loopEnd-1))
+            {
+                const double span=double(v.loopEnd-1-v.loopStart), period=2*span;
+                const double offset=v.position-v.loopStart;
+                const double phase=std::fmod((v.pingBackward?period-offset:offset)+advance,period);
+                v.pingBackward=phase>=span;
+                v.position=v.loopStart+(v.pingBackward?period-phase:phase);
+            }
+            else v.position += advance;
             if(v.splitEnd && v.position>=v.end)
             {
                 v.position=v.splitStart+(v.position-v.end);
