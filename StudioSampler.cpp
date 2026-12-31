@@ -2958,11 +2958,11 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
     }
     converted.groups.clear();
     int playable=0, missing=0, omitted=0, streaming=0;
-    struct Sequence { std::map<int,int> positions; };
+    struct Sequence { std::map<int,int> positions; int length=0; };
     std::map<String,Sequence> sequences;
     std::set<int> expectedRR;
     for (const auto& [id,g] : source.groups)
-        if (g.condition==2 && !g.mute && !g.unsupported)
+        if (g.condition==2 && !g.mute && !g.unsupported && g.rrChain<0)
             if (!expectedRR.insert(g.sequence).second)
                 return Result::fail ("EXS has multiple round-robin groups sharing a sequence position; cannot safely merge them.");
     if (!expectedRR.empty())
@@ -3100,8 +3100,10 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         if(g.condition==2 && !g.mute)
         {
             if(g.release)return Result::fail("Release-trigger round robin not representable in this EXS conversion.");
-            const auto key=String(z.low)+":"+String(z.high)+":"+String(z.soft)+":"+String(z.hard);
-            if(!sequences[key].positions.emplace(g.sequence,static_cast<int>(converted.zones.size())).second)
+            const auto key=String(g.rrChain)+":"+String(z.low)+":"+String(z.high)+":"+String(z.soft)+":"+String(z.hard);
+            auto& sequence=sequences[key];
+            if(g.rrChain>=0)sequence.length=g.rrLength;
+            if(!sequence.positions.emplace(g.rrChain>=0?g.rrPosition:g.sequence,static_cast<int>(converted.zones.size())).second)
                 return Result::fail("Overlapping layers in EXS round robin cannot be safely converted.");
         }
         converted.zones.push_back(std::move(entry));
@@ -3121,11 +3123,11 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         std::set<int> used;int rr=0;
         for(const auto& [key,seq]:sequences)
         {
-            if(seq.positions.size()!=expectedRR.size())return Result::fail("Incomplete round-robin layers in EXS; no partial conversion.");
+            if(seq.positions.size()!=(seq.length>0?static_cast<std::size_t>(seq.length):expectedRR.size()))return Result::fail("Incomplete round-robin layers in EXS; no partial conversion.");
             ++rr;
             for(const auto& [position,index]:seq.positions)
             {
-                if(!expectedRR.count(position))return Result::fail("Unexpected EXS round-robin position.");
+                if(seq.length>0?(position<0||position>=seq.length):!expectedRR.count(position))return Result::fail("Unexpected EXS round-robin position.");
                 auto& e=converted.zones[static_cast<std::size_t>(index)];
                 if(!e.mapping.sample)return Result::fail("Round-robin source unavailable; resolve all sequence samples before import.");
                 e.mapping.group=rr; used.insert(index); ordered.push_back(std::move(e));

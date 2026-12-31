@@ -28,6 +28,8 @@ struct Group
     int condition=0, key=0, controller=0, ccLow=0, ccHigh=127, channel=0, sequence=-1, articulationId=0;
     int polyphony=0;
     int extendedRule=-1, nativeSelector=-1, nativePercussionNote=-1;
+    int rrChain=-1, rrPosition=-1, rrLength=0;
+    bool simpleRoundRobin=false;
     bool simpleArticulation=false; // Audited condition-6 layout with no secondary rule.
     bool extendedOnly=false; // No other unresolved group condition was found.
 
@@ -198,6 +200,11 @@ public:
                     if(g.low==0&&g.high==0)g.high=127;
                     if(g.low>g.high||g.high>127)fail("Invalid EXS group key range");
                 }
+                if(appleFactory && g.condition==2 && (body.size()==120||body.size()==124||body.size()==132) &&
+                   (body[3]==0||body[3]==1) && body[7]==0 && !g.release &&
+                   g.channel==0 && g.controller<=1 && g.ccLow==0 && g.ccHigh==0 &&
+                   std::all_of(body.begin()+92,body.end(),[](unsigned char v){return v==0;}))
+                    g.simpleRoundRobin=true;
                 if(appleFactory && g.condition==6 && g.articulationId>0 &&
                    (body.size()==124||body.size()==132) && (body[3]==0||body[3]==1) &&
                    body[7]==0 && !g.release && g.channel==0 &&
@@ -278,10 +285,72 @@ public:
                 if(g.envelopeOffset!=std::array<int,4>{})
                 {g.envelopeOffset={};out.warnings.insert("Group envelope offsets not applied without source base envelope");}
             applyVelocityCrossfades(out);
+            resolveIndependentRoundRobin(out);
         }
         return out;
     }
 private:
+    // Apple condition 2 can reference a previous group ordinal, rather
+    // than a global take number. Only accept complete, disjoint chains
+    // with identical effective note/velocity zones at every step.
+    static void resolveIndependentRoundRobin(Document& out)
+    {
+        using Range=std::tuple<int,int,int,int>;
+        std::map<int,std::set<Range>> ranges;
+        std::map<int,int> next;
+        std::set<int> roots, ids, visited;
+        for(const auto& [id,g]:out.groups)
+        {
+            if(g.condition!=2||g.mute)continue;
+            if(!g.simpleRoundRobin||g.unsupported||g.release)return;
+            ids.insert(id);
+            if(g.sequence==-1)roots.insert(id);
+            else if(g.sequence==id||!next.emplace(g.sequence,id).second)return;
+        }
+        if(ids.empty()||roots.empty())return;
+        for(const auto& [from,to]:next)if(!ids.count(from))return;
+        for(const auto& r:out.regions)
+        {
+            if(!ids.count(r.group))continue;
+            const auto& g=out.groups.at(r.group);
+            if(r.unsupported||r.source<0)return;
+            const int lo=std::max(r.low,g.low), hi=std::min(r.high,g.high);
+            const int soft=std::max(r.soft,g.soft), hard=std::min(r.hard,g.hard);
+            if(lo>hi||soft>hard||!ranges[r.group].emplace(lo,hi,soft,hard).second)return;
+        }
+        std::map<int,std::vector<int>> chains;
+        std::array<bool,128*128> occupied{};
+        for(int root:roots)
+        {
+            if(ranges[root].empty())return;
+            auto& chain=chains[root];
+            for(int id=root;;)
+            {
+                if(!visited.insert(id).second||ranges[id]!=ranges[root])return;
+                chain.push_back(id);
+                auto n=next.find(id);
+                if(n==next.end())break;
+                id=n->second;
+            }
+            if(chain.size()<2)return;
+            for(const auto& [lo,hi,soft,hard]:ranges[root])
+                for(int k=lo;k<=hi;++k)for(int v=soft;v<=hard;++v)
+                {
+                    auto& used=occupied[k*128+v];
+                    if(used)return;
+                    used=true;
+                }
+        }
+        if(visited!=ids)return;
+        for(const auto& [root,chain]:chains)
+            for(std::size_t i=0;i<chain.size();++i)
+            {
+                auto& g=out.groups.at(chain[i]);
+                g.rrChain=root;g.rrPosition=int(i);g.rrLength=int(chain.size());
+            }
+        out.warnings.insert("Apple linked round-robin groups mapped to independent native note/velocity counters");
+    }
+
     // Do not interpret the factory selector byte as a MIDI channel. The
     // corroborated extended profiles use selector / articulation pairs.
     // Expose these via ordinary Studio MIDI rather than emulate the source

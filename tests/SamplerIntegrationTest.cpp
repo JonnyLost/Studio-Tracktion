@@ -497,6 +497,36 @@ Result verifyExsImport (const File& directory, Plugin& sampler, WavAudioFormat& 
             return Result::fail("EXS8 native articulation persistence");
         sampler.commitImport({},false);
     }
+    // EXS9: linked note-specific round robin, complete-only and persistence.
+    {
+        const auto file=definitions.getChildFile("Synthetic linked RR.exs");
+        try { studio::exs::fixtures::write(std::filesystem::u8path(file.getFullPathName().toStdString()),
+            studio::exs::fixtures::makeLinkedRoundRobin()); }
+        catch(...) { return Result::fail("write EXS9 fixture"); }
+        Instrument mapped;
+        if(auto r=Plugin::prepareExs(file,media,{},mapped,report);r.failed())return r;
+        const auto check=[](const Instrument& i)
+        {
+            if(i.zones.size()!=4)return false;
+            const auto& a=i.zones[0].mapping;const auto& b=i.zones[1].mapping;
+            const auto& c=i.zones[2].mapping;const auto& d=i.zones[3].mapping;
+            return a.group>0&&a.group==b.group&&c.group>0&&c.group==d.group&&a.group!=c.group
+                &&a.low==b.low&&c.low==d.low&&a.low!=c.low;
+        };
+        if(!check(mapped))return Result::fail("EXS9 independent round-robin mapping");
+        sampler.commitImport(mapped);
+        const auto preset=file.withFileExtension("studiosampler");
+        if(sampler.savePreset(preset).failed()||sampler.loadPreset(preset).failed()||!check(sampler.instrument()))
+            return Result::fail("EXS9 round-robin persistence");
+        sampler.commitImport({},false);
+        for(int invalid=1;invalid<=4;++invalid)
+        {
+            studio::exs::fixtures::write(std::filesystem::u8path(file.getFullPathName().toStdString()),
+                studio::exs::fixtures::makeLinkedRoundRobin(invalid));
+            if(Plugin::prepareExs(file,media,{},mapped,report).wasOk())
+                return Result::fail("EXS9 ambiguous linked sequence accepted");
+        }
+    }
     // EXS6: actual accepted translator, nested duplicate names, incomplete
     // mapping rejection, original sample references, repeat import and cancellation.
     {

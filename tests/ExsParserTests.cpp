@@ -146,6 +146,17 @@ int main()
     assert(choir.groups.at(0).ccHigh==9&&choir.groups.at(1).ccLow==10&&choir.groups.at(3).ccHigh==127);
     assert(Parser::parse(fixtures::makeFullRangeArticulations(true,1)).groups.at(0).unsupported);
     assert(Parser::parse(fixtures::makeFullRangeArticulations(true,2)).groups.at(0).unsupported);
+    const auto linked=Parser::parse(fixtures::makeLinkedRoundRobin());
+    for(int i=0;i<4;++i)
+    {
+        const auto& g=linked.groups.at(i);
+        assert(g.rrChain==i-i%2&&g.rrPosition==i%2&&g.rrLength==2);
+    }
+    for(int invalid=1;invalid<=4;++invalid)
+    {
+        const auto bad=Parser::parse(fixtures::makeLinkedRoundRobin(invalid));
+        for(const auto& [id,g]:bad.groups)assert(g.rrChain<0);
+    }
     std::puts("EXS: little/big endian, extended blocks, legacy/long names, groups, loops, bounds and malformed links passed.");
 }
 

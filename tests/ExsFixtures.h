@@ -216,6 +216,34 @@ inline Bytes makeFullRangeArticulations(bool choir=false,int invalid=0)
     number(out,start+12,0x00020000,false);
     return out;
 }
+// Independent linked group chains: two separate note ranges, each with
+// two takes. Editor object IDs deliberately differ from group ordinals.
+inline Bytes makeLinkedRoundRobin(int invalid=0)
+{
+    Bytes out;
+    block(out,0,-1,"Linked RR Fixture",Bytes(40),false,false);
+    number(out,12,64,false);
+    for(int i=0;i<4;++i)
+    {
+        auto z=zone(0,i,false,false);
+        z[1]=z[6]=z[7]=static_cast<unsigned char>(i<2||invalid==3?48:60);
+        z[9]=1;z[10]=(invalid==2&&i==1)?100:127;
+        block(out,1,i,"Take "+std::to_string(i),z,false,false);
+    }
+    for(int i=0;i<4;++i)
+    {
+        auto g=group(false,2,(i%2==0)?-1:i-1);
+        g.resize(124);g[3]=1;g[5]=0;g[6]=127;
+        g[85]=g[86]=g[87]=g[88]=g[90]=0;g[89]=127;g[91]=1;
+        if(invalid==1&&i==1)number(g,80,1,false);
+        if(invalid==4&&i==3)number(g,80,0,false);
+        block(out,2,40+i,"Sequence "+std::to_string(i),g,false,false);
+    }
+    auto start=out.size();
+    block(out,3,0,"Long C4.wav",sample(false),false,false);
+    number(out,start+12,0x00020000,false);
+    return out;
+}
 inline void write(const std::filesystem::path& path,const Bytes& data)
 {
     std::ofstream stream(path,std::ios::binary);
