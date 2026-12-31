@@ -266,6 +266,32 @@ inline Bytes makeIsolatedPercussionProfile(bool snaps=false,int invalid=0)
     number(out,start+12,0x00020000,false);
     return out;
 }
+// Synthetic named six-bank percussion definition with overlapping keys.
+inline Bytes makeManualPerformanceBanks(int invalid=0)
+{
+    Bytes out;
+    block(out,0,-1,invalid==3?"Unknown performance":"Cajon Performance.exs",Bytes(40),false,false);
+    number(out,12,64,false);
+    for(int i=0;i<6;++i)
+    {
+        auto z=zone(0,i,false,false);
+        z[0]=11;z[6]=z[7]=z[1]=36+i%2;z[9]=1;z[10]=127;
+        block(out,1,i,"Synthetic",z,false,false);
+    }
+    for(int i=0;i<6;++i)
+    {
+        auto g=group(false,6);g.resize(132);
+        g[3]=64;g[7]=241;g[5]=1;g[6]=127;g[88]=0;g[89]=127;
+        g[90]=15;g[91]=i+1;g[94]=128;g[95]=127;
+        if(invalid==1&&i==1)g[96]=1;
+        if(invalid==2&&i==1)g[73]=1;
+        block(out,2,i,"Synthetic bank "+std::to_string(i),g,false,false);
+    }
+    auto start=out.size();
+    block(out,3,0,"Long C4.wav",sample(false),false,false);
+    number(out,start+12,0x00020000,false);
+    return out;
+}
 // Synthetic full-range percussion and vowel profiles; no vendor media.
 inline Bytes makeFullRangeArticulations(bool choir=false,int invalid=0)
 {

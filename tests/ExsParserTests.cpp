@@ -194,6 +194,19 @@ int main()
             assert(bad.groups.at(0).condition!=0);
         }
     }
+    // EXS13: conflicting keys are never active in the same CC20 bank.
+    {
+        const auto d=Parser::parse(fixtures::makeManualPerformanceBanks());
+        for(int i=0;i<6;++i)
+        {
+            const auto& g=d.groups.at(i);
+            assert(!g.unsupported&&g.condition==3&&g.controller==20);
+            assert(g.ccLow==(i/2)*128/3&&g.ccHigh==((i/2+1)*128/3)-1);
+            assert(d.regions[i].low==36+i%2&&d.regions[i].high==d.regions[i].low);
+        }
+        for(int invalid=1;invalid<=3;++invalid)
+            assert(Parser::parse(fixtures::makeManualPerformanceBanks(invalid)).groups.at(0).unsupported);
+    }
     const auto linked=Parser::parse(fixtures::makeLinkedRoundRobin());
     for(int i=0;i<4;++i)
     {

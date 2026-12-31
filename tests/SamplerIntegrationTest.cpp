@@ -558,6 +558,31 @@ Result verifyExsImport (const File& directory, Plugin& sampler, WavAudioFormat& 
             return Result::fail("EXS12 mapping persistence");
         sampler.commitImport({},false);
     }
+    // EXS13: manual performance bank controller ranges survive preset reload.
+    {
+        const auto file=definitions.getChildFile("EXS13 manual percussion.exs");
+        studio::exs::fixtures::write(std::filesystem::u8path(file.getFullPathName().toStdString()),
+            studio::exs::fixtures::makeManualPerformanceBanks());
+        Instrument mapped;
+        if(auto r=Plugin::prepareExs(file,media,{},mapped,report);r.failed())return r;
+        const auto check=[](const Instrument& i)
+        {
+            if(i.zones.size()!=6||i.groups.size()!=6)return false;
+            for(int n=0;n<6;++n)
+                if(i.groups[n].playback.trigger!=GroupTrigger::controller||
+                   i.groups[n].playback.controller!=20||
+                   i.groups[n].playback.ccLow!=(n/2)*128/3||
+                   i.groups[n].playback.ccHigh!=((n/2+1)*128/3)-1||
+                   i.zones[n].mapping.low!=36+n%2)return false;
+            return true;
+        };
+        if(!check(mapped))return Result::fail("EXS13 performance bank mapping");
+        sampler.commitImport(mapped);
+        const auto preset=file.withFileExtension("studiosampler");
+        if(sampler.savePreset(preset).failed()||sampler.loadPreset(preset).failed()||!check(sampler.instrument()))
+            return Result::fail("EXS13 performance bank persistence");
+        sampler.commitImport({},false);
+    }
     // EXS9: linked note-specific round robin, complete-only and persistence.
     {
         const auto file=definitions.getChildFile("Synthetic linked RR.exs");

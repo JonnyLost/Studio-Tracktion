@@ -34,7 +34,8 @@ struct Group
     bool simpleArticulation=false; // Audited condition-6 layout with no secondary rule.
     bool simpleGuitarCC=false, manualStroke=false, manualChime=false;
     bool isolatedTempo=false, isolatedStroke=false;
-    int sourceSelection=0, sourceGroupFlags=0;
+    int sourceSelection=0, sourceGroupFlags=0, sourceRule=0;
+    bool manualBankLayout=false, classicDrumLayout=false;
     bool extendedOnly=false; // No other unresolved group condition was found.
 
     std::array<int,4> envelopeOffset{}; // attack/decay/release milliseconds, sustain percentage points
@@ -204,6 +205,21 @@ public:
                     if(g.low==0&&g.high==0)g.high=127;
                     if(g.low>g.high||g.high>127)fail("Invalid EXS group key range");
                 }
+                g.sourceSelection=body[7];g.sourceGroupFlags=body[3];
+                g.sourceRule=body.size()>92?body[92]:0;
+                if(appleFactory && (body.size()==120||body.size()==132||body.size()==140) &&
+                    !g.release&&!g.mute && (g.condition==0||g.condition==2||g.condition==5||g.condition==6) &&
+                    (body[3]==0||body[3]==1||body[3]==4||body[3]==64||body[3]==65) &&
+                    (body[7]==0||body[7]==129||body[7]==224||body[7]==226||body[7]==228||
+                     body[7]==231||body[7]==236||body[7]==241||body[7]==246) &&
+                    (g.sourceRule==0||g.sourceRule==2||g.sourceRule==6||g.sourceRule==7) &&
+                    body[93]==0 && ((body[94]==0&&body[95]==0)||(body[94]==128&&body[95]==127)) &&
+                    std::all_of(body.begin()+96,body.begin()+std::min<std::size_t>(132,body.size()),[](unsigned char v){return v==0;}))
+                    g.manualBankLayout=true;
+                if(appleFactory && body.size()==124 && g.condition==0 && body[7]==0 &&
+                    body[3]==129&&!g.release&&!g.mute &&
+                    std::all_of(body.begin()+92,body.end(),[](unsigned char v){return v==0;}))
+                    g.classicDrumLayout=true;
                 if(appleFactory && g.condition==2 && (body.size()==120||body.size()==124||body.size()==132) &&
                    (body[3]==0||body[3]==1) && body[7]==0 && !g.release &&
                    g.channel==0 && g.controller<=1 && g.ccLow==0 && g.ccHigh==0 &&
@@ -313,10 +329,10 @@ public:
             if(r.group>=0&&!out.groups.count(r.group))fail("EXS zone references missing group object");
             if(r.emptyEndLoop)
             {
-                if(r.source>=0&&out.samples.at(r.source).frames==r.end&&!r.oneShot)
+                if(r.source>=0&&out.samples.at(r.source).frames>=r.end&&!r.oneShot)
                 {
                     r.loop=false;r.releaseTail=false;r.loopStart=0;r.loopEnd=0;r.crossfadeMs=0;
-                    out.warnings.insert("Empty loop at verified source end treated as unlooped playback");
+                    out.warnings.insert("Empty loop at verified trim end treated as unlooped playback");
                 }
                 else {r.unsupported=true;out.warnings.insert("Empty loop without matching source length omitted");}
             }
@@ -327,6 +343,7 @@ public:
             resolvePerformanceProfiles(out);
             resolveKeyboardAndStrokeProfiles(out);
             resolveIsolatedPercussionBanks(out);
+            resolveConsolidatedBanks(out);
             resolveHiHatProfile(out);
             resolveFullRangeArticulationProfiles(out);
             assignArticulations(out);
@@ -340,11 +357,44 @@ public:
                 if(g.envelopeOffset!=std::array<int,4>{})
                 {g.envelopeOffset={};out.warnings.insert("Group envelope offsets not applied without source base envelope");}
             applyVelocityCrossfades(out);
+            resolveMarimbaChains(out);
             resolveIndependentRoundRobin(out);
         }
         return out;
     }
 private:
+    // The audited marimba stores two later takes as a mutual link.
+    // Names, three dynamic bands and identical note ranges corroborate a
+    // three-take sequence. Normalize only those complete chains.
+    static void resolveMarimbaChains(Document& out)
+    {
+        if(out.name!="Instrument #4692"||out.groups.size()!=9||out.regions.size()!=162)return;
+        std::map<std::string,std::array<int,3>> bands;
+        for(const auto& band:{"p","mf","f"})bands.emplace(band,std::array<int,3>{-1,-1,-1});
+        for(const auto& [id,g]:out.groups)
+        {
+            if(!g.simpleRoundRobin||g.unsupported||g.condition!=2||g.release||g.mute)return;
+            for(auto& [band,ids]:bands)for(int n=0;n<3;++n)
+                if(g.name=="Marimba "+band+" "+std::to_string(n+1))ids[n]=id;
+        }
+        for(const auto& [band,ids]:bands)
+        {
+            if(std::find(ids.begin(),ids.end(),-1)!=ids.end())return;
+            const auto& a=out.groups.at(ids[0]);const auto& b=out.groups.at(ids[1]);const auto& c=out.groups.at(ids[2]);
+            if(a.sequence!=-1||b.sequence!=ids[2]||c.sequence!=ids[1]||
+                a.soft!=b.soft||a.soft!=c.soft||a.hard!=b.hard||a.hard!=c.hard)return;
+            std::array<std::set<std::tuple<int,int,int,int>>,3> maps;
+            for(const auto& r:out.regions)for(int n=0;n<3;++n)if(r.group==ids[n])
+                if(r.unsupported||r.source<0||!r.pitch||!maps[n].emplace(r.low,r.high,r.soft,r.hard).second)return;
+            if(maps[0].size()!=18||maps[0]!=maps[1]||maps[0]!=maps[2])return;
+        }
+        for(const auto& [band,ids]:bands)
+        {
+            out.groups.at(ids[1]).sequence=ids[0];
+            out.groups.at(ids[2]).sequence=ids[1];
+        }
+        out.warnings.insert("Audited Marimba three-take links normalized by named dynamic bank");
+    }
     // Apple condition 2 can reference a previous group ordinal, rather
     // than a global take number. Only accept complete, disjoint chains
     // with identical effective note/velocity zones at every step.
@@ -770,6 +820,150 @@ private:
         out.warnings.erase("Apple extended or combined group condition unresolved; affected regions omitted");
         out.warnings.erase("Random/fixed sample selection group omitted");
         out.warnings.insert("Manual percussion banks preserve velocity layers; automatic tempo, selection and performance events not reproduced");
+    }
+
+    // EXS13: audited named Apple performance definitions. Replace unresolved
+    // automatic selectors with explicit CC20 pages, never merge overlapping
+    // groups in one page. Preserve recorded key/velocity ranges and loops.
+    static void resolveConsolidatedBanks(Document& out)
+    {
+        const std::map<std::string,int> percussion{
+            {"Latin Percussion.exs",157},{"Studio Percussion.exs",157},{"Coffee Shop Percussion.exs",157},
+            {"Blocks & Bells Performance.exs",35},{"Bongos Performance.exs",14},
+            {"Bongo Stick Performance.exs",14},{"Conga Performance.exs",26},
+            {"Conga Bright Performance.exs",26},{"Cajon Performance.exs",6},{"Timbales Performance.exs",30},
+            {"Timbale High.exs",9},{"Timbale Low.exs",9},{"Timbale Mid.exs",9}};
+        const auto found=percussion.find(out.name);
+        const bool strings=out.name=="Strings", ios=out.name=="Strings Pizzicato.exs"||out.name=="Strings Staccato.exs";
+        const bool tron=out.name=="Vintage Tron.exs";
+        const bool classic=out.name=="Classic Drum Machine"||out.name=="Basic Classic Drum Machine";
+        if(found==percussion.end()&&!strings&&!ios&&!tron&&!classic)return;
+        std::map<int,std::vector<Region*>> refs;
+        for(auto& r:out.regions)
+        {
+            if(r.source<0||r.group<0||r.unsupported)return;
+            refs[r.group].push_back(&r);
+        }
+        if(classic)
+        {
+            if(refs.size()!=(out.name=="Classic Drum Machine"?10u:9u))return;
+            for(const auto& [id,regions]:refs)
+            {
+                const auto& g=out.groups.at(id);
+                if(g.mute||g.release||g.condition!=0||(g.unsupported&&!g.classicDrumLayout))return;
+                for(const auto* r:regions)if(r->pitch||!r->oneShot||r->loop)return;
+            }
+            for(const auto& [id,regions]:refs)out.groups.at(id).unsupported=false;
+            out.warnings.erase("Random/fixed sample selection group omitted");
+            out.warnings.insert("Classic drum groups retain their mapped layers; source random selection not reproduced");
+            return;
+        }
+        const auto count=found!=percussion.end()?found->second:strings?34:ios?2:20;
+        if(refs.size()!=static_cast<std::size_t>(count)||out.groups.size()!=refs.size())return;
+        std::map<int,std::set<int>> keys;
+        std::set<std::string> names;
+        for(const auto& [id,regions]:refs)
+        {
+            const auto& g=out.groups.at(id);
+            if(!g.manualBankLayout||g.name.empty()||!names.insert(g.name).second)return;
+            for(const auto* r:regions)
+            {
+                if(found!=percussion.end()&&(r->loop||(r->pitch&&r->low!=r->high)))return;
+                if((strings||ios||tron)&&!r->pitch)return;
+                const int lo=std::max(r->low,g.low),hi=std::min(r->high,g.high);
+                const int soft=std::max(r->soft,g.soft),hard=std::min(r->hard,g.hard);
+                if(lo>hi||soft>hard)return;
+                for(int k=lo;k<=hi;++k)keys[id].insert(k);
+            }
+            if(keys[id].empty())return;
+        }
+        // Isolated timbales use distinct notes rather than dozens of CC pages.
+        if(found!=percussion.end()&&count==9)
+        {
+            const std::map<std::string,int> strokes{{"c_s1",0},{"_c_s1",0},{"oc_s1",1},{"rs_s1",2},
+                {"mrs_s1",3},{"sh_s1xr",4},{"sh_s1xl",5},{"sh_s1xl (copy xr)",5},
+                {"c_s3",6},{"oc_s3",7},{"rs_s3",8}};
+            std::map<int,int> bins;
+            for(const auto& [id,regions]:refs)
+            {
+                const auto& g=out.groups.at(id);
+                const auto prefix=out.name.substr(0,out.name.size()-4)+":";
+                if(g.name.rfind(prefix,0)!=0)return;
+                const auto it=strokes.find(g.name.substr(prefix.size()));
+                if(it==strokes.end()||!bins.emplace(it->second,id).second)return;
+                for(const auto* r:regions)if(r->pitch||!r->oneShot||r->low!=0||r->high!=127)return;
+            }
+            for(const auto& [n,id]:bins)
+            {
+                auto& g=out.groups.at(id);g.condition=0;g.unsupported=false;g.nativePercussionNote=36+n;
+                for(auto* r:refs.at(id))r->low=r->high=36+n;
+                out.warnings.insert("MIDI note "+std::to_string(36+n)+" -> "+g.name);
+            }
+        }
+        else
+        {
+            std::vector<int> order;
+            for(const auto& [id,regions]:refs)order.push_back(id);
+            // Prefer ordinary/default compatibility groups on the first page.
+            std::stable_sort(order.begin(),order.end(),[&](int a,int b){
+                const auto priority=[&](int id){
+                    const auto& g=out.groups.at(id);
+                    if(strings&&g.name.rfind("Compatibility Legato",0)==0)return 0;
+                    if(g.condition==0&&!g.unsupported)return 1;
+                    return 2;
+                };
+                return priority(a)<priority(b);
+            });
+            std::vector<std::set<int>> occupied;
+            std::vector<std::vector<int>> pages;
+            std::map<std::string,std::size_t> pairedLegato;
+            for(int id:order)
+            {
+                std::size_t page=0;
+                if(strings||ios||tron)
+                {
+                    page=pages.size();
+                    const auto& g=out.groups.at(id);
+                    // Preserve disjoint soft/loud legato layers in one manual
+                    // articulation. Short alternating takes remain selectable.
+                    if(strings&&g.name.find("Legato")!=std::string::npos&&
+                       ((g.soft==1&&g.hard==63)||(g.soft==64&&g.hard==127)))
+                    {
+                        auto key=g.name.substr(0,g.name.size()-1);
+                        auto [it,inserted]=pairedLegato.emplace(key,page);
+                        if(!inserted)
+                        {
+                            const auto& prev=out.groups.at(pages[it->second].front());
+                            if(prev.soft<=g.hard&&g.soft<=prev.hard)return;
+                            page=it->second;
+                        }
+                    }
+                }
+                else for(;page<pages.size();++page)
+                {
+                    bool overlap=false;
+                    for(int k:keys.at(id))if(occupied[page].count(k)){overlap=true;break;}
+                    if(!overlap)break;
+                }
+                if(page==pages.size()){occupied.emplace_back();pages.emplace_back();}
+                occupied[page].insert(keys.at(id).begin(),keys.at(id).end());
+                pages[page].push_back(id);
+            }
+            if(pages.empty()||pages.size()>128)return;
+            for(std::size_t n=0;n<pages.size();++n)
+            {
+                const int low=int(n*128/pages.size()),high=int((n+1)*128/pages.size())-1;
+                for(int id:pages[n])
+                {
+                    auto& g=out.groups.at(id);g.condition=3;g.controller=20;g.ccLow=low;g.ccHigh=high;
+                    g.unsupported=false;g.extendedRule=-1;
+                    out.warnings.insert("CC20 "+std::to_string(low)+"-"+std::to_string(high)+" -> "+g.name);
+                }
+            }
+        }
+        out.warnings.erase("Apple extended or combined group condition unresolved; affected regions omitted");
+        out.warnings.erase("Random/fixed sample selection group omitted");
+        out.warnings.insert("Manual EXS performance banks; automatic gestures, tempo, sample selection and slot blending not reproduced");
     }
 
     // A mixed drum kit can expose seven isolated hi-hat openness banks
