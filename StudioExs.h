@@ -36,6 +36,7 @@ struct Group
     bool isolatedTempo=false, isolatedStroke=false;
     int sourceSelection=0, sourceGroupFlags=0, sourceRule=0;
     bool manualBankLayout=false, classicDrumLayout=false;
+    bool manual14Drum=false, manual14World=false, manual14Shaker=false, manual14Liverpool=false, manual14Keyboard=false;
     bool extendedOnly=false; // No other unresolved group condition was found.
 
     std::array<int,4> envelopeOffset{}; // attack/decay/release milliseconds, sustain percentage points
@@ -47,7 +48,7 @@ struct Region
     int source=-1, group=-1, root=60, low=0, high=127, soft=1, hard=127;
     int start=0, end=0, loopStart=0, loopEnd=0, crossfadeMs=0, fine=0, coarse=0, gain=0, pan=0;
     bool pitch=true, oneShot=false, loop=false, releaseTail=false, equalPower=false, unsupported=false;
-    bool emptyEndLoop=false, splitCandidate=false;
+    bool emptyEndLoop=false, splitCandidate=false, oneShotLoopCandidate=false;
     int tailStart=0,tailEnd=0; // physical second segment, loop normalized after reference audit
     
     int fadeInLow=0, fadeInHigh=0, fadeOutLow=127, fadeOutHigh=127;
@@ -160,6 +161,7 @@ public:
                 if(r.root>127||r.low>r.high||r.high>127||r.soft>r.hard||r.hard>127||
                    (r.end&&r.start>=r.end)||r.group< -1||r.source< -1)
                     fail("Invalid EXS zone mapping");
+                r.oneShotLoopCandidate=appleFactory && flags==9 && loopFlags==1 && body[34]==0 && r.loop && r.oneShot && !r.unsupported && !r.emptyEndLoop;
                 if((flags&4)||(r.loop&&body[34]!=0)||(r.oneShot&&r.loop))
                 {r.unsupported=true;out.warnings.insert("Reverse, non-forward or one-shot loop region omitted");}
                 if(flags&64)out.warnings.insert("Zone output assignment not converted");
@@ -279,6 +281,34 @@ public:
                     g.isolatedStroke=(plain||extended) && g.condition==6 && body[92]==0
                         && (g.sequence==0||g.sequence==-1) && ((plain&&g.channel==0)||(extended&&g.channel==15));
                 }
+                // EXS14: audited raw layouts for manual bank recovery.
+                if(appleFactory && body.size()>=120 && !g.mute)
+                {
+                    const auto zero=[&](std::size_t a,std::size_t b){
+                        return std::all_of(body.begin()+a,body.begin()+b,[](unsigned char v){return v==0;});};
+                    const bool plainTail=body[93]==0&&((body[94]==0&&body[95]==0)||(body[94]==128&&body[95]==127));
+                    g.manual14Drum=(body.size()==120||body.size()==132||body.size()==140)
+                        && !g.release && (body[3]==1||body[3]==64||body[3]==65)
+                        && (body[7]==0||body[7]==246) && (g.condition==0||g.condition==6)
+                        && body[92]==0 && plainTail && zero(98,std::min<std::size_t>(132,body.size()))
+                        && (field(96)==800||field(96)==1200||field(96)==1600||field(96)==2400||field(96)==9600);
+                    g.manual14World=body.size()==132 && !g.release
+                        && (body[3]==2||body[3]==64||body[3]==66||body[3]==96)
+                        && body[7]==0 && (g.condition==2||g.condition==5||g.condition==6)
+                        && (body[92]==0||body[92]==5||body[92]==6)
+                        && (body[93]==0||body[93]==6)
+                        && ((body[94]==0&&body[95]==0)||(body[94]==128&&body[95]==127)) && zero(96,132);
+                    g.manual14Shaker=body.size()==132 && (body[3]==0||body[3]==1||body[3]==4||body[3]==64)
+                        && (body[7]==216||body[7]==231||body[7]==236) && (g.condition==0||g.condition==5)
+                        && (body[92]==0||body[92]==6) && plainTail && zero(96,132);
+                    g.manual14Keyboard=body.size()==132 && body[3]==64 && g.condition==0 &&
+                        (body[7]==0||body[7]==10||body[7]==30||body[7]==127)&&body[92]==0&&plainTail&&zero(96,132);
+                    g.manual14Liverpool=body.size()==120 && body[3]==1 && body[7]==0 && !g.release
+                        && g.condition==3 && g.controller==1 && body[92]==2 && zero(93,120);
+                    if(out.name=="Cory's Rose Kit" && body.size()==140 && g.condition==2
+                        && g.name.rfind("Clap RR",0)==0 && body[3]==1 && body[7]==0 && !g.release && zero(92,132))
+                        g.simpleRoundRobin=true;
+                }
                 if(appleFactory && (g.condition==5 || (body.size()>92 && body[92]!=0)))
                 {
                     g.extendedRule=body.size()>92?body[92]:-1;
@@ -344,6 +374,7 @@ public:
             resolveKeyboardAndStrokeProfiles(out);
             resolveIsolatedPercussionBanks(out);
             resolveConsolidatedBanks(out);
+            resolveRemainingBanks(out);
             resolveHiHatProfile(out);
             resolveFullRangeArticulationProfiles(out);
             assignArticulations(out);
@@ -966,6 +997,175 @@ private:
         out.warnings.insert("Manual EXS performance banks; automatic gestures, tempo, sample selection and slot blending not reproduced");
     }
 
+    // EXS14: recover bounded, independently corroborated performance layouts.
+    // Source note/velocity/sample ranges are retained; manual selection is explicit.
+    static void resolveRemainingBanks(Document& out)
+    {
+        if((out.name=="PLANET 3 PIANO"||out.name=="Grand Piano.exs")&&out.groups.size()==2&&out.regions.size()==184)
+        {
+            bool valid=true;int candidates=0;
+            for(const auto& [id,g]:out.groups)
+                valid=valid&&g.condition==3&&g.controller==64&&g.name.rfind("Sustain pedal #",0)==0&&!g.unsupported;
+            for(const auto& r:out.regions)
+                if(r.oneShotLoopCandidate)
+                {++candidates;valid=valid&&r.source>=0&&r.group>=0&&out.samples.at(r.source).frames>=r.end;}
+                else if(r.unsupported)valid=false;
+            if(valid&&candidates==12)
+            {
+                for(auto& r:out.regions)if(r.oneShotLoopCandidate)
+                {r.unsupported=false;r.loop=false;r.releaseTail=false;r.loopStart=r.loopEnd=r.crossfadeMs=0;}
+                out.warnings.erase("Reverse, non-forward or one-shot loop region omitted");
+                out.warnings.insert("One-shot piano regions use their verified full trim without sustain looping");
+            }
+        }
+        if(out.name=="Instrument #5502"&&out.groups.size()==7&&out.regions.size()==108)
+        {
+            std::map<std::string,int> takes{{"Sustain 1",0},{"Sustain 2",1},{"Mutes 1",0},{"Mutes 2",1}};
+            int matched=0;bool valid=true;
+            for(const auto& [id,g]:out.groups)
+                if(takes.count(g.name))
+                {++matched;valid=valid&&g.manual14Liverpool&&((g.name.rfind("Sustain",0)==0&&g.ccLow==0&&g.ccHigh==64)||(g.name.rfind("Mutes",0)==0&&g.ccLow==65&&g.ccHigh==127));}
+                else valid=valid&&!g.unsupported;
+            if(valid&&matched==4)
+            {
+                for(auto& [id,g]:out.groups)if(takes.count(g.name))
+                {g.nativeSelector=takes.at(g.name);g.extendedRule=3;g.unsupported=false;}
+                out.warnings.erase("Apple extended or combined group condition unresolved; affected regions omitted");
+                out.warnings.insert("Liverpool manual takes: CC20 0-8 take 1, 9-17 take 2; original CC1 sustain/mute ranges retained");
+            }
+        }
+        const bool toy=out.name=="(null)"&&out.groups.size()==4&&out.regions.size()==232;
+        const bool xylo=out.name=="(null)"&&out.groups.size()==3&&out.regions.size()==810;
+        if(toy||xylo)
+        {
+            const auto prefix=toy?"Toy Piano ":"Xylo Keyboard ";
+            std::set<std::string> names;
+            bool valid=true;
+            std::map<int,std::set<int>> occupied;
+            for(const auto& [id,g]:out.groups)
+            {
+                const auto suffix=g.name.size()>=std::string(prefix).size()?g.name.substr(std::string(prefix).size()):"";
+                valid=valid&&g.manual14Keyboard&&g.name.rfind(prefix,0)==0&&names.insert(suffix).second&&
+                    (suffix=="Sus"||suffix=="Atk"||suffix=="Rel"||(toy&&suffix=="Res"))&&(g.release==(suffix=="Rel"));
+            }
+            for(const auto& r:out.regions)
+            {
+                if(r.unsupported||r.source<0||r.group<0){valid=false;break;}
+                const auto& g=out.groups.at(r.group);
+                const auto lo=std::max(r.low,g.low),hi=std::min(r.high,g.high);
+                const auto soft=std::max(r.soft,g.soft),hard=std::min(r.hard,g.hard);
+                if(lo>hi||soft>hard){valid=false;break;}
+                for(int k=lo;k<=hi;++k)for(int v=soft;v<=hard;++v)
+                    if(!occupied[r.group].insert(k*128+v).second)valid=false;
+            }
+            if(valid)
+            {
+                for(auto& [id,g]:out.groups)g.unsupported=false;
+                out.warnings.erase("Random/fixed sample selection group omitted");
+                out.warnings.insert("Toy/Xylo sustain, attack and release layers retained; source sample-selection behavior not reproduced");
+            }
+        }
+        const auto n=out.groups.size(),z=out.regions.size();
+        const auto first=out.groups.begin();
+        if(first==out.groups.end())return;
+        const auto starts=[](const std::string& name,const char* prefix){return name.rfind(prefix,0)==0;};
+        const auto& f=first->second.name;
+        const bool drum=(n==19&&z==1620&&starts(f,"RodsKit:"))||
+            (n==20&&z==1705&&starts(f,"AnKit1:"))||(n==20&&z==1655&&starts(f,"AnKit3:"))||
+            (n==52&&z==2984&&starts(f,"VintageKitBrushes:"))||
+            (n==20&&(z==2014||z==2064||z==2136)&&starts(f,"Vintage"));
+        const bool world=(out.name=="Erhu.exs"&&n==88&&z==6083&&starts(f,"Sus D"))||
+            (out.name=="(null)"&&n==73&&z==3685&&f=="GB Open rr1")||
+            (out.name=="(null)"&&n==105&&z==7119&&starts(f,"Tremolo Notes"));
+        const bool shaker=(out.name=="Shaker Performance1.exs"&&n==90&&z==1877)||
+            (out.name=="Shaker Performance2.exs"&&n==30&&z==588)||
+            (out.name=="Tambourines Performance.exs"&&n==54&&z==1358);
+        if(!drum&&!world&&!shaker)return;
+        std::map<int,std::set<int>> keys;
+        std::map<int,std::set<int>> velocities;
+        std::set<std::string> names;
+        for(const auto& [id,g]:out.groups)
+        {
+            if(g.mute||g.name.empty()||!names.insert(g.name).second)return;
+            if(drum&&(!g.manual14Drum||!(starts(g.name,"RodsKit:")||starts(g.name,"AnKit")||starts(g.name,"Vintage"))))return;
+            if(world&&!g.manual14World)return;
+            if(shaker&&!g.manual14Shaker)return;
+        }
+        for(const auto& r:out.regions)
+        {
+            if(r.group<0||r.source<0||r.unsupported)return;
+            const auto& g=out.groups.at(r.group);
+            const int lo=std::max(r.low,g.low),hi=std::min(r.high,g.high);
+            if(lo>hi||(!shaker&&std::max(g.soft,r.soft)>std::min(g.hard,r.hard)))return;
+            for(int k=lo;k<=hi;++k)
+            {
+                keys[r.group].insert(k);
+                const int soft=shaker?r.soft:std::max(g.soft,r.soft);
+                const int hard=shaker?r.hard:std::min(g.hard,r.hard);
+                for(int v=soft;v<=hard;++v)
+                    if(!velocities[r.group].insert(k*128+v).second)return;
+            }
+        }
+        if(keys.size()!=n&&!(drum&&n==20&&keys.size()==19))return;
+        std::vector<int> order,always;
+        for(const auto& [id,g]:out.groups)
+        {
+            // A conventional drum remains active on every page only if its
+            // original key range is disjoint from every other group.
+            if(!keys.count(id))continue;
+            bool unique=drum&&g.condition==0;
+            if(unique)for(const auto& [other,k]:keys)if(other!=id)
+                for(int note:keys.at(id))if(k.count(note))unique=false;
+            if(unique)always.push_back(id);
+            else order.push_back(id);
+        }
+        std::stable_sort(order.begin(),order.end(),[&](int a,int b){
+            const auto priority=[&](int id){
+                const auto& g=out.groups.at(id);
+                if(g.name=="GB Open rr1"||g.name=="Sus GB Up rr1"||g.name.find("Tap_O")!=std::string::npos||
+                   g.name.find(":o1:")!=std::string::npos||g.name.find("Brush_o1")!=std::string::npos||
+                   g.name=="Main Notes Plucked")return 0;
+                return g.release?3:g.condition==0?1:2;
+            };return priority(a)<priority(b);
+        });
+        std::vector<std::set<int>> occupied;
+        std::vector<std::vector<int>> pages;
+        for(int id:order)
+        {
+            std::size_t page=0;
+            if(world)page=pages.size(); // do not mix different instrumental articulations
+            else for(;page<pages.size();++page)
+            {
+                bool overlap=false;
+                for(int k:keys.at(id))if(occupied[page].count(k)){overlap=true;break;}
+                if(!overlap)break;
+            }
+            if(page==pages.size()){pages.emplace_back();occupied.emplace_back();}
+            pages[page].push_back(id);occupied[page].insert(keys.at(id).begin(),keys.at(id).end());
+        }
+        if(pages.empty()||pages.size()>128)return;
+        for(int id:always){auto& g=out.groups.at(id);g.unsupported=false;g.extendedRule=-1;}
+        for(std::size_t p=0;p<pages.size();++p)
+            for(int id:pages[p])
+            {
+                auto& g=out.groups.at(id);
+                g.condition=3;g.controller=20;g.ccLow=int(p*128/pages.size());g.ccHigh=int((p+1)*128/pages.size())-1;
+                g.unsupported=false;g.extendedRule=-1;
+                // Source release-only gestures can be auditioned explicitly
+                // instead of being fired by an unrelated attack bank.
+                const bool release=g.release;g.release=false;
+                // Gesture thresholds become explicit CC20 choices. Keep
+                // recorded zone velocity layers rather than truncating them.
+                if(shaker){g.soft=1;g.hard=127;}
+                out.warnings.insert("CC20 "+std::to_string(g.ccLow)+"-"+std::to_string(g.ccHigh)+" -> "+g.name+(release?" (manual release stroke)":""));
+            }
+        out.warnings.erase("Apple extended or combined group condition unresolved; affected regions omitted");
+        out.warnings.erase("Random/fixed sample selection group omitted");
+        out.warnings.erase("Unsupported bend, tempo or articulation-ID group omitted");
+        out.warnings.insert("EXS14 manual performance banks: original automatic gestures, round robin, tempo and slot blending not reproduced");
+        if(shaker)out.warnings.insert("Release gestures are independently played as manual strokes, not automatic note-off triggers; group accent thresholds replaced by manual selection");
+    }
+
     // A mixed drum kit can expose seven isolated hi-hat openness banks
     // without blocking its other drums. Use CC4 as manual selection; the
     // uniform thresholds are a native approximation, not source pedal DSP.
@@ -1297,7 +1497,11 @@ private:
     {
         if(data.size()<84)return false;
         const auto header=u32(data,12,false);
-        if(header!=64&&header!=576)return false;
+        const bool editedKeyboard=header==0x10000040u;
+        if(header!=64&&header!=576&&!editedKeyboard)return false;
+        if(editedKeyboard&&(string(data,20,64)!="(null)"||u32(data,4,false)!=80))return false;
+        std::set<int> editedZoneIds,editedGroupIds;
+        std::set<std::string> editedGroupNames;
         // Alternate edited stereo snare header: accept only the complete
         // single-group/recording ordinal profile; do not weaken legacy IDs.
         const bool editedSnare=header==576;
@@ -1313,6 +1517,22 @@ private:
             if(length>data.size()-p-84) return false;
             const int type=data[p+3]&15;
             const auto body=p+84;
+            if(editedKeyboard)
+            {
+                if(magic!="TBOS")return false;
+                if(type==1)
+                {
+                    ++zones;
+                    if(length!=136||!editedZoneIds.insert(signed32(u32(data,p+8,false))).second)return false;
+                }
+                if(type==2)
+                {
+                    if(length!=132||u32(data,p+8,false)!=static_cast<unsigned>(groups++)||
+                       !editedGroupIds.insert(signed32(u32(data,p+8,false))).second)return false;
+                    editedGroupNames.insert(string(data,p+20,64));
+                }
+                if(type==3&&length!=592)return false;
+            }
             if(editedSnare)
             {
                 if(magic!="TBOS")return false;
@@ -1339,6 +1559,13 @@ private:
                 sample=true;
             }
             p+=84+length;
+        }
+        if(editedKeyboard)
+        {
+            const std::set<std::string> toy{"Toy Piano Sus","Toy Piano Atk","Toy Piano Rel","Toy Piano Res"};
+            const std::set<std::string> xylo{"Xylo Keyboard Sus","Xylo Keyboard Atk","Xylo Keyboard Rel"};
+            return sample&&samples==1&&((zones==232&&groups==4&&editedGroupNames==toy)||
+                (zones==810&&groups==3&&editedGroupNames==xylo));
         }
         return sample&&(!editedSnare||(zones>0&&groups==1&&samples==1));
     }

@@ -292,6 +292,54 @@ inline Bytes makeManualPerformanceBanks(int invalid=0)
     number(out,start+12,0x00020000,false);
     return out;
 }
+// Audited shape with entirely synthetic sample references and mappings.
+inline Bytes makeEXS14Drum(int invalid=0)
+{
+    Bytes out;block(out,0,-1,"Synthetic drum",Bytes(40),false,false);number(out,12,64,false);
+    int index=0;
+    for(int groupId=0;groupId<19;++groupId)
+        for(int v=1;v<=(groupId==18?89:87);++v)
+        {
+            auto z=zone(0,groupId,false,false);
+            z[0]=11;z[1]=z[6]=z[7]=groupId==0?36:60;z[9]=z[10]=v;
+            if(invalid==2&&groupId==1&&v==2)z[9]=z[10]=1;
+            block(out,1,index++,"Synthetic",z,false,false);
+        }
+    for(int i=0;i<20;++i)
+    {
+        auto g=group(false,i==0||i==19?0:6);g.resize(120);
+        g[3]=1;g[5]=1;g[6]=127;g[88]=0;g[89]=127;g[91]=1;
+        number(g,96,1200,false);
+        if(invalid==1&&i==1)g[100]=1;
+        const auto label=(invalid==3?"Unknown:":"AnKit3:")+std::to_string(i);
+        block(out,2,i,label,g,false,false);
+    }
+    auto start=out.size();block(out,3,0,"Long C4.wav",sample(false),false,false);number(out,start+12,0x20000,false);
+    return out;
+}
+inline Bytes makeEXS14Keyboard(bool invalid=false)
+{
+    Bytes out;block(out,0,-1,"(null)",Bytes(80),false,false);number(out,12,0x10000040,false);
+    const char* names[]={"Toy Piano Sus","Toy Piano Atk","Toy Piano Rel","Toy Piano Res"};
+    int index=0;
+    for(int g=0;g<4;++g)for(int n=0;n<58;++n)
+    {
+        auto z=zone(0,g,false,false);z.resize(136);
+        z[1]=z[6]=z[7]=n;z[9]=1;z[10]=127;
+        if(invalid&&g==0&&n==1)z[1]=z[6]=z[7]=0;
+        block(out,1,index++, "Synthetic",z,false,false);
+    }
+    for(int i=0;i<4;++i)
+    {
+        auto g=group(false,0);g.resize(132);g[3]=64;g[5]=1;g[6]=127;
+        g[7]=i==0?10:i==1?30:i==2?127:0;g[73]=i==2;g[88]=0;g[89]=127;
+        g[94]=128;g[95]=127;
+        block(out,2,i,names[i],g,false,false);
+    }
+    auto start=out.size();auto media=sample(false);media.resize(592);
+    block(out,3,0,"Long C4.wav",media,false,false);number(out,start+12,0x20000,false);
+    return out;
+}
 // Synthetic full-range percussion and vowel profiles; no vendor media.
 inline Bytes makeFullRangeArticulations(bool choir=false,int invalid=0)
 {

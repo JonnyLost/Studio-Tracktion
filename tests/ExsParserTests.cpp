@@ -207,6 +207,24 @@ int main()
         for(int invalid=1;invalid<=3;++invalid)
             assert(Parser::parse(fixtures::makeManualPerformanceBanks(invalid)).groups.at(0).unsupported);
     }
+    // EXS14: normal drums remain live, alternate groups never share a key/page,
+    // unsupported variant or duplicate articulation layer cannot be promoted.
+    {
+        const auto d=Parser::parse(fixtures::makeEXS14Drum(),9216);
+        assert(d.regions.size()==1655&&d.groups.at(0).condition==0);
+        for(int i=1;i<19;++i)
+        {
+            const auto& g=d.groups.at(i);
+            assert(!g.unsupported&&g.condition==3&&g.controller==20);
+            assert(g.ccLow==(i-1)*128/18&&g.ccHigh==i*128/18-1);
+        }
+        for(int i=1;i<=3;++i)
+            assert(Parser::parse(fixtures::makeEXS14Drum(i),9216).groups.at(1).condition==6);
+        const auto keyboard=Parser::parse(fixtures::makeEXS14Keyboard(),9216);
+        assert(keyboard.regions.size()==232&&keyboard.groups.at(2).release);
+        for(const auto& [id,g]:keyboard.groups)assert(!g.unsupported);
+        assert(Parser::parse(fixtures::makeEXS14Keyboard(true),9216).groups.at(1).unsupported);
+    }
     const auto linked=Parser::parse(fixtures::makeLinkedRoundRobin());
     for(int i=0;i<4;++i)
     {
