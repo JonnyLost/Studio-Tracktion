@@ -14,6 +14,7 @@ on:
       - integration/studio-unified-u27
       - integration/studio-unified-u28
       - integration/studio-unified-gu1
+      - integration/studio-unified-u29
       - feature/studio-sampler-designer-surfaces
       - feature/studio-native-library-io
       - feature/studio-native-library-jabb
