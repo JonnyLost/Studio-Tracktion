@@ -36,6 +36,8 @@ public:
     juce::Result selectFactory (const int index);
     juce::Result importAudio(const juce::File&,const AudioImportOptions&);
     juce::Result loadPreset (const juce::File&);
+    juce::Result prepareAlchemy(const juce::File&,juce::var&,juce::String&) const;
+    juce::Result importAlchemy(juce::var);
     juce::Result savePreset (const juce::File&);
     juce::Result editPatch (juce::var changed, bool rebuild);
     const juce::var& getPatch() const;
@@ -122,4 +124,5 @@ int runObsidianIntegrationTest();
 bool verifyObsidianEditor(tracktion::Plugin::EditorComponent&,const juce::File&);
 #endif
 }
+
 

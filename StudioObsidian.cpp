@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StudioObsidian.h"
+#include "AlchemyA1.h"
 #include <ObsidianData.h>
 namespace studio::obsidian {
 using namespace juce;
@@ -273,6 +274,19 @@ Result Plugin::editPatch (var changed, bool rebuild)
     set (copy, "dirty", true);
     return commit (std::move (copy), rebuild, projectDirectory());
 }
+Result Plugin::prepareAlchemy(const File& file,var& prepared,String& report) const {
+    if(!file.existsAsFile()||file.getSize()>2*1024*1024)return Result::fail("Cannot read Alchemy preset.");
+    return alchemyA1::translate(file.loadFileAsString(),file.getFileNameWithoutExtension(),prepared,report);
+}
+Result Plugin::importAlchemy(var prepared){
+    if(!prepared["alchemyReport"].isString()||!validEnvelope(prepared))return Result::fail("No reviewed Alchemy preset.");
+    auto r=commit(std::move(prepared),true,projectDirectory());
+    if(r.wasOk()){
+        for(int i=0;i<3;++i)blendParameters[i]->setParameter(blendDefaults[i],sendNotification);
+        macroOffset->setParameter(0,sendNotification);outputTrim->setParameter(0,sendNotification);
+    }
+    return r;
+}
 Result Plugin::loadPreset (const File& file)
 {
     if (! file.existsAsFile() || file.getSize() > maximumDocumentBytes) return Result::fail ("Cannot read this Obsidian preset.");
@@ -512,4 +526,5 @@ InstrumentDiagnosticSnapshot Plugin::resourceSnapshot() const {
     return stats;
 }
 }
+
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../StudioObsidian.h"
+#include "../AlchemyA1.h"
 #include "../InstrumentWorkspace.h"
 #include <cstdio>
 #include <thread>
@@ -14,6 +15,30 @@ struct ObsidianProps final:te::PropertyStorage {
 struct ObsidianBehaviour final:te::EngineBehaviour {bool autoInitialiseDeviceManager()override{return false;}};
 int runObsidianIntegrationTest(){
     const auto fail=[](String s){std::fprintf(stderr,"%s\n",s.toRawUTF8());return 1;};
+    // Independently authored text fixture; no external factory content is required.
+    auto acp=[](String wave,double cut,double attack,bool second,bool unsupported){
+        String text="<alchemypreset>\nVersion = 166\n<master>\nNmVoices = 8\nAmp = 1\nVolume = .7\nPan = .5\nTuneCrs = .5\nTuneFine = .5\n<filters>\nF1On = 1\nF1Type = 0\nF1Res = 0\nF1Drive = 0\nF2On = 0\nF1Cut = "+String(cut,4)+" 0 1\n  Type = 9\n";
+        for(int i=0;i<4;++i){
+            text<<"<source>\nSOn = "<<String(i==0||(second&&i==1)?1:0)<<"\nSVAOn = 1\nSVAShpe = Alchemy/Libraries/WaveOsc/Basic/"<<(i==1?String("Square"):wave)<<".raw\n";
+            text<<"SKeyTrk = 1\nSMorph = 0\nSAdOn = 0\nSNsOn = 0\nSSpOn = 0\nSGrOn = "<<String(unsupported&&i==0?1:0)<<"\nSF1On = 0\nSF2On = 0\nSF3On = 0\nSFmtAOn = 0\nSFmtSOn = 0\nSVASync = 0\nSVANOsc = 0\nSTunCrs = .5\nSTunFin = .5\nSAmp = .8\nSVAVol = .8\nSPan = .5\nSVASym = .5\n<zone>\nZnFile = \n";
+        }
+        text<<"<ahdsr>\nAhdSync = 0\nAhdAttck = "<<String(attack,4)<<"\nAhdDecay = .5\nAhdRelse = .5\nAhdSustn = 1\n";return text;
+    };
+    for(int i=0;i<5;++i){
+        var root;String report;const auto raw=acp(i==1?"Square":"Saw",i==2?.5171:1.,i==3?.6001:.008,i==4,false);
+        auto r=alchemyA1::translate(raw,"A1 test",root,report);if(r.failed())return fail(r.getErrorMessage());
+        Plan p;String warning;if(parsePatch(root["preset"]["patch"],p,warning).failed()||report.isEmpty())return fail("Alchemy graph");
+        if(p.definition.nodes[0].source.layers[0].values[0]!=(i==1?3:2))return fail("Alchemy oscillator");
+        if(i==2&&p.definition.nodes[2].cutoff>=1000)return fail("Alchemy cutoff");
+        if(i==3&&p.definition.nodes[0].source.layers[0].values[13]<.9f)return fail("Alchemy attack");
+        if(i==4&&(p.definition.nodes[1].kind!=Kind::source||p.definition.nodes[1].source.layers[0].values[0]!=3))return fail("Alchemy second oscillator");
+        Runtime runtime(p,48000);if(!runtime.valid())return fail("Alchemy native engine");
+        runtime.midi(0x90,60,100);float peak=0;
+        for(int b=0;b<300;++b){float l[256]{},rr[256]{};runtime.render(l,rr,256);for(auto x:l){if(!std::isfinite(x))return fail("Alchemy nonfinite");peak=jmax(peak,std::abs(x));}}
+        if(peak<1e-5f)return fail("Alchemy silent");
+    }
+    {var root;String report;if(alchemyA1::translate(acp("Saw",1,.008,false,true),"Blocked",root,report).wasOk()||!root.isVoid())return fail("Alchemy accepted unsupported source");
+      if(alchemyA1::translate(acp("Unknown",1,.008,false,false),"Blocked",root,report).wasOk())return fail("Alchemy accepted unknown oscillator");}
     if(factoryPresetCount()!=22)return fail("Expected two legacy and twenty Z2 factory recipes");
     std::array<int,5> sourceHistogram{};std::array<bool,7> usedShapes{};
     std::vector<std::vector<float>> signatures;
@@ -288,4 +313,5 @@ int runObsidianIntegrationTest(){
     return 0;
 }
 }
+
 

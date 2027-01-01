@@ -30,6 +30,7 @@ on:
       - feature/studio-browser-cleanup-b1
       - feature/studio-obsidian-unified-o1
       - feature/studio-obsidian-o2
+      - feature/studio-alchemy-a1
       - feature/studio-exs1
       - feature/studio-exs2
       - feature/studio-exs3
@@ -360,4 +361,5 @@ jobs:
             ${{ runner.temp }}/studio-sampler-bench.tsv
             ${{ runner.temp }}/ctest-linux.xml
             build/Studio_artefacts/Release/Studio
+
 

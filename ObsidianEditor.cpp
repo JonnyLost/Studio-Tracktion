@@ -134,7 +134,7 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
     ComponentBoundsConstrainer limits;
     Label title,status,factoryLabel;
     ComboBox factory;
-    TextButton load{"Open User Preset..."},save{"Save User Preset..."},audition{"Audition C3"},panic{"Panic"};
+    TextButton load{"Open Preset / ACP..."},save{"Save User Preset..."},audition{"Audition C3"},panic{"Panic"};
     TextButton importRecording{"Import Recording..."},grainSettings{"Grain Settings..."};
     struct RecordingView:Component{
         var origin;
@@ -320,12 +320,26 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
     }
     void chooseFactory(int index) {replace([index](Editor& e){e.result(e.plugin.selectFactory(index));});}
     void chooseFile(bool writing){
-        chooser=std::make_unique<FileChooser>(writing?"Save Obsidian user preset":"Open Obsidian user preset",File::getSpecialLocation(File::userDocumentsDirectory),"*.obsidian");
+        chooser=std::make_unique<FileChooser>(writing?"Save Obsidian user preset":"Open Obsidian user preset",File::getSpecialLocation(File::userDocumentsDirectory),writing?"*.obsidian":"*.obsidian;*.acp");
         chooser->launchAsync((writing?FileBrowserComponent::saveMode|FileBrowserComponent::warnAboutOverwriting:FileBrowserComponent::openMode)|FileBrowserComponent::canSelectFiles,
             [safe=SafePointer<Editor>(this),writing](const FileChooser& c){if(!safe||c.getResult()==File())return;const auto file=c.getResult();
                 if(writing)safe->result(safe->plugin.savePreset(file.withFileExtension("obsidian")));
+                else if(file.hasFileExtension("acp"))safe->reviewAlchemy(file);
                 else safe->replace([file](Editor& e){e.result(e.plugin.loadPreset(file));});
             });
+    }
+    void reviewAlchemy(const File& file){
+        if(pending)return;var prepared;String report;
+        if(auto r=plugin.prepareAlchemy(file,prepared,report);r.failed()){result(r);return;}
+        pending=true;refresh();
+        auto* prompt=new AlertWindow("Review Alchemy A1 import",report,MessageBoxIconType::InfoIcon,this);
+        prompt->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));prompt->addButton("Import Native Sound",1);
+        prompt->enterModalState(true,ModalCallbackFunction::create([safe=SafePointer<Editor>(this),prepared,revision=plugin.changeCount()](int answer){
+            if(!safe)return;safe->pending=false;
+            if(answer==1){if(safe->plugin.changeCount()==revision)safe->replace([prepared](Editor& e){e.result(e.plugin.importAlchemy(prepared));});
+                else safe->result(Result::fail("Sound changed during review. Open the ACP again."));}
+            safe->refresh();
+        }),true);prompt->setVisible(true);
     }
     static bool readDecimal(const String& text,double& value){
         try{auto str=text.trim().toStdString();size_t used=0;value=std::stod(str,&used);return used==str.size()&&std::isfinite(value);}catch(...){return false;}
@@ -601,4 +615,5 @@ bool Editor::verifyWorkflow(const File& userFile){
 bool verifyObsidianEditor(tracktion::Plugin::EditorComponent& c,const File& f){auto* e=dynamic_cast<Editor*>(&c);return e&&e->verifyWorkflow(f);}
 #endif
 }
+
 
