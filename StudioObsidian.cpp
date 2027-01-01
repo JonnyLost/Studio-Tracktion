@@ -21,6 +21,12 @@ bool readPerformance(const var& root,std::array<float,6>& values){
     for(int i=0;i<6;++i){if(!number(snapshot[i],i==0?-1.0f:0.0f,1.0f))return false;values[i]=float(snapshot[i]);}
     return true;
 }
+bool readBlend(const var& root,std::array<float,3>& values){
+    values=blendDefaults;const auto b=root["blend"];
+    if(b.isVoid())return true;
+    if(!b.isArray()||b.size()!=3)return false;
+    for(int i=0;i<3;++i){if(!number(b[i],0,1))return false;values[i]=float(b[i]);}return true;
+}
 var newPreset(String name,var patch){auto r=factoryPreset(0);set(r["preset"],"name",name);set(r["preset"],"patch",patch);return r;}
 }
 namespace {
@@ -88,6 +94,11 @@ Plugin::Plugin (const te::PluginCreationInfo& info) : te::Plugin (info)
         evolutionValues[i].referTo(state,Identifier(String(evolutionParameterIDs[i])+"Base"),getUndoManager(),evolutionDefaults[i]);
         evolutionParameters[i]->attachToCurrentValue(evolutionValues[i]);
     }
+    for(int i=0;i<3;++i){
+        blendParameters[i]=addParam(blendParameterIDs[i],StringArray{"Blend X","Blend Y","Blend amount"}[i],{0.f,1.f,.001f});
+        blendValues[i].referTo(state,Identifier(String(blendParameterIDs[i])+"Base"),getUndoManager(),blendDefaults[i]);
+        blendParameters[i]->attachToCurrentValue(blendValues[i]);
+    }
     clearPerformance();
     restore();
     startTimerHz (20);
@@ -100,6 +111,7 @@ Plugin::~Plugin()
     outputTrim->detachFromCurrentValue();
     macroOffset->detachFromCurrentValue();
     for(auto& p:evolutionParameters)p->detachFromCurrentValue();
+    for(auto& p:blendParameters)p->detachFromCurrentValue();
 }
 void registerPlugin (te::Engine& engine) { engine.getPluginManager().createBuiltInType<Plugin>(); }
 const var& Plugin::getPatch() const { return document.getDynamicObject()->getProperty ("preset").getDynamicObject()->getProperty ("patch"); }
@@ -123,6 +135,7 @@ Result Plugin::build (const var& root, bool rebuild, const File& base, std::uniq
 {
     if (! validEnvelope (root)) return Result::fail ("Unsupported Studio Obsidian preset.");
     std::array<float,6> performance{};if(!readPerformance(root,performance))return Result::fail("Invalid performance macro snapshot");
+    std::array<float,3> blend{};if(!readBlend(root,blend))return Result::fail("Invalid source blend snapshot");
     next = std::make_unique<Bank>();
     if (auto parsed = parsePatch(root["preset"]["patch"], next->plan, warning); parsed.failed()) return parsed;
     next->rate = rate.load();
@@ -194,11 +207,11 @@ Result Plugin::commit (var nextDoc, bool rebuild, const File& base)
     publish (std::move (next));
     return Result::ok();
 }
-Result Plugin::selectFactory(int index) { if(index<0||index>=factoryPresetCount())return Result::fail("Unknown Obsidian factory sound");return commit(factoryPreset(index),true,projectDirectory()); }
+Result Plugin::selectFactory(int index) { if(index<0||index>=factoryPresetCount())return Result::fail("Unknown Obsidian factory sound");auto r=commit(factoryPreset(index),true,projectDirectory());if(r.wasOk())for(int i=0;i<3;++i)blendParameters[i]->setParameter(blendDefaults[i],sendNotification);return r; }
 Result Plugin::importAudio(const File& file,const AudioImportOptions& options){
     var prepared;
     if(auto r=makeAudioPreset(file,options,prepared);r.failed())return r;
-    return commit(std::move(prepared),true,projectDirectory());
+    auto r=commit(std::move(prepared),true,projectDirectory());if(r.wasOk())for(int i=0;i<3;++i)blendParameters[i]->setParameter(blendDefaults[i],sendNotification);return r;
 }
 Result Plugin::editPatch (var changed, bool rebuild)
 {
@@ -214,6 +227,7 @@ Result Plugin::loadPreset (const File& file)
     if (! validEnvelope (root)) return Result::fail ("Unsupported Studio Obsidian preset.");
     std::array<float,6> performance{};if(!readPerformance(root,performance))return Result::fail("Invalid performance macro snapshot");
     const bool hasSnapshot=!root["performance"].isVoid();
+    std::array<float,3> blend{};if(!readBlend(root,blend))return Result::fail("Invalid source blend snapshot");
     set (root, "dirty", false);
     set (root, "userPreset", true);
     const auto result=commit (std::move (root), true, projectDirectory());
@@ -221,6 +235,7 @@ Result Plugin::loadPreset (const File& file)
         macroOffset->setParameter(performance[0],sendNotification);
         for(int i=0;i<5;++i)evolutionParameters[i]->setParameter(performance[i+1],sendNotification);
     }
+    if(result.wasOk())for(int i=0;i<3;++i)blendParameters[i]->setParameter(blend[i],sendNotification);
     return result;
 }
 Result Plugin::savePreset (const File& file)
@@ -243,6 +258,7 @@ Result Plugin::savePreset (const File& file)
         for(const auto& v:evolutionValues)performance.add(var(double(v.get())));
         set(next,"performance",var(performance));
     }
+    Array<var> blend;for(const auto& value:blendValues)blend.add(var(double(value.get())));set(next,"blend",var(blend));
     set (next, "dirty", false);
     set (next, "userPreset", true);
     TemporaryFile temp (file);
@@ -280,6 +296,12 @@ bool Plugin::noteActive (int note) const noexcept
     return (noteBits[note / 64].load (std::memory_order_relaxed) & (std::uint64_t { 1 } << (note % 64))) != 0;
 }
 
+bool Plugin::readScope(std::array<float,scopeSize>& left,std::array<float,scopeSize>& right,unsigned& version) const noexcept {
+    const auto before=scopeVersion.load(std::memory_order_seq_cst);if(before==0||(before&1u)||before==version)return false;
+    std::array<float,scopeSize> a{},b{};for(int i=0;i<scopeSize;++i){a[i]=scopePublished[0][i].load(std::memory_order_seq_cst);b[i]=scopePublished[1][i].load(std::memory_order_seq_cst);}
+    if(scopeVersion.load(std::memory_order_seq_cst)!=before)return false;
+    left=a;right=b;version=before;return true;
+}
 void Plugin::applyToBuffer (const te::PluginRenderContext& context)
 {
     if (context.destBuffer == nullptr || context.destBuffer->getNumChannels() < 1 || context.bufferNumSamples <= 0) return;
@@ -330,6 +352,7 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
     const float macro = macroOffset->getCurrentValue();
     EvolutionControls evolution{evolutionParameters[0]->getCurrentValue(),evolutionParameters[1]->getCurrentValue(),
         evolutionParameters[2]->getCurrentValue(),evolutionParameters[3]->getCurrentValue(),evolutionParameters[4]->getCurrentValue()};
+    evolution.blendX=blendParameters[0]->getCurrentValue();evolution.blendY=blendParameters[1]->getCurrentValue();evolution.blendAmount=blendParameters[2]->getCurrentValue();
     // The internal tempo map is safe to query in a Tracktion audio callback.
     // Interpolate across this short host block, including tempo ramps.
     if(timed&&(bank->plan.definition.evolution.sync||(bank->fade&&bank->fade->plan.definition.evolution.sync))){
@@ -352,6 +375,12 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
             for(int i=0;i<n;++i){const float mix=fade?jmin(1.0f,float(fade->position)/length):1;if(fade&&fade->position<length)++fade->position;
                 const float a=nl[i]*mix+ol[i]*(1-mix),b=nr[i]*mix+orr[i]*(1-mix);
                 l[pos+i]+=r?a:.5f*(a+b);if(r)r[pos+i]+=b;
+                if(!context.isRendering && (++scopeDecimation==4)){
+                    scopeDecimation=0;scopeCapture[0][scopeCursor]=a;scopeCapture[1][scopeCursor]=b;
+                    if(++scopeCursor==scopeSize){scopeCursor=0;scopeVersion.fetch_add(1,std::memory_order_seq_cst);
+                        for(int k=0;k<scopeSize;++k)for(int c=0;c<2;++c)scopePublished[c][k].store(scopeCapture[c][k],std::memory_order_seq_cst);
+                        scopeVersion.fetch_add(1,std::memory_order_seq_cst);}
+                }
             }
             pos+=n;
         }

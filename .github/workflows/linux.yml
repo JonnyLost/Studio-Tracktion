@@ -28,6 +28,7 @@ on:
       - integration/studio-unified-gu1
       - integration/studio-unified-u29
       - feature/studio-browser-cleanup-b1
+      - feature/studio-obsidian-unified-o1
       - feature/studio-exs1
       - feature/studio-exs2
       - feature/studio-exs3

@@ -415,17 +415,17 @@ void InstrumentBrowser::rebuildCatalog()
                 unit, available, false, false, -1, {}, &patch, patchStatus });
         }
     }
-    entries.push_back({"studio-synth-obsidian", "Studio Obsidian", "Synth", "Obsidian", "Studio | Native instrument", "Cinematic dual-source graph instrument. Open Perform to play and edit.", {}, true});
+    entries.push_back({"studio-synth-obsidian", "Studio Obsidian", "Synth", "Obsidian", "Studio | Native instrument", "Unified native synth workstation. Four-source graph, live signal display and blend field. Simple engines remain available in Obsidian Simple Modes.", {}, true});
     for (int i = 0; i < 7; ++i)
     {
         const auto engine = static_cast<synth::Family> (i);
         const auto title = synth::familyName (engine);
-        entries.push_back ({ "studio-synth-" + synth::familyKey (engine), "Studio Synth | " + title, "Synth", title,
+        entries.push_back ({ "studio-synth-" + synth::familyKey (engine), "Obsidian Simple | " + title, "Synth", title,
                             "Studio | Native instrument", "Open " + title + " factory sounds and edit the instrument.", {}, true });
     }
     for (const auto& sound : synth::catalog().sounds)
         entries.push_back ({ "studio-preset-" + sound.id, sound.name, "Synth Sounds",
-                             synth::familyName (sound.family), "Studio Synth | " + sound.category,
+                             synth::familyName (sound.family), "Obsidian | " + sound.category,
                              sound.summary, {}, true });
     if (!nativeOnly)
     for(const auto& bank : soundfont::recentLibrary())
@@ -563,6 +563,7 @@ void InstrumentBrowser::rebuildCatalog()
             else if (entry.key.startsWith ("native-library:")) entry.source = entry.description.upToFirstOccurrenceOf (" | ", false, false);
             else if (entry.key.startsWith ("imported:")) entry.source = "Imported Native Instruments";
             else if (entry.key.startsWith ("studio-preset-")) entry.source = "Studio Factory Sounds";
+            else if (entry.key.startsWith ("studio-synth-") && entry.key != "studio-synth-obsidian") entry.source = "Obsidian Simple Modes";
             else if (entry.key.startsWith ("studio-")) entry.source = "Studio Engines";
             else if (entry.gmProgram >= 0) entry.source = "Apple General MIDI";
             else if (entry.apple) entry.source = "Apple Audio Units";
@@ -625,6 +626,8 @@ bool InstrumentBrowser::matchesCollection (const Entry& entry) const
 
 bool InstrumentBrowser::matchesSource (const Entry& entry) const
 {
+    if(entry.source=="Obsidian Simple Modes" && sourceFilter.isEmpty())
+        return entry.key==selectedKey || favouriteKeys.contains(entry.key) || search.getText().trim().isNotEmpty();
     return sourceFilter.isEmpty() || entry.source == sourceFilter;
 }
 
@@ -708,6 +711,14 @@ bool InstrumentBrowser::reviewLibraryFilters()
         && garritanOrdinal ("808 Bass").isEmpty()
         && garritanOrdinal ("3 Violins").isEmpty()
         && nativeSourceLabel (nativeLibrary::gpo5.id) == "Garritan Personal Orchestra 5";
+    const int engines=sources.indexOf("Studio Engines"), simple=sources.indexOf("Obsidian Simple Modes");
+    ok=ok&&engines>0&&simple>0;
+    if(engines>0&&simple>0){
+        sourceView.setSelectedItemIndex(engines,dontSendNotification);sourceView.onChange();
+        ok=ok&&std::count_if(filtered.begin(),filtered.end(),[this](size_t i){return entries[i].key.startsWith("studio-synth-");})==1;
+        sourceView.setSelectedItemIndex(simple,dontSendNotification);sourceView.onChange();
+        ok=ok&&filtered.size()==7;
+    }
     if (factory > 0)
     {
         sourceView.setSelectedItemIndex (factory, dontSendNotification);

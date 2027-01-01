@@ -22,6 +22,66 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
             for(auto pair:{std::pair<Label*,Slider*>{&gainLabel,&gain},{&panLabel,&pan}}){auto r=a.removeFromTop(row);pair.first->setBounds(r.removeFromLeft(appearance.span(44)));pair.second->setBounds(r);}
         }
     };
+    // Original Obsidian surface: a live stereo signal display and a source field.
+    struct SignalView final : Component {
+        std::array<float,Plugin::scopeSize> left{},right{};
+        void paint(Graphics& g) override {
+            auto b=getLocalBounds().toFloat();g.setColour(Colour(0xff101821));g.fillRoundedRectangle(b,9);
+            g.setColour(Colour(0xff324554));g.drawRoundedRectangle(b.reduced(.5f),9,1);
+            g.setFont(FontOptions(13.f,Font::bold));g.setColour(Colour(0xffc4d9e9));
+            g.drawText("LIVE SIGNAL",getLocalBounds().removeFromTop(24).reduced(12,0),Justification::centredLeft);
+            auto trace=b.reduced(12);trace.removeFromTop(17);trace.removeFromBottom(12);
+            if(trace.getHeight()<4)return;
+            g.setColour(Colour(0xff243545));
+            for(int i=0;i<=8;++i){float x=trace.getX()+trace.getWidth()*i/8;g.drawVerticalLine(int(x),trace.getY(),trace.getBottom());}
+            for(int i=0;i<=4;++i){float y=trace.getY()+trace.getHeight()*i/4;g.drawHorizontalLine(int(y),trace.getX(),trace.getRight());}
+            float peak=0;for(int i=0;i<Plugin::scopeSize;++i)peak=jmax(peak,std::abs(left[i]),std::abs(right[i]));
+            // Fixed full-scale plus a modest display-only magnification for quiet instruments.
+            const float scale=trace.getHeight()*.45f/jmax(.12f,peak);
+            for(int c=1;c>=0;--c){const auto& v=c==0?left:right;Path path;
+                for(int i=0;i<Plugin::scopeSize;++i){const float x=trace.getX()+trace.getWidth()*i/(Plugin::scopeSize-1);
+                    const float y=trace.getCentreY()-jlimit(-trace.getHeight()*.48f,trace.getHeight()*.48f,v[i]*scale);
+                    if(i==0)path.startNewSubPath(x,y);else path.lineTo(x,y);}
+                const auto ink=c==0?Colour(0xff91e3ff):Colour(0xffb2a2ff);
+                g.setColour(ink.withAlpha(.14f));g.strokePath(path,PathStrokeType(5.f));
+                g.setColour(ink.withAlpha(.9f));g.strokePath(path,PathStrokeType(1.5f));
+            }
+            g.setFont(FontOptions(11.f));g.setColour(Colour(0xff8faabf));
+            g.drawText("L / R  ·  "+String(Decibels::gainToDecibels(peak,-90.f),1)+" dBFS",getLocalBounds().removeFromBottom(20).reduced(12,0),Justification::centredRight);
+        }
+    } signal;
+    struct BlendField final : Component, SettableTooltipClient {
+        StringArray names;float x=.5f,y=.5f,amount=0;std::function<void(float,float)> moved;
+        Rectangle<float> field() const {auto b=getLocalBounds().toFloat().reduced(14);b.removeFromTop(20);b.removeFromBottom(8);return b;}
+        void paint(Graphics& g) override {
+            auto b=getLocalBounds().toFloat();g.setColour(Colour(0xff141d29));g.fillRoundedRectangle(b,9);
+            g.setColour(Colour(0xff35495c));g.drawRoundedRectangle(b.reduced(.5f),9,1);
+            g.setFont(FontOptions(13.f,Font::bold));g.setColour(Colour(0xffc4d9e9));
+            g.drawText("SOURCE BLEND",getLocalBounds().removeFromTop(24).reduced(12,0),Justification::centredLeft);
+            auto a=field();if(a.getWidth()<10||a.getHeight()<10)return;
+            g.setColour(Colour(0xff22384b));
+            for(int i=0;i<=4;++i){float xx=a.getX()+a.getWidth()*i/4,yy=a.getY()+a.getHeight()*i/4;g.drawVerticalLine(int(xx),a.getY(),a.getBottom());g.drawHorizontalLine(int(yy),a.getX(),a.getRight());}
+            const std::array<Colour,4> colours{Colour(0xff91e3ff),Colour(0xffc2a4ff),Colour(0xff77e0b5),Colour(0xffffbd83)};
+            for(int i=0;i<names.size()&&i<4;++i){
+                auto corner=Rectangle<int>(int(a.getX()),int(a.getY()),int(a.getWidth()/2),19);
+                if(i%2)corner.translate(int(a.getWidth()/2),0);
+                if(i>=2)corner.setY(int(a.getBottom())-19);
+                if(names.size()==3&&i==2)corner.setCentre(int(a.getCentreX()),corner.getCentreY());
+                g.setColour(colours[i]);g.setFont(FontOptions(12));g.drawFittedText(String("ABCD").substring(i,i+1)+"  "+names[i],corner,i%2?Justification::centredRight:Justification::centredLeft,1);
+            }
+            const Point<float> point(a.getX()+x*a.getWidth(),a.getY()+y*a.getHeight());
+            g.setColour(Colour(0xff82d8ff).withAlpha(amount>0?.18f:.06f));g.fillEllipse(point.x-18,point.y-18,36,36);
+            g.setColour(Colour(0xff82d8ff).withAlpha(amount>0?1.f:.4f));g.drawEllipse(point.x-10,point.y-10,20,20,1.5f);g.fillEllipse(point.x-3,point.y-3,6,6);
+        }
+        void mouseDown(const MouseEvent& e) override{mouseDrag(e);}
+        void mouseDrag(const MouseEvent& e) override {
+            auto a=field();if(a.getWidth()<=0||a.getHeight()<=0||!moved)return;
+            moved(jlimit(0.f,1.f,(e.position.x-a.getX())/a.getWidth()),jlimit(0.f,1.f,(e.position.y-a.getY())/a.getHeight()));
+        }
+    } blendField;
+    std::array<Label,3> blendLabels;
+    std::array<Slider,3> blendSliders;
+    unsigned scopeSeen=0;int scopeIdle=0;
     Plugin& plugin;
     StudioLookAndFeel style;
     ComponentBoundsConstrainer limits;
@@ -72,9 +132,9 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
     void refresh() {
         const ScopedValueSetter<bool> scope(updating,true);
         seen=plugin.changeCount();
-        title.setText("OBSIDIAN Z2.2  /  "+plugin.presetName()+(plugin.dirty()?" *":""),dontSendNotification);
+        title.setText("OBSIDIAN  /  "+plugin.presetName()+(plugin.dirty()?" *":""),dontSendNotification);
         if(!pending)factory.setSelectedId(plugin.isUserPreset()?0:factoryPresetIndex(plugin.factoryID())+1,dontSendNotification);
-        status.setText(error.isNotEmpty()?error:plugin.warning().isNotEmpty()?plugin.warning():"Z2: Motion, Evolution, Tension, Texture, Space and Intensity. * unsaved sound edits.",dontSendNotification);
+        status.setText(error.isNotEmpty()?error:plugin.warning().isNotEmpty()?plugin.warning():"Drag Source Blend to mix the active sources. Amount 0 restores the original sound.",dontSendNotification);
         sourceCount=0;const auto nodes=plugin.getPatch()["nodes"];
         bool filterFound=false;
         if(nodes.isArray())for(int i=0;i<nodes.size();++i){const auto& node=nodes[i];
@@ -88,6 +148,8 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
             }
             if(node["type"].toString()=="filter"&&!filterFound){controls[0].setValue(double(node["cutoff"]),dontSendNotification);filterFound=true;}
         }
+        blendField.names.clear();for(int i=0;i<sourceCount;++i)blendField.names.add(panels[i].name.getText());blendField.setEnabled(sourceCount>1&&!pending);blendField.repaint();
+        for(auto& s:blendSliders)s.setEnabled(sourceCount>1&&!pending);
         for(int i=0;i<maxSources;++i)panels[i].setVisible(i<sourceCount);
         const auto origin=plugin.getPatch()["audioOrigin"];waveform.origin=origin;waveform.repaint();
         const bool derived=origin.isObject();
@@ -207,6 +269,13 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
     }
     void timerCallback() override {
         if(seen!=plugin.changeCount())refresh();
+        if(signal.isShowing()){
+            if(plugin.readScope(signal.left,signal.right,scopeSeen)){scopeIdle=0;signal.repaint();}
+            else if(scopeIdle<8&&++scopeIdle==8){signal.left.fill(0);signal.right.fill(0);signal.repaint();}
+        }
+        for(int i=0;i<3;++i)if(auto p=plugin.getAutomatableParameterByID(blendParameterIDs[i]))blendSliders[i].setValue(p->getCurrentValue(),dontSendNotification);
+        const float x=float(blendSliders[0].getValue()),y=float(blendSliders[1].getValue()),m=float(blendSliders[2].getValue());
+        if(x!=blendField.x||y!=blendField.y||m!=blendField.amount){blendField.x=x;blendField.y=y;blendField.amount=m;blendField.repaint();}
         for(int i=1;i<8;++i)if(!controls[i].isMouseButtonDown())
             if(auto p=plugin.getAutomatableParameterByID(parameterID(i)))controls[i].setValue(p->getCurrentValue(),dontSendNotification);
     }
@@ -215,6 +284,19 @@ public:
         setName("Studio Obsidian Perform");setLookAndFeel(&style);limits.setSizeLimits(440,220,1600,1000);
         for(Component* c:std::array<Component*,10>{&title,&factoryLabel,&factory,&load,&save,&audition,&panic,&viewport,&keyboard,&status})addAndMakeVisible(c);
         viewport.setViewedComponent(&body,false);viewport.setScrollBarsShown(true,false);
+        body.addAndMakeVisible(signal);body.addAndMakeVisible(blendField);
+        blendField.setTooltip("Drag to blend sources. Amount 0 bypasses the field; X and Y can also be automated.");
+        for(int i=0;i<3;++i){body.addAndMakeVisible(blendLabels[i]);body.addAndMakeVisible(blendSliders[i]);
+            blendLabels[i].setText(StringArray{"X","Y","Blend amount"}[i],dontSendNotification);
+            auto& s=blendSliders[i];s.setRange(0,1,.001);s.setSliderStyle(Slider::LinearHorizontal);s.setTextBoxStyle(Slider::TextBoxRight,false,52,20);
+            s.setValue(blendDefaults[i],dontSendNotification);s.setTitle(blendLabels[i].getText());
+            s.onValueChange=[this,i]{if(updating||pending)return;if(auto p=plugin.getAutomatableParameterByID(blendParameterIDs[i]))p->setParameter(float(blendSliders[i].getValue()),sendNotification);};
+        }
+        blendField.moved=[this](float x,float y){if(pending||sourceCount<2)return;
+            blendSliders[0].setValue(x,sendNotificationSync);blendSliders[1].setValue(y,sendNotificationSync);
+            if(blendSliders[2].getValue()==0)blendSliders[2].setValue(1,sendNotificationSync);
+            blendField.x=x;blendField.y=y;blendField.amount=float(blendSliders[2].getValue());blendField.repaint();
+        };
         for(Component* c:std::array<Component*,4>{&importRecording,&grainSettings,&waveform,&recordingInfo})body.addAndMakeVisible(c);
         importRecording.onClick=[this]{chooseRecording();};grainSettings.onClick=[this]{editGrains();};
         importRecording.setTooltip("Prepare a new portable instrument from a selected recording region.");
@@ -245,7 +327,7 @@ public:
         audition.onClick=[this]{held=!held;plugin.preview(48,held?90:0);audition.setButtonText(held?"Release C3":"Audition C3");};
         panic.onClick=[this]{plugin.reset();keys.reset();held=false;audition.setButtonText("Audition C3");};
         keys.addListener(this);keyboard.setAvailableRange(24,108);keyboard.setLowestVisibleKey(36);
-        setSize(820,420);refresh();startTimerHz(12);
+        setSize(960,620);refresh();timerCallback();startTimerHz(20);
     }
     ~Editor() override {if(held)plugin.preview(48,0);keys.reset();keys.removeListener(this);viewport.setViewedComponent(nullptr,false);setLookAndFeel(nullptr);}
     ComponentBoundsConstrainer* getBoundsConstrainer() override{return &limits;}
@@ -257,6 +339,7 @@ public:
     void paint(Graphics& g) override{g.fillAll(colours::panel);g.setColour(colours::action);g.fillRect(0,0,getWidth(),2);}
     void resized() override {
         auto a=getLocalBounds().reduced(8);const int row=appearance.control(26,12),gap=appearance.px(6);
+        keyboard.setKeyWidth(jmax(12.f,float(a.getWidth())/50.f));
         title.setFont(FontOptions(18));title.setBounds(a.removeFromTop(row));
         auto selector=a.removeFromTop(row);factoryLabel.setBounds(selector.removeFromLeft(appearance.span(55)));
         const int button= jmin(appearance.span(158),selector.getWidth()/3);save.setBounds(selector.removeFromRight(button).reduced(2,0));load.setBounds(selector.removeFromRight(button).reduced(2,0));factory.setBounds(selector.reduced(0,1));
@@ -266,7 +349,13 @@ public:
         const bool columns=width>=appearance.px(620);const int panelHeight=3*appearance.control(24,12)+16;
         const int rows=columns?(sourceCount+1)/2:sourceCount;
         // Performance first: do not hide the Z2 macros behind the source mixer.
-        int y=0;const int controlHeight=appearance.px(105)+row;
+        int y=0;const int controlHeight=appearance.px(72)+row;
+        const int visualHeight=appearance.px(164);
+        if(columns){const int half=(width-gap)/2;signal.setBounds(0,y,half,visualHeight);blendField.setBounds(half+gap,y,width-half-gap,visualHeight);y+=visualHeight+gap;}
+        else{signal.setBounds(0,y,width,appearance.px(100));y+=appearance.px(100)+gap;blendField.setBounds(0,y,width,visualHeight);y+=visualHeight+gap;}
+        for(int i=0;i<3;++i){auto cell=Rectangle<int>(columns?i*width/3:0,y+(columns?0:i*row),columns?width/3:width,row).reduced(3,0);
+            blendLabels[i].setBounds(cell.removeFromLeft(jmin(cell.getWidth()/2,appearance.span(i==2?100:24))));blendSliders[i].setBounds(cell);}
+        y+=(columns?row:3*row)+gap;
         auto toggles=Rectangle<int>(0,y,width,row);evolutionEnabled.setBounds(toggles.removeFromLeft(width/2));tempoSync.setBounds(toggles);
         y+=row;auto cycle=Rectangle<int>(0,y,width,row);durationLabel.setBounds(cycle.removeFromLeft(jmin(width/2,appearance.span(150))));duration.setBounds(cycle);
         y+=row+gap;
@@ -276,8 +365,8 @@ public:
         const int cols=width>=appearance.px(620)?4:2;
         constexpr std::array<int,8> order{1,3,4,5,6,7,0,2};
         for(int slot=0;slot<8;++slot){const int i=order[slot];auto cell=Rectangle<int>((slot%cols)*width/cols,y+(slot/cols)*controlHeight,width/cols,controlHeight);
-            labels[i].setBounds(cell.removeFromTop(row));const int diameter=jmin(appearance.px(84),cell.getWidth()-8);
-            controls[i].setBounds(cell.withSizeKeepingCentre(diameter,appearance.px(100)));}
+            labels[i].setJustificationType(Justification::centred);labels[i].setBounds(cell.removeFromTop(row));const int diameter=jmin(appearance.px(74),cell.getWidth()-8);
+            controls[i].setBounds(cell.withSizeKeepingCentre(diameter,appearance.px(72)));}
         y+=((8+cols-1)/cols)*controlHeight+gap;
         for(int i=0;i<sourceCount;++i){int w=columns?(width-gap)/2:width;panels[i].setBounds(columns?(i%2)*(w+gap):0,y+(columns?i/2:i)*(panelHeight+gap),w,panelHeight);}
         const int h=y+rows*(panelHeight+gap)+gap;if(body.getWidth()!=width||body.getHeight()!=h)body.setSize(width,h);

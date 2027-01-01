@@ -236,6 +236,22 @@ int runObsidianIntegrationTest(){
     if(output.isNotEmpty()){FileOutputStream stream(File(output).getChildFile("obsidian-floating.png"));auto* top=workspace.getEditor()->getTopLevelComponent();if(!PNGImageFormat().writeImageToStream(top->createComponentSnapshot(top->getLocalBounds()),stream))return fail("Floating capture");}
     workspace.setFloating(false);if(workspace.isFloating()||workspace.getPlugin()!=plugin)return fail("Return to dock preserved identity");
     workspace.clear();host.removeFromDesktop();appearance=originalAppearance;
+    // O1: verify genuine output capture and source mixing without changing the legacy graph schema.
+    if(plugin->selectFactory(1).failed())return fail("Blend test preset");
+    plugin->reset();process(*plugin);plugin->preview(48,96);
+    std::array<float,Plugin::scopeSize> sl{},sr{};unsigned version=0;
+    for(int i=0;i<24;++i)process(*plugin);
+    if(!plugin->readScope(sl,sr,version)||!std::any_of(sl.begin(),sl.end(),[](float v){return std::abs(v)>1e-6f;}))return fail("Live scope missing rendered signal");
+    Plan blendPlan;String blendWarning;if(parsePatch(plugin->getPatch(),blendPlan,blendWarning).failed())return fail("Blend graph");
+    const auto renderCorner=[&](float x,float mix){Runtime rt(blendPlan,48000);rt.midi(0x90,48,96);EvolutionControls c;c.blendX=x;c.blendAmount=mix;
+        std::vector<float> result;for(int i=0;i<40;++i){float l[256]{},r[256]{};rt.render(l,r,256,1,0,nullptr,c);result.insert(result.end(),l,l+256);}return result;};
+    if(renderCorner(0,0)!=renderCorner(1,0))return fail("Blend bypass changed audio");
+    if(renderCorner(0,1)==renderCorner(1,1))return fail("Blend corners did not change audio");
+    for(int i=0;i<3;++i){auto param=plugin->getAutomatableParameterByID(blendParameterIDs[i]);if(!param)return fail("Missing blend automation");param->setParameter(.2f+.3f*i,sendNotification);}
+    const auto blendFile=dir.getChildFile("Blend.obsidian");
+    if(plugin->savePreset(blendFile).failed()||plugin->selectFactory(0).failed()||plugin->loadPreset(blendFile).failed())return fail("Blend preset round trip");
+    for(int i=0;i<3;++i)if(std::abs(plugin->getAutomatableParameterByID(blendParameterIDs[i])->getCurrentValue()-(.2f+.3f*i))>.002f)return fail("Blend snapshot loss");
+    plugin->preview(48,0);process(*plugin);
     const auto savedText=preset.loadFileAsString();
     plugin->state.setProperty("studioObsidianState","{}",nullptr);
     if(plugin->savePreset(preset).wasOk()||preset.loadFileAsString()!=savedText)return fail("Invalid project state overwrote a valid preset");

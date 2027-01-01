@@ -36,7 +36,10 @@ struct EvolutionControls {
     float evolution = .65f, tension = .25f, texture = .5f, space = .4f, intensity = .5f;
     // Absolute project beat at the start of this render span; NaN means free preview.
     double beatStart = std::numeric_limits<double>::quiet_NaN(), beatStep = 0;
+    float blendX=.5f, blendY=.5f, blendAmount=0; // Off by default, preserving existing recipes.
 };
+inline constexpr std::array<const char*,3> blendParameterIDs{"obsidianBlendX","obsidianBlendY","obsidianBlendAmount"};
+inline constexpr std::array<float,3> blendDefaults{.5f,.5f,0.f};
 inline constexpr std::array<const char*,5> evolutionParameterIDs {
     "obsidianEvolution", "obsidianTension", "obsidianTexture", "obsidianSpace", "obsidianIntensity"
 };

@@ -48,6 +48,8 @@ public:
     void preview (int key, int velocity);
     bool noteActive (int note) const noexcept;
     InstrumentDiagnosticSnapshot resourceSnapshot() const override;
+    static constexpr int scopeSize=128;
+    bool readScope(std::array<float,scopeSize>& left,std::array<float,scopeSize>& right,unsigned& version) const noexcept;
 
 private:
     struct Fade {
@@ -100,6 +102,12 @@ private:
     std::array<std::array<std::uint64_t,128>,16> ages{};
     std::uint64_t noteSequence=0;
     void replayPerformance(Runtime&,const Plan&) noexcept;
+    std::array<tracktion::AutomatableParameter::Ptr,3> blendParameters;
+    std::array<juce::CachedValue<float>,3> blendValues;
+    std::array<std::array<float,scopeSize>,2> scopeCapture{};
+    std::array<std::array<std::atomic<float>,scopeSize>,2> scopePublished{};
+    std::atomic<unsigned> scopeVersion{0};
+    int scopeCursor=0,scopeDecimation=0; // Audio-owner only.
     std::atomic<unsigned> reportedVoices{0}, peakVoices{0}, reportedSources{0};
 };
 

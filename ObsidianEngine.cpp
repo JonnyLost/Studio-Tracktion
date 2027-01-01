@@ -134,6 +134,14 @@ void Runtime::render(float* l,float* r,int frames,float trim,float macro,const P
     const auto unit=[](float v){return std::isfinite(v)?std::clamp(v,0.0f,1.0f):0.0f;};
     const float amount=unit(evolution.evolution)*e.depth,tension=unit(evolution.tension),
         texture=2*unit(evolution.texture)-1,space=unit(evolution.space),intensity=unit(evolution.intensity);
+    // Coordinates correspond to the defined source order, never the topological order.
+    std::array<float,maxNodes> blend{};blend.fill(1.f);
+    std::array<int,maxSources> slots{};int count=0;
+    for(int i=0;i<int(settings.definition.nodes.size());++i)if(settings.definition.nodes[i].kind==Kind::source&&count<maxSources)slots[count++]=i;
+    const float x=unit(evolution.blendX),y=unit(evolution.blendY),mix=unit(evolution.blendAmount);
+    std::array<float,4> w{(1-x)*(1-y),x*(1-y),(1-x)*y,x*y};
+    if(count==1)w={1,0,0,0};else if(count==2)w={1-x,x,0,0};else if(count==3)w={(1-x)*(1-y),x*(1-y),y,0};
+    for(int j=0;j<count;++j)blend[slots[j]]=1-mix+mix*std::sqrt(w[j]);
     int spanOffset=0;
     if(resetControls){
         for(int i:plan.order){const auto& node=settings.definition.nodes[i];gains[i]=node.enabled?node.gain:0;pans[i]=node.pan;
@@ -195,7 +203,7 @@ void Runtime::render(float* l,float* r,int frames,float trim,float macro,const P
             float motion=smoothedMacro;
             for(int k=0;k<n;++k){
                 motion+=(macro-motion)*smoothing;
-                const float target=node.enabled?std::clamp(node.gain*(1+node.motionGain*std::max(0.0f,motion))*(e.enabled?evolutionGains[i]:1),0.0f,1.0f):0;
+                const float target=node.enabled?std::clamp(node.gain*blend[i]*(1+node.motionGain*std::max(0.0f,motion))*(e.enabled?evolutionGains[i]:1),0.0f,1.0f):0;
                 gains[i]+=(target-gains[i])*smoothing;pans[i]+=((e.enabled?evolutionPans[i]:node.pan)-pans[i])*smoothing;
                 if(node.kind==Kind::filter)poles[i]+=(targetPoles[i]-poles[i])*smoothing;
                 const float gl=gains[i]*(1-std::max(0.0f,pans[i])),gr=gains[i]*(1+std::min(0.0f,pans[i]));
