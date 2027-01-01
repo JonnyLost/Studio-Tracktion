@@ -261,6 +261,35 @@ int main()
         const auto bad=Parser::parse(fixtures::makeLinkedRoundRobin(invalid));
         for(const auto& [id,g]:bad.groups)assert(g.rrChain<0);
     }
+    // EXS17: only exact audited local headers, non-looping whole-file zones
+    // and instrument/folder identity can override a stale frame count.
+    for(const auto& a:auditedDrumRevisions)
+    {
+        Source s;s.filename=a.filename;s.frames=a.sourceFrames;s.rate=44100;s.channels=a.channels;
+        Region r;r.start=0;r.end=a.authoredEnd;
+        const auto check=[&](int frames,double rate,int channels,const std::string& folder){
+            return auditedDrumEnd(a.definition,a.instrument,folder,a.filename,s,r,frames,rate,channels);
+        };
+        assert(check(a.actualFrames,44100,a.channels,a.directory)==a.actualFrames);
+        assert(check(a.actualFrames+1,44100,a.channels,a.directory)==0);
+        assert(check(a.actualFrames,48000,a.channels,a.directory)==0);
+        assert(check(a.actualFrames,44100,3-a.channels,a.directory)==0);
+        assert(check(a.actualFrames,44100,a.channels,"Unrelated")==0);
+        assert(auditedDrumEnd("Other.exs",a.instrument,a.directory,a.filename,s,r,a.actualFrames,44100,a.channels)==0);
+        assert(auditedDrumEnd(a.definition,"Other",a.directory,a.filename,s,r,a.actualFrames,44100,a.channels)==0);
+        r.loop=true;assert(check(a.actualFrames,44100,a.channels,a.directory)==0);r.loop=false;
+        r.start=1;assert(check(a.actualFrames,44100,a.channels,a.directory)==0);r.start=0;
+        ++r.end;assert(check(a.actualFrames,44100,a.channels,a.directory)==0);--r.end;
+        ++s.frames;assert(check(a.actualFrames,44100,a.channels,a.directory)==0);
+    }
+    {
+        Document d;d.name="PLANET 3 PIANO";d.regions.resize(688);
+        for(int i=0;i<477;++i)d.samples.emplace(i,Source{});
+        for(int i=0;i<8;++i)d.groups.emplace(i,Group{});
+        assert(auditedCompactPiano("Yamaha Grand Piano.exs",d));
+        assert(!auditedCompactPiano("Other.exs",d));
+        d.regions.pop_back();assert(!auditedCompactPiano("Yamaha Grand Piano.exs",d));
+    }
     std::puts("EXS: little/big endian, extended blocks, legacy/long names, groups, loops, bounds and malformed links passed.");
 }
 

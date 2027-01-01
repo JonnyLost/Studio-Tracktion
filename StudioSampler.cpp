@@ -1259,7 +1259,11 @@ void prepareSamples (Instrument& next, const Instrument& current, std::atomic<bo
             const auto candidates=index.find(key);
             if(candidates==index.end())return nullptr;
             for(const auto* zone:candidates->second)
-                if(currentSample(*zone,entry.file,entry.soundFont)&&coversOffsetPreload(*zone->mapping.sample,required))return zone;
+                if(currentSample(*zone,entry.file,entry.soundFont)&&coversOffsetPreload(*zone->mapping.sample,required)&&
+                   (!next.compactStreaming||entry.soundFont||
+                    (zone->mapping.sample->stream
+                        ? zone->mapping.sample->stream->framesPerPage()==pageFramesFor(layout)
+                        : zone->mapping.sample->frameCount()<=2*pageFramesFor(layout))))return zone;
             return nullptr;
         };
         if(auto* loaded=find(nextByFile))
@@ -2953,6 +2957,11 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
     std::map<int,int> groupIds;
     Instrument converted;
     converted.name = definition.getFileNameWithoutExtension().substring (0,120);
+    const auto definitionName=definition.getFileName().toStdString();
+    converted.compactStreaming=exs::auditedCompactPiano(definitionName,source);
+    const auto layout=converted.compactStreaming?StreamLayout::compact:StreamLayout::standard;
+    if(converted.compactStreaming)
+        warnings.insert("EXS17: Yamaha Grand Piano uses bounded compact disk streaming; playback and sustain need auditory verification.");
     converted.settings.gainDb = source.amplitude.gainKnown ? source.amplitude.gainDb : -6.f;
     if(source.amplitude.envelopeKnown)
     {
@@ -3058,19 +3067,31 @@ Result Plugin::prepareExs (const File& definition, const File& sampleRoot, const
         if (aborted())return Result::fail("Import cancelled.");
         if(entry.problem.isEmpty())
         {
-            const auto reuse=[&](const auto& e){return currentSample(e,entry.file);};
+            const auto reuse=[&](const auto& e){return currentSample(e,entry.file)&&
+                (!converted.compactStreaming||(e.mapping.sample->stream
+                    ? e.mapping.sample->stream->framesPerPage()==pageFramesFor(layout)
+                    : e.mapping.sample->frameCount()<=2*pageFramesFor(layout)));};
             auto same=std::find_if(converted.zones.begin(),converted.zones.end(),reuse);
             if(same!=converted.zones.end())z.sample=same->mapping.sample;
             else if(auto old=std::find_if(cache.zones.begin(),cache.zones.end(),reuse);
                     old!=cache.zones.end() && old->mapping.sample->bytes()<=maxBankBytes-sampleBytes(converted))
                 z.sample=old->mapping.sample;
-            else if(auto result=readSample(entry.file,maxBankBytes-sampleBytes(converted),z.sample,cancelled);result.failed())
+            else if(auto result=readSample(entry.file,maxBankBytes-sampleBytes(converted),z.sample,cancelled,layout);result.failed())
                 entry.problem=result.getErrorMessage();
         }
         if(aborted())return Result::fail("Import cancelled.");
         if(z.sample)
         {
-            if((sample.frames>0 && sample.frames!=z.sample->frameCount()) ||
+            const auto repairedEnd=exs::auditedDrumEnd(definitionName,source.name,
+                entry.file.getParentDirectory().getFileName().toStdString(),entry.file.getFileName().toStdString(),
+                sample,r,z.sample->frameCount(),z.sample->rate,z.sample->stereo()?2:1);
+            if(repairedEnd>0)
+            {
+                z.end=repairedEnd;
+                warnings.insert(prefix+sample.filename+": EXS17 audited local recording revision; end "+
+                    std::to_string(r.end)+" -> "+std::to_string(repairedEnd)+" frames; audition required.");
+            }
+            if((sample.frames>0 && sample.frames!=z.sample->frameCount() && repairedEnd==0) ||
                (sample.rate>0 && std::abs(sample.rate-z.sample->rate)>0.5) ||
                (sample.channels>0 && sample.channels!=(z.sample->stereo()?2:1)))
             { entry.problem="Recording does not match EXS length/rate/channel metadata; locate original";z.sample.reset(); }

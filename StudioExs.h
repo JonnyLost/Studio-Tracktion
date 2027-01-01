@@ -72,6 +72,57 @@ struct Document
     int velocityCrossfade=0, ungroupedSelector=-1;
     std::map<int,int> articulationSwitches; // Source articulation ID -> assigned native MIDI note.
 };
+// EXS17: exact, locally audited factory-file revisions. Scope corrections to
+// the instrument, recording directory, source metadata and observed header.
+// Other lengths, formats, trim rules and unrelated names remain blocked.
+struct AuditedDrumRevision
+{
+    const char* definition;
+    const char* instrument;
+    const char* directory;
+    const char* filename;
+    int sourceFrames, authoredEnd, actualFrames, channels;
+};
+inline constexpr std::array<AuditedDrumRevision,17> auditedDrumRevisions {{
+    {"Battle Blocks.exs","Battle Blocks","Battle Blocks Kit","Shaker 2 - Battle Blocks.aif",22280,30774,22280,2},
+    {"Clicks and Sticks Kit.exs","Clicks and Sticks Kit","Clicks and Sticks Kit","Tom High - Clicks and Sticks.aif",13782,13782,22050,2},
+    {"Dark Magic.exs","Dark Magic","Dark Magic","Kick 2 - Dark Magic.aif",6110,6110,4007,2},
+    {"Dark Magic.exs","Dark Magic","Dark Magic","Rim - Dark Magic.aif",5167,5167,2955,2},
+    {"Dark Magic.exs","Dark Magic","Dark Magic","Snare 2 - Dark Magic.aif",15472,15472,11652,2},
+    {"Dark Magic.exs","Dark Magic","Dark Magic","Shaker 1 - Dark Magic.aif",10606,10606,5145,2},
+    {"Dark Magic.exs","Dark Magic","Dark Magic","Hi-Hat 2 - Dark Magic.aif",19293,19293,9722,2},
+    {"Doing Science.exs","Doing Science","Doing Science","Kick 3 Sub - Doing Science.aif",132300,176400,132300,1},
+    {"Hardwired.exs","Hardwired","Hardwired","Snare 2 - Hardwired.aif",12854,12854,17448,2},
+    {"Hardwired.exs","Hardwired","Hardwired","Hi-Hat 2 - Hardwired.aif",9224,9224,5318,2},
+    {"Heavy Industry.exs","Heavy Industry","Heavy Industry","Shaker - Heavy Industry.aif",8828,8828,7235,2},
+    {"Heavy Industry.exs","Heavy Industry","Heavy Industry","Hi-Hat 2 - Heavy Industry.aif",19293,19293,10296,2},
+    {"Heavy Industry.exs","Heavy Industry","Heavy Industry","Kick 2 - Heavy Industry.aif",6110,6110,4053,2},
+    {"Knick Knack Kit.exs","Knick Knack Kit.exs","Knick Knack Kit","PercFX_3_KnickKnack.aif",48917,48917,50837,2},
+    {"Modern Chiptune.exs","Modern Chiptune","Modern Chiptune Kit","Shaker 1 - Modern Chiptune.aif",19475,23887,19475,2},
+    {"Old School 8-Bit.exs","Old School 8-Bit","Old School 8-Bit Kit","Shaker 1 - Old School 8-Bit.aif",5069,9884,5069,2},
+    {"Radium Strobe.exs","Radium Strobe","Radium Strobe","Snare 2 - Radium Strobe.aif",19986,19986,9853,2}
+}};
+inline int auditedDrumEnd(const std::string& definition,const std::string& instrument,
+                          const std::string& directory,const std::string& filename,
+                          const Source& source,const Region& region,int actualFrames,
+                          double actualRate,int actualChannels)
+{
+    if(region.start!=0||region.loop||region.reverse||region.pingPong||
+       region.tailStart!=0||region.tailEnd!=0||region.unsupported||
+       source.rate!=44100||actualRate!=44100||source.channels!=actualChannels)return 0;
+    for(const auto& r:auditedDrumRevisions)
+        if(definition==r.definition&&instrument==r.instrument&&directory==r.directory&&
+           filename==r.filename&&source.filename==r.filename&&source.frames==r.sourceFrames&&
+           region.end==r.authoredEnd&&actualFrames==r.actualFrames&&actualChannels==r.channels)
+            return actualFrames;
+    return 0;
+}
+inline bool auditedCompactPiano(const std::string& definition,const Document& source)
+{
+    return definition=="Yamaha Grand Piano.exs"&&source.name=="PLANET 3 PIANO"&&
+           source.regions.size()==688&&source.samples.size()==477&&source.groups.size()==8;
+}
+
 class Parser
 {
 public:
