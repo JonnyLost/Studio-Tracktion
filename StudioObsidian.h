@@ -48,6 +48,11 @@ public:
     void preview (int key, int velocity);
     bool noteActive (int note) const noexcept;
     InstrumentDiagnosticSnapshot resourceSnapshot() const override;
+    static constexpr int sceneCount=8, sceneParameterCount=9;
+    bool hasScene(int index) const;
+    juce::Result captureScene(int index);
+    juce::Result clearScene(int index);
+    bool morphScenes(float x,float y);
     static constexpr int scopeSize=128;
     bool readScope(std::array<float,scopeSize>& left,std::array<float,scopeSize>& right,unsigned& version) const noexcept;
 
@@ -117,3 +122,4 @@ int runObsidianIntegrationTest();
 bool verifyObsidianEditor(tracktion::Plugin::EditorComponent&,const juce::File&);
 #endif
 }
+

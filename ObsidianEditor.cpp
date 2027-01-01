@@ -38,6 +38,17 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
             float peak=0;for(int i=0;i<Plugin::scopeSize;++i)peak=jmax(peak,std::abs(left[i]),std::abs(right[i]));
             // Fixed full-scale plus a modest display-only magnification for quiet instruments.
             const float scale=trace.getHeight()*.45f/jmax(.12f,peak);
+            // Paint a restrained signal envelope under the actual output traces.
+            Path envelope;envelope.startNewSubPath(trace.getX(),trace.getCentreY());
+            for(int i=0;i<Plugin::scopeSize;++i){
+                const float v=jmax(std::abs(left[i]),std::abs(right[i]));
+                envelope.lineTo(trace.getX()+trace.getWidth()*i/(Plugin::scopeSize-1),trace.getCentreY()-v*scale);
+            }
+            for(int i=Plugin::scopeSize-1;i>=0;--i){
+                const float v=jmax(std::abs(left[i]),std::abs(right[i]));
+                envelope.lineTo(trace.getX()+trace.getWidth()*i/(Plugin::scopeSize-1),trace.getCentreY()+v*scale);
+            }
+            envelope.closeSubPath();g.setGradientFill(ColourGradient(Colour(0xff56d9cc).withAlpha(.22f),trace.getTopLeft(),Colour(0xff7967ce).withAlpha(.08f),trace.getBottomRight(),false));g.fillPath(envelope);
             for(int c=1;c>=0;--c){const auto& v=c==0?left:right;Path path;
                 for(int i=0;i<Plugin::scopeSize;++i){const float x=trace.getX()+trace.getWidth()*i/(Plugin::scopeSize-1);
                     const float y=trace.getCentreY()-jlimit(-trace.getHeight()*.48f,trace.getHeight()*.48f,v[i]*scale);
@@ -47,7 +58,7 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
                 g.setColour(ink.withAlpha(.9f));g.strokePath(path,PathStrokeType(1.5f));
             }
             g.setFont(FontOptions(11.f));g.setColour(Colour(0xff8faabf));
-            g.drawText("L / R  ·  "+String(Decibels::gainToDecibels(peak,-90.f),1)+" dBFS",getLocalBounds().removeFromBottom(20).reduced(12,0),Justification::centredRight);
+            g.drawText("L / R  |  "+String(Decibels::gainToDecibels(peak,-90.f),1)+" dBFS",getLocalBounds().removeFromBottom(20).reduced(12,0),Justification::centredRight);
         }
     } signal;
     struct BlendField final : Component, SettableTooltipClient {
@@ -69,16 +80,52 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
                 if(names.size()==3&&i==2)corner.setCentre(int(a.getCentreX()),corner.getCentreY());
                 g.setColour(colours[i]);g.setFont(FontOptions(12));g.drawFittedText(String("ABCD").substring(i,i+1)+"  "+names[i],corner,i%2?Justification::centredRight:Justification::centredLeft,1);
             }
-            const Point<float> point(a.getX()+x*a.getWidth(),a.getY()+y*a.getHeight());
+            const Point<float> point(a.getX()+x*a.getWidth(),a.getY()+(names.size()==2?.5f:y)*a.getHeight());
             g.setColour(Colour(0xff82d8ff).withAlpha(amount>0?.18f:.06f));g.fillEllipse(point.x-18,point.y-18,36,36);
             g.setColour(Colour(0xff82d8ff).withAlpha(amount>0?1.f:.4f));g.drawEllipse(point.x-10,point.y-10,20,20,1.5f);g.fillEllipse(point.x-3,point.y-3,6,6);
         }
         void mouseDown(const MouseEvent& e) override{mouseDrag(e);}
         void mouseDrag(const MouseEvent& e) override {
             auto a=field();if(a.getWidth()<=0||a.getHeight()<=0||!moved)return;
-            moved(jlimit(0.f,1.f,(e.position.x-a.getX())/a.getWidth()),jlimit(0.f,1.f,(e.position.y-a.getY())/a.getHeight()));
+            moved(jlimit(0.f,1.f,(e.position.x-a.getX())/a.getWidth()),names.size()==2?.5f:jlimit(0.f,1.f,(e.position.y-a.getY())/a.getHeight()));
         }
     } blendField;
+    struct SceneField final : Component, SettableTooltipClient {
+        std::array<bool,Plugin::sceneCount> occupied{};
+        float x=.5f,y=.5f;bool active=false;
+        std::function<void(float,float)> moved;
+        Rectangle<float> field() const {auto a=getLocalBounds().toFloat().reduced(24);a.removeFromTop(18);a.removeFromBottom(3);return a;}
+        void paint(Graphics& g) override {
+            auto b=getLocalBounds().toFloat();g.setColour(Colour(0xff151c28));g.fillRoundedRectangle(b,9);
+            g.setColour(Colour(0xff35495c));g.drawRoundedRectangle(b.reduced(.5f),9,1);
+            g.setFont(FontOptions(13.f,Font::bold));g.setColour(Colour(0xffc4d9e9));
+            g.drawText("SCENE MORPH",getLocalBounds().removeFromTop(24).reduced(12,0),Justification::centredLeft);
+            auto a=field();if(a.getWidth()<20||a.getHeight()<20)return;
+            g.setColour(Colour(0xff43536a));g.drawRoundedRectangle(a,6.f,1.f);
+            for(int i=1;i<3;++i){const float xx=a.getX()+a.getWidth()*i/3;g.drawVerticalLine(int(xx),a.getY(),a.getBottom());}
+            for(int i=0;i<Plugin::sceneCount;++i){
+                Point<float> point(a.getX()+a.getWidth()*(i%4)/3.f,a.getY()+a.getHeight()*(i/4));
+                auto ink=occupied[i]?Colour(0xff92e3d0):Colour(0xff687888);
+                g.setColour(Colour(0xff182632));g.fillEllipse(point.x-13,point.y-13,26,26);
+                g.setColour(ink);g.drawEllipse(point.x-13,point.y-13,26,26,1.5f);
+                g.setFont(FontOptions(12.f,Font::bold));g.drawText(String(i+1),Rectangle<int>(int(point.x)-13,int(point.y)-13,26,26),Justification::centred);
+            }
+            if(active){const Point<float> point(a.getX()+x*a.getWidth(),a.getY()+y*a.getHeight());
+                g.setColour(Colour(0xffbca2ff).withAlpha(.25f));g.fillEllipse(point.x-16,point.y-16,32,32);
+                g.setColour(Colour(0xffd5baff));g.drawEllipse(point.x-9,point.y-9,18,18,2);g.fillEllipse(point.x-3,point.y-3,6,6);}
+        }
+        void mouseDown(const MouseEvent& e) override {mouseDrag(e);}
+        void mouseDrag(const MouseEvent& e) override {
+            auto a=field();if(a.getWidth()<=0||a.getHeight()<=0||!moved)return;
+            moved(jlimit(0.f,1.f,(e.position.x-a.getX())/a.getWidth()),jlimit(0.f,1.f,(e.position.y-a.getY())/a.getHeight()));
+        }
+    } sceneField;
+    TextButton simpleTab{"Perform"}, advancedTab{"Sources"}, modulationTab{"Modulation"};
+    ComboBox sceneSlot, sourceSelect, parameterSelect;
+    TextButton capture{"Capture"}, recall{"Recall"}, clearSceneButton{"Clear"}, applySource{"Apply"};
+    Label sceneHelp, sourceHelp;
+    Slider sourceValue;
+    int page=0;String sceneIdentity;
     std::array<Label,3> blendLabels;
     std::array<Slider,3> blendSliders;
     unsigned scopeSeen=0;int scopeIdle=0;
@@ -109,6 +156,76 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
     Label durationLabel;
     Slider duration;
     static const char* parameterID(int i){return i==1?"obsidianMacroOffset":i==2?"obsidianTrim":evolutionParameterIDs[i-3];}
+    void setPage(int p){
+        page=jlimit(0,2,p);viewport.setViewPosition(0,0);refresh();
+    }
+    void refreshScene(){
+        for(int i=0;i<Plugin::sceneCount;++i)sceneField.occupied[i]=plugin.hasScene(i);
+        const int old=jlimit(1,Plugin::sceneCount,sceneSlot.getSelectedId());sceneSlot.clear(dontSendNotification);
+        for(int i=0;i<Plugin::sceneCount;++i)sceneSlot.addItem("Scene "+String(i+1)+(plugin.hasScene(i)?" - saved":" - empty"),i+1);
+        sceneSlot.setSelectedId(old,dontSendNotification);
+        const bool valid=plugin.hasScene(old-1);recall.setEnabled(valid&&!pending);clearSceneButton.setEnabled(valid&&!pending);capture.setEnabled(!pending);
+        sceneField.repaint();
+    }
+    void moveScene(float x,float y){
+        if(pending||!plugin.morphScenes(x,y))return;
+        sceneField.x=x;sceneField.y=y;sceneField.active=true;sceneField.repaint();
+        timerCallback();
+    }
+    static constexpr std::array<const char*,8> fieldKeys{"speed","phase","gain","pan","tone","texture","tension","intensity"};
+    static constexpr std::array<const char*,8> fieldNames{"Rate multiplier","Phase","Gain depth","Pan depth","Tone octaves","Texture depth","Tension depth","Intensity depth"};
+    void configureSourceValue(){
+        const ScopedValueSetter<bool> guard(updating,true);
+        const int i=sourceSelect.getSelectedId()-1, id=parameterSelect.getSelectedId()-1;
+        bool valid=i>=0&&i<sourceCount&&id>=0;
+        if(valid){
+            const auto node=plugin.getPatch()["nodes"][nodeIndexes[i]];
+            if(page==2){
+                valid=node["field"].isObject()&&id<int(fieldKeys.size());
+                if(valid){const double lo=id==0?.125:id==4?-4:-1,hi=id==0?16:id==4?4:1;
+                    sourceValue.setRange(lo,hi,.001);sourceValue.setValue(double(node["field"][fieldKeys[id]]),dontSendNotification);}
+            }else{
+                const auto layer=node["source"]["layers"][0];const auto family=synth::parseFamily(layer["engine"].toString());
+                const int f=int(family);valid=f>=0&&f<6;
+                if(valid){const auto& meta=synth::catalog().parameters[f];valid=id<int(meta.size());
+                    if(valid){const auto& m=meta[id];const auto stored=layer[synth::patchKey(family)]["values"][Identifier(String(id))];
+                        const bool discrete=(f==0&&(id==0||id==1||id==23))||(f==1&&(id==0||id==29))||(f==5&&id==0)||(f==3&&id==28);
+                        sourceValue.setRange(m.minimum,m.maximum,discrete?1:.001);sourceValue.setValue(stored.isVoid()?m.initial:double(stored),dontSendNotification);}
+                }
+            }
+        }
+        sourceValue.setEnabled(valid&&!pending);applySource.setEnabled(valid&&!pending);
+    }
+    void configureSourceParameters(){
+        const ScopedValueSetter<bool> guard(updating,true);
+        const int i=sourceSelect.getSelectedId()-1;const int previous=parameterSelect.getSelectedId();parameterSelect.clear(dontSendNotification);
+        if(i>=0&&i<sourceCount){
+            const auto node=plugin.getPatch()["nodes"][nodeIndexes[i]];
+            if(page==2){
+                if(node["field"].isObject())for(int j=0;j<int(fieldNames.size());++j)parameterSelect.addItem(fieldNames[j],j+1);
+                sourceHelp.setText(node["field"].isObject()?"Evolution field: "+node["field"]["shape"].toString():"This source has no programmed Evolution field.",dontSendNotification);
+            }else{
+                const auto family=synth::parseFamily(node["source"]["layers"][0]["engine"].toString());const int f=int(family);
+                if(f>=0&&f<6){const auto& meta=synth::catalog().parameters[f];for(int j=0;j<int(meta.size());++j)parameterSelect.addItem(meta[j].name,j+1);}
+                sourceHelp.setText("Native "+node["source"]["layers"][0]["engine"].toString()+" parameters - Apply commits the selected edit.",dontSendNotification);
+            }
+        }
+        parameterSelect.setSelectedId(parameterSelect.getNumItems()>0?jlimit(1,parameterSelect.getNumItems(),previous):0,dontSendNotification);configureSourceValue();
+    }
+    void applySourceValue(){
+        const int i=sourceSelect.getSelectedId()-1,id=parameterSelect.getSelectedId()-1;
+        if(pending||!applySource.isEnabled()||i<0||i>=sourceCount||id<0)return;
+        auto patch=plugin.getPatch().clone();auto node=patch["nodes"][nodeIndexes[i]];
+        if(page==2){if(id>=int(fieldKeys.size())||!node["field"].isObject())return;
+            node["field"].getDynamicObject()->setProperty(fieldKeys[id],sourceValue.getValue());
+        }else{
+            auto layer=node["source"]["layers"][0];const auto family=synth::parseFamily(layer["engine"].toString());
+            auto* native=layer[synth::patchKey(family)].getDynamicObject();if(!native)return;
+            if(!native->getProperty("values").isObject())native->setProperty("values",var(new DynamicObject()));
+            native->getProperty("values").getDynamicObject()->setProperty(Identifier(String(id)),sourceValue.getValue());
+        }
+        result(plugin.editPatch(patch,page!=2));
+    }
     void editEvolution(const char* key,var value){
         if(updating||pending)return;
         auto patch=plugin.getPatch().clone();
@@ -134,7 +251,7 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
         seen=plugin.changeCount();
         title.setText("OBSIDIAN  /  "+plugin.presetName()+(plugin.dirty()?" *":""),dontSendNotification);
         if(!pending)factory.setSelectedId(plugin.isUserPreset()?0:factoryPresetIndex(plugin.factoryID())+1,dontSendNotification);
-        status.setText(error.isNotEmpty()?error:plugin.warning().isNotEmpty()?plugin.warning():"Drag Source Blend to mix the active sources. Amount 0 restores the original sound.",dontSendNotification);
+        status.setText(error.isNotEmpty()?error:plugin.warning().isNotEmpty()?plugin.warning():"Capture up to eight scenes; drag between them to morph.",dontSendNotification);
         sourceCount=0;const auto nodes=plugin.getPatch()["nodes"];
         bool filterFound=false;
         if(nodes.isArray())for(int i=0;i<nodes.size();++i){const auto& node=nodes[i];
@@ -149,7 +266,7 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
             if(node["type"].toString()=="filter"&&!filterFound){controls[0].setValue(double(node["cutoff"]),dontSendNotification);filterFound=true;}
         }
         blendField.names.clear();for(int i=0;i<sourceCount;++i)blendField.names.add(panels[i].name.getText());blendField.setEnabled(sourceCount>1&&!pending);blendField.repaint();
-        for(auto& s:blendSliders)s.setEnabled(sourceCount>1&&!pending);
+        for(auto& s:blendSliders)s.setEnabled(sourceCount>1&&!pending);blendSliders[1].setEnabled(sourceCount>2&&!pending);
         for(int i=0;i<maxSources;++i)panels[i].setVisible(i<sourceCount);
         const auto origin=plugin.getPatch()["audioOrigin"];waveform.origin=origin;waveform.repaint();
         const bool derived=origin.isObject();
@@ -173,6 +290,14 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
             if(auto p=plugin.getAutomatableParameterByID(parameterID(i)))controls[i].setValue(p->getCurrentValue(),dontSendNotification);
         factory.setEnabled(!pending);load.setEnabled(!pending);save.setEnabled(!pending);
         status.setTooltip(status.getText());
+        const auto identity=plugin.factoryID()+"/"+plugin.presetName();if(identity!=sceneIdentity){sceneField.active=false;sceneIdentity=identity;}
+        refreshScene();
+        const int selected=sourceSelect.getSelectedId();sourceSelect.clear(dontSendNotification);
+        for(int i=0;i<sourceCount;++i)sourceSelect.addItem(panels[i].name.getText(),i+1);
+        sourceSelect.setSelectedId(sourceCount?jlimit(1,sourceCount,selected):0,dontSendNotification);
+        configureSourceParameters();
+        simpleTab.setToggleState(page==0,dontSendNotification);advancedTab.setToggleState(page==1,dontSendNotification);modulationTab.setToggleState(page==2,dontSendNotification);
+
         resized();
     }
     void editSource(int panel,const char* key,var value){
@@ -285,12 +410,27 @@ public:
         for(Component* c:std::array<Component*,10>{&title,&factoryLabel,&factory,&load,&save,&audition,&panic,&viewport,&keyboard,&status})addAndMakeVisible(c);
         viewport.setViewedComponent(&body,false);viewport.setScrollBarsShown(true,false);
         body.addAndMakeVisible(signal);body.addAndMakeVisible(blendField);
+        for(Component* c:std::array<Component*,3>{&simpleTab,&advancedTab,&modulationTab})addAndMakeVisible(c);
+        simpleTab.onClick=[this]{setPage(0);};advancedTab.onClick=[this]{setPage(1);};modulationTab.onClick=[this]{setPage(2);};
+        for(Component* c:std::array<Component*,11>{&sceneField,&sceneSlot,&capture,&recall,&clearSceneButton,&sceneHelp,&sourceSelect,&parameterSelect,&sourceValue,&sourceHelp,&applySource})body.addAndMakeVisible(c);
+        sceneHelp.setText("Capture current macros and source blend into the selected scene.",dontSendNotification);
+        sceneField.setTooltip("Drag between captured scenes. Empty positions are ignored; no graph or audio is reloaded.");
+        sceneField.moved=[this](float x,float y){moveScene(x,y);};
+        sceneSlot.onChange=[this]{if(!updating)refreshScene();};
+        capture.onClick=[this]{if(!pending)result(plugin.captureScene(sceneSlot.getSelectedId()-1));};
+        recall.onClick=[this]{const int i=sceneSlot.getSelectedId()-1;if(plugin.hasScene(i))moveScene(float(i%4)/3.f,float(i/4));};
+        clearSceneButton.onClick=[this]{if(!pending){sceneField.active=false;result(plugin.clearScene(sceneSlot.getSelectedId()-1));}};
+        sourceSelect.onChange=[this]{if(!updating)configureSourceParameters();};
+        parameterSelect.onChange=[this]{if(!updating)configureSourceValue();};
+        sourceValue.setSliderStyle(Slider::LinearHorizontal);sourceValue.setTextBoxStyle(Slider::TextBoxRight,false,80,24);
+        applySource.onClick=[this]{applySourceValue();};
+
         blendField.setTooltip("Drag to blend sources. Amount 0 bypasses the field; X and Y can also be automated.");
         for(int i=0;i<3;++i){body.addAndMakeVisible(blendLabels[i]);body.addAndMakeVisible(blendSliders[i]);
             blendLabels[i].setText(StringArray{"X","Y","Blend amount"}[i],dontSendNotification);
             auto& s=blendSliders[i];s.setRange(0,1,.001);s.setSliderStyle(Slider::LinearHorizontal);s.setTextBoxStyle(Slider::TextBoxRight,false,52,20);
             s.setValue(blendDefaults[i],dontSendNotification);s.setTitle(blendLabels[i].getText());
-            s.onValueChange=[this,i]{if(updating||pending)return;if(auto p=plugin.getAutomatableParameterByID(blendParameterIDs[i]))p->setParameter(float(blendSliders[i].getValue()),sendNotification);};
+            s.onValueChange=[this,i]{if(updating||pending)return;sceneField.active=false;sceneField.repaint();if(auto p=plugin.getAutomatableParameterByID(blendParameterIDs[i]))p->setParameter(float(blendSliders[i].getValue()),sendNotification);};
         }
         blendField.moved=[this](float x,float y){if(pending||sourceCount<2)return;
             blendSliders[0].setValue(x,sendNotificationSync);blendSliders[1].setValue(y,sendNotificationSync);
@@ -318,7 +458,8 @@ public:
             controls[i].setSliderStyle(Slider::RotaryHorizontalVerticalDrag);controls[i].setTextBoxStyle(Slider::TextBoxBelow,false,80,22);
             controls[i].setRange(i==0?40:i==2?-24:i==1?-1:0,i==0?18000:i==2?12:1,i==0?1:.01);controls[i].setTooltip(labels[i].getText());
             if(i==0)controls[i].setSkewFactorFromMidPoint(1800);
-            controls[i].onValueChange=[this,i]{if(updating)return;
+            controls[i].onValueChange=[this,i]{if(updating||pending)return;
+                sceneField.active=false;sceneField.repaint();
                 if(i>0){if(auto p=plugin.getAutomatableParameterByID(parameterID(i)))p->setParameter(float(controls[i].getValue()),sendNotification);}
                 else{auto patch=plugin.getPatch().clone();if(auto* nodes=patch["nodes"].getArray()){for(auto& node:*nodes)if(node["type"].toString()=="filter"){node.getDynamicObject()->setProperty("cutoff",controls[0].getValue());break;}result(plugin.editPatch(patch,false));}}
             };
@@ -327,15 +468,15 @@ public:
         audition.onClick=[this]{held=!held;plugin.preview(48,held?90:0);audition.setButtonText(held?"Release C3":"Audition C3");};
         panic.onClick=[this]{plugin.reset();keys.reset();held=false;audition.setButtonText("Audition C3");};
         keys.addListener(this);keyboard.setAvailableRange(24,108);keyboard.setLowestVisibleKey(36);
-        setSize(960,620);refresh();timerCallback();startTimerHz(20);
+        setSize(1120,760);refresh();timerCallback();startTimerHz(20);
     }
     ~Editor() override {if(held)plugin.preview(48,0);keys.reset();keys.removeListener(this);viewport.setViewedComponent(nullptr,false);setLookAndFeel(nullptr);}
     ComponentBoundsConstrainer* getBoundsConstrainer() override{return &limits;}
     bool allowWindowResizing() override{return true;}
     void appearanceChanged() override{style.refreshTheme();resized();repaint();}
     int minimumDockHeight() const override{return appearance.px(220);}
-    String viewState() const override{return {};}
-    void restoreView(const String&) override{}
+    String viewState() const override{return String(page);}
+    void restoreView(const String& stored) override{setPage(stored.getIntValue());}
     void paint(Graphics& g) override{g.fillAll(colours::panel);g.setColour(colours::action);g.fillRect(0,0,getWidth(),2);}
     void resized() override {
         auto a=getLocalBounds().reduced(8);const int row=appearance.control(26,12),gap=appearance.px(6);
@@ -343,33 +484,56 @@ public:
         title.setFont(FontOptions(18));title.setBounds(a.removeFromTop(row));
         auto selector=a.removeFromTop(row);factoryLabel.setBounds(selector.removeFromLeft(appearance.span(55)));
         const int button= jmin(appearance.span(158),selector.getWidth()/3);save.setBounds(selector.removeFromRight(button).reduced(2,0));load.setBounds(selector.removeFromRight(button).reduced(2,0));factory.setBounds(selector.reduced(0,1));
+        a.removeFromTop(gap);
+        auto tabs=a.removeFromTop(row+4);
+        for(auto* tab:{&simpleTab,&advancedTab,&modulationTab})tab->setBounds(tabs.removeFromLeft(jmin(appearance.span(130),a.getWidth()/3)).reduced(2,1));
         a.removeFromTop(gap);keyboard.setBounds(a.removeFromBottom(appearance.px(48)));a.removeFromBottom(gap);
         auto footer=a.removeFromBottom(row);panic.setBounds(footer.removeFromRight(appearance.span(65)));audition.setBounds(footer.removeFromRight(appearance.span(120)));status.setBounds(footer.reduced(0,1));
         viewport.setBounds(a);const int width=jmax(200,viewport.getWidth()-appearance.scrollbar());
-        const bool columns=width>=appearance.px(620);const int panelHeight=3*appearance.control(24,12)+16;
-        const int rows=columns?(sourceCount+1)/2:sourceCount;
-        // Performance first: do not hide the Z2 macros behind the source mixer.
-        int y=0;const int controlHeight=appearance.px(72)+row;
-        const int visualHeight=appearance.px(164);
-        if(columns){const int half=(width-gap)/2;signal.setBounds(0,y,half,visualHeight);blendField.setBounds(half+gap,y,width-half-gap,visualHeight);y+=visualHeight+gap;}
-        else{signal.setBounds(0,y,width,appearance.px(100));y+=appearance.px(100)+gap;blendField.setBounds(0,y,width,visualHeight);y+=visualHeight+gap;}
-        for(int i=0;i<3;++i){auto cell=Rectangle<int>(columns?i*width/3:0,y+(columns?0:i*row),columns?width/3:width,row).reduced(3,0);
-            blendLabels[i].setBounds(cell.removeFromLeft(jmin(cell.getWidth()/2,appearance.span(i==2?100:24))));blendSliders[i].setBounds(cell);}
-        y+=(columns?row:3*row)+gap;
-        auto toggles=Rectangle<int>(0,y,width,row);evolutionEnabled.setBounds(toggles.removeFromLeft(width/2));tempoSync.setBounds(toggles);
-        y+=row;auto cycle=Rectangle<int>(0,y,width,row);durationLabel.setBounds(cycle.removeFromLeft(jmin(width/2,appearance.span(150))));duration.setBounds(cycle);
-        y+=row+gap;
-        auto audioRow=Rectangle<int>(0,y,width,row);
-        importRecording.setBounds(audioRow.removeFromLeft(width/2).reduced(2,0));grainSettings.setBounds(audioRow.reduced(2,0));y+=row+gap;
-        if(waveform.isVisible()){recordingInfo.setBounds(0,y,width,row);y+=row;waveform.setBounds(0,y,width,appearance.px(54));y+=appearance.px(54)+gap;}
-        const int cols=width>=appearance.px(620)?4:2;
-        constexpr std::array<int,8> order{1,3,4,5,6,7,0,2};
-        for(int slot=0;slot<8;++slot){const int i=order[slot];auto cell=Rectangle<int>((slot%cols)*width/cols,y+(slot/cols)*controlHeight,width/cols,controlHeight);
-            labels[i].setJustificationType(Justification::centred);labels[i].setBounds(cell.removeFromTop(row));const int diameter=jmin(appearance.px(74),cell.getWidth()-8);
-            controls[i].setBounds(cell.withSizeKeepingCentre(diameter,appearance.px(72)));}
-        y+=((8+cols-1)/cols)*controlHeight+gap;
-        for(int i=0;i<sourceCount;++i){int w=columns?(width-gap)/2:width;panels[i].setBounds(columns?(i%2)*(w+gap):0,y+(columns?i/2:i)*(panelHeight+gap),w,panelHeight);}
-        const int h=y+rows*(panelHeight+gap)+gap;if(body.getWidth()!=width||body.getHeight()!=h)body.setSize(width,h);
+        const bool columns=width>=appearance.px(620);int y=0;
+        const bool perform=page==0,sources=page==1,mod=page==2;
+        signal.setVisible(perform);sceneField.setVisible(perform);blendField.setVisible(perform||sources);
+        for(Component* c:std::array<Component*,5>{&sceneSlot,&capture,&recall,&clearSceneButton,&sceneHelp})c->setVisible(perform);
+        for(Component* c:std::array<Component*,5>{&sourceSelect,&parameterSelect,&sourceValue,&sourceHelp,&applySource})c->setVisible(!perform);
+        for(Component* c:std::array<Component*,4>{&evolutionEnabled,&tempoSync,&durationLabel,&duration})c->setVisible(perform||mod);
+        for(Component* c:std::array<Component*,2>{&importRecording,&grainSettings})c->setVisible(sources);
+        const bool derived=plugin.getPatch()["audioOrigin"].isObject();
+        waveform.setVisible(sources&&derived);recordingInfo.setVisible(sources&&derived);
+        const int visualHeight=appearance.px(182);
+        if(perform){
+            if(width>=appearance.px(900)){const int third=(width-2*gap)/3;
+                signal.setBounds(0,y,third,visualHeight);sceneField.setBounds(third+gap,y,third,visualHeight);blendField.setBounds(2*(third+gap),y,width-2*(third+gap),visualHeight);y+=visualHeight+gap;
+            }else if(columns){const int half=(width-gap)/2;signal.setBounds(0,y,half,visualHeight);sceneField.setBounds(half+gap,y,width-half-gap,visualHeight);y+=visualHeight+gap;
+                blendField.setBounds(0,y,width,appearance.px(126));y+=appearance.px(126)+gap;
+            }else{signal.setBounds(0,y,width,appearance.px(120));y+=appearance.px(120)+gap;sceneField.setBounds(0,y,width,visualHeight);y+=visualHeight+gap;blendField.setBounds(0,y,width,appearance.px(126));y+=appearance.px(126)+gap;}
+            auto sr=Rectangle<int>(0,y,width,row+4);const int w=jmin(appearance.span(96),width/5);clearSceneButton.setBounds(sr.removeFromRight(w).reduced(2));recall.setBounds(sr.removeFromRight(w).reduced(2));capture.setBounds(sr.removeFromRight(w).reduced(2));sceneSlot.setBounds(sr.reduced(2));y+=row+4;
+            sceneHelp.setBounds(0,y,width,row);y+=row+gap;
+        }else if(sources){blendField.setBounds(0,y,width,visualHeight);y+=visualHeight+gap;}
+        for(int i=0;i<3;++i){blendLabels[i].setVisible(perform||sources);blendSliders[i].setVisible(perform||sources);
+            if(perform||sources){auto cell=Rectangle<int>(columns?i*width/3:0,y+(columns?0:i*row),columns?width/3:width,row).reduced(3,0);
+                blendLabels[i].setBounds(cell.removeFromLeft(jmin(cell.getWidth()/2,appearance.span(i==2?100:24))));blendSliders[i].setBounds(cell);}}
+        if(perform||sources)y+=(columns?row:3*row)+gap;
+        if(perform||mod){
+            auto toggles=Rectangle<int>(0,y,width,row);evolutionEnabled.setBounds(toggles.removeFromLeft(width/2));tempoSync.setBounds(toggles);
+            y+=row;auto cycle=Rectangle<int>(0,y,width,row);durationLabel.setBounds(cycle.removeFromLeft(jmin(width/2,appearance.span(150))));duration.setBounds(cycle);y+=row+gap;}
+        if(sources){auto audioRow=Rectangle<int>(0,y,width,row);importRecording.setBounds(audioRow.removeFromLeft(width/2).reduced(2,0));grainSettings.setBounds(audioRow.reduced(2,0));y+=row+gap;
+            if(derived){recordingInfo.setBounds(0,y,width,row);y+=row;waveform.setBounds(0,y,width,appearance.px(54));y+=appearance.px(54)+gap;}}
+        if(!perform){
+            sourceHelp.setBounds(0,y,width,row);y+=row;
+            auto selectRow=Rectangle<int>(0,y,width,row+4);sourceSelect.setBounds(selectRow.removeFromLeft(width/2).reduced(2,1));parameterSelect.setBounds(selectRow.reduced(2,1));y+=row+4;
+            auto valueRow=Rectangle<int>(0,y,width,row+4);applySource.setBounds(valueRow.removeFromRight(appearance.span(90)).reduced(2));sourceValue.setBounds(valueRow.reduced(2));y+=row+4+gap;}
+        const int cols=width>=appearance.px(900)?8:columns?4:2;
+        const int controlHeight=appearance.px(104)+row;constexpr std::array<int,8> order{1,3,4,5,6,7,0,2};
+        int slot=0;
+        for(int i:order){const bool visible=perform||(sources&&(i==0||i==2))||(mod&&i!=0&&i!=2);labels[i].setVisible(visible);controls[i].setVisible(visible);if(!visible)continue;
+            auto cell=Rectangle<int>((slot%cols)*width/cols,y+(slot/cols)*controlHeight,width/cols,controlHeight);++slot;
+            labels[i].setJustificationType(Justification::centred);labels[i].setBounds(cell.removeFromTop(row));const int diameter=jmax(8,jmin(appearance.px(112),cell.getWidth()-8));
+            controls[i].setBounds(cell.withSizeKeepingCentre(diameter,appearance.px(104)));}
+        y+=((slot+cols-1)/cols)*controlHeight+gap;
+        const int panelHeight=3*appearance.control(24,12)+16;
+        for(int i=0;i<maxSources;++i){panels[i].setVisible(sources&&i<sourceCount);if(sources&&i<sourceCount){const int w=columns?(width-gap)/2:width;panels[i].setBounds(columns?(i%2)*(w+gap):0,y+(columns?i/2:i)*(panelHeight+gap),w,panelHeight);}}
+        if(sources)y+=(columns?(sourceCount+1)/2:sourceCount)*(panelHeight+gap);
+        const int h=y+gap;if(body.getWidth()!=width||body.getHeight()!=h)body.setSize(width,h);
     }
 #if STUDIO_SPATIAL_TESTS
     bool verifyWorkflow(const File& userFile);
@@ -427,8 +591,14 @@ bool Editor::verifyWorkflow(const File& userFile){
     if(!audible(audio(96))||plugin.resourceSnapshot().activeVoices.value_or(0)==0)return false;
     editEvolution("enabled",false);if(evolutionEnabled.getToggleState()||controls[3].isEnabled())return false;
     plugin.preview(48,0);audio(1);
+    setPage(1);if(!sourceSelect.isVisible()||!applySource.isEnabled()||!panels[0].isVisible()||sceneField.isVisible())return false;
+    // Apply a valid native parameter, then inspect modulation and return to Perform.
+    applySourceValue();if(error.isNotEmpty())return false;
+    setPage(2);if(!sourceSelect.isVisible()||panels[0].isVisible()||!evolutionEnabled.isVisible())return false;
+    setPage(0);if(!sceneField.isVisible()||sourceSelect.isVisible()||!signal.isVisible())return false;
     return true;
 }
 bool verifyObsidianEditor(tracktion::Plugin::EditorComponent& c,const File& f){auto* e=dynamic_cast<Editor*>(&c);return e&&e->verifyWorkflow(f);}
 #endif
 }
+

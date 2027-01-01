@@ -251,6 +251,35 @@ int runObsidianIntegrationTest(){
     const auto blendFile=dir.getChildFile("Blend.obsidian");
     if(plugin->savePreset(blendFile).failed()||plugin->selectFactory(0).failed()||plugin->loadPreset(blendFile).failed())return fail("Blend preset round trip");
     for(int i=0;i<3;++i)if(std::abs(plugin->getAutomatableParameterByID(blendParameterIDs[i])->getCurrentValue()-(.2f+.3f*i))>.002f)return fail("Blend snapshot loss");
+    // O2: scenes are optional, persist alongside the graph and interpolate only
+    // the existing continuous parameters. No source topology is changed.
+    if(plugin->morphScenes(.5f,.5f))return fail("Empty scene field changed sound");
+    auto blendX=plugin->getAutomatableParameterByID(blendParameterIDs[0]);
+    blendX->setParameter(0,sendNotification);
+    if(plugin->captureScene(0).failed()||!plugin->hasScene(0))return fail("Capture first scene");
+    blendX->setParameter(1,sendNotification);
+    if(plugin->captureScene(3).failed()||!plugin->hasScene(3))return fail("Capture second scene");
+    const auto sceneGraph=JSON::toString(plugin->getPatch(),true);
+    if(!plugin->morphScenes(0,0)||std::abs(blendX->getCurrentValue())>.002f||
+       !plugin->morphScenes(.5f,0)||std::abs(blendX->getCurrentValue()-.5f)>.002f||
+       !plugin->morphScenes(1,0)||std::abs(blendX->getCurrentValue()-1)>.002f)
+        return fail("Scene endpoint/interpolation");
+    for(int i=0;i<32;++i){plugin->morphScenes(float(i)/31.f,0);process(*plugin);}
+    if(JSON::toString(plugin->getPatch(),true)!=sceneGraph||plugin->resourceSnapshot().activeVoices.value_or(0)==0)
+        return fail("Scene morph replaced graph or released held notes");
+    const auto sceneFile=dir.getChildFile("Scenes.obsidian");
+    if(plugin->savePreset(sceneFile).failed()||plugin->selectFactory(0).failed()||plugin->hasScene(0)||
+        plugin->loadPreset(sceneFile).failed()||!plugin->hasScene(0)||!plugin->hasScene(3)||plugin->hasScene(7))
+        return fail("Scene persistence or isolation");
+    if(!plugin->morphScenes(.5f,0)||std::abs(blendX->getCurrentValue()-.5f)>.002f)return fail("Restored scene interpolation");
+    peer->state.setProperty("studioObsidianState",plugin->state.getProperty("studioObsidianState"),nullptr);
+    if(!peer->hasScene(0)||!peer->hasScene(3)||!peer->morphScenes(.5f,0)||
+       std::abs(peer->getAutomatableParameterByID(blendParameterIDs[0])->getCurrentValue()-.5f)>.002f)
+        return fail("Scene project state restoration");
+    if(plugin->clearScene(3).failed()||plugin->hasScene(3)||!plugin->morphScenes(1,0)||std::abs(blendX->getCurrentValue())>.002f)return fail("Clear scene");
+    const auto invalidScene=dir.getChildFile("InvalidScenes.obsidian");auto invalid=JSON::parse(sceneFile.loadFileAsString());
+    invalid["scenes"][0].getArray()->set(0,var(99.0));invalidScene.replaceWithText(JSON::toString(invalid));
+    if(plugin->loadPreset(invalidScene).wasOk()||!plugin->hasScene(0)||plugin->hasScene(3))return fail("Invalid scene replaced valid patch");
     plugin->preview(48,0);process(*plugin);
     const auto savedText=preset.loadFileAsString();
     plugin->state.setProperty("studioObsidianState","{}",nullptr);
@@ -259,3 +288,4 @@ int runObsidianIntegrationTest(){
     return 0;
 }
 }
+

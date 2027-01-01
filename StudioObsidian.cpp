@@ -27,6 +27,20 @@ bool readBlend(const var& root,std::array<float,3>& values){
     if(!b.isArray()||b.size()!=3)return false;
     for(int i=0;i<3;++i){if(!number(b[i],0,1))return false;values[i]=float(b[i]);}return true;
 }
+// Scene values are continuous performance parameters only; no topology,
+ // embedded recordings or discrete oscillator modes are duplicated.
+bool readScenes(const var& root){
+    const auto scenes=root["scenes"];
+    if(scenes.isVoid())return true;
+    if(!scenes.isArray()||scenes.size()!=Plugin::sceneCount)return false;
+    for(int i=0;i<Plugin::sceneCount;++i){
+        const auto scene=scenes[i];if(scene.isVoid())continue;
+        if(!scene.isArray()||scene.size()!=Plugin::sceneParameterCount)return false;
+        for(int j=0;j<Plugin::sceneParameterCount;++j)
+            if(!number(scene[j],j==0?-1.f:0.f,1.f))return false;
+    }
+    return true;
+}
 var newPreset(String name,var patch){auto r=factoryPreset(0);set(r["preset"],"name",name);set(r["preset"],"patch",patch);return r;}
 }
 namespace {
@@ -119,6 +133,44 @@ String Plugin::presetName() const { return document["preset"]["name"].toString()
 String Plugin::factoryID() const { return document["factoryID"].toString(); }
 bool Plugin::dirty() const { return static_cast<bool> (document["dirty"]); }
 bool Plugin::isUserPreset() const { return static_cast<bool> (document["userPreset"]); }
+bool Plugin::hasScene(int index) const {
+    return index>=0&&index<sceneCount&&document["scenes"].isArray()&&document["scenes"][index].isArray();
+}
+Result Plugin::captureScene(int index){
+    if(index<0||index>=sceneCount||!validEnvelope(document))return Result::fail("Invalid scene");
+    auto next=document.clone();juce::Array<juce::var> scenes;
+    for(int i=0;i<sceneCount;++i)scenes.add(hasScene(i)?document["scenes"][i]:var());
+    juce::Array<juce::var> values;values.add(var(double(macroValue.get())));
+    for(const auto& v:evolutionValues)values.add(var(double(v.get())));
+    for(const auto& v:blendValues)values.add(var(double(v.get())));
+    scenes.set(index,var(values));set(next,"scenes",var(scenes));set(next,"dirty",true);
+    return commit(std::move(next),false,projectDirectory());
+}
+Result Plugin::clearScene(int index){
+    if(!hasScene(index))return Result::ok();
+    auto next=document.clone();next["scenes"].getArray()->set(index,var());
+    set(next,"dirty",true);return commit(std::move(next),false,projectDirectory());
+}
+bool Plugin::morphScenes(float x,float y){
+    if(!std::isfinite(x)||!std::isfinite(y))return false;
+    x=jlimit(0.f,1.f,x);y=jlimit(0.f,1.f,y);
+    std::array<double,sceneParameterCount> values{};double total=0;
+    for(int i=0;i<sceneCount;++i){
+        if(!hasScene(i))continue;
+        const double dx=x-double(i%4)/3.0,dy=y-double(i/4);
+        const double distance=dx*dx+dy*dy;
+        const auto scene=document["scenes"][i];
+        if(distance<1e-10){for(int j=0;j<sceneParameterCount;++j)values[j]=double(scene[j]);total=1;break;}
+        const double weight=1.0/distance;total+=weight;
+        for(int j=0;j<sceneParameterCount;++j)values[j]+=weight*double(scene[j]);
+    }
+    if(total<=0)return false;
+    const auto value=[&](int j){return jlimit(j==0?-1.f:0.f,1.f,float(values[j]/total));};
+    macroOffset->setParameter(value(0),sendNotification);
+    for(int i=0;i<5;++i)evolutionParameters[i]->setParameter(value(i+1),sendNotification);
+    for(int i=0;i<3;++i)blendParameters[i]->setParameter(value(i+6),sendNotification);
+    return true;
+}
 Plugin::BusLayout Plugin::getBusses() const
 {
     BusLayout result;
@@ -136,6 +188,7 @@ Result Plugin::build (const var& root, bool rebuild, const File& base, std::uniq
     if (! validEnvelope (root)) return Result::fail ("Unsupported Studio Obsidian preset.");
     std::array<float,6> performance{};if(!readPerformance(root,performance))return Result::fail("Invalid performance macro snapshot");
     std::array<float,3> blend{};if(!readBlend(root,blend))return Result::fail("Invalid source blend snapshot");
+    if(!readScenes(root))return Result::fail("Invalid performance scenes");
     next = std::make_unique<Bank>();
     if (auto parsed = parsePatch(root["preset"]["patch"], next->plan, warning); parsed.failed()) return parsed;
     next->rate = rate.load();
@@ -242,6 +295,7 @@ Result Plugin::savePreset (const File& file)
 {
     auto next = document.clone();
     if (! validEnvelope (next)) return Result::fail ("No valid Obsidian patch to save.");
+    if(!readScenes(next))return Result::fail("Invalid performance scenes");
     Plan validated; String validationWarning;
     if(auto result=parsePatch(next["preset"]["patch"],validated,validationWarning);result.failed())return result;
     const auto name = file.getFileNameWithoutExtension().trim().substring (0, 80);
@@ -458,3 +512,4 @@ InstrumentDiagnosticSnapshot Plugin::resourceSnapshot() const {
     return stats;
 }
 }
+
