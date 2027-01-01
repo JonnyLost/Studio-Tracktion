@@ -37,6 +37,7 @@ struct Group
     int sourceSelection=0, sourceGroupFlags=0, sourceRule=0;
     bool manualBankLayout=false, classicDrumLayout=false;
     bool manual15Edited=false;
+    bool exs16Bluebird=false;
     bool manual14Drum=false, manual14World=false, manual14Shaker=false, manual14Liverpool=false, manual14Keyboard=false;
     bool extendedOnly=false; // No other unresolved group condition was found.
 
@@ -152,8 +153,9 @@ public:
                     if(!r.emptyEndLoop&&(r.loopEnd-r.loopStart<2||r.loopStart<r.start||(r.end&&r.loopEnd>r.end)))
                     {
                         if(!appleFactory) fail("Invalid EXS forward loop bounds");
-                        if((body.size()==128||body.size()==148)&&r.end>r.start&&r.loopStart>=r.end
-                            &&r.loopEnd-r.loopStart>=2&&flags==0&&loopFlags==1&&body[34]==0&&body[77]==0&&body[79]==0)
+                        if((((body.size()==128||body.size()==148)&&flags==0) ||
+                            (out.name=="Erhu.exs"&&body.size()==136&&flags==72))&&r.end>r.start&&r.loopStart>=r.end
+                            &&r.loopEnd-r.loopStart>=2&&loopFlags==1&&body[34]==0&&body[77]==0&&body[79]==0)
                         {
                             r.tailStart=frame(field(116));r.tailEnd=frame(field(120));
                             r.splitCandidate=r.tailEnd>r.tailStart&&
@@ -299,6 +301,9 @@ public:
                     const auto zero=[&](std::size_t a,std::size_t b){
                         return std::all_of(body.begin()+a,body.begin()+b,[](unsigned char v){return v==0;});};
                     const bool plainTail=body[93]==0&&((body[94]==0&&body[95]==0)||(body[94]==128&&body[95]==127));
+                    g.exs16Bluebird=body.size()==140 && body[3]==1 && body[7]==0 && !g.release &&
+                        (g.condition==0||g.condition==6) && body[92]==0 && plainTail && zero(98,132) &&
+                        (field(96)==800||field(96)==1200||field(96)==2400);
                     g.manual14Drum=(body.size()==120||body.size()==132||body.size()==140)
                         && !g.release && (body[3]==1||body[3]==64||body[3]==65)
                         && (body[7]==0||body[7]==246) && (g.condition==0||g.condition==6)
@@ -390,6 +395,7 @@ public:
         if(appleFactory)
         {
             resolveSplitTails(out);
+            resolveBluebird(out);
             resolvePerformanceProfiles(out);
             resolveKeyboardAndStrokeProfiles(out);
             resolveIsolatedPercussionBanks(out);
@@ -1424,8 +1430,101 @@ private:
     // while their loop coordinates are translated by the attack displacement.
     // Require a same-source/same-root anchor with physical loop bounds; never
     // guess a destination by extending into the next recording.
+    // Erhu uses a concatenated attack + sustain timeline, not the
+    // older piano's equal-length offset convention. Prove the coordinates
+    // across every shared tail cohort before rewriting any region.
+    static bool resolveErhuTails(Document& out)
+    {
+        if(out.name!="Erhu.exs"||out.regions.size()!=6083||out.groups.size()!=88||out.samples.size()!=1||
+            out.samples.begin()->second.filename!="Erhu_consolidated.caf")return false;
+        using Key=std::tuple<int,int,int,int>;
+        std::map<Key,std::pair<int,int>> cohorts;
+        std::vector<std::tuple<std::size_t,int,int>> mapped;
+        for(std::size_t i=0;i<out.regions.size();++i)
+        {
+            const auto& r=out.regions[i];
+            if(!r.splitCandidate)continue;
+            if(r.unsupported||r.source<0||r.group<0||r.end>out.samples.at(r.source).frames||
+               r.tailEnd>out.samples.at(r.source).frames)return false;
+            const auto lo=std::int64_t(r.loopStart)-r.end+r.tailStart;
+            const auto hi=std::int64_t(r.loopEnd)-r.end+r.tailStart;
+            if(lo<r.tailStart||hi>r.tailEnd||hi-lo<2)return false;
+            const auto k=Key{r.source,r.group,r.root,r.tailEnd};
+            const std::pair<int,int> bounds{int(lo),int(hi)};
+            if(auto [it,added]=cohorts.emplace(k,bounds);!added&&it->second!=bounds)return false;
+            mapped.emplace_back(i,int(lo),int(hi));
+        }
+        if(mapped.size()!=3362||cohorts.size()!=507)return false;
+        for(const auto& [i,lo,hi]:mapped){out.regions[i].loopStart=lo;out.regions[i].loopEnd=hi;}
+        out.warnings.insert("Erhu virtual sustain timeline normalized to physical tail: 3362 zones, 507 consistent cohorts; splice needs auditory verification");
+        return true;
+    }
+    // Two Bluebird zones have no source object at all. Their complete
+    // note/velocity coverage is already supplied by one referenced zone
+    // in the exact same openness group. Do not invent recording links.
+    static void resolveBluebird(Document& out)
+    {
+        if(out.name!="Bluebird Kit.exs"||out.regions.size()!=1705||out.groups.size()!=20||out.samples.size()!=6)return;
+        const auto prefix=std::string("AnKit1:");
+        for(const auto& [id,g]:out.groups)
+            if(!g.exs16Bluebird||g.unsupported||g.mute||!g.name.starts_with(prefix))return;
+        std::map<int,std::set<std::pair<int,int>>> coverage;
+        std::map<int,std::set<int>> keys;
+        std::vector<std::size_t> missing;
+        for(std::size_t i=0;i<out.regions.size();++i)
+        {
+            const auto& r=out.regions[i];
+            if(r.group<0||r.unsupported||r.loop||r.pitch||!r.oneShot||r.low!=r.high||r.start>=r.end)return;
+            if(r.source<0){missing.push_back(i);continue;}
+            if(out.samples.at(r.source).frames<r.end)return;
+            for(int v=r.soft;v<=r.hard;++v)
+                if(!coverage[r.group].emplace(r.low,v).second)return;
+            keys[r.group].insert(r.low);
+        }
+        if(missing.size()!=2||keys.size()!=19||keys.count(16))return;
+        for(auto i:missing)
+        {
+            const auto& r=out.regions[i];
+            if(r.group!=13||r.low!=46)return;
+            int cover=0;
+            for(const auto& other:out.regions)
+                if(other.source>=0&&other.group==r.group&&other.low==r.low&&other.high==r.high&&
+                   other.soft<=r.soft&&other.hard>=r.hard&&other.root==r.root&&other.end-other.start==r.end-r.start)
+                    ++cover;
+            if(cover!=1)return;
+        }
+        std::set<int> ordinary;
+        const auto hatKeys=keys.at(8);
+        if(hatKeys.empty())return;
+        for(const auto& [id,g]:out.groups)
+        {
+            if(id>=8&&id<=14)
+            {
+                if(g.condition!=6||g.articulationId!=id-7||g.name!="AnKit1:HH:o"+std::to_string(id-7)+":Sm"||
+                   keys.at(id)!=hatKeys||coverage.at(id).size()!=hatKeys.size()*127)return;
+            }
+            else
+            {
+                if(g.condition!=0)return;
+                if(!keys.count(id))continue;
+                for(int k:keys.at(id))if(hatKeys.count(k)||!ordinary.insert(k).second)return;
+                if(coverage.at(id).size()!=keys.at(id).size()*127)return;
+            }
+        }
+        std::erase_if(out.regions,[](const Region& r){return r.source<0;});
+        for(int id=8;id<=14;++id)
+        {
+            auto& g=out.groups.at(id);
+            g.condition=3;g.controller=4;g.ccLow=(id-8)*128/7;g.ccHigh=(id-7)*128/7-1;
+            out.warnings.insert("CC4 "+std::to_string(g.ccLow)+"-"+std::to_string(g.ccHigh)+" -> "+g.name);
+        }
+        out.warnings.insert("Bluebird: two unlinked overlapping hi-hat zones omitted; existing linked velocity layer covers their entire range; no sample references invented");
+        out.warnings.insert("Bluebird hi-hat openness uses manual CC4 selection; source pedal DSP not reproduced");
+    }
+
     static void resolveSplitTails(Document& out)
     {
+        if(resolveErhuTails(out))return;
         using Key=std::tuple<int,int,int,int>;
         std::map<Key,const Region*> anchors;
         std::set<Key> ambiguous;

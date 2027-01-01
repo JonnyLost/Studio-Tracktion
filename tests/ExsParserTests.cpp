@@ -117,6 +117,17 @@ int main()
     assert(advanced.regions[1].soft==57&&advanced.regions[1].hard==100);
     assert(advanced.regions[0].fadeOutLow==57&&advanced.regions[0].fadeOutHigh==72);
     assert(advanced.regions[1].fadeInLow==57&&advanced.regions[1].fadeInHigh==72);
+    {
+        const auto erhu=Parser::parse(fixtures::makeEXS16Erhu(),16384);
+        assert(erhu.regions.size()==6083&&erhu.regions[0].loopStart==70100&&erhu.regions[1].loopStart==70100);
+        assert(!erhu.regions[0].unsupported&&!erhu.groups.at(0).unsupported);
+        const auto invalid=Parser::parse(fixtures::makeEXS16Erhu(true),16384);
+        assert(invalid.regions[0].unsupported);
+        const auto blue=Parser::parse(fixtures::makeEXS16Bluebird(),16384);
+        assert(blue.regions.size()==1703&&blue.groups.at(8).condition==3&&blue.groups.at(14).ccHigh==127);
+        const auto incomplete=Parser::parse(fixtures::makeEXS16Bluebird(true),16384);
+        assert(incomplete.regions.size()==1705&&incomplete.groups.at(8).unsupported);
+    }
     const auto split=Parser::parse(fixtures::makeAppleSplit());
     assert(split.regions.size()==2);
     for(const auto& r:split.regions)

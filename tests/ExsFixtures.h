@@ -417,6 +417,75 @@ inline Bytes makeEditedSnare(bool badReference=false)
     number(out,start+12,0x20020000u,false);
     return out;
 }
+// Synthetic sizes and shared-tail geometry exercise the exact audited profiles.
+inline Bytes makeEXS16Erhu(bool invalid=false)
+{
+    Bytes out;block(out,0,-1,"Erhu.exs",Bytes(40),false,false);number(out,12,64,false);
+    int id=0;
+    for(int c=0;c<507;++c)
+    {
+        const int count=c<320?7:6, tailEnd=71000+c*100;
+        for(int j=0;j<count;++j)
+        {
+            auto z=zone(0,c%88,false,true);z.resize(136);z[0]=72;z[33]=1;z[34]=0;
+            z[1]=z[6]=z[7]=30+c/88;z[9]=1+j*127/count;z[10]=(j+1)*127/count;
+            const int end=12000+j*200,tailStart=tailEnd-1000-j*10;
+            number(z,12,end-150,false);number(z,16,end,false);
+            number(z,20,end+100+j*10,false);number(z,24,end+600+j*10+(invalid&&c==0&&j==1?1:0),false);
+            number(z,28,0,false);number(z,116,tailStart,false);number(z,120,tailEnd,false);
+            block(out,1,id++,"Synthetic split",z,false,false);
+        }
+    }
+    // 3362 split regions, plus independent unlooped note ranges.
+    while(id<6083)
+    {
+        int k=id-3362;auto z=zone(0,k%88,false,false);z.resize(136);z[0]=73;
+        z[1]=z[6]=z[7]=50+k/88;z[9]=1;z[10]=127;
+        block(out,1,id++,"Synthetic attack",z,false,false);
+    }
+    for(int i=0;i<88;++i)
+    {
+        auto g=group(false,5);g.resize(132);g[3]=64;g[5]=1;g[6]=127;g[88]=0;g[89]=127;
+        g[92]=6;g[94]=128;g[95]=127;
+        block(out,2,i,i==0?"Sus D synthetic":"Synthetic group "+std::to_string(i),g,false,false);
+    }
+    auto start=out.size();block(out,3,0,"Erhu_consolidated.caf",sample(false,"Erhu_consolidated.caf"),false,false);
+    number(out,start+12,0x20000,false);return out;
+}
+inline Bytes makeEXS16Bluebird(bool invalid=false)
+{
+    Bytes out;block(out,0,-1,"Bluebird Kit.exs",Bytes(40),false,false);number(out,12,64,false);
+    int id=0,active=0;
+    for(int g=0;g<20;++g)
+    {
+        if(g==16)continue;
+        const int count=89+(active++<12?1:0),key=(g>=8&&g<=14)?46:20+g;
+        for(int j=0;j<count;++j)
+        {
+            auto z=zone(0,g,false,false);z[0]=11;z[1]=z[6]=z[7]=key;
+            const int top=g==13?98:127,div=g==13?count-1:count;
+            z[9]=j*top/div+1;z[10]=(j+1)*top/div;
+            if(g==13&&j==count-1){z[9]=99;z[10]=127;}
+            block(out,1,id++,"Synthetic layer",z,false,false);
+        }
+    }
+    for(int j=0;j<2;++j)
+    {
+        auto z=zone(-1,13,false,false);z[0]=11;z[1]=z[6]=z[7]=46;
+        z[9]=j?127:101;z[10]=j?127:126;
+        if(invalid&&j==0)z[9]=1;
+        block(out,1,id++,"Synthetic unlinked layer",z,false,false);
+    }
+    for(int i=0;i<20;++i)
+    {
+        const bool hat=i>=8&&i<=14;
+        auto g=group(false,hat?6:0);g.resize(140);g[3]=1;g[5]=1;g[6]=127;g[88]=0;g[89]=127;
+        g[91]=hat?i-7:1;number(g,96,1200,false);
+        block(out,2,i,hat?"AnKit1:HH:o"+std::to_string(i-7)+":Sm":"AnKit1:Synthetic"+std::to_string(i),g,false,false);
+    }
+    for(int i=0;i<6;++i){auto start=out.size();block(out,3,0,"Synthetic.wav",sample(false),false,false);number(out,start+12,0x20000,false);}
+    return out;
+}
 inline void write(const std::filesystem::path& path,const Bytes& data)
 {
     std::ofstream stream(path,std::ios::binary);
