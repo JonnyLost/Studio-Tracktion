@@ -73,6 +73,7 @@ private:
         juce::String sfFingerprint;
         juce::String source; // display provenance, independent of family and playback format
         juce::String packageId, libraryLabel, comparisonKey;
+        juce::String displayName, shortSource;
     };
 
     struct Rows final : juce::ListBoxModel
@@ -123,7 +124,7 @@ private:
     juce::TextButton close { "Hide" }, manage { "Plug-ins..." }, load { "Load on Selected Track" }, add { "Add as New Track" },
                      programs { "Apple Sound Bank..." },
                      favourite { "Favorite" }, favouritesFilter { "Favorites" };
-    juce::TextButton ariaTools { "ARIA..." };
+    juce::TextButton ariaTools { "ARIA..." }, libraryManager { "Manage..." };
     juce::TextButton importLibrary { "Import Instruments..." };
     juce::File importedDirectory, externalRecoveryDirectory;
     std::unique_ptr<instrumentimport::ImportWindow> importer;

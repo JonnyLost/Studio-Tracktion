@@ -50,6 +50,60 @@ String browserFamily (const String& family)
     return family;
 }
 
+// Presentation only: original names, IDs, filenames and comparison keys stay intact.
+String garritanOrdinal (const String& name)
+{
+    return name.length() > 3 && name.substring (0, 2).containsOnly ("0123456789")
+        && name[2] == ' ' && name.substring (0, 2) != "00"
+        ? name.substring (0, 2) : String();
+}
+String nativeSourceLabel (const String& id)
+{
+    if (id == nativeLibrary::gpo4.id) return "Garritan Personal Orchestra 4";
+    if (id == nativeLibrary::gpo5.id) return "Garritan Personal Orchestra 5";
+    if (id == nativeLibrary::gos.id) return "Garritan Orchestral Strings";
+    if (id == nativeLibrary::io.id) return "Garritan Instant Orchestra";
+    if (id == nativeLibrary::jabb.id) return "Garritan Jazz & Big Band 3";
+    if (id == nativeLibrary::comb.id) return "Garritan Concert & Marching Band 2";
+    if (id == nativeLibrary::world.id) return "Garritan World Instruments";
+    if (id == nativeLibrary::harps.id) return "Garritan Harps";
+    return {};
+}
+String nativeSourceShortLabel (const String& id)
+{
+    if (id == nativeLibrary::gpo4.id) return "GPO4";
+    if (id == nativeLibrary::gpo5.id) return "GPO5";
+    if (id == nativeLibrary::gos.id) return "GOS";
+    if (id == nativeLibrary::io.id) return "Instant Orchestra";
+    if (id == nativeLibrary::jabb.id) return "Jazz & Big Band";
+    if (id == nativeLibrary::comb.id) return "Concert & Marching Band";
+    if (id == nativeLibrary::world.id) return "World Instruments";
+    if (id == nativeLibrary::harps.id) return "Garritan Harps";
+    return {};
+}
+String exsSourceLabel (const File& folder, const String& fallback)
+{
+    // The import report identifies the original definition root, not the
+    // potentially identical "Sampler Instruments" folder name.
+    const auto report = folder.getChildFile ("EXS Import Report.txt");
+    if (report.existsAsFile() && ! report.isSymbolicLink())
+    {
+        FileInputStream stream (report);
+        if (stream.openedOk())
+        {
+            const auto signature = stream.readNextLine();
+            const auto definitions = stream.readNextLine();
+            if (signature.startsWith ("EXS") && definitions.startsWith ("Definitions: "))
+            {
+                const auto path = definitions.fromFirstOccurrenceOf ("Definitions: ", false, false).trim();
+                if (path.startsWith ("/Library/Application Support/Logic/")) return "EXS: Logic Pro";
+                if (path.startsWith ("/Library/Application Support/GarageBand/")) return "EXS: GarageBand";
+            }
+        }
+    }
+    return "EXS: " + fallback;
+}
+
 void drawInstrument (Graphics& g, Rectangle<float> bounds, const String& name, const String& family, bool effect, Colour colour)
 {
     drawInstrumentIcon(g,bounds,effect?InstrumentIcon::effect:instrumentIcon(name,family),colour);
@@ -84,7 +138,7 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
     typeList.setModel (&typeRows);
     resultList.setModel (&resultRows);
     for (Component* item : std::initializer_list<Component*> {
-             &search, &compactFamily, &compactType, &libraryView, &sourceView, &manage, &detailsTitle, &instrumentName, &vendor,
+             &search, &compactFamily, &compactType, &libraryView, &sourceView, &manage, &libraryManager, &detailsTitle, &instrumentName, &vendor,
              &explanation, &status, &count, &load, &add, &programs, &favourite, &favouritesFilter, &ariaTools, &importLibrary, &close })
         addAndMakeVisible (*item);
     search.setTitle ("Search instruments");
@@ -93,12 +147,10 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
     search.setColour (TextEditor::outlineColourId, colours::divider);
     search.onTextChange = [this] { rebuildResults(); };
     libraryView.setTitle ("Instrument library source");
-    libraryView.setTooltip ("Native Studio consolidates locally verified identical GPO4/GPO5 versions. Registered native library filters appear automatically; unavailable registered instruments remain listed.");
-    libraryView.onChange = [this]
+    libraryView.setTooltip ("Choose native sounds, Apple plug-ins, or all sources.");
+    libraryManager.setTooltip ("Open the sample library manager");
+    libraryManager.onClick = [this]
     {
-        if (libraryView.getSelectedId() == 4)
-        {
-            libraryView.setSelectedId(librarySelectionId(),dontSendNotification);
             if(libraryWindow){libraryWindow->toFront(true);return;}
             DialogWindow::LaunchOptions options;
             options.dialogTitle="Studio Universal Instrument Library";
@@ -111,11 +163,13 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
             });
             manager->onCatalogChanged=[safe]{if(safe)safe->rebuildCatalog();};
             options.content.setOwned(manager);
-            libraryWindow=options.launchAsync();return;
-        }
+            libraryWindow=options.launchAsync();
+    };
+    libraryView.onChange = [this]
+    {
         const int id=libraryView.getSelectedId();
-        nativeOnly=id==1||id>=6;
-        packageFilter=id==6?String(nativeLibrary::gpo4.id):id==7?String(nativeLibrary::gpo5.id):id==8?String("other"):id==9?String("allVersions"):id==10?String(nativeLibrary::gos.id):id==11?String(nativeLibrary::io.id):id==12?String(nativeLibrary::jabb.id):id==13?String(nativeLibrary::comb.id):id==14?String(nativeLibrary::world.id):id==15?String(nativeLibrary::harps.id):String();
+        nativeOnly=id==1||id==9;
+        packageFilter=id==9?String("allVersions"):String();
         collection=id==2?Collection::appleSounds:id==3?Collection::appleEffects:Collection::instruments;
         sourceFilter.clear();
         family = "All Instruments";
@@ -123,7 +177,7 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
         rebuildCatalog();
     };
     sourceView.setTitle ("Source library");
-    sourceView.setTooltip ("Filter by actual library or playback source. Musical family remains a separate filter.");
+    sourceView.setTooltip ("Choose a library.");
     sourceView.onChange = [this]
     {
         if (refreshing) return;
@@ -264,15 +318,6 @@ std::optional<aria::Patch> InstrumentBrowser::selectedAriaPatch() const
 int InstrumentBrowser::librarySelectionId() const
 {
     if(collection!=Collection::instruments)return static_cast<int>(collection)+1;
-    if(packageFilter==nativeLibrary::gpo4.id)return 6;
-    if(packageFilter==nativeLibrary::gpo5.id)return 7;
-    if(packageFilter==nativeLibrary::gos.id)return 10;
-    if(packageFilter==nativeLibrary::io.id)return 11;
-    if(packageFilter==nativeLibrary::jabb.id)return 12;
-    if(packageFilter==nativeLibrary::comb.id)return 13;
-    if(packageFilter==nativeLibrary::world.id)return 14;
-    if(packageFilter==nativeLibrary::harps.id)return 15;
-    if(packageFilter=="other")return 8;
     if(packageFilter=="allVersions")return 9;
     return nativeOnly?1:5;
 }
@@ -284,59 +329,14 @@ bool InstrumentBrowser::matchesPackage(const Entry& e) const
 }
 void InstrumentBrowser::rebuildLibraryChoices()
 {
-    // Use the complete native catalog, not the current search/family results.
-    // A registered but offline package must remain visible for relinking.
-    bool gpo4=false, gpo5=false, gos=false, io=false, jabb=false, comb=false, world=false, harps=false, other=false;
-    for (const auto& entry : entries)
-    {
-        if (entry.packageId.isEmpty()) continue;
-        if (entry.packageId == nativeLibrary::gpo4.id) gpo4=true;
-        else if (entry.packageId == nativeLibrary::gpo5.id) gpo5=true;
-        else if (entry.packageId == nativeLibrary::gos.id) gos=true;
-        else if (entry.packageId == nativeLibrary::io.id) io=true;
-        else if (entry.packageId == nativeLibrary::jabb.id) jabb=true;
-        else if (entry.packageId == nativeLibrary::comb.id) comb=true;
-        else if (entry.packageId == nativeLibrary::world.id) world=true;
-        else if (entry.packageId == nativeLibrary::harps.id) harps=true;
-        else other=true;
-    }
-    const bool any = gpo4 || gpo5 || gos || io || jabb || comb || world || harps || other;
     libraryView.clear (dontSendNotification);
     libraryView.addItem ("Native Studio", 1);
     libraryView.addItem ("Apple Sounds", 2);
     libraryView.addItem ("Apple Effects", 3);
-    libraryView.addItem ("Sample Library Manager...", 4);
-    libraryView.addItem ("All Sources (Legacy)", 5);
-    if (any)
-    {
-        libraryView.addSeparator();
-        if (gpo4) libraryView.addItem ("GPO4 Standard", 6);
-        if (gpo5) libraryView.addItem ("GPO5 Standard", 7);
-        if (gos) libraryView.addItem ("Garritan Orchestral Strings (GOS)", 10);
-        if (io) libraryView.addItem ("Garritan Instant Orchestra", 11);
-        if (jabb) libraryView.addItem ("Garritan Jazz and Big Band 3", 12);
-        if (comb) libraryView.addItem ("Garritan Concert and Marching Band 2", 13);
-        if (world) libraryView.addItem ("Garritan World Instruments", 14);
-        if (harps) libraryView.addItem ("Garritan Harps", 15);
-        if (other) libraryView.addItem ("Other Native Libraries", 8);
-        libraryView.addItem ("All Native Versions", 9);
-    }
-    auto selected = librarySelectionId();
-    bool present = false;
-    for (int i=0; i<libraryView.getNumItems(); ++i)
-        present = present || libraryView.getItemId(i)==selected;
-    if (!present)
-    {
-        // A removed package cannot leave the browser stuck on a hidden filter.
-        nativeOnly = true;
-        collection = Collection::instruments;
-        packageFilter.clear();
-        sourceFilter.clear();
-        family = "All Instruments";
-        type = "All Types";
-        selected = 1;
-    }
-    libraryView.setSelectedId (selected, dontSendNotification);
+    libraryView.addItem ("All Sources", 5);
+    libraryView.addSeparator();
+    libraryView.addItem ("All Native Versions", 9);
+    libraryView.setSelectedId (librarySelectionId(), dontSendNotification);
 }
 
 void InstrumentBrowser::rebuildCatalog()
@@ -453,6 +453,7 @@ void InstrumentBrowser::rebuildCatalog()
             const auto suffix = stem.fromLastOccurrenceOf ("-", false, false);
             if (suffix.length() != 16 || ! suffix.containsOnly ("0123456789abcdef")) continue;
             const auto label = stem.upToLastOccurrenceOf ("-", false, false);
+            const auto sourceLabel = exsSourceLabel (folder, label);
             for (const auto& item : RangedDirectoryIterator (folder, true, "*.studiosampler", File::findFiles, File::FollowSymlinks::no))
             {
                 const auto file = item.getFile();
@@ -460,7 +461,7 @@ void InstrumentBrowser::rebuildCatalog()
                 entries.push_back ({ "imported:" + file.getRelativePathFrom (importedDirectory), name,
                     "Imported Libraries", "Studio Sampler", "EXS | " + label,
                     "EXS native preset | " + file.getRelativePathFrom (folder), {}, true, false, false, -1, file });
-                entries.back().source = "EXS: " + label;
+                entries.back().source = sourceLabel;
             }
         }
     if (!nativeOnly)
@@ -544,7 +545,9 @@ void InstrumentBrowser::rebuildCatalog()
                     "Studio Sampler",instrument.hierarchy,instrument.report,{},instrument.available,false,false,-1,instrument.source});
                 auto& added=entries.back();
                 added.packageId=instrument.packageId;added.libraryLabel=library::packageLabel(instrument.packageId);
-                added.source=added.libraryLabel;
+                added.source=nativeSourceLabel(instrument.packageId);
+                if(added.source.isEmpty())added.source=added.libraryLabel;
+                added.shortSource=nativeSourceShortLabel(instrument.packageId);
                 added.vendor=added.libraryLabel+" | "+instrument.hierarchy;
                 if(packageFilter==nativeLibrary::gos.id&&instrument.packageId==nativeLibrary::gos.id)
                     added.family=instrument.hierarchy.upToFirstOccurrenceOf("/",false,false);
@@ -588,10 +591,24 @@ void InstrumentBrowser::rebuildCatalog()
             entry.family = browserFamily (entry.family);
         }
     }
+    // Strip bank order numbers only for the known native Garritan libraries.
+    // Retain them as suffixes for names that would otherwise be ambiguous.
+    std::map<std::pair<String, String>, int> displayCounts;
+    for (auto& entry : entries)
+    {
+        const auto ordinal = nativeSourceLabel (entry.packageId).isNotEmpty() ? garritanOrdinal (entry.name) : String();
+        entry.displayName = ordinal.isNotEmpty() ? entry.name.substring (3) : entry.name;
+        if (entry.shortSource.isEmpty()) entry.shortSource = entry.source;
+        ++displayCounts[{entry.packageId, entry.displayName.toLowerCase()}];
+    }
+    for (auto& entry : entries)
+        if (entry.displayName != entry.name
+            && displayCounts[{entry.packageId, entry.displayName.toLowerCase()}] > 1)
+            entry.displayName += " (" + garritanOrdinal (entry.name) + ")";
     std::stable_sort (entries.begin(), entries.end(), [] (const Entry& a, const Entry& b)
     {
         if (a.available != b.available) return a.available;
-        const auto byName=a.name.compareNatural(b.name);
+        const auto byName=a.displayName.compareNatural(b.displayName);
         if(byName!=0)return byName<0;
         if(a.packageId!=b.packageId)return a.packageId>b.packageId;
         return a.key<b.key;
@@ -684,7 +701,13 @@ bool InstrumentBrowser::reviewLibraryFilters()
     search.setText ({}, false); favouritesOnly = false;
     rebuildCatalog();
     const int factory = sources.indexOf ("Studio Factory Sounds");
-    bool ok = factory > 0 && sources[0] == "All Libraries" && families[0] == "All Instruments";
+    bool ok = factory > 0 && sources[0] == "All Libraries" && families[0] == "All Instruments"
+        && libraryView.getNumItems() == 5
+        && garritanOrdinal ("01 3 Violins Grp 1 KS") == "01"
+        && garritanOrdinal ("12 Brush Drum Kit") == "12"
+        && garritanOrdinal ("808 Bass").isEmpty()
+        && garritanOrdinal ("3 Violins").isEmpty()
+        && nativeSourceLabel (nativeLibrary::gpo5.id) == "Garritan Personal Orchestra 5";
     if (factory > 0)
     {
         sourceView.setSelectedItemIndex (factory, dontSendNotification);
@@ -726,7 +749,7 @@ void InstrumentBrowser::rebuildResults()
             || (type != "All Types" && type != e.type)
             || (favouritesOnly && ! favouriteKeys.contains (e.key)))
             continue;
-        if (query.isNotEmpty() && ! (e.name + " " + e.family + " " + e.type + " " + e.vendor + " " + e.source + " " + e.description).containsIgnoreCase (query))
+        if (query.isNotEmpty() && ! (e.name + " " + e.displayName + " " + e.family + " " + e.type + " " + e.vendor + " " + e.source + " " + e.shortSource + " " + e.description).containsIgnoreCase (query))
             continue;
         filtered.push_back (i);
     }
@@ -901,13 +924,13 @@ void InstrumentBrowser::updateDetails()
 {
     const auto* e = selected();
     const bool available = e != nullptr && e->available;
-    instrumentName.setText (e != nullptr ? e->name : "No results", dontSendNotification);
+    instrumentName.setText (e != nullptr ? e->displayName : "No results", dontSendNotification);
     favourite.setEnabled (e != nullptr);
     favourite.setButtonText (e != nullptr && favouriteKeys.contains (e->key)
                              ? "Favorited" : "Favorite");
     vendor.setText (e != nullptr ? e->source : String(), dontSendNotification);
     vendor.setTooltip (vendor.getText());
-    instrumentName.setTooltip (instrumentName.getText());
+    instrumentName.setTooltip (e != nullptr ? e->name : instrumentName.getText());
     explanation.setText (e != nullptr ? e->description : "Change the search or filters.", dontSendNotification);
     explanation.setTooltip (explanation.getText());
     const bool appleHosted = available && e->apple && ! e->effect
@@ -967,7 +990,7 @@ String InstrumentBrowser::Rows::getNameForRow (int row)
     if (entry.patch != nullptr)
         return entry.name + ", " + entry.vendor + ", " + entry.patchStatus;
     return (browser.favouriteKeys.contains (entry.key) ? "Favorite: " : String())
-             + entry.name + ", " + entry.source + ", " + entry.type + ", " + (entry.available ? "available"
+             + entry.displayName + ", " + entry.source + ", " + entry.type + ", " + (entry.available ? "available"
              : entry.key.startsWith ("studio-") ? "planned" : "unavailable");
 }
 
@@ -993,17 +1016,18 @@ void InstrumentBrowser::Rows::paintListBoxItem (int row, Graphics& g, int w, int
     const auto& entry = browser.entries[browser.filtered[(size_t) row]];
     drawInstrument (g, bounds.removeFromLeft (appearance.px (25)).reduced (appearance.px (2)).toFloat(), entry.name, entry.family, entry.effect, colours::action);
     bounds.removeFromLeft (appearance.px (4));
-    g.drawFittedText (entry.name, bounds.removeFromTop (appearance.line (12, 0)), Justification::centredLeft, 1, 1.0f);
+    g.drawFittedText (entry.displayName, bounds.removeFromTop (appearance.line (12, 0)), Justification::centredLeft, 1, 1.0f);
     g.setFont (uiFont (10.5f));
     const bool activeGm = entry.gmProgram >= 0
         && entry.plugin.createIdentifierString() == browser.hostedAppleIdentifier
         && entry.gmProgram == browser.currentGmProgram;
-    g.setColour (activeGm ? colours::focus : entry.available ? colours::signal
+    g.setColour (activeGm ? colours::focus : entry.available ? colours::secondary
                            : entry.key.startsWith ("studio-") ? colours::secondary : colours::warning);
-    g.drawFittedText (entry.source + " | " + (activeGm ? "Selected on track"
+    const auto state = activeGm ? String ("Selected on track")
                     : entry.patch != nullptr ? entry.patchStatus
-                    : entry.effect ? "Insert Effect"
-                    : entry.available ? "Available" : entry.key.startsWith ("studio-") ? "Planned" : "Unavailable"),
+                    : entry.effect ? String ("Insert Effect")
+                    : entry.available ? String() : entry.key.startsWith ("studio-") ? String ("Planned") : String ("Unavailable");
+    g.drawFittedText (entry.shortSource + (state.isNotEmpty() ? " | " + state : String()),
                       bounds, Justification::centredLeft, 1, 1.0f);
 }
 
@@ -1113,6 +1137,7 @@ void InstrumentBrowser::resized()
     status.setBounds (area.removeFromBottom (2 * m.line (12, 2)));
     auto actions = area.removeFromBottom (m.control (26));
     if (programs.isVisible()) programs.setBounds (actions.removeFromLeft (actions.getWidth()/2).reduced (1));
+    libraryManager.setBounds (actions.removeFromRight (jmin (actions.getWidth()/2, m.span (100))).reduced (1));
     favourite.setBounds (actions.reduced (1));
     resultList.setBounds (area.reduced (1));
     detailPanel = artwork;
