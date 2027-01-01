@@ -258,7 +258,7 @@ Result Plugin::savePreset (const File& file)
         for(const auto& v:evolutionValues)performance.add(var(double(v.get())));
         set(next,"performance",var(performance));
     }
-    Array<var> blend;for(const auto& value:blendValues)blend.add(var(double(value.get())));set(next,"blend",var(blend));
+    juce::Array<juce::var> blend;for(const auto& value:blendValues)blend.add(var(double(value.get())));set(next,"blend",var(blend));
     set (next, "dirty", false);
     set (next, "userPreset", true);
     TemporaryFile temp (file);
