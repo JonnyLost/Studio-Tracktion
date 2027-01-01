@@ -23,7 +23,7 @@ inline var node(int id,String type,double gain,double pan,Array<var> inputs,doub
 }
 // Text-only, intentionally limited compatibility reader: no file references are opened.
 inline Result translate(const String& text,String name,var& prepared,String& report){
-    prepared={};report.clear();
+    prepared=var();report.clear();
     if(text.getNumBytesAsUTF8()>2*1024*1024)return Result::fail("Alchemy document exceeds A1 size limit.");
     struct Source{Section values;std::vector<Section> zones;};
     Section header,master,filters;std::vector<Source> sources;std::vector<Section> envelopes;
