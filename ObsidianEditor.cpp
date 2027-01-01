@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StudioObsidian.h"
+#include "AlchemyA1.h"
 #include "InstrumentWorkspace.h"
 namespace studio::obsidian {
 using namespace juce;
@@ -134,7 +135,7 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
     ComponentBoundsConstrainer limits;
     Label title,status,factoryLabel;
     ComboBox factory;
-    TextButton load{"Open Preset / ACP..."},save{"Save User Preset..."},audition{"Audition C3"},panic{"Panic"};
+    TextButton auditACP{"Audit ACP Folder..."},load{"Open Preset / ACP..."},save{"Save User Preset..."},audition{"Audition C3"},panic{"Panic"};
     TextButton importRecording{"Import Recording..."},grainSettings{"Grain Settings..."};
     struct RecordingView:Component{
         var origin;
@@ -288,7 +289,7 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
         for(int i=3;i<8;++i)controls[i].setEnabled(enabled&&!pending);
         for(int i=1;i<8;++i)if(!controls[i].isMouseButtonDown())
             if(auto p=plugin.getAutomatableParameterByID(parameterID(i)))controls[i].setValue(p->getCurrentValue(),dontSendNotification);
-        factory.setEnabled(!pending);load.setEnabled(!pending);save.setEnabled(!pending);
+        factory.setEnabled(!pending);load.setEnabled(!pending);save.setEnabled(!pending);auditACP.setEnabled(!pending);
         status.setTooltip(status.getText());
         const auto identity=plugin.factoryID()+"/"+plugin.presetName();if(identity!=sceneIdentity){sceneField.active=false;sceneIdentity=identity;}
         refreshScene();
@@ -332,13 +333,45 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
         if(pending)return;var prepared;String report;
         if(auto r=plugin.prepareAlchemy(file,prepared,report);r.failed()){result(r);return;}
         pending=true;refresh();
-        auto* prompt=new AlertWindow("Review Alchemy A1 import",report,MessageBoxIconType::InfoIcon,this);
+        auto* prompt=new AlertWindow("Review Alchemy A2 import",report,MessageBoxIconType::InfoIcon,this);
         prompt->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));prompt->addButton("Import Native Sound",1);
         prompt->enterModalState(true,ModalCallbackFunction::create([safe=SafePointer<Editor>(this),prepared,revision=plugin.changeCount()](int answer){
             if(!safe)return;safe->pending=false;
             if(answer==1){if(safe->plugin.changeCount()==revision)safe->replace([prepared](Editor& e){e.result(e.plugin.importAlchemy(prepared));});
                 else safe->result(Result::fail("Sound changed during review. Open the ACP again."));}
             safe->refresh();
+        }),true);prompt->setVisible(true);
+    }
+    void chooseAudit(){
+        if(pending)return;
+        chooser=std::make_unique<FileChooser>("Choose Alchemy preset folder",File::getSpecialLocation(File::userDocumentsDirectory));
+        chooser->launchAsync(FileBrowserComponent::openMode|FileBrowserComponent::canSelectDirectories,
+            [safe=SafePointer<Editor>(this)](const FileChooser& c){
+                if(!safe||!c.getResult().isDirectory())return;
+                const auto folder=c.getResult();safe->pending=true;safe->error="Scanning ACP presets (read-only)…";safe->refresh();
+                Thread::launch([safe,folder]{
+                    auto audit=alchemyA1::auditFolder(folder);
+                    MessageManager::callAsync([safe,audit=std::move(audit)]{
+                        if(!safe)return;safe->pending=false;
+                        safe->error="ACP audit: "+String(audit.inspected)+" examined, "+String(audit.candidates)+" reviewable, "+String(audit.blocked)+" blocked.";
+                        safe->refresh();
+                        safe->auditReport(audit);
+                    });
+                });
+            });
+    }
+    void auditReport(const alchemyA1::AuditResult& audit){
+        auto* prompt=new AlertWindow("Alchemy A2 compatibility audit",
+            String(audit.inspected)+" examined · "+String(audit.candidates)+" reviewable · "+String(audit.blocked)+" blocked.\nNo changes made to the current instrument. Reviewable presets are approximations."+(audit.limited?"\nSafety limit reached.":""),
+            MessageBoxIconType::InfoIcon,this);
+        prompt->addButton("Close",0,KeyPress(KeyPress::escapeKey));prompt->addButton("Save Report…",1);
+        prompt->enterModalState(true,ModalCallbackFunction::create([safe=SafePointer<Editor>(this),report=audit.report](int answer){
+            if(!safe||answer!=1)return;
+            safe->chooser=std::make_unique<FileChooser>("Save Alchemy compatibility report",File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("Studio-Alchemy-A2-Audit.txt"),"*.txt");
+            safe->chooser->launchAsync(FileBrowserComponent::saveMode|FileBrowserComponent::canSelectFiles|FileBrowserComponent::warnAboutOverwriting,
+                [safe,report](const FileChooser& c){if(!safe||c.getResult()==File())return;
+                    const auto f=c.getResult().withFileExtension("txt");
+                    safe->error=f.replaceWithText(report)?"Saved ACP audit: "+f.getFullPathName():"Could not save ACP audit.";safe->refresh();});
         }),true);prompt->setVisible(true);
     }
     static bool readDecimal(const String& text,double& value){
@@ -421,7 +454,7 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
 public:
     explicit Editor(Plugin& p):plugin(p){
         setName("Studio Obsidian Perform");setLookAndFeel(&style);limits.setSizeLimits(440,220,1600,1000);
-        for(Component* c:std::array<Component*,10>{&title,&factoryLabel,&factory,&load,&save,&audition,&panic,&viewport,&keyboard,&status})addAndMakeVisible(c);
+        for(Component* c:std::array<Component*,11>{&title,&factoryLabel,&factory,&load,&save,&audition,&panic,&viewport,&keyboard,&status,&auditACP})addAndMakeVisible(c);
         viewport.setViewedComponent(&body,false);viewport.setScrollBarsShown(true,false);
         body.addAndMakeVisible(signal);body.addAndMakeVisible(blendField);
         for(Component* c:std::array<Component*,3>{&simpleTab,&advancedTab,&modulationTab})addAndMakeVisible(c);
@@ -478,7 +511,7 @@ public:
                 else{auto patch=plugin.getPatch().clone();if(auto* nodes=patch["nodes"].getArray()){for(auto& node:*nodes)if(node["type"].toString()=="filter"){node.getDynamicObject()->setProperty("cutoff",controls[0].getValue());break;}result(plugin.editPatch(patch,false));}}
             };
         }
-        load.onClick=[this]{chooseFile(false);};save.onClick=[this]{chooseFile(true);};
+        auditACP.onClick=[this]{chooseAudit();};load.onClick=[this]{chooseFile(false);};save.onClick=[this]{chooseFile(true);};
         audition.onClick=[this]{held=!held;plugin.preview(48,held?90:0);audition.setButtonText(held?"Release C3":"Audition C3");};
         panic.onClick=[this]{plugin.reset();keys.reset();held=false;audition.setButtonText("Audition C3");};
         keys.addListener(this);keyboard.setAvailableRange(24,108);keyboard.setLowestVisibleKey(36);
@@ -500,7 +533,9 @@ public:
         const int button= jmin(appearance.span(158),selector.getWidth()/3);save.setBounds(selector.removeFromRight(button).reduced(2,0));load.setBounds(selector.removeFromRight(button).reduced(2,0));factory.setBounds(selector.reduced(0,1));
         a.removeFromTop(gap);
         auto tabs=a.removeFromTop(row+4);
-        for(auto* tab:{&simpleTab,&advancedTab,&modulationTab})tab->setBounds(tabs.removeFromLeft(jmin(appearance.span(130),a.getWidth()/3)).reduced(2,1));
+        auditACP.setBounds(tabs.removeFromRight(jmin(appearance.span(150),tabs.getWidth()/3)).reduced(2,1));
+        const int tabWidth=jmin(appearance.span(130),tabs.getWidth()/3);
+        for(auto* tab:{&simpleTab,&advancedTab,&modulationTab})tab->setBounds(tabs.removeFromLeft(tabWidth).reduced(2,1));
         a.removeFromTop(gap);keyboard.setBounds(a.removeFromBottom(appearance.px(48)));a.removeFromBottom(gap);
         auto footer=a.removeFromBottom(row);panic.setBounds(footer.removeFromRight(appearance.span(65)));audition.setBounds(footer.removeFromRight(appearance.span(120)));status.setBounds(footer.reduced(0,1));
         viewport.setBounds(a);const int width=jmax(200,viewport.getWidth()-appearance.scrollbar());

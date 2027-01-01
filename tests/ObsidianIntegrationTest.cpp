@@ -39,6 +39,27 @@ int runObsidianIntegrationTest(){
     }
     {var root;String report;if(alchemyA1::translate(acp("Saw",1,.008,false,true),"Blocked",root,report).wasOk()||!root.isVoid())return fail("Alchemy accepted unsupported source");
       if(alchemyA1::translate(acp("Unknown",1,.008,false,false),"Blocked",root,report).wasOk())return fail("Alchemy accepted unknown oscillator");}
+    // A2: native tuned oscillator, two-oscillator unison, white noise and resonant low-pass.
+    {
+        const auto base=acp("Saw",1,.008,false,false);
+        const auto tuned=base.replace("STunCrs = .5","STunCrs = .6250");
+        const auto unison=base.replace("SVANOsc = 0","SVANOsc = .2");
+        const auto noise=base.replace("SNsOn = 0","SNsOn = 1\nSNsShpe = Alchemy/Libraries/WaveNoise/White.wav\nSNsVol = .4\nSNsHp = 0\nSNsLp = 1");
+        const auto resonant=base.replace("F1Res = 0","F1Res = .4").replace("F1Drive = 0","F1Drive = .2");
+        const StringArray cases{tuned,unison,noise,resonant};
+        for(int i=0;i<cases.size();++i){
+            var root;String report;auto r=alchemyA1::translate(cases[i],"A2 test",root,report);if(r.failed())return fail(r.getErrorMessage());
+            Plan p;String warning;if(parsePatch(root["preset"]["patch"],p,warning).failed())return fail("A2 graph");
+            const auto& v=p.definition.nodes[0].source.layers[0].values;
+            if(i==0&&(std::abs(v[5]-12)>1e-4||v[2]!=0||v[3]<=0))return fail("A2 tuning");
+            if(i==1&&(v[2]<=0||v[3]<=0||v[5]<=0))return fail("A2 unison");
+            if(i==2&&v[4]<=0)return fail("A2 noise");
+            if(i==3&&(v[7]<.39f||v[19]<=.65f))return fail("A2 resonance/drive");
+            Runtime rt(p,48000);if(!rt.valid())return fail("A2 native runtime");rt.midi(0x90,60,100);
+            float peak=0;for(int b=0;b<100;++b){float l[256]{},rr[256]{};rt.render(l,rr,256);for(float x:l){if(!std::isfinite(x))return fail("A2 nonfinite");peak=jmax(peak,std::abs(x));}}
+            if(peak<1e-5f)return fail("A2 silent");
+        }
+    }
     if(factoryPresetCount()!=22)return fail("Expected two legacy and twenty Z2 factory recipes");
     std::array<int,5> sourceHistogram{};std::array<bool,7> usedShapes{};
     std::vector<std::vector<float>> signatures;
@@ -75,6 +96,13 @@ int runObsidianIntegrationTest(){
     for(int i=1;i<7;++i)if(!usedShapes[i])return fail("Missing Evolution behavior");
     auto dir=File::getSpecialLocation(File::tempDirectory).getNonexistentChildFile("obsidian-test",{},false);
     if(dir.createDirectory().failed())return fail("Cannot create temporary directory");
+    {auto auditDir=dir.getChildFile("ACP Audit");if(auditDir.createDirectory().failed())return fail("A2 audit directory");
+     if(!auditDir.getChildFile("Good.acp").replaceWithText(acp("Saw",1,.008,false,false))||
+        !auditDir.getChildFile("Blocked.acp").replaceWithText(acp("Unknown",1,.008,false,false)))return fail("A2 audit fixture");
+     auto audit=alchemyA1::auditFolder(auditDir);
+     if(audit.inspected!=2||audit.candidates!=1||audit.blocked!=1||!audit.report.contains("Blocked.acp"))return fail("A2 audit report");
+     if(!alchemyA1::auditFolder(auditDir,1).limited)return fail("A2 audit limit");}
+
     te::Engine engine(std::make_unique<ObsidianProps>(dir),{},std::make_unique<ObsidianBehaviour>());
     registerPlugin(engine);synth::registerPlugin(engine);
     auto& devices=engine.getDeviceManager();auto& hosted=devices.getHostedAudioDeviceInterface();
