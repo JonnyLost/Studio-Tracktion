@@ -1852,26 +1852,51 @@ int runLibraryTest()
         File selected;
         browser.loadImportedSampler = [&] (const File& file, bool addNew) { if (addNew) selected = file; };
         ComboBox* sourceView = nullptr;
+        ComboBox* libraryFilter = nullptr;
+        TextButton* manager = nullptr;
         ListBox* resultList = nullptr;
         for (auto* component : browser.getChildren())
         {
             if (auto* box = dynamic_cast<ComboBox*> (component); box != nullptr
                 && box->getTitle() == "Instrument library source") sourceView = box;
+            if (auto* box = dynamic_cast<ComboBox*> (component); box != nullptr
+                && box->getTitle() == "Source library") libraryFilter = box;
+            if (auto* button = dynamic_cast<TextButton*> (component); button != nullptr
+                && button->getButtonText() == "Manage...") manager = button;
             if (auto* list = dynamic_cast<ListBox*> (component); list != nullptr
                 && list->getName() == "Instrument results") resultList = list;
         }
-        if (sourceView == nullptr || resultList == nullptr || sourceView->getSelectedId() != 1)
+        if (sourceView == nullptr || libraryFilter == nullptr || manager == nullptr
+            || resultList == nullptr || sourceView->getSelectedId() != 1
+            || libraryFilter->getText() != "All Libraries")
             return fail ("Native Studio is the default browser source");
-        // Validate stable IDs and labels, not the old hard-coded menu length.
+        // Playback modes are stable, while library options use dynamic IDs.
         const auto hasSource=[&](int id,const String& label){
             for(int i=0;i<sourceView->getNumItems();++i)
                 if(sourceView->getItemId(i)==id&&sourceView->getItemText(i)==label)return true;
             return false;
         };
-        if(!hasSource(1,"Native Studio")||!hasSource(2,"Apple Sounds")
-            ||!hasSource(3,"Apple Effects")||!hasSource(4,"Sample Library Manager...")
-            ||!hasSource(5,"All Sources (Legacy)")||sourceView->getNumItems()!=5)
-            return fail("Clean browser shows only base source IDs and labels");
+        const auto libraryIndex = [&](const String& label)
+        {
+            for (int i = 0; i < libraryFilter->getNumItems(); ++i)
+                if (libraryFilter->getItemText(i) == label) return i;
+            return -1;
+        };
+        const auto selectLibrary = [&](const String& label)
+        {
+            const auto i = libraryIndex(label);
+            if (i < 0) return false;
+            libraryFilter->setSelectedItemIndex(i, sendNotificationSync);
+            return libraryFilter->getText() == label;
+        };
+        const auto cleanModes = [&]
+        {
+            return hasSource(1,"Native Studio") && hasSource(2,"Apple Sounds")
+                && hasSource(3,"Apple Effects") && hasSource(5,"All Sources")
+                && hasSource(9,"All Native Versions") && sourceView->getNumItems()==5;
+        };
+        if(!cleanModes())
+            return fail("Clean browser shows only playback modes and a separate manager");
         const auto contains = [&] (const String& name)
         {
             for (int row = 0; row < resultList->getModel()->getNumRows(); ++row)
@@ -1894,13 +1919,34 @@ int runLibraryTest()
         sourceView->setSelectedId(1, sendNotificationSync);
         if (contains("Synthetic Violin") || !contains("Studio Sampler"))
             return fail ("switching back restores clean native browser");
+        // Two installations can both have a directory named Sampler Instruments.
+        // The generated import report, not that ambiguous stem, identifies their sources.
+        const auto exs = catalog.getChildFile("EXS Libraries");
+        const auto logic = exs.getChildFile("Sampler Instruments-0123456789abcdef");
+        const auto garage = exs.getChildFile("Sampler Instruments-abcdef0123456789");
+        if (logic.createDirectory().failed() || garage.createDirectory().failed()
+            || !preset.copyFileTo(logic.getChildFile("Logic fixture.studiosampler"))
+            || !preset.copyFileTo(garage.getChildFile("GarageBand fixture.studiosampler"))
+            || !logic.getChildFile("EXS Import Report.txt").replaceWithText(
+                "EXS6 batch import\nDefinitions: /Library/Application Support/Logic/Sampler Instruments\n")
+            || !garage.getChildFile("EXS Import Report.txt").replaceWithText(
+                "EXS6 batch import\nDefinitions: /Library/Application Support/GarageBand/Instrument Library/Sampler/Sampler Instruments\n"))
+            return fail("Create two same-named EXS source fixtures");
+        browser.setAriaCatalog(emptyAria);
+        if (!selectLibrary("EXS: Logic Pro") || !contains("Logic fixture") || contains("GarageBand fixture")
+            || !selectLibrary("EXS: GarageBand") || !contains("GarageBand fixture") || contains("Logic fixture"))
+            return fail("EXS report provenance distinguishes Logic and GarageBand");
+        if (!selectLibrary("All Libraries") || !exs.deleteRecursively())
+            return fail("Reset EXS browser fixture");
+        browser.setAriaCatalog(emptyAria);
+
         library::Catalog registrations;
-        const auto addPackage = [&](const String& id, const String& name)
+        const auto addPackage = [&](const String& id, const String& name, const String& suffix = "test")
         {
             library::Entry e;
-            e.packageId=id; e.instrumentId=id+":test"; e.name=name; e.family="Strings";
+            e.packageId=id; e.instrumentId=id+":"+suffix; e.name=name; e.family="Strings";
             // Offline entries are still registered and must remain discoverable.
-            e.source=sandbox.getChildFile(id+".studiosampler");
+            e.source=sandbox.getChildFile(id+"-"+suffix+".studiosampler");
             e.available=false;
             registrations.entries.push_back(std::move(e));
         };
@@ -1908,12 +1954,13 @@ int runLibraryTest()
         addPackage("studio.synthetic.browser","Other browser fixture");
         if(library::save(registrations,browserCatalog).failed())return fail("Write browser fixture registrations");
         browser.setAriaCatalog(emptyAria); // Same catalog rebuild path as library manager changes.
-        if(!hasSource(7,"GPO5 Standard")||!hasSource(8,"Other Native Libraries")
-            ||!hasSource(9,"All Native Versions")||sourceView->getNumItems()!=8
-            ||hasSource(6,"GPO4 Standard")||hasSource(10,"Garritan Orchestral Strings (GOS)")
-            ||hasSource(11,"Garritan Instant Orchestra")||sourceView->getSelectedId()!=1)
-            return fail("Only registered package filters appear without restart");
-        sourceView->setSelectedId(7,sendNotificationSync);
+        if(!cleanModes() || libraryIndex("Garritan Personal Orchestra 5")<0
+            ||libraryIndex(library::packageLabel("studio.synthetic.browser"))<0
+            ||libraryIndex("Garritan Personal Orchestra 4")>=0||libraryIndex("Garritan Orchestral Strings")>=0
+            ||libraryIndex("Garritan Instant Orchestra")>=0||sourceView->getSelectedId()!=1)
+            return fail("Only registered libraries appear in the second filter without restart");
+        if(!selectLibrary("Garritan Personal Orchestra 5"))
+            return fail("Select registered GPO5 library");
         if(!contains("GPO5 browser fixture")||contains("Other browser fixture")
             ||contains("Studio Sampler")||contains("Synthetic Violin"))
             return fail("Registered package filter excludes unrelated native and legacy entries");
@@ -1924,32 +1971,44 @@ int runLibraryTest()
         addPackage(nativeLibrary::comb.id,"COMB browser fixture");
         addPackage(nativeLibrary::world.id,"World browser fixture");
         addPackage(nativeLibrary::harps.id,"Harps browser fixture");
+        addPackage(nativeLibrary::jabb.id,"01 3 Violins Grp 1 KS","ordinal");
+        addPackage(nativeLibrary::jabb.id,"01 Brush Drum Kit","brush1");
+        addPackage(nativeLibrary::jabb.id,"02 Brush Drum Kit","brush2");
+        addPackage(nativeLibrary::jabb.id,"808 Bass","number");
         if(library::save(registrations,browserCatalog).failed())return fail("Write all browser fixture registrations");
         browser.setAriaCatalog(emptyAria);
-        if(!hasSource(6,"GPO4 Standard")||!hasSource(7,"GPO5 Standard")
-            ||!hasSource(8,"Other Native Libraries")||!hasSource(9,"All Native Versions")
-            ||!hasSource(10,"Garritan Orchestral Strings (GOS)")||!hasSource(11,"Garritan Instant Orchestra")
-            ||!hasSource(12,"Garritan Jazz and Big Band 3")
-            ||!hasSource(13,"Garritan Concert and Marching Band 2")
-            ||!hasSource(14,"Garritan World Instruments")
-            ||!hasSource(15,"Garritan Harps")
-            ||sourceView->getSelectedId()!=7||!contains("GPO5 browser fixture"))
+        if(!cleanModes() || libraryIndex("Garritan Personal Orchestra 4")<0
+            || libraryIndex("Garritan Personal Orchestra 5")<0
+            || libraryIndex(library::packageLabel("studio.synthetic.browser"))<0
+            || libraryIndex("Garritan Orchestral Strings")<0||libraryIndex("Garritan Instant Orchestra")<0
+            || libraryIndex("Garritan Jazz & Big Band 3")<0
+            || libraryIndex("Garritan Concert & Marching Band 2")<0
+            || libraryIndex("Garritan World Instruments")<0
+            || libraryIndex("Garritan Harps")<0
+            || sourceView->getSelectedId()!=1 || libraryFilter->getText()!="Garritan Personal Orchestra 5"
+            || !contains("GPO5 browser fixture"))
             return fail("New library filters appear and preserve an existing selection");
-        for(const auto& [id,name]:std::initializer_list<std::pair<int,const char*>>{
-            {12,"JABB browser fixture"},{13,"COMB browser fixture"},
-            {14,"World browser fixture"},{15,"Harps browser fixture"}})
+        for(const auto& [label,name]:std::initializer_list<std::pair<const char*,const char*>>{
+            {"Garritan Jazz & Big Band 3","JABB browser fixture"},
+            {"Garritan Concert & Marching Band 2","COMB browser fixture"},
+            {"Garritan World Instruments","World browser fixture"},{"Garritan Harps","Harps browser fixture"}})
         {
-            sourceView->setSelectedId(id,sendNotificationSync);
-            if(!contains(name)||contains("GPO5 browser fixture")||contains("Other browser fixture"))
+            if(!selectLibrary(label)||!contains(name)||contains("GPO5 browser fixture")||contains("Other browser fixture"))
                 return fail("GU1 distinct native library source selection");
         }
-        sourceView->setSelectedId(7,sendNotificationSync);
+        if(!selectLibrary("Garritan Jazz & Big Band 3") || !contains("3 Violins Grp 1 KS")
+            || contains("01 3 Violins Grp 1 KS") || !contains("Brush Drum Kit (01)")
+            || !contains("Brush Drum Kit (02)") || !contains("808 Bass"))
+            return fail("Display bank ordinals are removed only when unambiguous");
+        if(!selectLibrary("Garritan Personal Orchestra 5"))
+            return fail("Reselect GPO5 before removal");
         registrations.entries.erase(registrations.entries.begin()); // Remove selected GPO5.
         if(library::save(registrations,browserCatalog).failed())return fail("Remove browser registration");
         browser.setAriaCatalog(emptyAria);
-        if(sourceView->getSelectedId()!=1||hasSource(7,"GPO5 Standard")
+        if(sourceView->getSelectedId()!=1||libraryIndex("Garritan Personal Orchestra 5")>=0
+            ||libraryFilter->getText()!="All Libraries"
             ||!contains("Studio Sampler")||!contains("GOS browser fixture")||contains("GPO5 browser fixture"))
-            return fail("Removed library filter falls back to Native Studio");
+            return fail("Removed library selection falls back to All Libraries");
         sourceView->setSelectedId(9,sendNotificationSync);
         if(!contains("Studio Sampler")||contains("Synthetic Violin"))
             return fail("All Native Versions retains native sources without legacy imports");
@@ -1960,8 +2019,12 @@ int runLibraryTest()
         registrations.entries.clear();
         if(library::save(registrations,browserCatalog).failed())return fail("Clear browser registrations");
         browser.setAriaCatalog(emptyAria);
-        if(sourceView->getSelectedId()!=1||sourceView->getNumItems()!=5||!contains("Studio Sampler"))
-            return fail("Removing all native library registrations restores clean browser");
+        if(sourceView->getSelectedId()!=9||!cleanModes()||libraryFilter->getText()!="All Libraries"
+            || libraryIndex("Garritan Harps")>=0 || !contains("Studio Sampler"))
+            return fail("Removing all registrations preserves the selected native playback mode");
+        browser.browseAllSounds();
+        if(sourceView->getSelectedId()!=1 || !contains("Studio Sampler"))
+            return fail("Browse all after removing registrations");
 
     }
 
