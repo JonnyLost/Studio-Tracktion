@@ -62,7 +62,9 @@ std::unique_ptr<Native> prepare (const Layer& layer, double rate)
         case Family::analog:
         {
             auto synth = std::make_unique<Analog> (rate, layer.voices);
-            if (synth->ready() && layer.wireCount >= 0)
+            if (!synth->ready() || !sa_configure_source_stopped(synth->handle,layer.analogTune,layer.analogNoiseHP,layer.analogNoiseLP))
+                return {};
+            if (layer.wireCount >= 0)
             {
                 std::array<SARoute, 24> wires {};
                 for (int i = 0; i < layer.wireCount; ++i)

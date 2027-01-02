@@ -65,6 +65,11 @@ bool compile (const Definition& d, Plan& result, std::string& error) {
                    !std::isfinite(sr)||sr<8000||sr>384000)return fail("Invalid embedded source audio");
             }
             for(float v:l.values)if(!std::isfinite(v))return fail("Invalid synthesis parameter");
+            if(!std::isfinite(l.analogTune)||std::abs(l.analogTune)>98||
+               !std::isfinite(l.analogNoiseHP)||l.analogNoiseHP<0||l.analogNoiseHP>1||
+               !std::isfinite(l.analogNoiseLP)||l.analogNoiseLP<0||l.analogNoiseLP>1||
+               (l.family!=synth::Family::analog&&(l.analogTune!=0||l.analogNoiseHP!=0||l.analogNoiseLP!=1)))
+                return fail("Invalid analog source configuration");
             for(int j=0;j<patch.routeCount;++j){const auto& r=patch.routes[j];if(r.target.layer!=0||r.target.parameter<0||r.target.parameter>=synth::parameterCounts[int(l.family)]||unsigned(r.source)>unsigned(synth::Source::macro)||!std::isfinite(r.depth)||std::abs(r.depth)>1||!std::isfinite(r.target.minimum)||!std::isfinite(r.target.maximum)||r.target.minimum>=r.target.maximum)return fail("Invalid modulation route");}
         }else if(n.kind==Kind::filter||n.kind==Kind::output){if(n.inputs.size()!=1)return fail("Expected one stereo input");}
         else if(n.kind!=Kind::mixer||n.inputs.empty())return fail("Invalid mixer");

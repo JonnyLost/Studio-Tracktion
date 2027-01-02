@@ -21,6 +21,8 @@ struct Layer
     int source = 0, wireCount = -1, voices = voicesPerLayer;
     std::array<AnalogWire, 24> wires {};
     std::shared_ptr<SSSharedPCM> pcm;
+    // Optional fixed native analog configuration, separate from legacy parameter IDs.
+    float analogTune=0, analogNoiseHP=0, analogNoiseLP=1;
 };
 
 enum class Source { lfo1, lfo2, envelope, wheel, macro };

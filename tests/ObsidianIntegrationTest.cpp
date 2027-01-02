@@ -118,6 +118,29 @@ int runObsidianIntegrationTest(){
         if(parsePatch(root["preset"]["patch"],p,warning).failed()||p.definition.nodes[1].filter.stages!=2||p.definition.nodes[1].inputs!=std::vector<int>{1})return fail("A4 source routing");
         if(alchemyA1::translate(single.replace("\nSF2On = 0\n","\nSF2On = 1\n"),"A4 unsupported source routing",root,report).wasOk())return fail("A4 uncalibrated source routing accepted");
     }
+    // A5: independent pitch and detune; white-noise-only HP/LP; preserved JSON.
+    {
+        const auto base=acp("Saw",1,.008,false,false);
+        const auto tuned=base.replace("STunCrs = .5","STunCrs = .875").replace("SVANOsc = 0","SVANOsc = .2");
+        const auto noisy=base.replace("SNsOn = 0","SNsOn = 1\nSNsShpe = Alchemy/Libraries/WaveNoise/White.wav\nSNsVol = .4\nSNsHp = .3\nSNsLp = .7");
+        const StringArray cases{tuned,noisy,base.replace("STunCrs = .5","STunCrs = .875")};
+        for(int i=0;i<cases.size();++i){
+            var root;String report,warning;Plan p;
+            if(auto r=alchemyA1::translate(cases[i],"A5 source",root,report);r.failed())return fail(r.getErrorMessage());
+            if(parsePatch(JSON::parse(JSON::toString(root))["preset"]["patch"],p,warning).failed())return fail("A5 source graph");
+            const auto& layer=p.definition.nodes[0].source.layers[0];
+            if(i!=1&&std::abs(layer.analogTune-36)>1e-4)return fail("A5 source pitch");
+            if(i==0&&(layer.values[2]<=0||layer.values[3]<=0||layer.values[5]<=0))return fail("A5 independent unison");
+            if(i==1&&(std::abs(layer.analogNoiseHP-.3f)>1e-5||std::abs(layer.analogNoiseLP-.7f)>1e-5))return fail("A5 noise filter");
+            Runtime rt(p,48000);if(!rt.valid())return fail("A5 runtime");
+            rt.midi(0x90,60,100);double energy=0;
+            for(int b=0;b<80;++b){float l[256]{},r[256]{};rt.render(l,r,256);for(float v:l){if(!std::isfinite(v))return fail("A5 nonfinite");energy+=v*v;}}
+            if(energy<=0)return fail("A5 silent source");
+        }
+        var root;String report;
+        if(alchemyA1::translate(noisy.replace("White.wav","Unknown.wav"),"Unknown noise",root,report).wasOk())return fail("A5 unknown noise accepted");
+        if(alchemyA1::translate(base.replace("SVASync = 0","SVASync = .5"),"Unknown sync",root,report).wasOk())return fail("A5 uncalibrated sync accepted");
+    }
     if(factoryPresetCount()!=22)return fail("Expected two legacy and twenty Z2 factory recipes");
     std::array<int,5> sourceHistogram{};std::array<bool,7> usedShapes{};
     std::vector<std::vector<float>> signatures;

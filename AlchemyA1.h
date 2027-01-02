@@ -24,7 +24,7 @@ inline var node(int id,String type,double gain,double pan,Array<var> inputs,doub
 // Text-only, intentionally limited compatibility reader: no file references are opened.
 inline Result translate(const String& text,String name,var& prepared,String& report){
     prepared=var();report.clear();
-    if(text.getNumBytesAsUTF8()>2*1024*1024)return Result::fail("Alchemy document exceeds A4 size limit.");
+    if(text.getNumBytesAsUTF8()>2*1024*1024)return Result::fail("Alchemy document exceeds A5 size limit.");
     struct Source{Section values;std::vector<Section> zones;};
     Section header,master,filters;std::vector<Source> sources;std::vector<Section> envelopes;
     Section* current=nullptr;Source* source=nullptr;
@@ -51,7 +51,7 @@ inline Result translate(const String& text,String name,var& prepared,String& rep
             }
             current->emplace(key,t.fromFirstOccurrenceOf("=",false,false).trim());
         }
-        if(num(header,"Version",166,166)!=166||sources.size()!=4||envelopes.empty())throw std::runtime_error("A4 requires a version 166 preset with four source records and an amplitude envelope");
+        if(num(header,"Version",166,166)!=166||sources.size()!=4||envelopes.empty())throw std::runtime_error("A5 requires a version 166 preset with four source records and an amplitude envelope");
         const auto& env=envelopes.front();
         if(flag(env,"AhdSync"))throw std::runtime_error("Synced envelope is not supported");
         auto time=[&](const String& k){return jlimit(.001,10.,.001*std::pow(100000.,jlimit(0.,1.,num(env,k,-.0001,1.0001))));};
@@ -89,7 +89,7 @@ inline Result translate(const String& text,String name,var& prepared,String& rep
         const double routing=masterFilter&&masterSecond?num(filters,"FSerMix",0,1):1.;
         const int voices=jmin(requested,8,16/active);
         Array<var> nodes,inputs;
-        report="A4 native analog translation (approximation)\n";
+        report="A5 native analog translation (approximation)\n";
         for(int i=0;i<int(sources.size());++i){
             const auto& s=sources[size_t(i)].values;if(!flag(s,"SOn"))continue;
             const String label="Source "+String::charToString(juce_wchar('A'+i));
@@ -102,17 +102,20 @@ inline Result translate(const String& text,String name,var& prepared,String& rep
             if(!flag(s,"SKeyTrk")||num(s,"SMorph",0,1)!=0)
                 throw std::runtime_error((label+": unsupported tracking or morph").toStdString());
             const double tune=masterTune+(num(s,"STunCrs",0,1)-.5)*96+(num(s,"STunFin",0,1)-.5)*2;
-            if(std::abs(tune)>24.00001)throw std::runtime_error((label+": tuning exceeds native +/-24 semitones").toStdString());
+            if(std::abs(tune)>98.00001)throw std::runtime_error((label+": tuning exceeds native +/-98 semitones").toStdString());
             const double oscillatorCount=va?num(s,"SVANOsc",0,1):0;
             const bool unison=oscillatorCount>0;
             if(va&&num(s,"SVASync",0,1)!=0)throw std::runtime_error((label+": oscillator sync not supported").toStdString());
-            if(unison&&std::abs(tune)>.001)throw std::runtime_error((label+": combined unison and tuning not supported").toStdString());
+            const bool useSourceTune=unison||std::abs(tune)>24;
+            const double sourceTune=useSourceTune?jlimit(-98.,98.,tune):0;
             const auto wave=field(s,"SVAShpe");
             const StringArray names{"Sine","Triangle","Saw","Square"};
             int shape=0;if(va){shape=-1;for(int j=0;j<names.size();++j)if(wave=="Alchemy/Libraries/WaveOsc/Basic/"+names[j]+".raw")shape=j;
             if(shape<0)throw std::runtime_error((label+": unsupported oscillator shape").toStdString());}
-            if(noise&&(field(s,"SNsShpe")!="Alchemy/Libraries/WaveNoise/White.wav"||num(s,"SNsHp",0,1)!=0||num(s,"SNsLp",0,1)!=1))
-                throw std::runtime_error((label+": unsupported noise waveform/filter").toStdString());
+            if(noise&&field(s,"SNsShpe")!="Alchemy/Libraries/WaveNoise/White.wav")
+                throw std::runtime_error((label+": unsupported noise waveform").toStdString());
+            const double noiseHP=noise?num(s,"SNsHp",0,1):0;
+            const double noiseLP=noise?num(s,"SNsLp",0,1):1;
             const bool sourceF1=flag(s,"SF1On"),sourceF2=flag(s,"SF2On");
             if(sourceF1&&sourceF2)throw std::runtime_error((label+": dual source filter routing not calibrated").toStdString());
             const var sourceStage=sourceF1?stage(s,"SF1",true):sourceF2?stage(s,"SF2",true):var();
@@ -123,12 +126,16 @@ inline Result translate(const String& text,String name,var& prepared,String& rep
             const double noiseLevel=noise?num(s,"SNsVol",0,1):0;
             const double maxLevel=jmax(vaLevel,noiseLevel);
             const double level=maxLevel>0?vaLevel/maxLevel:0;
-            const bool tuneSecond=std::abs(tune)>.001;
+            const bool tuneSecond=!useSourceTune&&std::abs(tune)>.001;
             auto values=object();
-            for(auto pair:std::initializer_list<std::pair<int,double>>{{0,double(shape)},{1,double(shape)},{2,unison?level*.5:tuneSecond?0:level},{3,unison?level*.5:tuneSecond?level:0},{4,maxLevel>0?noiseLevel/maxLevel:0},{5,unison?detune:jlimit(-24.,24.,tune)},{6,cut},{7,res},{8,0},{13,attack},{14,decay},{15,sustain},{16,release},{18,0},{19,.65+.35*drive},{20,va?jlimit(.05,.95,num(s,"SVASym",0,1)):.5},{22,0},{24,0}})
+            for(auto pair:std::initializer_list<std::pair<int,double>>{{0,double(shape)},{1,double(shape)},{2,unison?level*.5:tuneSecond?0:level},{3,unison?level*.5:tuneSecond?level:0},{4,maxLevel>0?noiseLevel/maxLevel:0},{5,unison?detune:tuneSecond?jlimit(-24.,24.,tune):0},{6,cut},{7,res},{8,0},{13,attack},{14,decay},{15,sustain},{16,release},{18,0},{19,.65+.35*drive},{20,va?jlimit(.05,.95,num(s,"SVASym",0,1)):.5},{22,0},{24,0}})
                 put(values,String(pair.first),pair.second);
             const String soundName=(va?names[shape]:String("White noise"))+(va&&noise?" + White noise":"");
             auto analog=object();put(analog,"version",2);put(analog,"values",values);
+            if(sourceTune!=0||noiseHP!=0||noiseLP!=1){
+                auto config=object();put(config,"tune",sourceTune);put(config,"noiseHP",noiseHP);put(config,"noiseLP",noiseLP);
+                put(analog,"sourceConfig",config);
+            }
             auto layer=object();put(layer,"id",Uuid().toDashedString());put(layer,"name",label+" "+soundName);put(layer,"engine","analog");put(layer,"enabled",true);put(layer,"voices",voices);put(layer,"gain",1.0);put(layer,"pan",0.0);put(layer,"analogPatch",analog);
             auto patch=object();put(patch,"version",1);put(patch,"layers",var(Array<var>{layer}));
             auto n=node(i+1,"source",num(s,"SAmp",0,1)*maxLevel,2*num(s,"SPan",0,1)-1,{});
@@ -138,8 +145,9 @@ inline Result translate(const String& text,String name,var& prepared,String& rep
                 put(f,"name",label+" filter");put(f,"filterStage",sourceStage);nodes.add(f);inputs.add(8+i);
             }else inputs.add(i+1);
             report<<label<<": "<<soundName<<" · "<<String(voices)<<" voices";
-            if(tuneSecond)report<<" · estimated tune "<<String(tune,2)<<" st";
+            if(tuneSecond||sourceTune!=0)report<<" · estimated tune "<<String(tune,2)<<" st";
             if(unison)report<<" · two-oscillator unison approximation";
+            if(noiseHP!=0||noiseLP!=1)report<<" · native noise-only HP/LP (estimated cutoff scaling)";
             if(sourceStage.isObject())report<<" · native post-voice "<<sourceStage["label"].toString()<<" "<<String(double(sourceStage["cutoff"]),0)<<" Hz";
             report<<"\n";
         }
@@ -162,11 +170,11 @@ inline Result translate(const String& text,String name,var& prepared,String& rep
         put(root,"alchemyReport",report);
         Plan plan;String warning;if(auto r=parsePatch(graph,plan,warning);r.failed())return r;
         prepared=root;return Result::ok();
-    }catch(const std::exception& e){return Result::fail("Alchemy A4: "+String(e.what()));}
+    }catch(const std::exception& e){return Result::fail("Alchemy A5: "+String(e.what()));}
 }
 struct AuditResult { int inspected=0, candidates=0, blocked=0; bool limited=false; String report; };
 inline AuditResult auditFolder(const File& folder,int limit=2048){
-    AuditResult out;String rows;std::map<String,int> reasons,models;
+    AuditResult out;String rows;std::map<String,int> reasons,models,waves,noiseWaves,sourceModels,generators;
     if(!folder.isDirectory()){out.report="Not a directory.";return out;}
     for(const auto& entry:RangedDirectoryIterator(folder,true,"*.acp",File::findFiles,File::FollowSymlinks::no)){
         if(out.inspected>=limit){out.limited=true;break;}
@@ -174,15 +182,34 @@ inline AuditResult auditFolder(const File& folder,int limit=2048){
         var prepared;String report;
         const bool small=file.getSize()<=2*1024*1024;
         const auto raw=small?file.loadFileAsString():String();
-        Section f;bool inFilters=false;
+        Section f,source;bool inFilters=false,inSource=false;
+        const auto inventorySource=[&](){
+            if(field(source,"SOn")!="1")return;
+            for(auto k:{"SVAOn","SNsOn","SAdOn","SSpOn","SGrOn","SF3On","SFmtAOn","SFmtSOn"})
+                if(field(source,k)=="1")++generators[k];
+            if(field(source,"SVAOn")=="1")++waves[field(source,"SVAShpe").substring(0,256)];
+            if(field(source,"SNsOn")=="1")++noiseWaves[field(source,"SNsShpe").substring(0,256)];
+            for(const auto& prefix:{String("SF1"),String("SF2")})
+                if(field(source,prefix+"On")=="1")++sourceModels[prefix+" ID "+field(source,prefix+"Type").upToFirstOccurrenceOf(" ",false,false)];
+        };
         for(const auto& line:StringArray::fromLines(raw)){
             const auto t=line.trim();
-            if(t.startsWithChar('<')){inFilters=t=="<filters>";continue;}
+            if(t.startsWithChar('<')){
+                if(inSource)inventorySource();
+                source.clear();inSource=t=="<source>";inFilters=t=="<filters>";continue;
+            }
+            if(inSource&&line.isNotEmpty()&&line[0]!=' '&&line[0]!='\t'&&t.containsChar('=')){
+                const auto k=t.upToFirstOccurrenceOf("=",false,false).trim();
+                if(k=="SOn"||k=="SVAOn"||k=="SNsOn"||k=="SAdOn"||k=="SSpOn"||k=="SGrOn"||k=="SF3On"||k=="SFmtAOn"||k=="SFmtSOn"||
+                   k=="SVAShpe"||k=="SNsShpe"||k=="SF1On"||k=="SF2On"||k=="SF1Type"||k=="SF2Type")
+                    source[k]=t.fromFirstOccurrenceOf("=",false,false).trim();
+            }
             if(inFilters&&line.isNotEmpty()&&line[0]!=' '&&line[0]!='\t'&&t.containsChar('=')){
                 const auto k=t.upToFirstOccurrenceOf("=",false,false).trim();
                 if(k=="F1On"||k=="F2On"||k=="F1Type"||k=="F2Type")f[k]=t.fromFirstOccurrenceOf("=",false,false).trim();
             }
         }
+        if(inSource)inventorySource();
         for(const auto& prefix:{String("F1"),String("F2")})
             if(field(f,prefix+"On")=="1")++models[prefix+" ID "+field(f,prefix+"Type").upToFirstOccurrenceOf(" ",false,false)];
         auto r=small?translate(raw,file.getFileNameWithoutExtension(),prepared,report):Result::fail("Preset exceeds size limit");
@@ -190,13 +217,19 @@ inline AuditResult auditFolder(const File& folder,int limit=2048){
         if(r.wasOk()){++out.candidates;rows<<"REVIEWABLE (approximate)\n";}
         else{++out.blocked;const auto reason=r.getErrorMessage().replaceCharacters("\r\n\t","   ");++reasons[reason];rows<<"BLOCKED\t"<<reason<<"\n";}
     }
-    out.report="Studio Alchemy A4 compatibility audit\nRead-only: no samples, presets or project files modified.\n";
+    out.report="Studio Alchemy A5 compatibility audit\nRead-only: no samples, presets or project files modified.\n";
     out.report<<"Inspected: "<<String(out.inspected)<<"\nReviewable native analog: "<<String(out.candidates)<<"\nBlocked: "<<String(out.blocked)<<"\n";
     if(out.limited)out.report<<"Scan stopped at safety limit.\n";
     out.report<<"Reviewable means graph validation only; not sound equivalence. First blocker per preset:\n";
     for(const auto& reason:reasons)out.report<<String(reason.second)<<" — "<<reason.first<<"\n";
     out.report<<"\nActive master filter inventory (including blocked presets):\n";
     for(const auto& model:models)out.report<<String(model.second)<<" — "<<model.first<<"\n";
+    const auto inventory=[&](const String& label,const std::map<String,int>& entries){
+        out.report<<"\n"<<label<<" (all active sources, including blocked presets):\n";
+        for(const auto& item:entries)out.report<<String(item.second)<<" — "<<item.first.replaceCharacters("\r\n\t","   ")<<"\n";
+    };
+    inventory("Oscillator waveform identifiers",waves);inventory("Noise waveform identifiers",noiseWaves);
+    inventory("Source filter IDs",sourceModels);inventory("Generator flags",generators);
     out.report<<"\nPreset\tStatus\tFirst blocker\n"<<rows;
     return out;
 }

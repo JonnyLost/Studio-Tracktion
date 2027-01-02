@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../ObsidianEngine.h"
+#include "StudioAnalogDSP.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -26,6 +27,30 @@ std::vector<float> bounce(const Plan& p,int rate,int block) {
     l.insert(l.end(),right.begin(),right.end());return l;
 }
 int main(){
+    // A5: actual native oscillator pitch and filtered noise, not just metadata.
+    auto source=[](float pitch,float hp,float lp,bool noise,int note){
+        auto* h=sa_create(48000,1);assert(h);
+        assert(sa_configure_source_stopped(h,pitch,hp,lp));
+        assert(!sa_configure_source_stopped(h,99,0,1));
+        assert(!sa_configure_source_stopped(h,0,std::nanf(""),1));
+        assert(sa_set_parameter(h,SA_PARAM_OSC1_WAVE,0));
+        assert(sa_set_parameter(h,SA_PARAM_OSC1_LEVEL,noise?0:1));
+        assert(sa_set_parameter(h,SA_PARAM_OSC2_LEVEL,0));
+        assert(sa_set_parameter(h,SA_PARAM_NOISE_LEVEL,noise?1:0));
+        assert(sa_set_parameter(h,SA_PARAM_CUTOFF_HZ,20000));
+        assert(sa_set_parameter(h,SA_PARAM_FILTER_ENV_DEPTH,0));
+        assert(sa_set_parameter(h,SA_PARAM_AMP_SUSTAIN,1));
+        assert(sa_note_on(h,note,100));
+        std::vector<float> a(48000),b(48000);sa_render(h,a.data(),b.data(),48000);sa_destroy(h);
+        for(float v:a)assert(std::isfinite(v));return a;
+    };
+    auto crossings=[](const auto& a){int count=0;for(int i=24001;i<48000;++i)if(a[i-1]<=0&&a[i]>0)++count;return count;};
+    const auto normal=source(0,0,1,false,45),tuned=source(36,0,1,false,45);
+    assert(std::abs(crossings(tuned)-8*crossings(normal))<=8);
+    const auto white=source(0,0,1,true,60),low=source(0,0,.25f,true,60);
+    auto diffEnergy=[](const auto& a){double e=0;for(int i=24001;i<48000;++i){double d=a[i]-a[i-1];e+=d*d;}return e;};
+    assert(diffEnergy(low)<diffEnergy(white)*.1);
+    assert(source(36,0,.25f,true,60)==source(36,0,.25f,true,60));
     Plan p;std::string error;Runtime uncompiled(p,48000);assert(!uncompiled.valid());
     auto d=fixture(0);assert(compile(d,p,error));const auto previous=p.order;
     auto bad=d;bad.nodes[0].inputs={5};assert(!compile(bad,p,error));assert(p.order==previous);

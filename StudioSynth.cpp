@@ -196,6 +196,16 @@ Result makePlan (const var& raw, const File& base, Patch& out, String& warning)
             target.values[j] = jlimit (meta[j].minimum, meta[j].maximum, static_cast<float> (property.value));
         }
 
+        const auto sourceConfig=rawPatch["sourceConfig"];
+        if(!sourceConfig.isVoid()) {
+            if(target.family!=Family::analog||!sourceConfig.isObject()||
+               !numeric(sourceConfig["tune"],-98,98)||!numeric(sourceConfig["noiseHP"],0,1)||
+               !numeric(sourceConfig["noiseLP"],0,1))
+                return Result::fail("Invalid analog source configuration.");
+            target.analogTune=static_cast<float>(sourceConfig["tune"]);
+            target.analogNoiseHP=static_cast<float>(sourceConfig["noiseHP"]);
+            target.analogNoiseLP=static_cast<float>(sourceConfig["noiseLP"]);
+        }
         const auto wires = rawPatch["connections"];
         if (target.family == Family::analog && ! wires.isVoid())
         {

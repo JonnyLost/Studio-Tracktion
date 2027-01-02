@@ -23,7 +23,8 @@ float clampf(float x, float lo, float hi) noexcept {
 
 struct Parameters {
     std::array<float, SA_PARAMETER_COUNT> values{};
-    double osc2Ratio = 1.0;
+    double osc2Ratio = 1.0, sourceRatio = 1.0;
+    float noiseHPCoeff=0, noiseLPCoeff=0;
     float operator[](int i) const noexcept { return values[static_cast<size_t>(i)]; }
 };
 
@@ -249,6 +250,7 @@ struct Voice {
     double lfoPhase = 0.0;
     Oscillator osc1, osc2;
     StateVariableFilter filter;
+    float noiseHPState=0,noiseLPState=0;
     Envelope ampEnvelope, filterEnvelope;
 
     void trigger(uint8_t n, uint8_t v, uint8_t ch, uint64_t counter) noexcept {
@@ -261,6 +263,7 @@ struct Voice {
         age = counter;
         osc1.phase = osc2.phase = lfoPhase = 0.0;
         filter = {};
+        noiseHPState=noiseLPState=0;
         ampEnvelope.trigger();
         filterEnvelope.trigger();
     }
@@ -285,7 +288,7 @@ struct Voice {
         const bool vibrato = p[SA_PARAM_MOD_TARGET] == 0.f && wheelAmount > 0.f;
         const double vibratoRatio = vibrato
             ? std::exp2(2.0 * wheelAmount * lfo / 12.0) : 1.0;
-        const double frequency = baseFrequency * bendRatio * vibratoRatio;
+        const double frequency = baseFrequency * bendRatio * vibratoRatio * p.sourceRatio;
         auto input = [&](int node, int port) noexcept -> float {
             const Input& jack = graph.inputs[node][port];
             return jack.source < 0 ? 0.f : sample[static_cast<size_t>(jack.source)]*jack.gain;
@@ -301,11 +304,18 @@ struct Voice {
                                            static_cast<int>(p[SA_PARAM_OSC2_WAVE]),
                                            p[SA_PARAM_PULSE_WIDTH], sr)*p[SA_PARAM_OSC2_LEVEL];
                     break;
-                case SA_NODE_NOISE:
+                case SA_NODE_NOISE: {
                     noise ^= noise << 13; noise ^= noise >> 17; noise ^= noise << 5;
-                    sample[id] = (static_cast<float>((noise >> 8) & 0xFFFFFFu)
-                                  /8388608.f-1.f)*p[SA_PARAM_NOISE_LEVEL];
+                    float n=static_cast<float>((noise >> 8) & 0xFFFFFFu)/8388608.f-1.f;
+                    if(p.noiseHPCoeff>0) {
+                        noiseHPState+=p.noiseHPCoeff*(n-noiseHPState);n-=noiseHPState;
+                    }
+                    if(p.noiseLPCoeff>0) {
+                        noiseLPState+=p.noiseLPCoeff*(n-noiseLPState);n=noiseLPState;
+                    }
+                    sample[id]=n*p[SA_PARAM_NOISE_LEVEL];
                     break;
+                }
                 case SA_NODE_MIXER:
                     sample[id] = input(id, 0) + input(id, 1) + input(id, 2);
                     break;
@@ -388,6 +398,8 @@ struct NoteQueue {
 struct SASynth {
     double sampleRate;
     int voiceCount;
+    double sourceRatio=1;
+    float noiseHPCoeff=0,noiseLPCoeff=0;
     // Three preallocated immutable graph slots: one consumed by the render
     // block, one pending publication, one free for the control thread.
     // The control thread never edits current or pending; the audio thread
@@ -514,6 +526,20 @@ SASynth *sa_create(double sampleRate, int32_t voices) {
 
 void sa_destroy(SASynth *synth) { delete synth; }
 
+int32_t sa_configure_source_stopped(SASynth *synth,float semitones,float noiseHP,float noiseLP) {
+    if(!synth||!std::isfinite(semitones)||std::abs(semitones)>98||
+       !std::isfinite(noiseHP)||noiseHP<0||noiseHP>1||
+       !std::isfinite(noiseLP)||noiseLP<0||noiseLP>1)return 0;
+    const auto coefficient=[&](float v){
+        const auto hz=std::min(20.0*std::pow(1000.0,v),.45*synth->sampleRate);
+        return float(-std::expm1(-2*kPi*hz/synth->sampleRate));
+    };
+    synth->sourceRatio=std::exp2(semitones/12.0);
+    synth->noiseHPCoeff=noiseHP==0?0:coefficient(noiseHP);
+    synth->noiseLPCoeff=noiseLP==1?0:coefficient(noiseLP);
+    return 1;
+}
+
 int32_t sa_set_parameter(SASynth *synth, int32_t parameter, float value) {
     if (!synth || !validParameter(parameter, value)) return 0;
     synth->params[static_cast<size_t>(parameter)].store(value, std::memory_order_relaxed);
@@ -617,6 +643,8 @@ void sa_render(SASynth *synth, float *left, float *right, int32_t frames) {
     for (int i = 0; i < SA_PARAMETER_COUNT; ++i)
         p.values[i] = synth->params[static_cast<size_t>(i)].load(std::memory_order_relaxed);
     p.osc2Ratio = std::exp2(p[SA_PARAM_OSC2_SEMITONES]/12.0);
+    p.sourceRatio=synth->sourceRatio;
+    p.noiseHPCoeff=synth->noiseHPCoeff;p.noiseLPCoeff=synth->noiseLPCoeff;
 
     NoteEvent incoming{};
     if (synth->panicRequested.exchange(false, std::memory_order_acq_rel)) {
