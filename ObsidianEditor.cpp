@@ -333,7 +333,7 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
         if(pending)return;var prepared;String report;
         if(auto r=plugin.prepareAlchemy(file,prepared,report);r.failed()){result(r);return;}
         pending=true;refresh();
-        auto* prompt=new AlertWindow("Review Alchemy A3 import",report,MessageBoxIconType::InfoIcon,this);
+        auto* prompt=new AlertWindow("Review Alchemy A4 import",report,MessageBoxIconType::InfoIcon,this);
         prompt->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));prompt->addButton("Import Native Sound",1);
         prompt->enterModalState(true,ModalCallbackFunction::create([safe=SafePointer<Editor>(this),prepared,revision=plugin.changeCount()](int answer){
             if(!safe)return;safe->pending=false;
@@ -361,13 +361,13 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
             });
     }
     void auditReport(const alchemyA1::AuditResult& audit){
-        auto* prompt=new AlertWindow("Alchemy A3 compatibility audit",
+        auto* prompt=new AlertWindow("Alchemy A4 compatibility audit",
             String(audit.inspected)+" examined · "+String(audit.candidates)+" reviewable · "+String(audit.blocked)+" blocked.\nNo changes made to the current instrument. Reviewable presets are approximations."+(audit.limited?"\nSafety limit reached.":""),
             MessageBoxIconType::InfoIcon,this);
         prompt->addButton("Close",0,KeyPress(KeyPress::escapeKey));prompt->addButton("Save Report…",1);
         prompt->enterModalState(true,ModalCallbackFunction::create([safe=SafePointer<Editor>(this),report=audit.report](int answer){
             if(!safe||answer!=1)return;
-            safe->chooser=std::make_unique<FileChooser>("Save Alchemy compatibility report",File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("Studio-Alchemy-A3-Audit.txt"),"*.txt");
+            safe->chooser=std::make_unique<FileChooser>("Save Alchemy compatibility report",File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("Studio-Alchemy-A4-Audit.txt"),"*.txt");
             safe->chooser->launchAsync(FileBrowserComponent::saveMode|FileBrowserComponent::canSelectFiles|FileBrowserComponent::warnAboutOverwriting,
                 [safe,report](const FileChooser& c){if(!safe||c.getResult()==File())return;
                     const auto f=c.getResult().withFileExtension("txt");
