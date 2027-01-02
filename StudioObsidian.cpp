@@ -83,7 +83,11 @@ Result parsePatch(const var& raw,Plan& plan,String& warning){
         const auto readStage=[&](const var& stage,FilterStage& f){
             if(!stage.isObject()||!integer(stage["model"],1,4)||!number(stage["cutoff"],20,20000)
                 ||!number(stage["resonance"],0,1)||!number(stage["drive"],0,1)||!number(stage["wet"],0,1))return false;
-            f={static_cast<FilterModel>(int(stage["model"])),float(stage["cutoff"]),float(stage["resonance"]),float(stage["drive"]),float(stage["wet"])};return true;
+            f={static_cast<FilterModel>(int(stage["model"])),float(stage["cutoff"]),float(stage["resonance"]),float(stage["drive"]),float(stage["wet"])};
+            if(!stage["stages"].isVoid()){if(!integer(stage["stages"],1,5))return false;f.stages=int(stage["stages"]);}
+            if(!stage["character"].isVoid()){if(!integer(stage["character"],0,5))return false;f.character=int(stage["character"]);}
+            if(!stage["onePole"].isVoid()){if(!stage["onePole"].isBool())return false;f.onePole=bool(stage["onePole"]);}
+            return true;
         };
         if(!v["filterStage"].isVoid()){
             if(n.kind!=Kind::filter||!readStage(v["filterStage"],n.filter))return Result::fail("Invalid native filter");
