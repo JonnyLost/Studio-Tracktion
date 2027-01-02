@@ -502,7 +502,7 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     addAndMakeVisible(viewBadge); viewBadge.setColour(Label::textColourId,samplerColours::action);
     limits.setSizeLimits (460, 320, 3840, 2160);
     limits.setMinimumOnscreenAmounts (0x10000, 30, 28, 30);
-    for (Component* c : std::initializer_list<Component*> { &importArticulation, &name, &preset, &loadPreset, &savePreset, &audition,
+    for (Component* c : std::initializer_list<Component*> { &name, &preset, &loadPreset, &savePreset, &audition,
              &play, &basic, &build, &mapping, &groups, &loops, &advanced, &keyboard, &viewport, &cancelImport, &helpButton })
         addAndMakeVisible (*c);
 
@@ -510,7 +510,7 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     viewport.setTitle ("Sampler controls");
     viewport.setScrollBarsShown (true, false);
     for (Component* c : std::initializer_list<Component*> { &filename, &status, &meter, &samples, &mode, &pedalBehavior, &pedalBehaviorLabel,
-             &loopEnabled, &display, &load, &locate, &remove, &envelope, &groupList, &groupName, &addGroup, &copyGroup, &deleteGroup, &moveGroup, &groupRows, &duplicate, &undo, &redo, &editMapping, &groupMute, &groupSolo, &releaseTrigger, &triggerMode, &triggerChannel, &triggerLabel, &channelLabel, &playView, &analyzePitch, &playSummary, &playHelp, &articulationLabel, &soundScope, &articulationChoice, &applyArticulation, &createInstrument, &findMissing })
+             &loopEnabled, &display, &load, &locate, &remove, &envelope, &groupList, &groupName, &addGroup, &copyGroup, &importArticulation, &deleteGroup, &moveGroup, &groupRows, &duplicate, &undo, &redo, &editMapping, &groupMute, &groupSolo, &releaseTrigger, &triggerMode, &triggerChannel, &triggerLabel, &channelLabel, &playView, &analyzePitch, &playSummary, &playHelp, &articulationLabel, &soundScope, &articulationChoice, &applyArticulation, &createInstrument, &findMissing })
         body.addAndMakeVisible (*c);
 
     body.addAndMakeVisible(fxRackButton);
@@ -593,13 +593,16 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
         PopupMenu menu;
         menu.addItem(1,"Open instrument or ACP sample layers...");
         menu.addItem(2,"Import Alchemy Library...");
+        menu.addSeparator();
+        menu.addItem(3,"Add Articulation...", !chooser && !importTask && !importReview);
         menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&loadPreset),[safe=SafePointer<Editor>(this)](int id){
             if(!safe)return;
             if(id==1)safe->choose(true,false,false);
             if(id==2)alchemy::showImporter();
+            if(id==3)safe->chooseArticulationSource();
         });
     };
-    loadPreset.setTooltip ("Load a Studio preset or import Alchemy, SFZ, EXS, Decent Sampler, legacy Kontakt, SoundFont, DLS, GIG or extracted Akai.");
+    loadPreset.setTooltip ("Open an instrument, import a library, or add an articulation to the current instrument.");
     savePreset.onClick = [this] { choose (true, true, false); };
     helpButton.onClick=[this]{showContextHelp();};
     helpButton.setTitle("Help for the current sampler page");
@@ -2132,7 +2135,8 @@ void Editor::resized()
         // Eight zone settings, five controller settings, and two section breaks.
         const int inspectorHeight = 8 * inspectorRow + 3 * line + m.px(65) + 2 * gap;
         const int groupPropsHeight = groupsPage && !wide ? 8 * groupRow : 0;
-        const int graphHeight = jmax(groupsPage ? m.px(265) : inspectorHeight,
+        const int groupActionHeight = 6 * (button + gap) + m.px(72);
+        const int graphHeight = jmax(groupsPage ? jmax(m.px(265), groupActionHeight) : inspectorHeight,
                                     viewport.getHeight() - topHeight - statusHeight - groupPropsHeight);
         body.setSize(width, jmax(viewport.getHeight(), topHeight + graphHeight + groupPropsHeight + statusHeight));
         auto content = body.getLocalBounds();
@@ -2998,7 +3002,7 @@ void Editor::chooseArticulation (Instrument source, unsigned revision)
     for (const auto& choice : choices)
         menu.addItem(choice.key + 2, choice.name + "  [MIDI " + String(choice.key) + "]");
     const auto safe = Component::SafePointer<Editor>(this);
-    menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&importArticulation),
+    menu.showMenuAsync(PopupMenu::Options().withTargetComponent(importArticulation.isShowing() ? &importArticulation : &loadPreset),
         [safe, shared, revision](int id)
         {
             if (safe && id > 0) safe->chooseArticulationSwitch(shared, id - 2, revision);
@@ -3026,7 +3030,7 @@ void Editor::chooseArticulationSwitch (std::shared_ptr<const Instrument> source,
             menu.addSubMenu("Octave " + String(octave - 1), bucket);
     }
     const auto safe = Component::SafePointer<Editor>(this);
-    menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&importArticulation),
+    menu.showMenuAsync(PopupMenu::Options().withTargetComponent(importArticulation.isShowing() ? &importArticulation : &loadPreset),
         [safe, source, sourceKey, revision](int id)
         {
             if (safe && id > 0) safe->startArticulationCombination(source, sourceKey, id - 1, revision);
@@ -4279,7 +4283,18 @@ bool Editor::runReview (const File& first, const File& second, const File& outpu
         if (Plugin::prepareArticulationImport(base, missing, 26, 1, rejected, summary).wasOk()) return reviewFailure(__LINE__);
         plugin.commitImport(base);
         setPage(Page::groups);
-        if (!importArticulation.isVisible() || importArticulation.getBounds().isEmpty()) return reviewFailure(__LINE__);
+        // The button must be in the scrollable group panel, not behind the viewport.
+        const auto originalSize = getBounds();
+        for (const auto size : { Point<int>(1366, 768), Point<int>(1024, 640), Point<int>(460, 320) })
+        {
+            setSize(size.x, size.y);
+            if (importArticulation.getParentComponent() != &body || !importArticulation.isVisible()
+                || importArticulation.getBounds().isEmpty() || !body.getLocalBounds().contains(importArticulation.getBounds())
+                || body.getComponentAt(importArticulation.getBounds().getCentre()) != &importArticulation
+                || importArticulation.getBounds().intersects(groupRows.getBounds()))
+                return reviewFailure(__LINE__);
+        }
+        setSize(originalSize.getWidth(), originalSize.getHeight());
         startArticulationCombination(std::make_shared<const Instrument>(std::move(read)), 26, 1, plugin.changeCount());
         const auto deadline = Time::getMillisecondCounter() + 5000;
         while (importTask && Time::getMillisecondCounter()<deadline)
