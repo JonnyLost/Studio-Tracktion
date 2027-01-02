@@ -94,10 +94,19 @@ int runObsidianIntegrationTest(){
             {4,1,4,FilterModel::lowpass,false},{5,1,5,FilterModel::lowpass,false},
             {6,2,1,FilterModel::lowpass,false},{7,2,2,FilterModel::lowpass,false},
             {8,5,0,FilterModel::lowpass,false},{12,1,3,FilterModel::bandpass,false},
-            {20,1,3,FilterModel::highpass,true},{34,1,0,FilterModel::notch,false}};
+            {20,1,3,FilterModel::highpass,true},{34,1,0,FilterModel::notch,false},
+            {9,1,0,FilterModel::bandpass,false},{10,1,1,FilterModel::bandpass,false},{11,1,2,FilterModel::bandpass,false},
+            {13,1,4,FilterModel::bandpass,false},{14,1,5,FilterModel::bandpass,false},{15,2,1,FilterModel::bandpass,false},{16,2,2,FilterModel::bandpass,false},
+            {17,1,0,FilterModel::highpass,false},{18,1,1,FilterModel::highpass,false},{19,1,2,FilterModel::highpass,false},
+            {21,1,4,FilterModel::highpass,false},{22,1,5,FilterModel::highpass,false},{23,2,1,FilterModel::highpass,false},
+            {24,2,2,FilterModel::highpass,false},{25,2,0,FilterModel::highpass,false},
+            {26,1,0,FilterModel::bitcrusher,false},{28,1,0,FilterModel::combNegative,false},{29,1,0,FilterModel::combPositive,false},
+            {30,1,0,FilterModel::compressor,false},{32,1,0,FilterModel::formant,false},{35,1,0,FilterModel::peaking,false},
+            {36,1,0,FilterModel::ringMod,false},{37,1,0,FilterModel::tube,false},{38,1,0,FilterModel::downsample,false}};
         double shallow=0,steep=0;
         for(const auto& e:expected){
             auto raw=base.replace("\nF1Type = 0\n","\nF1Type = "+String(e.id)+"\n");
+            if(e.id==26)raw=raw.replace("F1Cut = 0.5000","F1Cut = 0.9000").replace("F1Cut = .5","F1Cut = .9");
             var root;String report,warning;Plan p;
             if(auto r=alchemyA1::translate(raw,"A4 filter",root,report);r.failed())return fail(r.getErrorMessage());
             if(parsePatch(root["preset"]["patch"],p,warning).failed())return fail("A4 filter graph");
@@ -138,6 +147,18 @@ int runObsidianIntegrationTest(){
             if(energy<=0)return fail("A5 silent source");
         }
         var root;String report;
+        for(int color=1;color<=2;++color){
+            const auto raw=noisy.replace("White.wav",color==1?"Pink.wav":"Brown.wav");
+            Plan p;String warning;
+            if(alchemyA1::translate(raw,"A6 color",root,report).failed()||parsePatch(JSON::parse(JSON::toString(root))["preset"]["patch"],p,warning).failed()||
+                p.definition.nodes[0].source.layers[0].analogNoiseColor!=color)return fail("A6 noise color");
+        }
+        {
+            Plan p;String warning;
+            auto raw=base.replace("Basic/Saw.raw","Pulse/Pulse - 25 Arp.raw");
+            if(alchemyA1::translate(raw,"A6 pulse",root,report).failed()||parsePatch(root["preset"]["patch"],p,warning).failed()||
+                p.definition.nodes[0].source.layers[0].values[0]!=3||p.definition.nodes[0].source.layers[0].values[20]!=.25f)return fail("A6 pulse");
+        }
         if(alchemyA1::translate(noisy.replace("White.wav","Unknown.wav"),"Unknown noise",root,report).wasOk())return fail("A5 unknown noise accepted");
         if(alchemyA1::translate(base.replace("SVASync = 0","SVASync = .5"),"Unknown sync",root,report).wasOk())return fail("A5 uncalibrated sync accepted");
     }

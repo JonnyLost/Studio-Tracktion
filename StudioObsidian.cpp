@@ -81,7 +81,7 @@ Result parsePatch(const var& raw,Plan& plan,String& warning){
         StringArray kinds{"source","filter","mixer","output"};int kind=kinds.indexOf(v["type"].toString());
         if(kind<0)return Result::fail("Unknown module type");n.kind=static_cast<Kind>(kind);
         const auto readStage=[&](const var& stage,FilterStage& f){
-            if(!stage.isObject()||!integer(stage["model"],1,4)||!number(stage["cutoff"],20,20000)
+            if(!stage.isObject()||!integer(stage["model"],1,13)||!number(stage["cutoff"],20,20000)
                 ||!number(stage["resonance"],0,1)||!number(stage["drive"],0,1)||!number(stage["wet"],0,1))return false;
             f={static_cast<FilterModel>(int(stage["model"])),float(stage["cutoff"]),float(stage["resonance"]),float(stage["drive"]),float(stage["wet"])};
             if(!stage["stages"].isVoid()){if(!integer(stage["stages"],1,5))return false;f.stages=int(stage["stages"]);}

@@ -23,6 +23,7 @@ struct Layer
     std::shared_ptr<SSSharedPCM> pcm;
     // Optional fixed native analog configuration, separate from legacy parameter IDs.
     float analogTune=0, analogNoiseHP=0, analogNoiseLP=1;
+    int analogNoiseColor=0; // 0 white, 1 pink, 2 brown
 };
 
 enum class Source { lfo1, lfo2, envelope, wheel, macro };

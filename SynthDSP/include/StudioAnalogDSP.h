@@ -81,6 +81,7 @@ void sa_destroy(SASynth *synth);
 /* Fixed preparation-only extensions. Call before rendering; normalized noise
  * cutoffs use 20..20000 Hz, with 0 HP / 1 LP bypass. Returns 0 on invalid input. */
 int32_t sa_configure_source_stopped(SASynth *synth, float semitones, float noiseHP, float noiseLP);
+int32_t sa_configure_noise_color_stopped(SASynth *synth, int32_t color);
 
 int32_t sa_set_parameter(SASynth *synth, int32_t parameter, float value);
 float sa_get_parameter(const SASynth *synth, int32_t parameter);

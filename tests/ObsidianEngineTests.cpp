@@ -28,9 +28,10 @@ std::vector<float> bounce(const Plan& p,int rate,int block) {
 }
 int main(){
     // A5: actual native oscillator pitch and filtered noise, not just metadata.
-    auto source=[](float pitch,float hp,float lp,bool noise,int note){
+    auto source=[](float pitch,float hp,float lp,bool noise,int note,int color=0){
         auto* h=sa_create(48000,1);assert(h);
         assert(sa_configure_source_stopped(h,pitch,hp,lp));
+        assert(sa_configure_noise_color_stopped(h,color));assert(!sa_configure_noise_color_stopped(h,3));
         assert(!sa_configure_source_stopped(h,99,0,1));
         assert(!sa_configure_source_stopped(h,0,std::nanf(""),1));
         assert(sa_set_parameter(h,SA_PARAM_OSC1_WAVE,0));
@@ -50,6 +51,10 @@ int main(){
     const auto white=source(0,0,1,true,60),low=source(0,0,.25f,true,60);
     auto diffEnergy=[](const auto& a){double e=0;for(int i=24001;i<48000;++i){double d=a[i]-a[i-1];e+=d*d;}return e;};
     assert(diffEnergy(low)<diffEnergy(white)*.1);
+    const auto pink=source(0,0,1,true,60,1),brown=source(0,0,1,true,60,2);
+    assert(pink!=white&&brown!=pink&&brown!=white);
+    assert(diffEnergy(brown)<diffEnergy(white));
+    assert(source(0,0,1,true,60,1)==pink);
     assert(source(36,0,.25f,true,60)==source(36,0,.25f,true,60));
     Plan p;std::string error;Runtime uncompiled(p,48000);assert(!uncompiled.valid());
     auto d=fixture(0);assert(compile(d,p,error));const auto previous=p.order;

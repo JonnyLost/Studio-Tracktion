@@ -25,6 +25,7 @@ struct Parameters {
     std::array<float, SA_PARAMETER_COUNT> values{};
     double osc2Ratio = 1.0, sourceRatio = 1.0;
     float noiseHPCoeff=0, noiseLPCoeff=0;
+    int noiseColor=0;
     float operator[](int i) const noexcept { return values[static_cast<size_t>(i)]; }
 };
 
@@ -250,7 +251,8 @@ struct Voice {
     double lfoPhase = 0.0;
     Oscillator osc1, osc2;
     StateVariableFilter filter;
-    float noiseHPState=0,noiseLPState=0;
+    float noiseHPState=0,noiseLPState=0,brown=0;
+    std::array<float,5> pink{};
     Envelope ampEnvelope, filterEnvelope;
 
     void trigger(uint8_t n, uint8_t v, uint8_t ch, uint64_t counter) noexcept {
@@ -263,7 +265,7 @@ struct Voice {
         age = counter;
         osc1.phase = osc2.phase = lfoPhase = 0.0;
         filter = {};
-        noiseHPState=noiseLPState=0;
+        noiseHPState=noiseLPState=brown=0;pink={};
         ampEnvelope.trigger();
         filterEnvelope.trigger();
     }
@@ -307,6 +309,16 @@ struct Voice {
                 case SA_NODE_NOISE: {
                     noise ^= noise << 13; noise ^= noise >> 17; noise ^= noise << 5;
                     float n=static_cast<float>((noise >> 8) & 0xFFFFFFu)/8388608.f-1.f;
+                    if(p.noiseColor==1) {
+                        // Five octave-spaced leaky integrators produce broad pink coloration.
+                        constexpr float a[]{.003f,.015f,.06f,.24f,.8f};
+                        constexpr float w[]{3.5f,1.8f,.9f,.45f,.23f};
+                        float sum=0;
+                        for(int i=0;i<5;++i){pink[i]+=a[i]*(n-pink[i]);sum+=w[i]*pink[i];}
+                        n=clampf(sum*.65f,-1.f,1.f);
+                    } else if(p.noiseColor==2) {
+                        brown=.995f*brown+.07f*n;n=clampf(brown,-1.f,1.f);
+                    }
                     if(p.noiseHPCoeff>0) {
                         noiseHPState+=p.noiseHPCoeff*(n-noiseHPState);n-=noiseHPState;
                     }
@@ -400,6 +412,7 @@ struct SASynth {
     int voiceCount;
     double sourceRatio=1;
     float noiseHPCoeff=0,noiseLPCoeff=0;
+    int noiseColor=0;
     // Three preallocated immutable graph slots: one consumed by the render
     // block, one pending publication, one free for the control thread.
     // The control thread never edits current or pending; the audio thread
@@ -540,6 +553,10 @@ int32_t sa_configure_source_stopped(SASynth *synth,float semitones,float noiseHP
     return 1;
 }
 
+int32_t sa_configure_noise_color_stopped(SASynth *synth,int32_t color) {
+    if(!synth||color<0||color>2)return 0;
+    synth->noiseColor=color;return 1;
+}
 int32_t sa_set_parameter(SASynth *synth, int32_t parameter, float value) {
     if (!synth || !validParameter(parameter, value)) return 0;
     synth->params[static_cast<size_t>(parameter)].store(value, std::memory_order_relaxed);
@@ -644,7 +661,7 @@ void sa_render(SASynth *synth, float *left, float *right, int32_t frames) {
         p.values[i] = synth->params[static_cast<size_t>(i)].load(std::memory_order_relaxed);
     p.osc2Ratio = std::exp2(p[SA_PARAM_OSC2_SEMITONES]/12.0);
     p.sourceRatio=synth->sourceRatio;
-    p.noiseHPCoeff=synth->noiseHPCoeff;p.noiseLPCoeff=synth->noiseLPCoeff;
+    p.noiseHPCoeff=synth->noiseHPCoeff;p.noiseLPCoeff=synth->noiseLPCoeff;p.noiseColor=synth->noiseColor;
 
     NoteEvent incoming{};
     if (synth->panicRequested.exchange(false, std::memory_order_acq_rel)) {

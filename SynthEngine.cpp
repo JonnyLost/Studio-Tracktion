@@ -62,7 +62,7 @@ std::unique_ptr<Native> prepare (const Layer& layer, double rate)
         case Family::analog:
         {
             auto synth = std::make_unique<Analog> (rate, layer.voices);
-            if (!synth->ready() || !sa_configure_source_stopped(synth->handle,layer.analogTune,layer.analogNoiseHP,layer.analogNoiseLP))
+            if (!synth->ready() || !sa_configure_source_stopped(synth->handle,layer.analogTune,layer.analogNoiseHP,layer.analogNoiseLP)||!sa_configure_noise_color_stopped(synth->handle,layer.analogNoiseColor))
                 return {};
             if (layer.wireCount >= 0)
             {

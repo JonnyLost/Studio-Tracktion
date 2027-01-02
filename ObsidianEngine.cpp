@@ -35,11 +35,12 @@ bool compile (const Definition& d, Plan& result, std::string& error) {
     for(int i=0;i<(int)d.nodes.size();++i){
         const auto& n=d.nodes[i];
         if(!std::isfinite(n.gain)||n.gain<0||n.gain>1||!std::isfinite(n.pan)||std::abs(n.pan)>1||!std::isfinite(n.cutoff)||n.cutoff<20||n.cutoff>20000)return fail("Invalid module parameter");
-        const auto validStage=[](const FilterStage& f){return unsigned(f.model)<=unsigned(FilterModel::notch)
+        const auto validStage=[](const FilterStage& f){return unsigned(f.model)<=unsigned(FilterModel::downsample)
             &&std::isfinite(f.cutoff)&&f.cutoff>=20&&f.cutoff<=20000
             &&std::isfinite(f.resonance)&&f.resonance>=0&&f.resonance<=1
             &&std::isfinite(f.drive)&&f.drive>=0&&f.drive<=1&&std::isfinite(f.wet)&&f.wet>=0&&f.wet<=1
             &&f.stages>=1&&f.stages<=5&&f.character>=0&&f.character<=5
+            &&(f.model<=FilterModel::notch||(f.stages==1&&f.character==0&&!f.onePole))
             &&(!f.onePole||(f.stages==1&&(f.model==FilterModel::highpass||f.model==FilterModel::lowpass)))
             &&(f.model!=FilterModel::legacy||(f.stages==1&&f.character==0&&!f.onePole));};
         if(!validStage(n.filter)||!validStage(n.secondFilter)||!std::isfinite(n.serialMix)||n.serialMix<0||n.serialMix>1
@@ -67,8 +68,8 @@ bool compile (const Definition& d, Plan& result, std::string& error) {
             for(float v:l.values)if(!std::isfinite(v))return fail("Invalid synthesis parameter");
             if(!std::isfinite(l.analogTune)||std::abs(l.analogTune)>98||
                !std::isfinite(l.analogNoiseHP)||l.analogNoiseHP<0||l.analogNoiseHP>1||
-               !std::isfinite(l.analogNoiseLP)||l.analogNoiseLP<0||l.analogNoiseLP>1||
-               (l.family!=synth::Family::analog&&(l.analogTune!=0||l.analogNoiseHP!=0||l.analogNoiseLP!=1)))
+               !std::isfinite(l.analogNoiseLP)||l.analogNoiseLP<0||l.analogNoiseLP>1||l.analogNoiseColor<0||l.analogNoiseColor>2||
+               (l.family!=synth::Family::analog&&(l.analogTune!=0||l.analogNoiseHP!=0||l.analogNoiseLP!=1||l.analogNoiseColor!=0)))
                 return fail("Invalid analog source configuration");
             for(int j=0;j<patch.routeCount;++j){const auto& r=patch.routes[j];if(r.target.layer!=0||r.target.parameter<0||r.target.parameter>=synth::parameterCounts[int(l.family)]||unsigned(r.source)>unsigned(synth::Source::macro)||!std::isfinite(r.depth)||std::abs(r.depth)>1||!std::isfinite(r.target.minimum)||!std::isfinite(r.target.maximum)||r.target.minimum>=r.target.maximum)return fail("Invalid modulation route");}
         }else if(n.kind==Kind::filter||n.kind==Kind::output){if(n.inputs.size()!=1)return fail("Expected one stereo input");}
@@ -108,6 +109,15 @@ Runtime::Runtime (const Plan& p, double sr) : plan(p), rate(sr) {
     evolutionGains.fill(1.0f);
     for(int i:plan.order){gains[i]=plan.definition.nodes[i].enabled?plan.definition.nodes[i].gain:0;pans[i]=plan.definition.nodes[i].pan;cutoffs[i]=plan.definition.nodes[i].cutoff;evolutionPans[i]=pans[i];}
     for(int i:plan.order)poles[i]=targetPoles[i]=std::exp(-2.0f*std::numbers::pi_v<float>*std::min(cutoffs[i],float(rate*.45))/float(rate));
+    for(int i:plan.order) {
+        const auto& n=plan.definition.nodes[i];
+        if(n.kind!=Kind::filter)continue;
+        for(int stage=0;stage<(n.dualFilter?2:1);++stage) {
+            auto model=stage?n.secondFilter.model:n.filter.model;
+            if(model==FilterModel::combNegative||model==FilterModel::combPositive)
+                for(auto& mem:stageMemory[i][stage])mem.delay.resize(size_t(rate/20)+3);
+        }
+    }
     for (int i:plan.order) if (plan.definition.nodes[i].kind==Kind::source) {
         sources[i]=std::make_unique<synth::Engine>(plan.definition.nodes[i].source, sr);
         good = good && sources[i]->valid();
@@ -120,14 +130,81 @@ float Runtime::processStage(float x,float g,const FilterStage& f,CascadeMemory& 
     const float drive=std::min(1.f,f.drive*driveScale[f.character]);
     const float driven=x*(1+5*drive);
     float y=drive>0?driven/(1+drive*std::abs(driven)):x;
+    // Native special effects: deliberately approximate controls, bounded feedback,
+    // fixed-size state allocated at preparation. No allocation during processing.
+    if(f.model>FilterModel::notch) {
+        const float u=std::clamp(float(std::atan(g)*rate/std::numbers::pi)/20000.f,0.f,1.f);
+        const float hz=std::clamp(float(std::atan(g)*rate/std::numbers::pi),20.f,float(rate*.45));
+        switch(f.model) {
+            case FilterModel::bitcrusher: {
+                const float bits=2+14*std::sqrt(u);
+                const float steps=std::exp2(bits-1);
+                y=std::round(std::clamp(y,-1.f,1.f)*steps)/steps;break;
+            }
+            case FilterModel::combNegative: case FilterModel::combPositive: {
+                if(memories.delay.empty())break;
+                const int size=int(memories.delay.size());
+                const float samples=std::clamp(float(rate)/hz,1.f,float(size-2));
+                const int whole=int(samples);
+                const float frac=samples-whole;
+                const float a=memories.delay[(memories.index+size-whole)%size];
+                const float b=memories.delay[(memories.index+size-whole-1)%size];
+                const float delayed=a+(b-a)*frac;
+                const float sign=f.model==FilterModel::combNegative?-1.f:1.f;
+                memories.delay[memories.index]=std::clamp(y+sign*.85f*f.resonance*delayed,-8.f,8.f);
+                memories.index=(memories.index+1)%size;
+                y=.5f*(y+sign*delayed);break;
+            }
+            case FilterModel::compressor: {
+                const float target=std::abs(y);
+                const float alpha=target>memories.envelope?float(1/(1+rate*.005)):float(1/(1+rate*.08));
+                memories.envelope+=alpha*(target-memories.envelope);
+                const float threshold=.04f+.76f*u;
+                if(memories.envelope>threshold)y*=std::pow(threshold/memories.envelope, .5f+.42f*f.resonance);
+                break;
+            }
+            case FilterModel::formant: case FilterModel::peaking: {
+                auto bp=[&](FilterMemory& m,float gg,float k) {
+                    const float a=1.f/(1+gg*(gg+k));
+                    const float v1=a*(m.z1+gg*(y-m.z2)),v2=m.z2+gg*v1;
+                    m.z1=2*v1-m.z1;m.z2=2*v2-m.z2;
+                    if(std::abs(m.z1)<1e-20f)m.z1=0;
+                    if(std::abs(m.z2)<1e-20f)m.z2=0;
+                    return k*v1;
+                };
+                const float k=std::max(.18f,1.4f-1.2f*f.resonance);
+                const float a=bp(memories.cells[0],g,k);
+                if(f.model==FilterModel::peaking)y+=a*(.25f+2*f.resonance);
+                else {
+                    const float g2=std::min(6.31375f,g*2.2f);
+                    const float b=bp(memories.cells[1],g2,k);
+                    y=.65f*a+.35f*b;
+                }break;
+            }
+            case FilterModel::ringMod:
+                y*=float(std::sin(2*std::numbers::pi*memories.phase));
+                memories.phase+=hz/rate;memories.phase-=std::floor(memories.phase);break;
+            case FilterModel::tube: {
+                const float gain=1+8*f.resonance+4*(1-u);
+                y=std::tanh(y*gain)/std::tanh(gain);break;
+            }
+            case FilterModel::downsample: {
+                const int period=std::clamp(int(rate/std::max(20.f,hz*2)),1,9600);
+                if(memories.counter<=0){memories.held=y;memories.counter=period;}
+                --memories.counter;y=memories.held;break;
+            }
+            default:break;
+        }
+        return x+(y-x)*f.wet;
+    }
     if(f.onePole){
-        auto& m=memories[0];
+        auto& m=memories.cells[0];
         const float v=(y-m.z2)*g/(1+g);
         const float lp=v+m.z2;m.z2=lp+v;
         if(std::abs(m.z2)<1e-20f)m.z2=0;
         y=f.model==FilterModel::highpass?y-lp:lp;
     }else for(int i=0;i<f.stages;++i){
-        auto& m=memories[i];
+        auto& m=memories.cells[i];
         const float k=i==0?std::max(.15f,damping[f.character]*(1-.925f*f.resonance)):1.41421356f;
         const float a=1.f/(1+g*(g+k));
         const float v1=a*(m.z1+g*(y-m.z2));
@@ -143,7 +220,7 @@ float Runtime::processStage(float x,float g,const FilterStage& f,CascadeMemory& 
 }
 void Runtime::clear() noexcept {
     for(auto& s:sources) if(s) s->clearFixed();
-    filterState={}; stageMemory={}; fade=0; smoothedTrim=0; smoothedMacro=0;clock=0;resetControls=true;elapsedSamples=0;
+    filterState={}; for(auto& node:stageMemory)for(auto& stage:node)for(auto& channel:stage)channel.reset(); fade=0; smoothedTrim=0; smoothedMacro=0;clock=0;resetControls=true;elapsedSamples=0;
 }
 void Runtime::midi(int s,int a,int b) noexcept {
     if(s<0x80 || s>=0xf0 || a<0 || a>127 || b<0 || b>127) return;
@@ -165,6 +242,7 @@ std::size_t Runtime::memoryLowerBound() const noexcept {
             }
         }
     }
+    for(const auto& node:stageMemory)for(const auto& stage:node)for(const auto& channel:stage)bytes+=channel.delay.capacity()*sizeof(float);
     for(const auto& source:sources)if(source)bytes+=source->fixedMemoryBytes();
     return bytes;
 }

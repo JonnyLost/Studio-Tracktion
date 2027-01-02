@@ -2,6 +2,7 @@
 #pragma once
 #include "SynthEngine.h"
 #include <vector>
+#include <algorithm>
 #include <string>
 #include <cstdint>
 #include <limits>
@@ -16,7 +17,7 @@ struct FieldMapping {
 };
 // Pure bounded field; exposed for deterministic DSP tests. Phase is in cycles.
 float evaluateField(FieldShape, double cycles) noexcept;
-enum class FilterModel { legacy, lowpass, highpass, bandpass, notch };
+enum class FilterModel { legacy, lowpass, highpass, bandpass, notch, bitcrusher, combNegative, combPositive, compressor, formant, peaking, ringMod, tube, downsample };
 struct FilterStage {
     FilterModel model=FilterModel::legacy;
     float cutoff=1800, resonance=0, drive=0, wet=1;
@@ -83,10 +84,20 @@ private:
     std::array<std::array<std::array<float, quantum>, 2>, maxNodes> scratch {};
     std::array<std::array<float, 2>, maxNodes> filterState {};
     struct FilterMemory { float z1=0,z2=0; };
-    using CascadeMemory=std::array<FilterMemory,5>;
+    struct CascadeMemory {
+        std::array<FilterMemory,5> cells{};
+        std::vector<float> delay;
+        int index=0, counter=0;
+        float held=0, envelope=0;
+        double phase=0;
+        void reset() noexcept {
+            cells={};std::fill(delay.begin(),delay.end(),0.f);
+            index=counter=0;held=envelope=0;phase=0;
+        }
+    };
     std::array<std::array<std::array<CascadeMemory,2>,2>,maxNodes> stageMemory{};
     std::array<float,maxNodes> firstG{},secondG{},targetG{},targetSecondG{};
-    static float processStage(float, float, const FilterStage&, CascadeMemory&) noexcept;
+    float processStage(float, float, const FilterStage&, CascadeMemory&) noexcept;
     float fade = 0, smoothedTrim = 0;
     std::array<float,maxNodes> gains{}, pans{}, cutoffs{};
     float smoothing=0, smoothedMacro=0;

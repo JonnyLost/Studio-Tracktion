@@ -205,6 +205,11 @@ Result makePlan (const var& raw, const File& base, Patch& out, String& warning)
             target.analogTune=static_cast<float>(sourceConfig["tune"]);
             target.analogNoiseHP=static_cast<float>(sourceConfig["noiseHP"]);
             target.analogNoiseLP=static_cast<float>(sourceConfig["noiseLP"]);
+            if(!sourceConfig["noiseColor"].isVoid()) {
+                const auto c=sourceConfig["noiseColor"];
+                if(!numeric(c,0,2)||double(c)!=int(c))return Result::fail("Invalid noise color.");
+                target.analogNoiseColor=int(c);
+            }
         }
         const auto wires = rawPatch["connections"];
         if (target.family == Family::analog && ! wires.isVoid())
