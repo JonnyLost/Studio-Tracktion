@@ -8029,6 +8029,19 @@ private:
                     pluginStatus (reason);
                     return;
                 }
+            if(family.startsWith("obsidian-file:")) {
+                const File file(family.substring(14));
+                auto plugin=edit->getPluginCache().createNewPlugin(studio::obsidian::Plugin::xmlTypeName,{});
+                auto* obsidian=dynamic_cast<studio::obsidian::Plugin*>(plugin.get());
+                if(!obsidian){pluginStatus("Could not create Obsidian");return;}
+                if(auto result=obsidian->loadPreset(file);result.failed()){pluginStatus(result.getErrorMessage());return;}
+                const auto name=obsidian->presetName();
+                commitPlugin(plugin,target!=nullptr?target->itemID:te::EditItemID{},addNew,true);
+                if(auto* track=dynamic_cast<te::AudioTrack*>(plugin->getOwnerTrack())){
+                    track->setName(name);pluginStatus("Loaded native Obsidian preset: "+name);
+                }
+                return;
+            }
             if(family == "obsidian") {
                 auto plugin=edit->getPluginCache().createNewPlugin(studio::obsidian::Plugin::xmlTypeName,{});
                 if(!plugin){pluginStatus("Could not create Obsidian");return;}

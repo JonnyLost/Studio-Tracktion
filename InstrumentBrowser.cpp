@@ -8,6 +8,7 @@
 #include "StudioUI.h"
 #include "StudioInstrumentIcons.h"
 #include "StudioLibraryManager.h"
+#include "AlchemyBatch.h"
 #include <algorithm>
 #include <map>
 #include <optional>
@@ -277,6 +278,7 @@ InstrumentBrowser::InstrumentBrowser (KnownPluginList& source, PropertiesFile* p
     appearanceChanged();
     known.addChangeListener (this);
     soundfont::libraryChanges().addChangeListener(this);
+    alchemy::presetChanges().addChangeListener(this);
     rebuildCatalog();
 }
 
@@ -285,6 +287,7 @@ InstrumentBrowser::~InstrumentBrowser()
     if(libraryWindow)libraryWindow->exitModalState(0);
     known.removeChangeListener (this);
     soundfont::libraryChanges().removeChangeListener(this);
+    alchemy::presetChanges().removeChangeListener(this);
     for (auto* list : { &familyList, &typeList, &resultList })
         list->setModel (nullptr);
 }
@@ -427,6 +430,13 @@ void InstrumentBrowser::rebuildCatalog()
         entries.push_back ({ "studio-preset-" + sound.id, sound.name, "Synth Sounds",
                              synth::familyName (sound.family), "Obsidian | " + sound.category,
                              sound.summary, {}, true });
+    for(const auto& preset:obsidian::alchemyBatch::entries()){
+        Entry e;
+        e.key=preset.id;e.name=preset.name;e.family=preset.category;e.type="Obsidian";
+        e.vendor="Alchemy (Native) | "+preset.pack;e.source="Alchemy (Native)";
+        e.description=preset.pack+" / "+preset.relative+" | Native approximation; audition before use.";
+        e.preset=preset.file;e.available=true;entries.push_back(std::move(e));
+    }
     if (!nativeOnly)
     for(const auto& bank : soundfont::recentLibrary())
         for(const auto& p : bank)
@@ -887,7 +897,11 @@ void InstrumentBrowser::loadSelected (bool newTrack)
     const auto* entry = selected();
     if (entry == nullptr || ! entry->available) return;
     if (! newTrack && ! entry->effect && (! canCreate || targetRestriction.isNotEmpty())) return;
-    if (entry->preset != File() && entry->sfBank < 0)
+    if (entry->key.startsWith("alchemy-a9:"))
+    {
+        if (loadSynth) loadSynth("obsidian-file:"+entry->preset.getFullPathName(),newTrack);
+    }
+    else if (entry->preset != File() && entry->sfBank < 0)
     {
         if (loadImportedSampler) loadImportedSampler (entry->preset, newTrack);
     }

@@ -581,10 +581,12 @@ public:
             PopupMenu menu;
             menu.addItem(1,"Import Alchemy Library...");
             menu.addItem(2,"Audit ACP Folder...");
+            menu.addItem(3,"Convert / Resume ACP Folder...");
             menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&auditACP),[safe=SafePointer<Editor>(this)](int id){
                 if(!safe)return;
                 if(id==1)alchemy::showImporter();
                 if(id==2)safe->chooseAudit();
+                if(id==3)alchemy::showBatchImporter();
             });
         };load.onClick=[this]{chooseFile(false);};save.onClick=[this]{chooseFile(true);};
         audition.onClick=[this]{held=!held;plugin.preview(48,held?90:0);audition.setButtonText(held?"Release C3":"Audition C3");};

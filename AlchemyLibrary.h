@@ -5,6 +5,8 @@
 #include <map>
 #include <vector>
 
+namespace juce { class ChangeBroadcaster; }
+
 namespace studio::alchemy
 {
 inline constexpr auto appleRoot = "/Library/Application Support/Logic/Alchemy Samples";
@@ -45,4 +47,6 @@ struct Import
 struct Loop { int start = 0, end = 0; };
 Loop forwardLoop(const juce::StringPairArray&, int frames);
 void showImporter();
+void showBatchImporter();
+juce::ChangeBroadcaster& presetChanges();
 }

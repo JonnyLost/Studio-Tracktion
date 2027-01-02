@@ -34,6 +34,7 @@ on:
       - feature/studio-alchemy-a6
       - feature/studio-alchemy-a7
       - feature/studio-alchemy-a8
+      - feature/studio-alchemy-a9
       - feature/studio-exs1
       - feature/studio-exs2
       - feature/studio-exs3

@@ -3,6 +3,8 @@
 #include "../StudioSampler.h"
 #include <cstdlib>
 #include "../AlchemyA1.h"
+#include "../AlchemyBatch.h"
+#include <filesystem>
 #include "../InstrumentWorkspace.h"
 #include <cstdio>
 #include <thread>
@@ -243,6 +245,31 @@ int runObsidianIntegrationTest(){
      auto audit=alchemyA1::auditFolder(auditDir);
      if(audit.inspected!=2||audit.candidates!=1||audit.blocked!=1||!audit.report.contains("Blocked.acp"))return fail("A2 audit report");
      if(!alchemyA1::auditFolder(auditDir,1).limited)return fail("A2 audit limit");}
+
+    {
+        // Use a canonical temporary root on macOS (/var is an OS symlink).
+        const File base(String::fromUTF8(std::filesystem::canonical(dir.getFullPathName().toStdString()).c_str()));
+        const auto src=base.getChildFile("A9 inputs"),dest=base.getChildFile("A9 native");
+        const auto pack=src.getChildFile("Pack/Pads");
+        if(pack.createDirectory().failed()||!pack.getChildFile("Good.acp").replaceWithText(acp("Saw",1,.008,false,false))
+            ||!pack.getChildFile("Blocked.acp").replaceWithText(acp("Unknown",1,.008,false,false)))return fail("A9 fixtures");
+        alchemyBatch::Progress first;String report;
+        if(alchemyBatch::run(src,dest,first,report).failed()||first.converted!=1||first.blocked!=1)return fail("A9 batch counts: "+report);
+        const auto catalog=alchemyBatch::entries(dest);
+        if(catalog.size()!=1||catalog[0].pack!="Pack"||catalog[0].category!="Pads"||catalog[0].name!="Good")return fail("A9 catalog");
+        auto native=JSON::parse(catalog[0].file.loadFileAsString());
+        Plan plan;String warning;
+        if(parsePatch(native["preset"]["patch"],plan,warning).failed())return fail("A9 reopen");
+        alchemyBatch::Progress again;
+        if(alchemyBatch::run(src,dest,again,report).failed()||again.reused!=1||again.converted!=0||again.blocked!=1)return fail("A9 resume: "+report);
+        alchemyA1::put(native,"editedForTest",true);
+        if(!catalog[0].file.replaceWithText(JSON::toString(native)))return fail("A9 edit fixture");
+        alchemyBatch::Progress edited;
+        if(alchemyBatch::run(src,dest,edited,report).failed()||edited.conflicts!=1||edited.converted!=0
+            ||!bool(JSON::parse(catalog[0].file.loadFileAsString())["editedForTest"]))return fail("A9 preserve existing edit");
+        alchemyBatch::Progress stopped;stopped.stop=true;
+        if(alchemyBatch::run(src,dest,stopped,report).wasOk()||stopped.completed()!=0)return fail("A9 cancellation");
+    }
 
     te::Engine engine(std::make_unique<ObsidianProps>(dir),{},std::make_unique<ObsidianBehaviour>());
     registerPlugin(engine);synth::registerPlugin(engine);sampler::registerPlugin(engine);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <JuceHeader.h>
 #include "AlchemyLibrary.h"
+#include "AlchemyBatch.h"
 #include <thread>
 
 namespace studio::alchemy
@@ -99,6 +100,74 @@ public:
         r.removeFromBottom(16);log.setBounds(r);
     }
 };
+}
+
+namespace {
+class BatchPanel final : public Component, private Timer {
+    FilenameComponent source{"ACP folder",File("/Library/Application Support/Logic/Plug-In Settings/Alchemy"),true,true,false,"","","Choose a preset folder"};
+    TextButton convert{"Convert / Resume"},cancel{"Cancel"};
+    Label title,stage;
+    TextEditor log;
+    double fraction=0;
+    ProgressBar bar{fraction};
+    obsidian::alchemyBatch::Progress progress;
+    std::thread worker;
+    std::atomic<bool> done{false};
+    Result result=Result::ok();
+    String report;
+    void start(){
+        if(worker.joinable()||!source.getCurrentFile().isDirectory())return;
+        const auto folder=source.getCurrentFile();
+        source.setEnabled(false);convert.setEnabled(false);cancel.setEnabled(true);
+        progress.stop=false;progress.total=0;progress.converted=0;progress.reused=0;progress.blocked=0;progress.conflicts=0;
+        done=false;fraction=-1;log.clear();
+        worker=std::thread([this,folder]{
+            try{result=obsidian::alchemyBatch::run(folder,obsidian::alchemyBatch::destination(),progress,report);}
+            catch(const std::exception& e){result=Result::fail(String(e.what()));}
+            done=true;
+        });
+        startTimerHz(10);
+    }
+    void timerCallback() override {
+        const auto total=progress.total.load();
+        fraction=total?double(progress.completed())/double(total):-1;
+        stage.setText(String(progress.completed())+" / "+String(total)+"  |  Converted "+String(progress.converted.load())
+            +"  |  Reused "+String(progress.reused.load())+"  |  Blocked "+String(progress.blocked.load())
+            +"  |  Conflicts "+String(progress.conflicts.load()),dontSendNotification);
+        if(!done)return;
+        stopTimer();worker.join();
+        source.setEnabled(true);convert.setEnabled(true);cancel.setEnabled(false);
+        log.setText((result.failed()?result.getErrorMessage()+"\n\n":String())+report);
+        log.setCaretPosition(0);
+        presetChanges().sendChangeMessage();
+    }
+public:
+    BatchPanel(){
+        for(auto* c:std::initializer_list<Component*>{&source,&convert,&cancel,&title,&stage,&log,&bar})addAndMakeVisible(c);
+        title.setText("Select the ACP preset folder",dontSendNotification);
+        log.setMultiLine(true);log.setReadOnly(true);
+        log.setText("Converts compatible local ACP files as editable Obsidian presets. Original files are untouched. Recorded layers use the currently registered Alchemy sample library. Existing native presets are never overwritten. Reuse the same source folder to resume.\n\nDestination: "+obsidian::alchemyBatch::destination().getFullPathName()+"\n\nImported presets appear under Native Studio / Alchemy (Native).");
+        convert.onClick=[this]{start();};cancel.onClick=[this]{progress.stop=true;};cancel.setEnabled(false);
+        setSize(700,450);
+    }
+    ~BatchPanel() override{stopTimer();progress.stop=true;if(worker.joinable()){worker.join();presetChanges().sendChangeMessage();}}
+    void resized() override{
+        auto r=getLocalBounds().reduced(20);title.setBounds(r.removeFromTop(26));source.setBounds(r.removeFromTop(32));r.removeFromTop(12);
+        stage.setBounds(r.removeFromTop(28));bar.setBounds(r.removeFromTop(18));r.removeFromTop(12);
+        auto b=r.removeFromBottom(36);cancel.setBounds(b.removeFromLeft(90));convert.setBounds(b.removeFromRight(180));r.removeFromBottom(10);log.setBounds(r);
+    }
+};
+}
+ChangeBroadcaster& presetChanges(){static ChangeBroadcaster changes;return changes;}
+void showBatchImporter(){
+    static Component::SafePointer<DialogWindow> window;
+    if(window){window->toFront(true);return;}
+    DialogWindow::LaunchOptions options;
+    options.dialogTitle="Alchemy A9 - Convert Presets";
+    options.dialogBackgroundColour=Colour(0xff22252c);
+    options.content.setOwned(new BatchPanel());
+    options.useNativeTitleBar=true;options.resizable=false;
+    window=options.launchAsync();
 }
 
 void showImporter()
