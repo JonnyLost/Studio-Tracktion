@@ -35,6 +35,13 @@ bool compile (const Definition& d, Plan& result, std::string& error) {
     for(int i=0;i<(int)d.nodes.size();++i){
         const auto& n=d.nodes[i];
         if(!std::isfinite(n.gain)||n.gain<0||n.gain>1||!std::isfinite(n.pan)||std::abs(n.pan)>1||!std::isfinite(n.cutoff)||n.cutoff<20||n.cutoff>20000)return fail("Invalid module parameter");
+        const auto validStage=[](const FilterStage& f){return unsigned(f.model)<=unsigned(FilterModel::notch)
+            &&std::isfinite(f.cutoff)&&f.cutoff>=20&&f.cutoff<=20000
+            &&std::isfinite(f.resonance)&&f.resonance>=0&&f.resonance<=1
+            &&std::isfinite(f.drive)&&f.drive>=0&&f.drive<=1&&std::isfinite(f.wet)&&f.wet>=0&&f.wet<=1;};
+        if(!validStage(n.filter)||!validStage(n.secondFilter)||!std::isfinite(n.serialMix)||n.serialMix<0||n.serialMix>1
+            ||(n.kind!=Kind::filter&&(n.filter.model!=FilterModel::legacy||n.dualFilter))
+            ||(n.dualFilter&&(n.filter.model==FilterModel::legacy||n.secondFilter.model==FilterModel::legacy)))return fail("Invalid filter stage");
         if(!std::isfinite(n.motionGain)||std::abs(n.motionGain)>1||!std::isfinite(n.motionOctaves)||std::abs(n.motionOctaves)>4)return fail("Invalid Motion mapping");
         const auto& f=n.field;
         if(unsigned(f.shape)>unsigned(FieldShape::orbit)||(d.version==1&&f.shape!=FieldShape::legacy)||
@@ -98,9 +105,26 @@ Runtime::Runtime (const Plan& p, double sr) : plan(p), rate(sr) {
         good = good && sources[i]->valid();
     }
 }
+float Runtime::processStage(float x,float g,const FilterStage& f,FilterMemory& m) noexcept {
+    const float driven=x*(1+5*f.drive);
+    const float in=f.drive>0?driven/(1+f.drive*std::abs(driven)):x;
+    // Topology-preserving state variable filter (stable over the bounded cutoff/Q range).
+    const float k=2.f-1.85f*f.resonance;
+    const float a=1.f/(1+g*(g+k));
+    const float v1=a*(m.z1+g*(in-m.z2));
+    const float v2=m.z2+g*v1;
+    m.z1=2*v1-m.z1; m.z2=2*v2-m.z2;
+    if(std::abs(m.z1)<1e-20f)m.z1=0;
+    if(std::abs(m.z2)<1e-20f)m.z2=0;
+    const float hp=in-k*v1-v2;
+    float y=v2;
+    switch(f.model){case FilterModel::highpass:y=hp;break;case FilterModel::bandpass:y=v1;break;
+        case FilterModel::notch:y=hp+v2;break;default:break;}
+    return x+(y-x)*f.wet;
+}
 void Runtime::clear() noexcept {
     for(auto& s:sources) if(s) s->clearFixed();
-    filterState={}; fade=0; smoothedTrim=0; smoothedMacro=0;clock=0;resetControls=true;elapsedSamples=0;
+    filterState={}; stageMemory={}; fade=0; smoothedTrim=0; smoothedMacro=0;clock=0;resetControls=true;elapsedSamples=0;
 }
 void Runtime::midi(int s,int a,int b) noexcept {
     if(s<0x80 || s>=0xf0 || a<0 || a>127 || b<0 || b>127) return;
@@ -142,10 +166,12 @@ void Runtime::render(float* l,float* r,int frames,float trim,float macro,const P
     std::array<float,4> w{(1-x)*(1-y),x*(1-y),(1-x)*y,x*y};
     if(count==1)w={1,0,0,0};else if(count==2)w={1-x,x,0,0};else if(count==3)w={(1-x)*(1-y),x*(1-y),y,0};
     for(int j=0;j<count;++j)blend[slots[j]]=1-mix+mix*std::sqrt(w[j]);
+    const auto coefficient=[this](float hz){return std::tan(std::numbers::pi_v<float>*std::clamp(hz,20.0f,float(rate*.45))/float(rate));};
     int spanOffset=0;
     if(resetControls){
         for(int i:plan.order){const auto& node=settings.definition.nodes[i];gains[i]=node.enabled?node.gain:0;pans[i]=node.pan;
-            poles[i]=targetPoles[i]=std::exp(-2.0f*std::numbers::pi_v<float>*std::min(node.cutoff,float(rate*.45))/float(rate));}
+            poles[i]=targetPoles[i]=std::exp(-2.0f*std::numbers::pi_v<float>*std::min(node.cutoff,float(rate*.45))/float(rate));
+            firstG[i]=targetG[i]=coefficient(node.cutoff);secondG[i]=targetSecondG[i]=coefficient(node.secondFilter.cutoff);}
         resetControls=false;
     }
     while(frames>0){
@@ -189,6 +215,7 @@ void Runtime::render(float* l,float* r,int frames,float trim,float macro,const P
                         amount*field*f.tone+tension*f.tension+(intensity-.5f)*f.intensity;
                     const float cutoff=std::clamp(node.cutoff*std::exp2(node.motionOctaves*std::max(0.0f,smoothedMacro)+extra),20.0f,float(rate*.45));
                     targetPoles[i]=std::exp(-2.0f*std::numbers::pi_v<float>*cutoff/float(rate));
+                    if(node.filter.model!=FilterModel::legacy){targetG[i]=coefficient(cutoff);targetSecondG[i]=coefficient(node.secondFilter.cutoff);}
                 }
             }
         }
@@ -205,11 +232,22 @@ void Runtime::render(float* l,float* r,int frames,float trim,float macro,const P
                 motion+=(macro-motion)*smoothing;
                 const float target=node.enabled?std::clamp(node.gain*blend[i]*(1+node.motionGain*std::max(0.0f,motion))*(e.enabled?evolutionGains[i]:1),0.0f,1.0f):0;
                 gains[i]+=(target-gains[i])*smoothing;pans[i]+=((e.enabled?evolutionPans[i]:node.pan)-pans[i])*smoothing;
-                if(node.kind==Kind::filter)poles[i]+=(targetPoles[i]-poles[i])*smoothing;
+                if(node.kind==Kind::filter){
+                    if(node.filter.model==FilterModel::legacy)poles[i]+=(targetPoles[i]-poles[i])*smoothing;
+                    else {firstG[i]+=(targetG[i]-firstG[i])*smoothing;secondG[i]+=(targetSecondG[i]-secondG[i])*smoothing;}
+                }
                 const float gl=gains[i]*(1-std::max(0.0f,pans[i])),gr=gains[i]*(1+std::min(0.0f,pans[i]));
                 for(int c=0;c<2;++c){float v=buf[c][k];
-                    if(node.kind==Kind::filter){filterState[i][c]=(1-poles[i])*v+poles[i]*filterState[i][c];
-                        if(std::abs(filterState[i][c])<1e-20f)filterState[i][c]=0;v=filterState[i][c];}
+                    if(node.kind==Kind::filter){
+                        if(node.filter.model==FilterModel::legacy){filterState[i][c]=(1-poles[i])*v+poles[i]*filterState[i][c];
+                            if(std::abs(filterState[i][c])<1e-20f)filterState[i][c]=0;v=filterState[i][c];}
+                        else {const float a=processStage(v,firstG[i],node.filter,stageMemory[i][0][c]);
+                            if(node.dualFilter){const float mix=node.serialMix;
+                                const float b=processStage(v+(a-v)*mix,secondG[i],node.secondFilter,stageMemory[i][1][c]);
+                                v=b*mix+(a+b)*(.5f*(1-mix));}
+                            else v=a;
+                        }
+                    }
                     buf[c][k]=v*(c==0?gl:gr);
                 }
             }
