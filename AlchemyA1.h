@@ -24,7 +24,7 @@ inline var node(int id,String type,double gain,double pan,Array<var> inputs,doub
 // Text-only, intentionally limited compatibility reader: no file references are opened.
 inline Result translate(const String& text,String name,var& prepared,String& report){
     prepared=var();report.clear();
-    if(text.getNumBytesAsUTF8()>2*1024*1024)return Result::fail("Alchemy document exceeds A2 size limit.");
+    if(text.getNumBytesAsUTF8()>2*1024*1024)return Result::fail("Alchemy document exceeds A3 size limit.");
     struct Source{Section values;std::vector<Section> zones;};
     Section header,master,filters;std::vector<Source> sources;std::vector<Section> envelopes;
     Section* current=nullptr;Source* source=nullptr;
@@ -51,10 +51,10 @@ inline Result translate(const String& text,String name,var& prepared,String& rep
             }
             current->emplace(key,t.fromFirstOccurrenceOf("=",false,false).trim());
         }
-        if(num(header,"Version",166,166)!=166||sources.size()!=4||envelopes.empty())throw std::runtime_error("A2 requires a version 166 preset with four source records and an amplitude envelope");
+        if(num(header,"Version",166,166)!=166||sources.size()!=4||envelopes.empty())throw std::runtime_error("A3 requires a version 166 preset with four source records and an amplitude envelope");
         const auto& env=envelopes.front();
         if(flag(env,"AhdSync"))throw std::runtime_error("Synced envelope is not supported");
-        auto time=[&](const String& k){return jlimit(.001,10.,.001*std::pow(100000.,num(env,k,0,1)));};
+        auto time=[&](const String& k){return jlimit(.001,10.,.001*std::pow(100000.,jlimit(0.,1.,num(env,k,-.0001,1.0001))));};
         const double attack=time("AhdAttck"),decay=time("AhdDecay"),release=time("AhdRelse"),sustain=num(env,"AhdSustn",0,1);
         int active=0;for(const auto& s:sources)if(flag(s.values,"SOn"))++active;
         if(!active)throw std::runtime_error("No active sources");
@@ -62,18 +62,25 @@ inline Result translate(const String& text,String name,var& prepared,String& rep
         // Observed coarse increments are consistent with a 96-semitone span;
         // the fine span is an estimate until calibrated with controlled presets.
         const double masterTune=(num(master,"TuneCrs",0,1)-.5)*96+(num(master,"TuneFine",0,1)-.5)*2;
-        const bool masterFilter=flag(filters,"F1On");
-        if(flag(filters,"F2On"))throw std::runtime_error("Second master filter not supported");
-        const double masterCut=masterFilter?20*std::pow(1000.,num(filters,"F1Cut",0,1)):20000;
-        const double masterRes=masterFilter?num(filters,"F1Res",0,1):0;
-        const double masterDrive=masterFilter?num(filters,"F1Drive",0,1):0;
-        if(masterFilter&&num(filters,"F1Type",0,999)!=0)throw std::runtime_error("Unknown master filter model");
-        // Existing graph low-pass has no resonance. Use the native voice filter
-        // for a resonant master approximation, only when no source filter conflicts.
-        const bool voiceMaster=masterFilter&&(masterRes>0||masterDrive>0);
+        const bool masterFilter=flag(filters,"F1On"), masterSecond=flag(filters,"F2On");
+        auto stage=[&](const String& prefix){
+            const double type=num(filters,prefix+"Type",0,999);
+            // Only ID 0 has been observed in the controlled low-pass fixture.
+            // Never silently equate other proprietary model IDs to a response.
+            if(type!=0)throw std::runtime_error(("Unknown master filter model "+prefix+" ID "+String(type)).toStdString());
+            auto f=object();put(f,"model",1);
+            put(f,"cutoff",20*std::pow(1000.,num(filters,prefix+"Cut",0,1)));
+            put(f,"resonance",num(filters,prefix+"Res",0,1));
+            put(f,"drive",num(filters,prefix+"Drive",0,1));
+            put(f,"wet",num(filters,prefix+"FxMix",0,1,1));
+            return f;
+        };
+        const var first=masterFilter?stage("F1"):var();
+        const var second=masterSecond?stage("F2"):var();
+        const double routing=masterFilter&&masterSecond?num(filters,"FSerMix",0,1):1.;
         const int voices=jmin(requested,8,16/active);
         Array<var> nodes,inputs;
-        report="A2 native analog translation (approximation)\n";
+        report="A3 native analog translation (approximation)\n";
         for(int i=0;i<int(sources.size());++i){
             const auto& s=sources[size_t(i)].values;if(!flag(s,"SOn"))continue;
             const String label="Source "+String::charToString(juce_wchar('A'+i));
@@ -98,11 +105,11 @@ inline Result translate(const String& text,String name,var& prepared,String& rep
             if(noise&&(field(s,"SNsShpe")!="Alchemy/Libraries/WaveNoise/White.wav"||num(s,"SNsHp",0,1)!=0||num(s,"SNsLp",0,1)!=1))
                 throw std::runtime_error((label+": unsupported noise waveform/filter").toStdString());
             const bool sourceFilter=flag(s,"SF1On");
-            if(sourceFilter&&(voiceMaster||num(s,"SF1Type",0,999)!=0))
+            if(sourceFilter&&num(s,"SF1Type",0,999)!=0)
                 throw std::runtime_error((label+": unsupported source filter topology/model").toStdString());
-            const double cut=sourceFilter?20*std::pow(1000.,num(s,"SF1Cut",0,1)):voiceMaster?masterCut:20000;
-            const double res=sourceFilter?num(s,"SF1Res",0,1):voiceMaster?masterRes:0;
-            const double drive=sourceFilter?num(s,"SF1Drv",0,1):voiceMaster?masterDrive:0;
+            const double cut=sourceFilter?20*std::pow(1000.,num(s,"SF1Cut",0,1)):20000;
+            const double res=sourceFilter?num(s,"SF1Res",0,1):0;
+            const double drive=sourceFilter?num(s,"SF1Drv",0,1):0;
             const double detune=unison?.03+.47*num(s,"SVAUnis",0,1,.5):0;
             const double vaLevel=va?num(s,"SVAVol",0,1):0;
             const double noiseLevel=noise?num(s,"SNsVol",0,1):0;
@@ -121,44 +128,63 @@ inline Result translate(const String& text,String name,var& prepared,String& rep
             report<<label<<": "<<soundName<<" · "<<String(voices)<<" voices";
             if(tuneSecond)report<<" · estimated tune "<<String(tune,2)<<" st";
             if(unison)report<<" · two-oscillator unison approximation";
-            if(sourceFilter||voiceMaster)report<<" · native voice LP "<<String(cut,0)<<" Hz, res "<<String(res,2)<<", drive "<<String(drive,2);
+            if(sourceFilter)report<<" · native voice LP "<<String(cut,0)<<" Hz, res "<<String(res,2)<<", drive "<<String(drive,2);
             report<<"\n";
         }
         nodes.add(node(5,"mixer",1.0/active,0,inputs));int previous=5;
-        if(masterFilter&&!voiceMaster){
-            nodes.add(node(6,"filter",1,0,Array<var>{var(5)},masterCut));previous=6;
-            report<<"Approximate low-pass cutoff: "<<String(masterCut,0)<<" Hz\n";
+        if(masterFilter||masterSecond){
+            const var primary=masterFilter?first:second;
+            auto f=node(6,"filter",1,0,Array<var>{var(5)},double(primary["cutoff"]));
+            put(f,"filterStage",primary);
+            if(masterFilter&&masterSecond){put(f,"secondFilter",second);put(f,"serialMix",routing);}
+            nodes.add(f);previous=6;
+            report<<"Native post-mix low-pass: "<<String(double(primary["cutoff"]),0)<<" Hz, resonance "<<String(double(primary["resonance"]),2)<<"\n";
+            if(masterFilter&&masterSecond)report<<"Second low-pass: "<<String(double(second["cutoff"]),0)<<" Hz; estimated serial/parallel blend "<<String(routing,2)<<"\n";
         }
-        if(voiceMaster)report<<"Master resonance/drive approximated per voice, not post-mix.\n";
         nodes.add(node(7,"output",num(master,"Volume",0,1)*num(master,"Amp",0,1),2*num(master,"Pan",0,1)-1,Array<var>{var(previous)}));
         auto graph=object();put(graph,"version",1);put(graph,"nodes",var(nodes));
         auto preset=object();put(preset,"id",Uuid().toDashedString());put(preset,"name",name.substring(0,80));put(preset,"patch",graph);
         auto root=object();put(root,"format","studio.obsidian.preset");put(root,"version",1);put(root,"preset",preset);put(root,"factoryID","");put(root,"dirty",true);put(root,"userPreset",true);
         report<<"ADSR (estimated seconds): "<<String(attack,3)<<" / "<<String(decay,3)<<" / "<<String(sustain,2)<<" / "<<String(release,3)<<"\n";
-        report<<"Not transferred: modulation routes, performance pads, effects, arpeggiator, envelope hold/curves, exact phase/unison count, oscillator sync, and source routing. Gain, velocity response, tuning, filter/drive and envelope scaling are approximate. Drive uses existing native saturation, not an Alchemy filter model. No Apple samples are read or copied. This is not an exact sound match.";
+        report<<"Not transferred: modulation routes, performance pads, effects, arpeggiator, envelope hold/curves, exact phase/unison count, oscillator sync, and source routing. Gain, velocity response, tuning, filter/drive and envelope scaling are approximate. Filter response, dry/wet and serial/parallel interpretation are native approximations, not calibrated Alchemy models. Source routing remains approximate. No Apple samples are read or copied. This is not an exact sound match.";
         put(root,"alchemyReport",report);
         Plan plan;String warning;if(auto r=parsePatch(graph,plan,warning);r.failed())return r;
         prepared=root;return Result::ok();
-    }catch(const std::exception& e){return Result::fail("Alchemy A2: "+String(e.what()));}
+    }catch(const std::exception& e){return Result::fail("Alchemy A3: "+String(e.what()));}
 }
 struct AuditResult { int inspected=0, candidates=0, blocked=0; bool limited=false; String report; };
 inline AuditResult auditFolder(const File& folder,int limit=2048){
-    AuditResult out;String rows;std::map<String,int> reasons;
+    AuditResult out;String rows;std::map<String,int> reasons,models;
     if(!folder.isDirectory()){out.report="Not a directory.";return out;}
     for(const auto& entry:RangedDirectoryIterator(folder,true,"*.acp",File::findFiles,File::FollowSymlinks::no)){
         if(out.inspected>=limit){out.limited=true;break;}
         const auto file=entry.getFile();++out.inspected;
         var prepared;String report;
-        auto r=file.getSize()>2*1024*1024?Result::fail("Preset exceeds size limit"):translate(file.loadFileAsString(),file.getFileNameWithoutExtension(),prepared,report);
+        const bool small=file.getSize()<=2*1024*1024;
+        const auto raw=small?file.loadFileAsString():String();
+        Section f;bool inFilters=false;
+        for(const auto& line:StringArray::fromLines(raw)){
+            const auto t=line.trim();
+            if(t.startsWithChar('<')){inFilters=t=="<filters>";continue;}
+            if(inFilters&&line.isNotEmpty()&&line[0]!=' '&&line[0]!='\t'&&t.containsChar('=')){
+                const auto k=t.upToFirstOccurrenceOf("=",false,false).trim();
+                if(k=="F1On"||k=="F2On"||k=="F1Type"||k=="F2Type")f[k]=t.fromFirstOccurrenceOf("=",false,false).trim();
+            }
+        }
+        for(const auto& prefix:{String("F1"),String("F2")})
+            if(field(f,prefix+"On")=="1")++models[prefix+" ID "+field(f,prefix+"Type").upToFirstOccurrenceOf(" ",false,false)];
+        auto r=small?translate(raw,file.getFileNameWithoutExtension(),prepared,report):Result::fail("Preset exceeds size limit");
         rows<<file.getRelativePathFrom(folder).replaceCharacters("\r\n\t","   ")<<"\t";
         if(r.wasOk()){++out.candidates;rows<<"REVIEWABLE (approximate)\n";}
         else{++out.blocked;const auto reason=r.getErrorMessage().replaceCharacters("\r\n\t","   ");++reasons[reason];rows<<"BLOCKED\t"<<reason<<"\n";}
     }
-    out.report="Studio Alchemy A2 compatibility audit\nRead-only: no samples, presets or project files modified.\n";
+    out.report="Studio Alchemy A3 compatibility audit\nRead-only: no samples, presets or project files modified.\n";
     out.report<<"Inspected: "<<String(out.inspected)<<"\nReviewable native analog: "<<String(out.candidates)<<"\nBlocked: "<<String(out.blocked)<<"\n";
     if(out.limited)out.report<<"Scan stopped at safety limit.\n";
     out.report<<"Reviewable means graph validation only; not sound equivalence. First blocker per preset:\n";
     for(const auto& reason:reasons)out.report<<String(reason.second)<<" — "<<reason.first<<"\n";
+    out.report<<"\nActive master filter inventory (including blocked presets):\n";
+    for(const auto& model:models)out.report<<String(model.second)<<" — "<<model.first<<"\n";
     out.report<<"\nPreset\tStatus\tFirst blocker\n"<<rows;
     return out;
 }
