@@ -16,6 +16,11 @@ struct FieldMapping {
 };
 // Pure bounded field; exposed for deterministic DSP tests. Phase is in cycles.
 float evaluateField(FieldShape, double cycles) noexcept;
+enum class FilterModel { legacy, lowpass, highpass, bandpass, notch };
+struct FilterStage {
+    FilterModel model=FilterModel::legacy;
+    float cutoff=1800, resonance=0, drive=0, wet=1;
+};
 struct Node {
     int id = 0;
     Kind kind = Kind::mixer;
@@ -25,6 +30,9 @@ struct Node {
     float motionGain = 0, motionOctaves = 0; // Optional Z1 performance mappings; zero preserves old patches.
     bool enabled = true;
     FieldMapping field;
+    FilterStage filter, secondFilter;
+    bool dualFilter=false;
+    float serialMix=1; // 0 parallel, 1 serial; intermediate blends are continuous.
 };
 // Version 1 graphs retain the original signal path. Version 2 opts in to a
 // bounded, deterministic modulation field, not an additional synthesis engine.
@@ -72,6 +80,10 @@ private:
     std::array<std::unique_ptr<synth::Engine>, maxNodes> sources;
     std::array<std::array<std::array<float, quantum>, 2>, maxNodes> scratch {};
     std::array<std::array<float, 2>, maxNodes> filterState {};
+    struct FilterMemory { float z1=0,z2=0; };
+    std::array<std::array<std::array<FilterMemory,2>,2>,maxNodes> stageMemory{};
+    std::array<float,maxNodes> firstG{},secondG{},targetG{},targetSecondG{};
+    static float processStage(float, float, const FilterStage&, FilterMemory&) noexcept;
     float fade = 0, smoothedTrim = 0;
     std::array<float,maxNodes> gains{}, pans{}, cutoffs{};
     float smoothing=0, smoothedMacro=0;
