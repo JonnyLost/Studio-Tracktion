@@ -54,11 +54,35 @@ int runObsidianIntegrationTest(){
             if(i==0&&(std::abs(v[5]-12)>1e-4||v[2]!=0||v[3]<=0))return fail("A2 tuning");
             if(i==1&&(v[2]<=0||v[3]<=0||v[5]<=0))return fail("A2 unison");
             if(i==2&&v[4]<=0)return fail("A2 noise");
-            if(i==3&&(v[7]<.39f||v[19]<=.65f))return fail("A2 resonance/drive");
+            if(i==3&&(p.definition.nodes[2].filter.resonance<.39f||p.definition.nodes[2].filter.drive<.19f))return fail("A3 post-mix resonance/drive");
             Runtime rt(p,48000);if(!rt.valid())return fail("A2 native runtime");rt.midi(0x90,60,100);
             float peak=0;for(int b=0;b<100;++b){float l[256]{},rr[256]{};rt.render(l,rr,256);for(float x:l){if(!std::isfinite(x))return fail("A2 nonfinite");peak=jmax(peak,std::abs(x));}}
             if(peak<1e-5f)return fail("A2 silent");
         }
+    }
+    // A3: dual master stages, serial/parallel routing, strict unknown-model rejection.
+    {
+        const auto base=acp("Saw",.65,.008,false,false);
+        const auto dual=base.replace("F2On = 0","F2On = 1\nF2Type = 0\nF2Cut = .58\nF2Res = .5\nF2Drive = .2\nF2FxMix = .8\nFSerMix = .25");
+        var root;String report;
+        if(auto r=alchemyA1::translate(dual,"A3 dual",root,report);r.failed())return fail(r.getErrorMessage());
+        Plan p;String warning;
+        if(parsePatch(root["preset"]["patch"],p,warning).failed())return fail("A3 graph");
+        const auto& f=p.definition.nodes[2];
+        if(!f.dualFilter||f.filter.model!=FilterModel::lowpass||f.secondFilter.model!=FilterModel::lowpass
+            ||std::abs(f.serialMix-.25f)>1e-5f||f.secondFilter.resonance<.49f)return fail("A3 filter metadata");
+        auto render=[&](Plan plan){Runtime rt(plan,48000);rt.midi(0x90,60,100);double energy=0;
+            for(int b=0;b<80;++b){float l[256]{},r[256]{};rt.render(l,r,256);for(float x:l){if(!std::isfinite(x))return -1.;energy+=x*x;}}return energy;};
+        auto serial=p;serial.definition.nodes[2].serialMix=1;
+        auto parallel=p;parallel.definition.nodes[2].serialMix=0;
+        const auto a=render(serial),b=render(parallel);
+        if(a<=0||b<=0||std::abs(a-b)<1e-6)return fail("A3 distinct routing");
+        for(auto model:{FilterModel::highpass,FilterModel::bandpass,FilterModel::notch}){
+            auto other=p;other.definition.nodes[2].filter.model=model;
+            if(render(other)<=0)return fail("A3 native filter model");
+        }
+        if(alchemyA1::translate(dual.replace("F2Type = 0","F2Type = 31"),"Unknown model",root,report).wasOk()||!root.isVoid())return fail("A3 unknown filter was accepted");
+        if(alchemyA1::translate(dual.replace("AhdDecay = .5","AhdDecay = -0.0001"),"Rounding",root,report).failed())return fail("A3 rounded envelope");
     }
     if(factoryPresetCount()!=22)return fail("Expected two legacy and twenty Z2 factory recipes");
     std::array<int,5> sourceHistogram{};std::array<bool,7> usedShapes{};
