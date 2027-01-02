@@ -83,6 +83,24 @@ void sa_destroy(SASynth *synth);
 int32_t sa_configure_source_stopped(SASynth *synth, float semitones, float noiseHP, float noiseLP);
 int32_t sa_configure_noise_color_stopped(SASynth *synth, int32_t color);
 
+/* Optional original wave spectra. Preparation builds octave-limited tables.
+   Zero initialization selects the unchanged legacy voice. */
+typedef struct SACharacter {
+    float sync, phase, hold;
+    int32_t fixedKey, tempoSync;
+    float wave[16], additive[16], additiveGain, spread;
+} SACharacter;
+int32_t sa_configure_character_stopped(SASynth*, const SACharacter*);
+/* Borrowed immutable mono PCM. The owner must outlive the voice engine. */
+typedef struct SAZone {
+    const float* samples;
+    int32_t frames, loopStart, loopEnd, root, loKey, hiKey, loVel, hiVel;
+    double rate, tune;
+    float gain, grainSeconds;
+} SAZone;
+int32_t sa_configure_zones_stopped(SASynth*, const SAZone*, int32_t count);
+void sa_render_tempo(SASynth*, float*, float*, int32_t frames, double bpm);
+
 int32_t sa_set_parameter(SASynth *synth, int32_t parameter, float value);
 float sa_get_parameter(const SASynth *synth, int32_t parameter);
 

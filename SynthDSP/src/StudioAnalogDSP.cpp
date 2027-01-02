@@ -21,7 +21,49 @@ float clampf(float x, float lo, float hi) noexcept {
     return std::max(lo, std::min(hi, x));
 }
 
+// Single-cycle sine sums with successively fewer partials at high pitches.
+// All trigonometry for these tables occurs at patch preparation.
+struct Spectrum {
+    static constexpr int size=512;
+    std::array<std::array<float,size+1>,5> tables{};
+    bool active=false;
+    void prepare(const float* gains) noexcept {
+        float sum=0;
+        for(int j=0;j<16;++j)sum+=std::abs(gains[j]);
+        active=sum>0;
+        if(!active)return;
+        for(int level=0;level<5;++level){
+            auto& table=tables[level];
+            for(int i=0;i<size;++i){
+                double sample=0;
+                for(int j=0;j<(16>>level);++j)
+                    if(gains[j]!=0)sample+=gains[j]*std::sin((j+1)*2*kPi*i/size);
+                table[i]=float(sample/std::max(1.f,sum));
+            }
+            table[size]=table[0];
+        }
+    }
+    float read(double phase,double step) const noexcept {
+        int level=0;
+        while(level<4 && (16>>level)*step>.49)++level;
+        const auto& t=tables[level];
+        const double pos=phase*size;
+        const int i=std::min(int(pos),size-1);
+        return t[i]+float(pos-i)*(t[i+1]-t[i]);
+    }
+};
+struct VoiceConfig {
+    Spectrum wave, additive;
+    std::array<SAZone,32> zones{};
+    int zoneCount=0;
+    double syncRatio=1, initialPhase=0, spreadRatio=1;
+    float hold=0, additiveGain=0;
+    bool fixedKey=false, tempoSync=false;
+};
+
 struct Parameters {
+    const VoiceConfig* config=nullptr;
+    double envelopeRate=0;
     std::array<float, SA_PARAMETER_COUNT> values{};
     double osc2Ratio = 1.0, sourceRatio = 1.0;
     float noiseHPCoeff=0, noiseLPCoeff=0;
@@ -159,11 +201,15 @@ double polyBlep(double t, double dt) noexcept {
 
 struct Oscillator {
     double phase = 0.0;
-    float next(double frequency, int waveform, double width, double sr) noexcept {
+    double master=0;
+    float next(double frequency, int waveform, double width, double sr,const VoiceConfig& config) noexcept {
+        const double masterStep=std::min(frequency/sr,.49);
+        frequency*=config.syncRatio;
         const double dt = std::min(std::max(frequency / sr, 0.0), 0.49);
         const double t = phase;
         double out = 0.0;
-        switch (waveform) {
+        if(config.wave.active)out=config.wave.read(t,dt);
+        else switch (waveform) {
             case SA_WAVE_SINE:
                 out = std::sin(2.0*kPi*t); break;
             case SA_WAVE_TRIANGLE:
@@ -179,15 +225,25 @@ struct Oscillator {
         }
         phase += dt;
         if (phase >= 1.0) phase -= 1.0;
+        if(config.syncRatio>1){
+            // Reset the slave at each master wrap, carrying the fractional offset.
+            master+=masterStep;
+            if(master>=1){
+                master-=1;
+                phase=config.initialPhase+master*dt/masterStep;
+                phase-=std::floor(phase);
+            }
+        }
         return static_cast<float>(out);
     }
 };
 
 struct Envelope {
-    enum class Stage : uint8_t { idle, attack, decay, sustain, release };
+    enum class Stage : uint8_t { idle, attack, hold, decay, sustain, release };
     Stage stage = Stage::idle;
     float value = 0.f;
     float releaseStart = 0.f;
+    double remaining=0;
 
     void trigger() noexcept { stage = Stage::attack; value = 0.f; }
     void noteOff() noexcept {
@@ -196,12 +252,16 @@ struct Envelope {
             stage = Stage::release;
         }
     }
-    float next(double sampleRate, float a, float d, float s, float r) noexcept {
+    float next(double sampleRate, float a, float d, float s, float r, float hold=0) noexcept {
         switch (stage) {
             case Stage::idle: return 0.f;
             case Stage::attack:
                 value += 1.f / static_cast<float>(std::max(1.0, double(a)*sampleRate));
-                if (value >= 1.f) { value = 1.f; stage = Stage::decay; }
+                if (value >= 1.f) { value = 1.f; remaining=hold;stage = hold>0?Stage::hold:Stage::decay; }
+                break;
+            case Stage::hold:
+                remaining-=1/sampleRate;
+                if(remaining<=0)stage=Stage::decay;
                 break;
             case Stage::decay:
                 value -= (1.f-s) / static_cast<float>(std::max(1.0, double(d)*sampleRate));
@@ -239,7 +299,56 @@ struct StateVariableFilter {
     }
 };
 
+// Fixed two-grain overlap-add or forward sample playback. Only the selected
+// zone is touched in render. Indexing is bounded even for extreme tunings.
+struct SampleCursor {
+    const SAZone* zone=nullptr;
+    double position=0, ratio=0, grainPhase=0, origin[2]{};
+    void start(const VoiceConfig& config,int key,int velocity,double sr) noexcept {
+        *this={};
+        for(int i=0;i<config.zoneCount;++i){
+            const auto& z=config.zones[i];
+            if(key<z.loKey||key>z.hiKey||velocity<z.loVel||velocity>z.hiVel)continue;
+            zone=&z;
+            ratio=z.rate/sr*std::exp2((z.tune+(config.fixedKey?0:key-z.root))/12.);
+            break;
+        }
+    }
+    float next(double pitch,double sr) noexcept {
+        const auto& z=*zone;
+        auto wrap=[&](double x){
+            if(z.loopEnd&&x>=z.loopEnd)return z.loopStart+std::fmod(x-z.loopStart,double(z.loopEnd-z.loopStart));
+            return x;
+        };
+        auto read=[&](double x){
+            x=wrap(x);
+            if(x>=z.frames)return 0.f;
+            const int i=int(x),j=i+1==z.loopEnd?z.loopStart:std::min(i+1,z.frames-1);
+            const float a=z.samples[i];
+            return a+float(x-i)*(z.samples[j]-a);
+        };
+        float y=0;
+        if(z.grainSeconds>0){
+            const double length=sr*z.grainSeconds;
+            const double step=length*ratio*pitch;
+            const double other=grainPhase<.5?grainPhase+.5:grainPhase-.5;
+            const float w=float(1-std::abs(2*grainPhase-1));
+            y=w*read(origin[0]+step*grainPhase)+(1-w)*read(origin[1]+step*other);
+            position=wrap(position+z.rate/sr);
+            const double prev=grainPhase;
+            grainPhase+=1/length;
+            if(prev<.5&&grainPhase>=.5)origin[1]=position;
+            if(grainPhase>=1){grainPhase-=1;origin[0]=position;}
+        }else{
+            y=read(position);
+            position=wrap(position+ratio*pitch);
+        }
+        return y*z.gain;
+    }
+};
+
 struct Voice {
+    SampleCursor cursor;
     bool active = false;
     bool held = false;
     uint8_t channel = 0;
@@ -250,6 +359,8 @@ struct Voice {
     uint32_t noise = 0x9e3779b9u;
     double lfoPhase = 0.0;
     Oscillator osc1, osc2;
+    double additivePhase=0,spreadPhase=0,texturePhase=0;
+    float low=0,mid=0,crackle=0;
     StateVariableFilter filter;
     float noiseHPState=0,noiseLPState=0,brown=0;
     std::array<float,5> pink{};
@@ -263,7 +374,8 @@ struct Voice {
         velocity = static_cast<float>(v)/127.f;
         baseFrequency = 440.0*std::pow(2.0, (static_cast<int>(n)-69)/12.0);
         age = counter;
-        osc1.phase = osc2.phase = lfoPhase = 0.0;
+        osc1={};osc2={};lfoPhase=additivePhase=spreadPhase=texturePhase=0;
+        low=mid=crackle=0;
         filter = {};
         noiseHPState=noiseLPState=brown=0;pink={};
         ampEnvelope.trigger();
@@ -290,7 +402,7 @@ struct Voice {
         const bool vibrato = p[SA_PARAM_MOD_TARGET] == 0.f && wheelAmount > 0.f;
         const double vibratoRatio = vibrato
             ? std::exp2(2.0 * wheelAmount * lfo / 12.0) : 1.0;
-        const double frequency = baseFrequency * bendRatio * vibratoRatio * p.sourceRatio;
+        const double frequency = (p.config->fixedKey?261.625565:baseFrequency) * bendRatio * vibratoRatio * p.sourceRatio;
         auto input = [&](int node, int port) noexcept -> float {
             const Input& jack = graph.inputs[node][port];
             return jack.source < 0 ? 0.f : sample[static_cast<size_t>(jack.source)]*jack.gain;
@@ -299,12 +411,12 @@ struct Voice {
             switch (id) {
                 case SA_NODE_OSC1:
                     sample[id] = osc1.next(frequency, static_cast<int>(p[SA_PARAM_OSC1_WAVE]),
-                                           p[SA_PARAM_PULSE_WIDTH], sr)*p[SA_PARAM_OSC1_LEVEL];
+                                           p[SA_PARAM_PULSE_WIDTH], sr,*p.config)*p[SA_PARAM_OSC1_LEVEL];
                     break;
                 case SA_NODE_OSC2:
                     sample[id] = osc2.next(frequency*p.osc2Ratio,
                                            static_cast<int>(p[SA_PARAM_OSC2_WAVE]),
-                                           p[SA_PARAM_PULSE_WIDTH], sr)*p[SA_PARAM_OSC2_LEVEL];
+                                           p[SA_PARAM_PULSE_WIDTH], sr,*p.config)*p[SA_PARAM_OSC2_LEVEL];
                     break;
                 case SA_NODE_NOISE: {
                     noise ^= noise << 13; noise ^= noise >> 17; noise ^= noise << 5;
@@ -319,6 +431,26 @@ struct Voice {
                     } else if(p.noiseColor==2) {
                         brown=.995f*brown+.07f*n;n=clampf(brown,-1.f,1.f);
                     }
+                    if(p.noiseColor>=3){
+                        // Filtered noise, periodic swells and sparse stochastic impulses.
+                        struct Texture {float lowHz, highHz, rate, pulse, ticks, decay;};
+                        constexpr Texture colors[]{
+                            {65,1500,1,.18f,0,0}, {800,7800,3,.35f,120,.86f},
+                            {55,430,23,.55f,0,0}, {90,900,.7f,.3f,24,.92f},
+                            {2800,14000,5,.2f,0,0}, {330,1900,2,.7f,6,.99f},
+                            {25,740,.14f,.96f,0,0}, {480,3700,8,.25f,2,.35f},
+                            {1100,5400,4,.5f,65,.68f}, {130,5800,.55f,.1f,12,.55f}
+                        };
+                        const auto& c=colors[p.noiseColor-3];
+                        low+=float(c.lowHz/(c.lowHz+sr/(2*kPi)))*(n-low);
+                        mid+=float(c.highHz/(c.highHz+sr/(2*kPi)))*(n-mid);
+                        texturePhase+=c.rate/sr;
+                        if(texturePhase>=1)texturePhase-=1;
+                        crackle*=c.decay;
+                        if((noise&65535u)<c.ticks*65536/sr)crackle=n;
+                        const float swell=1-c.pulse*float(std::abs(2*texturePhase-1));
+                        n=clampf((mid-low)*swell*(p.noiseColor==12?.15f:1.f)+crackle,-1,1);
+                    }
                     if(p.noiseHPCoeff>0) {
                         noiseHPState+=p.noiseHPCoeff*(n-noiseHPState);n-=noiseHPState;
                     }
@@ -330,6 +462,18 @@ struct Voice {
                 }
                 case SA_NODE_MIXER:
                     sample[id] = input(id, 0) + input(id, 1) + input(id, 2);
+                    if(cursor.zone)sample[id]+=cursor.next(bendRatio*vibratoRatio*p.sourceRatio,sr);
+                    if(p.config->additive.active){
+                        auto tone=[&](double& phase,double hz){
+                            const double step=std::min(.49,hz/sr);
+                            const float value=p.config->additive.read(phase,step);
+                            phase+=step;if(phase>=1)phase-=1;
+                            return value;
+                        };
+                        float a=tone(additivePhase,frequency);
+                        if(p.config->spreadRatio!=1)a=.5f*(a+tone(spreadPhase,frequency*p.config->spreadRatio));
+                        sample[id]+=a*p.config->additiveGain;
+                    }
                     break;
                 case SA_NODE_FILTER_ENV:
                     sample[id] = filterEnvelope.next(sr, p[SA_PARAM_FILTER_ATTACK],
@@ -352,9 +496,9 @@ struct Voice {
                     break;
                 }
                 case SA_NODE_AMP_ENV:
-                    sample[id] = ampEnvelope.next(sr, p[SA_PARAM_AMP_ATTACK],
+                    sample[id] = ampEnvelope.next(p.envelopeRate, p[SA_PARAM_AMP_ATTACK],
                         p[SA_PARAM_AMP_DECAY], p[SA_PARAM_AMP_SUSTAIN],
-                        p[SA_PARAM_AMP_RELEASE]);
+                        p[SA_PARAM_AMP_RELEASE],p.config->hold);
                     break;
                 case SA_NODE_VCA:
                     sample[id] = input(id, 0)*clampf(input(id, 1), 0.f, 1.f);
@@ -413,6 +557,7 @@ struct SASynth {
     double sourceRatio=1;
     float noiseHPCoeff=0,noiseLPCoeff=0;
     int noiseColor=0;
+    VoiceConfig config;
     // Three preallocated immutable graph slots: one consumed by the render
     // block, one pending publication, one free for the control thread.
     // The control thread never edits current or pending; the audio thread
@@ -526,6 +671,8 @@ struct SASynth {
                 if (voices[i].age < candidate->age) candidate = &voices[i];
         }
         candidate->trigger(e.note, e.value, ch, ++counter);
+        candidate->cursor.start(config,e.note,e.value,sampleRate);
+        candidate->osc1.phase=candidate->osc2.phase=config.initialPhase;
     }
 
 };
@@ -554,8 +701,39 @@ int32_t sa_configure_source_stopped(SASynth *synth,float semitones,float noiseHP
 }
 
 int32_t sa_configure_noise_color_stopped(SASynth *synth,int32_t color) {
-    if(!synth||color<0||color>2)return 0;
+    if(!synth||color<0||color>12)return 0;
     synth->noiseColor=color;return 1;
+}
+int32_t sa_configure_zones_stopped(SASynth* synth,const SAZone* zones,int32_t count) {
+    if(!synth||!zones||count<1||count>32)return 0;
+    for(int i=0;i<count;++i){
+        const auto& z=zones[i];
+        if(!z.samples||z.frames<2||z.frames>2000000||z.root<0||z.root>127
+           ||z.loKey<0||z.hiKey>127||z.loKey>z.hiKey||z.loVel<0||z.hiVel>127||z.loVel>z.hiVel
+           ||z.loopStart<0||z.loopEnd<0||z.loopEnd>z.frames||(z.loopEnd&&z.loopStart>=z.loopEnd)
+           ||!std::isfinite(z.rate)||z.rate<8000||z.rate>384000||!std::isfinite(z.tune)||std::abs(z.tune)>49
+           ||!std::isfinite(z.gain)||z.gain<0||z.gain>1||!std::isfinite(z.grainSeconds)
+           ||(z.grainSeconds!=0&&(z.grainSeconds<.005f||z.grainSeconds>.5f)))return 0;
+    }
+    std::copy_n(zones,count,synth->config.zones.begin());
+    synth->config.zoneCount=count;
+    return 1;
+}
+int32_t sa_configure_character_stopped(SASynth* synth,const SACharacter* c) {
+    if(!synth||!c)return 0;
+    for(float v:{c->sync,c->phase,c->spread,c->additiveGain})
+        if(!std::isfinite(v)||v<0||v>1)return 0;
+    if(!std::isfinite(c->hold)||c->hold<0||c->hold>10)return 0;
+    for(int i=0;i<16;++i)for(float v:{c->wave[i],c->additive[i]})
+        if(!std::isfinite(v)||std::abs(v)>1)return 0;
+    auto& dst=synth->config;
+    dst.wave.prepare(c->wave);dst.additive.prepare(c->additive);
+    dst.syncRatio=std::exp2(3*c->sync);
+    dst.initialPhase=c->phase==1?0:c->phase;
+    dst.spreadRatio=std::exp2(c->spread/24.);
+    dst.hold=c->hold;dst.fixedKey=c->fixedKey!=0;dst.tempoSync=c->tempoSync!=0;
+    dst.additiveGain=c->additiveGain;
+    return 1;
 }
 int32_t sa_set_parameter(SASynth *synth, int32_t parameter, float value) {
     if (!synth || !validParameter(parameter, value)) return 0;
@@ -655,8 +833,15 @@ void sa_sequence_stop(SASynth *synth) {
 }
 
 void sa_render(SASynth *synth, float *left, float *right, int32_t frames) {
+    sa_render_tempo(synth,left,right,frames,120);
+}
+void sa_render_tempo(SASynth *synth,float *left,float *right,int32_t frames,double bpm) {
     if (!synth || !left || !right || frames <= 0) return;
     Parameters p;
+    p.config=&synth->config;
+    p.envelopeRate=synth->sampleRate;
+    if(synth->config.tempoSync&&std::isfinite(bpm))
+        p.envelopeRate*=120/std::clamp(bpm,20.,400.);
     for (int i = 0; i < SA_PARAMETER_COUNT; ++i)
         p.values[i] = synth->params[static_cast<size_t>(i)].load(std::memory_order_relaxed);
     p.osc2Ratio = std::exp2(p[SA_PARAM_OSC2_SEMITONES]/12.0);

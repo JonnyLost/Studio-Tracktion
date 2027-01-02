@@ -81,7 +81,7 @@ int runObsidianIntegrationTest(){
             auto other=p;other.definition.nodes[2].filter.model=model;
             if(render(other)<=0)return fail("A3 native filter model");
         }
-        if(alchemyA1::translate(dual.replace("F2Type = 0","F2Type = 31"),"Unknown model",root,report).wasOk()||!root.isVoid())return fail("A3 unknown filter was accepted");
+        if(alchemyA1::translate(dual.replace("F2Type = 0","F2Type = 99"),"Unknown model",root,report).wasOk()||!root.isVoid())return fail("A3 unknown filter was accepted");
         if(alchemyA1::translate(dual.replace("AhdDecay = .5","AhdDecay = -0.0001"),"Rounding",root,report).failed())return fail("A3 rounded envelope");
     }
     // A4: verified source IDs; bounded filter cascades and native character variants.
@@ -100,6 +100,7 @@ int runObsidianIntegrationTest(){
             {17,1,0,FilterModel::highpass,false},{18,1,1,FilterModel::highpass,false},{19,1,2,FilterModel::highpass,false},
             {21,1,4,FilterModel::highpass,false},{22,1,5,FilterModel::highpass,false},{23,2,1,FilterModel::highpass,false},
             {24,2,2,FilterModel::highpass,false},{25,2,0,FilterModel::highpass,false},
+            {27,1,0,FilterModel::combPM,false},{31,1,0,FilterModel::fm,false},{33,1,0,FilterModel::mech,false},
             {26,1,0,FilterModel::bitcrusher,false},{28,1,0,FilterModel::combNegative,false},{29,1,0,FilterModel::combPositive,false},
             {30,1,0,FilterModel::compressor,false},{32,1,0,FilterModel::formant,false},{35,1,0,FilterModel::peaking,false},
             {36,1,0,FilterModel::ringMod,false},{37,1,0,FilterModel::tube,false},{38,1,0,FilterModel::downsample,false}};
@@ -160,7 +161,42 @@ int runObsidianIntegrationTest(){
                 p.definition.nodes[0].source.layers[0].values[0]!=3||p.definition.nodes[0].source.layers[0].values[20]!=.25f)return fail("A6 pulse");
         }
         if(alchemyA1::translate(noisy.replace("White.wav","Unknown.wav"),"Unknown noise",root,report).wasOk())return fail("A5 unknown noise accepted");
-        if(alchemyA1::translate(base.replace("SVASync = 0","SVASync = .5"),"Unknown sync",root,report).wasOk())return fail("A5 uncalibrated sync accepted");
+        if(alchemyA1::translate(base.replace("SVASync = 0","SVASync = 1.1"),"Invalid sync",root,report).wasOk())return fail("Out-of-range sync accepted");
+    }
+    const auto hybrid=acp("Saw",.72,.18,false,false)
+        .replace("Basic/Saw.raw","Complex/Buzz.raw")
+        .replace("SAdOn = 0","SAdOn = 1\nSAdMode = 0\nSAdShpe = Alchemy/Libraries/WaveOsc/Basic/Sine.raw\nSAdVol = .5\nSAdNOsc = .6\nSAdAmp = .4")
+        .replace("SVASync = 0","SVASync = .3\nSVAPhas = .25")
+        .replace("AhdSync = 0","AhdSync = 1\nAhdHold = .3")
+        .replace("SF1On = 0","SFiPar = 1\nSF1On = 1\nSF1Type = 27\nSF1Cut = .52\nSF1Res = .4\nSF1Drv = .1")
+        .replace("SF2On = 0","SF2On = 1\nSF2Type = 31\nSF2Cut = .4\nSF2Res = .25\nSF2Drv = .05")
+        .replace("SF3On = 0","SF3On = 1\nSF3Type = 33\nSF3Cut = .7\nSF3Res = .5\nSF3Drv = .12");
+    var translated;
+    {
+        String report,warning;Plan p;
+        if(auto r=alchemyA1::translate(hybrid,"Synthetic bank",translated,report);r.failed())return fail(r.getErrorMessage());
+        const auto graph=JSON::parse(JSON::toString(translated))["preset"]["patch"];
+        if(parsePatch(graph,p,warning).failed()||!p.followsTempo||!p.definition.nodes[1].tripleFilter||
+           p.definition.nodes[1].serialMix!=0||p.definition.nodes[0].source.routeCount!=4)return fail("A7 routing");
+        const auto& c=p.definition.nodes[0].source.layers[0].character;
+        if(c.wave[3]==0||c.additive[3]==0||c.sync<.29f||c.phase!=.25f||c.hold<=0)return fail("A7 missing oscillator data");
+        auto play=[](const Plan& plan,double tempo,int block){
+            Runtime rt(plan,48000);rt.midi(0x90,60,100);EvolutionControls e;e.beatStep=tempo/(60.*48000);
+            std::vector<float> a(24000);
+            for(int i=0;i<24000;i+=block)rt.render(a.data()+i,nullptr,jmin(block,24000-i),1,0,nullptr,e);
+            return a;
+        };
+        const auto a=play(p,120,127);
+        if(a!=play(p,120,256)||a==play(p,60,127))return fail("A7 tempo or block partitioning");
+        auto serial=p;serial.definition.nodes[1].serialMix=1;
+        if(a==play(serial,120,127))return fail("A7 parallel/serial paths identical");
+        auto invalid=graph.clone();invalid["nodes"][1].getDynamicObject()->removeProperty("secondFilter");
+        if(parsePatch(invalid,p,warning).wasOk())return fail("Orphan third stage accepted");
+        var assigned;
+        const auto linked=String("<perform>\nPerCur = 0\n_EnvSust = .75\n")+acp("Saw",.5,.08,false,false)
+            .replace("AhdSustn = 1","AhdSustn = 0.0000 0.0000 1\n  Type = 6\n  Id = 14\n  ModMap = 0\n  Depth = 1.0000");
+        if(alchemyA1::translate(linked,"Linked",assigned,report).failed()||parsePatch(assigned["preset"]["patch"],p,warning).failed()
+           ||p.definition.nodes[0].source.layers[0].values[15]!=.75f)return fail("Performance envelope link");
     }
     if(factoryPresetCount()!=22)return fail("Expected two legacy and twenty Z2 factory recipes");
     std::array<int,5> sourceHistogram{};std::array<bool,7> usedShapes{};
@@ -247,6 +283,18 @@ int runObsidianIntegrationTest(){
     const auto preset=dir.getChildFile("Organic.obsidian");
     if(plugin->savePreset(preset).failed()||plugin->selectFactory(0).failed()||plugin->loadPreset(preset).failed()
         ||JSON::toString(plugin->getPatch(),true)!=legacyExpected)return fail("Preset round trip failed");
+    {
+        const auto file=dir.getChildFile("Synthetic.obsidian"),saved=dir.getChildFile("A7.tracktionedit");
+        if(plugin->importAlchemy(translated).failed()||plugin->savePreset(file).failed()||
+           plugin->selectFactory(0).failed()||plugin->loadPreset(file).failed())return fail("A7 preset round trip");
+        const auto graph=JSON::toString(translated["preset"]["patch"],true);
+        if(JSON::toString(plugin->getPatch(),true)!=graph||!te::EditFileOperations(*edit).writeToFile(saved,false))
+            return fail("A7 save translated project");
+        auto copy=te::loadEditFromFile(engine,saved);bool found=false;
+        if(copy)for(auto* inst:te::getAllPlugins(*copy,true))if(auto* o=dynamic_cast<Plugin*>(inst))
+            found=JSON::toString(o->getPatch(),true)==graph;
+        if(!found)return fail("A7 reopen translated project");
+    }
     // A synchronized Z2 sound must persist the six macro base values in a
     // portable preset and the graph/automation in a complete project.
     if(plugin->selectFactory(7).failed()||!bool(plugin->getPatch()["evolution"]["sync"]))return fail("Select synchronized Z2 recipe");
@@ -298,6 +346,26 @@ int runObsidianIntegrationTest(){
         w.write("data",4);w.writeInt(n*2);
         for(int i=0;i<n;++i){const double t=double(i)/48000;w.writeShort(short(14000*std::sin(2*3.141592653589793*110*t)+6000*std::sin(2*3.141592653589793*330*t)));}
         if(!input.replaceWithData(w.getData(),w.getDataSize()))return fail("Write source WAV");
+    }
+    {
+        const auto zones=acp("Saw",.8,.01,false,true).replace("SVAOn = 1","SVAOn = 0")
+          .replace("SGrOn = 1","SGrOn = 1\nSGrSize = .4\nSGrSRev = 0\nSGrVol = .8\nSSampVl = .8")
+          .replace("ZnFile = ","ZnFile = Recorded source.wav\nZnKey = 60\nZnLoKey = 40\nZnHiKey = 70\nZnLoVel = 50\nZnHiVel = 127\nZnVolume = .8\nZnTunCrs = .5\nZnTunFin = .5");
+        var root;String report,warning;Plan p;
+        if(alchemyA1::translate(zones,"Inventory",root,report).wasOk())return fail("Audit opened external sample");
+        for(auto mode:{alchemyA1::Playback::sample,alchemyA1::Playback::grains}){
+            if(auto r=alchemyA1::translate(zones,"Zones",root,report,mode,dir);r.failed())return fail(r.getErrorMessage());
+            auto graph=JSON::parse(JSON::toString(root))["preset"]["patch"];
+            if(parsePatchWithSamples(graph,p,warning,dir).failed())return fail("Zone JSON");
+            auto measure=[&](int note,int velocity){
+                Runtime rt(p,48000);rt.midi(0x90,note,velocity);
+                float a[4096]{};rt.render(a,nullptr,4096);
+                float peak=0;for(auto x:a)peak=jmax(peak,std::abs(x));return peak;
+            };
+            if(measure(60,100)<.0001f||measure(30,100)!=0||measure(60,20)!=0)return fail("Zone selection");
+            graph["nodes"][0]["localZones"][0].getDynamicObject()->setProperty("file","../Recorded source.wav");
+            if(parsePatchWithSamples(graph,p,warning,dir).wasOk())return fail("Zone traversal");
+        }
     }
     AudioInfo info;if(inspectAudio(input,info).failed()||info.rate!=48000||std::abs(info.seconds-1)>.001)return fail("Inspect recording");
     AudioImportOptions importOptions;importOptions.durationSeconds=.8;importOptions.referenceHz=110;importOptions.reverse=true;importOptions.seam=true;importOptions.credit="Synthetic integration fixture";

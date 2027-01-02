@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StudioSynth.h"
-#include <StudioSynthData.h>
+
 #include <algorithm>
 #include <cmath>
 #include <mutex>
@@ -11,8 +11,6 @@ using namespace juce;
 namespace te = tracktion;
 namespace
 {
-constexpr std::array familyKeys { "analog", "fm", "wavetable", "additive", "granular", "physical", "hybrid" };
-constexpr std::array familyNames { "Analog", "FM", "Wavetable", "Additive", "Granular", "Physical Modeling", "Hybrid" };
 constexpr auto presetFormat = "garritan.studio.synth.preset";
 const Identifier stateKey ("studioSynthState");
 constexpr int maximumDocumentBytes = 1024 * 1024;
@@ -36,11 +34,6 @@ var newPreset (String name, var patch, String factory = {})
 bool numeric (const var& v, double low, double high)
 {
     return (v.isInt() || v.isInt64() || v.isDouble()) && static_cast<double> (v) >= low && static_cast<double> (v) <= high;
-}
-float number (const var& o, const char* key, float fallback, float low, float high)
-{
-    const auto v = o[key];
-    return numeric (v, low, high) ? static_cast<float> (v) : fallback;
 }
 bool integer (const var& v, int low, int high)
 {
@@ -71,249 +64,7 @@ bool validEnvelope (const var& root)
     return root["format"].toString() == presetFormat && integer (root["version"], 1, 1)
            && root["preset"]["patch"].isObject() && name.isNotEmpty() && name.length() <= 80;
 }
-std::shared_ptr<SSSharedPCM> readPCM (const File& file)
-{
-    if (! file.existsAsFile()) return {};
-    struct Cached
-    {
-        File file;
-        Time timestamp;
-        int64 size;
-        std::weak_ptr<SSSharedPCM> data;
-    };
-    static std::mutex lock;
-    static std::vector<Cached> cache;
-    const std::lock_guard guard (lock);
-    std::erase_if (cache, [] (const auto& item) { return item.data.expired(); });
-    const auto timestamp = file.getLastModificationTime();
-    const auto size = file.getSize();
-    for (auto& item : cache)
-        if (item.file == file && item.timestamp == timestamp && item.size == size)
-            if (auto data = item.data.lock()) return data;
-
-    AudioFormatManager formats;
-    formats.registerBasicFormats();
-    const std::unique_ptr<AudioFormatReader> reader (formats.createReaderFor (file));
-    if (! reader || reader->numChannels < 1 || reader->numChannels > 2 || reader->lengthInSamples < 128
-        || ! std::isfinite (reader->sampleRate) || reader->sampleRate < 1000 || reader->sampleRate > 384000)
-        return {};
-    constexpr int maxFrames = 524288;
-    const int length = static_cast<int> (std::min<int64> (reader->lengthInSamples, maxFrames));
-    AudioBuffer<float> buffer (static_cast<int> (reader->numChannels), length);
-    if (! reader->read (&buffer, 0, length, 0, true, reader->numChannels > 1)) return {};
-    auto result = std::shared_ptr<SSSharedPCM> (sspcm_create_copy (buffer.getReadPointer (0),
-        reader->numChannels > 1 ? buffer.getReadPointer (1) : nullptr, static_cast<uint32_t> (length),
-        reader->sampleRate), sspcm_release);
-    if (result) cache.push_back ({ file, timestamp, size, result });
-    return result;
 }
-}
-
-String familyKey (Family f) { return familyKeys[static_cast<int> (f)]; }
-String familyName (Family f) { return familyNames[static_cast<int> (f)]; }
-Identifier patchKey (Family f) { return Identifier (familyKey (f) + "Patch"); }
-Family parseFamily (const String& name)
-{
-    for (std::size_t i = 0; i < familyKeys.size(); ++i)
-        if (name == familyKeys[i]) return static_cast<Family> (i);
-    return Family::hybrid; // Hybrid is also the invalid sentinel for a single layer.
-}
-const Catalog& catalog()
-{
-    static const auto result = []
-    {
-        Catalog c;
-        const auto json = JSON::parse (String::fromUTF8 (StudioSynthData::StudioSynthFactory_json, StudioSynthData::StudioSynthFactory_jsonSize));
-        for (int i = 0; i < 6; ++i)
-            if (const auto entries = json["parameters"][Identifier (familyKey (static_cast<Family> (i)))]; entries.isArray())
-                for (const auto& parameter : *entries.getArray())
-                    c.parameters[i].push_back ({ parameter["name"].toString(), static_cast<float> (parameter["minimum"]),
-                        static_cast<float> (parameter["maximum"]), static_cast<float> (parameter["initial"]),
-                        static_cast<bool> (parameter["logarithmic"]) });
-        const auto sounds = json["sounds"];
-        if (sounds.isArray())
-            for (const auto& entry : *sounds.getArray())
-                c.sounds.push_back ({ entry["id"].toString(), entry["name"].toString(), entry["category"].toString(),
-                    entry["summary"].toString(), parseFamily (entry["family"].toString()), entry["patch"] });
-        return c;
-    }();
-    return result;
-}
-
-Result makePlan (const var& raw, const File& base, Patch& out, String& warning)
-{
-    const auto sourceLayers = raw["layers"];
-    if (! integer (raw["version"], 1, 1) || ! sourceLayers.isArray()
-        || sourceLayers.size() < 1 || sourceLayers.size() > maxLayers)
-        return Result::fail ("Unsupported Synth patch version or layer count.");
-    out = {};
-    warning.clear();
-    out.count = sourceLayers.size();
-    out.receive = static_cast<int> (number (raw, "receive", 0, 0, 16));
-    out.gain = number (raw, "output", 1, 0, 1);
-    StringArray ids;
-    for (int i = 0; i < out.count; ++i)
-    {
-        const auto layer = sourceLayers[i];
-        const auto id = layer["id"].toString();
-        auto& target = out.layers[i];
-        target.family = parseFamily (layer["engine"].toString());
-        if (id.isEmpty() || ids.contains (id) || target.family == Family::hybrid || ! layer["enabled"].isBool()
-            || ! numeric (layer["gain"], 0, 1) || ! numeric (layer["pan"], -1, 1))
-            return Result::fail ("A Synth layer has invalid settings.");
-        ids.add (id);
-        const auto voiceCount = layer["voices"];
-        if (! voiceCount.isVoid() && ! integer (voiceCount, 1, voicesPerLayer))
-            return Result::fail ("Synth polyphony is outside the supported range.");
-        if (! voiceCount.isVoid()) target.voices = static_cast<int> (voiceCount);
-        target.enabled = static_cast<bool> (layer["enabled"]);
-        target.gain = layer["gain"];
-        target.pan = layer["pan"];
-        auto rawPatch = layer[patchKey (target.family)];
-        if (rawPatch.isVoid())
-        {
-            rawPatch = object();
-            set (rawPatch, "version", 1);
-            set (rawPatch, "values", object());
-            if (target.family == Family::granular) set (rawPatch, "source", 0);
-        }
-        const auto version = rawPatch["version"];
-        const auto values = rawPatch["values"];
-        if (! integer (version, 1, target.family == Family::analog ? 2 : 1) || ! values.isObject())
-            return Result::fail ("Unsupported engine parameter format.");
-        const auto& meta = catalog().parameters[static_cast<int> (target.family)];
-        if (static_cast<int> (meta.size()) != parameterCounts[static_cast<int> (target.family)])
-            return Result::fail ("The factory parameter catalog could not be read.");
-        for (std::size_t j = 0; j < meta.size(); ++j) target.values[j] = meta[j].initial;
-        for (const auto& property : values.getDynamicObject()->getProperties())
-        {
-            const auto key = property.name.toString();
-            const int j = key.getIntValue();
-            if (key != String (j) || ! isPositiveAndBelow (j, static_cast<int> (meta.size()))
-                || ! numeric (property.value, meta[static_cast<std::size_t> (j)].minimum - 0.00001,
-                                              meta[static_cast<std::size_t> (j)].maximum + 0.00001))
-                return Result::fail ("A Synth parameter is out of range or unknown.");
-            target.values[j] = jlimit (meta[j].minimum, meta[j].maximum, static_cast<float> (property.value));
-        }
-
-        const auto sourceConfig=rawPatch["sourceConfig"];
-        if(!sourceConfig.isVoid()) {
-            if(target.family!=Family::analog||!sourceConfig.isObject()||
-               !numeric(sourceConfig["tune"],-98,98)||!numeric(sourceConfig["noiseHP"],0,1)||
-               !numeric(sourceConfig["noiseLP"],0,1))
-                return Result::fail("Invalid analog source configuration.");
-            target.analogTune=static_cast<float>(sourceConfig["tune"]);
-            target.analogNoiseHP=static_cast<float>(sourceConfig["noiseHP"]);
-            target.analogNoiseLP=static_cast<float>(sourceConfig["noiseLP"]);
-            if(!sourceConfig["noiseColor"].isVoid()) {
-                const auto c=sourceConfig["noiseColor"];
-                if(!numeric(c,0,2)||double(c)!=int(c))return Result::fail("Invalid noise color.");
-                target.analogNoiseColor=int(c);
-            }
-        }
-        const auto wires = rawPatch["connections"];
-        if (target.family == Family::analog && ! wires.isVoid())
-        {
-            if (! wires.isArray() || wires.size() > static_cast<int> (target.wires.size()))
-                return Result::fail ("Invalid Analog routing.");
-            target.wireCount = wires.size();
-            for (int j = 0; j < wires.size(); ++j)
-            {
-                const auto w = wires[j];
-                if (! integer (w["source"], 0, 9) || ! integer (w["destination"], 0, 9)
-                    || ! integer (w["input"], 0, 2) || ! numeric (w["gain"], -4, 4))
-                    return Result::fail ("Invalid Analog connection.");
-                target.wires[j] = { static_cast<int> (w["source"]), static_cast<int> (w["destination"]),
-                    static_cast<int> (w["input"]), static_cast<float> (w["gain"]) };
-            }
-        }
-        if (target.family == Family::granular)
-        {
-            if (! integer (rawPatch["source"], 0, 3)) return Result::fail ("Invalid Granular source.");
-            target.source = rawPatch["source"];
-            const auto path = rawPatch["importedAudioPath"].toString();
-            if (target.enabled && path.isNotEmpty())
-            {
-                const auto file = File::isAbsolutePath (path) ? File (path) : base != File() ? base.getChildFile (path) : File();
-                target.pcm = readPCM (file);
-                if (! target.pcm)
-                {
-                    warning << (warning.isEmpty() ? "" : "\n") << "Unavailable Granular audio: " << path;
-                    target.enabled = false;
-                }
-            }
-        }
-    }
-
-    const auto destination = [&] (int layer, const var& rawDestination)
-    {
-        Destination result;
-        if (! isPositiveAndBelow (layer, out.count)) return result;
-        const auto engine = out.layers[layer].family;
-        const auto value = rawDestination[Identifier (familyKey (engine))]["_0"];
-        const auto& parameters = catalog().parameters[static_cast<int> (engine)];
-        if (! integer (value, 0, static_cast<int> (parameters.size()) - 1)) return result;
-        const auto id = static_cast<int> (value);
-        const auto& p = parameters[id];
-        return Destination { layer, id, p.minimum, p.maximum, p.logarithmic };
-    };
-    if (const auto modulation = raw["modulation"]; ! modulation.isVoid())
-    {
-        const auto routes = modulation["routes"];
-        if (! integer (modulation["version"], 1, 1) || ! routes.isArray() || routes.size() > maxRoutes)
-            return Result::fail ("Unsupported modulation settings.");
-        constexpr auto names = std::array { "lfo1", "lfo2", "envelope", "modWheel", "macro1" };
-        out.attack = number (modulation, "envelopeAttack", .08f, .01f, 20);
-        out.decay = number (modulation, "envelopeDecay", .3f, .01f, 20);
-        out.sustain = number (modulation, "envelopeSustain", .7f, 0, 1);
-        out.release = number (modulation, "envelopeRelease", .5f, .01f, 20);
-        out.macro = number (modulation, "macro1", 0, 0, 1);
-        out.lfoRate = { number (modulation, "lfo1Rate", .45f, .03f, 15), number (modulation, "lfo2Rate", .18f, .03f, 15) };
-        out.lfoPhase = { number (modulation, "lfo1Phase", 0, 0, 1), number (modulation, "lfo2Phase", 0, 0, 1) };
-        const StringArray notes { "whole", "half", "quarter", "eighth", "sixteenth", "thirtySecond", "sixtyFourth" };
-        for (int i = 0; i < 2; ++i)
-            if (const auto sync = modulation[Identifier ("lfo" + String (i + 1) + "Sync")]; sync.isObject())
-            {
-                const auto note = notes.indexOf (sync["note"].toString());
-                const auto timing = sync["timing"].toString();
-                if (note < 0 || (timing != "straight" && timing != "triplet" && timing != "dotted"))
-                    return Result::fail ("Invalid synchronized LFO division.");
-                out.lfoBeats[i] = std::ldexp (4.0f, -note) * (timing == "triplet" ? 2.0f / 3 : timing == "dotted" ? 1.5f : 1);
-            }
-        for (const auto& route : *routes.getArray())
-        {
-            const auto kind = route["source"].toString();
-            const auto found = std::find_if (names.begin(), names.end(), [&] (auto name) { return kind == name; });
-            const auto target = destination (ids.indexOf (route["layerID"].toString()), route["destination"]);
-            if (found == names.end() || target.layer < 0 || ! numeric (route["depth"], -1, 1))
-                return Result::fail ("Invalid modulation route.");
-            if (static_cast<bool> (route["enabled"]))
-                out.routes[out.routeCount++] = { static_cast<Source> (found - names.begin()), target, route["depth"] };
-        }
-    }
-    if (const auto controls = raw["midiControls"]; ! controls.isVoid())
-    {
-        const auto mappings = controls["mappings"];
-        if (! integer (controls["version"], 1, 1) || ! mappings.isArray() || mappings.size() > maxMappings)
-            return Result::fail ("Unsupported MIDI Learn settings.");
-        for (const auto& mapping : *mappings.getArray())
-        {
-            const auto rawTarget = mapping["target"];
-            const auto parameter = rawTarget["parameter"];
-            const auto target = destination (ids.indexOf (parameter["layerID"].toString()), parameter["destination"]);
-            const auto channel = mapping["channel"];
-            if ((target.layer < 0 && ! rawTarget["macro1"].isObject())
-                || ! integer (mapping["controller"], 0, 119) || (! channel.isVoid() && ! integer (channel, 0, 15))
-                || ! numeric (mapping["minimum"], 0, 1) || ! numeric (mapping["maximum"], 0, 1))
-                return Result::fail ("Invalid MIDI Learn mapping.");
-            if (static_cast<bool> (mapping["enabled"]))
-                out.mappings[out.mappingCount++] = { mapping["controller"], channel.isVoid() ? -1 : static_cast<int> (channel),
-                    target, mapping["minimum"], mapping["maximum"] };
-        }
-    }
-    return Result::ok();
-}
-
 Plugin::Plugin (const te::PluginCreationInfo& info) : te::Plugin (info)
 {
     outputTrim = addParam ("studioSynthTrim", "Synth Trim", { -24.0f, 12.0f, .1f });

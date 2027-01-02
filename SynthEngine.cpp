@@ -24,6 +24,7 @@ public:
     virtual bool midi (int status, int a, int b) noexcept = 0;
     virtual void reset() noexcept = 0;
     virtual void resetDeterministic() noexcept = 0;
+    virtual void tempo(double) noexcept {}
     virtual void render (float*, float*, int) noexcept = 0;
 };
 
@@ -45,7 +46,12 @@ public:
     }
     void reset() noexcept override { Reset (handle); }
     void resetDeterministic() noexcept override { FullReset(handle); }
-    void render (float* l, float* r, int n) noexcept override { Render (handle, l, r, n); }
+    double bpm=120;
+    void tempo(double value) noexcept override { bpm=value; }
+    void render (float* l, float* r, int n) noexcept override {
+        if constexpr (std::is_same_v<decltype(handle),SASynth*>) sa_render_tempo(handle,l,r,n,bpm);
+        else Render(handle,l,r,n);
+    }
     decltype (Create (1.0, 1)) handle;
 };
 using Analog = VoiceEngine<sa_create, sa_destroy, sa_set_parameter, sa_midi_event, sa_reset_midi_stopped, sa_render, sa_active_voices, sa_fixed_bytes, sa_reset_deterministic_stopped>;
@@ -62,8 +68,10 @@ std::unique_ptr<Native> prepare (const Layer& layer, double rate)
         case Family::analog:
         {
             auto synth = std::make_unique<Analog> (rate, layer.voices);
-            if (!synth->ready() || !sa_configure_source_stopped(synth->handle,layer.analogTune,layer.analogNoiseHP,layer.analogNoiseLP)||!sa_configure_noise_color_stopped(synth->handle,layer.analogNoiseColor))
+            if (!synth->ready() || !sa_configure_source_stopped(synth->handle,layer.analogTune,layer.analogNoiseHP,layer.analogNoiseLP)||!sa_configure_noise_color_stopped(synth->handle,layer.analogNoiseColor)||
+                !sa_configure_character_stopped(synth->handle,&layer.character))
                 return {};
+            if(layer.bank&&!sa_configure_zones_stopped(synth->handle,layer.bank->zones.data(),int(layer.bank->zones.size())))return {};
             if (layer.wireCount >= 0)
             {
                 std::array<SARoute, 24> wires {};
@@ -230,6 +238,7 @@ void Engine::midi (int status, int a, int b) noexcept
 
 void Engine::updateControls (int frames, float macroOffset, double bpm) noexcept
 {
+    for(auto& slot:slots)if(slot)slot->tempo(bpm);
     const auto dt = static_cast<float> (frames / rate);
     switch (stage)
     {

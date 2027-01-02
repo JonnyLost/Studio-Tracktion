@@ -175,6 +175,24 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
     }
     static constexpr std::array<const char*,8> fieldKeys{"speed","phase","gain","pan","tone","texture","tension","intensity"};
     static constexpr std::array<const char*,8> fieldNames{"Rate multiplier","Phase","Gain depth","Pan depth","Tone octaves","Texture depth","Tension depth","Intensity depth"};
+    // Keep the original catalog IDs. The optional controls follow analog's 25 parameters.
+    struct Extra {const char* name;const char* key;double low,high;};
+    static constexpr Extra extras[]{
+        {"Source tuning / st","tune",-98,98},{"Hard sync","sync",0,1},{"Initial phase","phase",0,1},
+        {"Hold / seconds at 120 BPM","hold",0,10},{"Additive gain","additiveGain",0,1},{"Additive spread","spread",0,1},
+        {"LFO 1 / Hz","lfo1Rate",.03,15},{"LFO 2 / Hz","lfo2Rate",.03,15},
+        {"LFO 1 to pulse width","depth",-1,1},{"LFO 2 to cutoff","depth",-1,1},
+        {"Mod wheel to pulse width","depth",-1,1},{"Envelope to cutoff","depth",-1,1}
+    };
+    static bool extended(const var& source){
+        return bool(source["editableRoutes"])&&source["modulation"]["routes"].size()==4
+            &&source["layers"][0]["analogPatch"]["sourceConfig"].isObject();
+    }
+    static var extraTarget(const var& source,int j){
+        if(j<6)return source["layers"][0]["analogPatch"]["sourceConfig"];
+        if(j<8)return source["modulation"];
+        return source["modulation"]["routes"][j-8];
+    }
     void configureSourceValue(){
         const ScopedValueSetter<bool> guard(updating,true);
         const int i=sourceSelect.getSelectedId()-1, id=parameterSelect.getSelectedId()-1;
@@ -185,6 +203,14 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
                 valid=node["field"].isObject()&&id<int(fieldKeys.size());
                 if(valid){const double lo=id==0?.125:id==4?-4:-1,hi=id==0?16:id==4?4:1;
                     sourceValue.setRange(lo,hi,.001);sourceValue.setValue(double(node["field"][fieldKeys[id]]),dontSendNotification);}
+            }else if(id>=25&&extended(node["source"])){
+                const int j=id-25;
+                valid=j<int(std::size(extras));
+                if(valid){
+                    const auto& m=extras[j];
+                    sourceValue.setRange(m.low,m.high,.001);
+                    sourceValue.setValue(double(extraTarget(node["source"],j)[m.key]),dontSendNotification);
+                }
             }else{
                 const auto layer=node["source"]["layers"][0];const auto family=synth::parseFamily(layer["engine"].toString());
                 const int f=int(family);valid=f>=0&&f<6;
@@ -208,6 +234,8 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
             }else{
                 const auto family=synth::parseFamily(node["source"]["layers"][0]["engine"].toString());const int f=int(family);
                 if(f>=0&&f<6){const auto& meta=synth::catalog().parameters[f];for(int j=0;j<int(meta.size());++j)parameterSelect.addItem(meta[j].name,j+1);}
+                if(extended(node["source"]))for(int j=0;j<int(std::size(extras));++j)
+                    parameterSelect.addItem(extras[j].name,26+j);
                 sourceHelp.setText("Native "+node["source"]["layers"][0]["engine"].toString()+" parameters - Apply commits the selected edit.",dontSendNotification);
             }
         }
@@ -219,6 +247,11 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
         auto patch=plugin.getPatch().clone();auto node=patch["nodes"][nodeIndexes[i]];
         if(page==2){if(id>=int(fieldKeys.size())||!node["field"].isObject())return;
             node["field"].getDynamicObject()->setProperty(fieldKeys[id],sourceValue.getValue());
+        }else if(id>=25&&extended(node["source"])){
+            const int j=id-25;
+            if(j>=int(std::size(extras)))return;
+            auto target=extraTarget(node["source"],j);
+            if(auto* o=target.getDynamicObject())o->setProperty(extras[j].key,sourceValue.getValue());
         }else{
             auto layer=node["source"]["layers"][0];const auto family=synth::parseFamily(layer["engine"].toString());
             auto* native=layer[synth::patchKey(family)].getDynamicObject();if(!native)return;
@@ -329,11 +362,29 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
                 else safe->replace([file](Editor& e){e.result(e.plugin.loadPreset(file));});
             });
     }
-    void reviewAlchemy(const File& file){
+    void reviewAlchemy(const File& file,alchemyA1::Playback playback=alchemyA1::Playback::inventory){
         if(pending)return;var prepared;String report;
-        if(auto r=plugin.prepareAlchemy(file,prepared,report);r.failed()){result(r);return;}
+        if(!file.existsAsFile()||file.getSize()>2*1024*1024){result(Result::fail("Cannot read ACP"));return;}
+        auto r=alchemyA1::translate(file.loadFileAsString(),file.getFileNameWithoutExtension(),prepared,report,playback,localSampleRoot());
+        if(r.failed()){
+            if(playback!=alchemyA1::Playback::inventory||!r.getErrorMessage().endsWith("external recording required")){
+                result(r);return;
+            }
+            auto* prompt=new AlertWindow("Choose local playback",
+                "Use only recordings you are authorized to use. Studio matches WAV or AIFF filenames in "+
+                localSampleRoot().getFullPathName()+". The native preset stores references only. Choose an approximation for all sample zones.",
+                MessageBoxIconType::InfoIcon,this);
+            prompt->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));
+            prompt->addButton("Samples",1);prompt->addButton("Grains",2);
+            pending=true;refresh();
+            prompt->enterModalState(true,ModalCallbackFunction::create([safe=SafePointer<Editor>(this),file](int answer){
+                if(!safe)return;
+                safe->pending=false;safe->refresh();
+                if(answer)safe->reviewAlchemy(file,answer==1?alchemyA1::Playback::sample:alchemyA1::Playback::grains);
+            }),true);prompt->setVisible(true);return;
+        }
         pending=true;refresh();
-        auto* prompt=new AlertWindow("Review Alchemy A6 import",report,MessageBoxIconType::InfoIcon,this);
+        auto* prompt=new AlertWindow("Review Alchemy A7 import",report,MessageBoxIconType::InfoIcon,this);
         prompt->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));prompt->addButton("Import Native Sound",1);
         prompt->enterModalState(true,ModalCallbackFunction::create([safe=SafePointer<Editor>(this),prepared,revision=plugin.changeCount()](int answer){
             if(!safe)return;safe->pending=false;
@@ -361,13 +412,13 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
             });
     }
     void auditReport(const alchemyA1::AuditResult& audit){
-        auto* prompt=new AlertWindow("Alchemy A6 compatibility audit",
+        auto* prompt=new AlertWindow("Alchemy A7 compatibility audit",
             String(audit.inspected)+" examined · "+String(audit.candidates)+" reviewable · "+String(audit.blocked)+" blocked.\nNo changes made to the current instrument. Reviewable presets are approximations."+(audit.limited?"\nSafety limit reached.":""),
             MessageBoxIconType::InfoIcon,this);
         prompt->addButton("Close",0,KeyPress(KeyPress::escapeKey));prompt->addButton("Save Report…",1);
         prompt->enterModalState(true,ModalCallbackFunction::create([safe=SafePointer<Editor>(this),report=audit.report](int answer){
             if(!safe||answer!=1)return;
-            safe->chooser=std::make_unique<FileChooser>("Save Alchemy compatibility report",File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("Studio-Alchemy-A6-Audit.txt"),"*.txt");
+            safe->chooser=std::make_unique<FileChooser>("Save Alchemy compatibility report",File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("Studio-Alchemy-A7-Audit.txt"),"*.txt");
             safe->chooser->launchAsync(FileBrowserComponent::saveMode|FileBrowserComponent::canSelectFiles|FileBrowserComponent::warnAboutOverwriting,
                 [safe,report](const FileChooser& c){if(!safe||c.getResult()==File())return;
                     const auto f=c.getResult().withFileExtension("txt");

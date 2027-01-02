@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include <JuceHeader.h>
+#include <juce_audio_formats/juce_audio_formats.h>
 #include "ObsidianEngine.h"
 namespace studio::obsidian {
 // Z2.2: bounded, self-contained mono PCM16. Native granular DSP consumes mono.

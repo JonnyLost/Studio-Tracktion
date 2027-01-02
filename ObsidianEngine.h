@@ -17,7 +17,7 @@ struct FieldMapping {
 };
 // Pure bounded field; exposed for deterministic DSP tests. Phase is in cycles.
 float evaluateField(FieldShape, double cycles) noexcept;
-enum class FilterModel { legacy, lowpass, highpass, bandpass, notch, bitcrusher, combNegative, combPositive, compressor, formant, peaking, ringMod, tube, downsample };
+enum class FilterModel { legacy, lowpass, highpass, bandpass, notch, bitcrusher, combNegative, combPositive, compressor, formant, peaking, ringMod, tube, downsample, combPM, fm, mech };
 struct FilterStage {
     FilterModel model=FilterModel::legacy;
     float cutoff=1800, resonance=0, drive=0, wet=1;
@@ -33,8 +33,8 @@ struct Node {
     float motionGain = 0, motionOctaves = 0; // Optional Z1 performance mappings; zero preserves old patches.
     bool enabled = true;
     FieldMapping field;
-    FilterStage filter, secondFilter;
-    bool dualFilter=false;
+    FilterStage filter, secondFilter, thirdFilter;
+    bool dualFilter=false, tripleFilter=false;
     float serialMix=1; // 0 parallel, 1 serial; intermediate blends are continuous.
 };
 // Version 1 graphs retain the original signal path. Version 2 opts in to a
@@ -60,6 +60,7 @@ inline constexpr std::array<const char*,5> evolutionParameterNames {
 inline constexpr std::array<float,5> evolutionDefaults { .65f, .25f, .5f, .4f, .5f };
 struct Definition { int version = 1; std::vector<Node> nodes; EvolutionSettings evolution; };
 struct Plan {
+    bool followsTempo=false;
     Definition definition; std::vector<int> order; int output = -1;
     std::array<std::array<int,maxNodes>,maxNodes> inputs{};
     std::array<int,maxNodes> inputCounts{};
@@ -95,8 +96,8 @@ private:
             index=counter=0;held=envelope=0;phase=0;
         }
     };
-    std::array<std::array<std::array<CascadeMemory,2>,2>,maxNodes> stageMemory{};
-    std::array<float,maxNodes> firstG{},secondG{},targetG{},targetSecondG{};
+    std::array<std::array<std::array<CascadeMemory,2>,3>,maxNodes> stageMemory{};
+    std::array<float,maxNodes> firstG{},secondG{},thirdG{},targetG{},targetSecondG{},targetThirdG{};
     float processStage(float, float, const FilterStage&, CascadeMemory&) noexcept;
     float fade = 0, smoothedTrim = 0;
     std::array<float,maxNodes> gains{}, pans{}, cutoffs{};

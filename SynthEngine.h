@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "StudioSharedPCM.h"
+#include "StudioAnalogDSP.h"
 #include <array>
 #include <bitset>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace studio::synth
 {
@@ -12,6 +14,10 @@ enum class Family { analog, fm, wavetable, additive, granular, physical, hybrid 
 constexpr int maxLayers = 4, voicesPerLayer = 8, maxParameters = 110, maxRoutes = 24, maxMappings = 32;
 constexpr std::array parameterCounts { 25, 32, 31, 110, 13, 21 };
 struct AnalogWire { int source, destination, input; float gain; };
+struct ZoneBank {
+    std::vector<SAZone> zones;
+    std::vector<std::shared_ptr<SSSharedPCM>> recordings;
+};
 struct Layer
 {
     Family family = Family::analog;
@@ -23,7 +29,9 @@ struct Layer
     std::shared_ptr<SSSharedPCM> pcm;
     // Optional fixed native analog configuration, separate from legacy parameter IDs.
     float analogTune=0, analogNoiseHP=0, analogNoiseLP=1;
-    int analogNoiseColor=0; // 0 white, 1 pink, 2 brown
+    int analogNoiseColor=0; // 0..2 legacy, 3..12 procedural textures
+    SACharacter character{};
+    std::shared_ptr<const ZoneBank> bank;
 };
 
 enum class Source { lfo1, lfo2, envelope, wheel, macro };

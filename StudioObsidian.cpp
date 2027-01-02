@@ -50,68 +50,6 @@ const var& factoryBank(){static const auto all=JSON::parse(String::fromUTF8(Obsi
 int factoryPresetCount(){return factoryBank().size();}
 int factoryPresetIndex(const String& id){const auto& bank=factoryBank();for(int i=0;i<bank.size();++i)if(bank[i]["factoryID"].toString()==id)return i;return -1;}
 var factoryPreset(int i){return i>=0&&i<factoryPresetCount()?factoryBank()[i].clone():var{};}
-Result parsePatch(const var& raw,Plan& plan,String& warning){
-    warning.clear();
-    if(!integer(raw["version"],1,3)||!raw["nodes"].isArray()||raw["nodes"].size()>maxNodes) return Result::fail("Invalid Obsidian graph schema");
-    Definition d;d.version=int(raw["version"]);
-    if(d.version>=2){
-        const auto e=raw["evolution"];
-        if(!e.isObject()||!e["enabled"].isBool()||!e["sync"].isBool()||!number(e["seconds"],8,120)||
-            !number(e["beats"],4,256)||!number(e["depth"],0,1)||!number(e["phase"],0,1))
-            return Result::fail("Invalid Evolution settings");
-        d.evolution={bool(e["enabled"]),bool(e["sync"]),float(e["seconds"]),float(e["beats"]),float(e["depth"]),float(e["phase"])};
-    }else if(!raw["evolution"].isVoid())return Result::fail("Evolution requires graph version 2");
-    int remainingAudio=maxEmbeddedFrames;
-    for(const auto& v:*raw["nodes"].getArray()) {
-        Node n;
-        if(!integer(v["id"],1,1000000)||!v["enabled"].isBool()||!number(v["gain"],0,1)||!number(v["pan"],-1,1)
-            || !number(v["cutoff"],20,20000)||!v["inputs"].isArray()||v["inputs"].size()>maxNodes) return Result::fail("Invalid node properties");
-        for(const auto* key:{"motionGain","motionOctaves"})if(!v[key].isVoid()&&!number(v[key],-4,4))return Result::fail("Invalid Motion mapping");
-        n.motionGain=v["motionGain"].isVoid()?0:float(v["motionGain"]);n.motionOctaves=v["motionOctaves"].isVoid()?0:float(v["motionOctaves"]);
-        n.id=int(v["id"]);n.gain=float(v["gain"]);n.pan=float(v["pan"]);n.enabled=bool(v["enabled"]);n.cutoff=float(v["cutoff"]);
-        const auto f=v["field"];
-        if(!f.isVoid()){
-            const StringArray shapes{"legacy","morph","drift","breath","pulse","arc","orbit"};
-            const int shape=shapes.indexOf(f["shape"].toString());
-            if(d.version<2||!f.isObject()||shape<1||!number(f["speed"],.125f,16)||!number(f["phase"],-1,1)||!number(f["tone"],-4,4))
-                return Result::fail("Invalid module Evolution field");
-            for(const auto* key:{"gain","pan","texture","tension","intensity"})if(!number(f[key],-1,1))return Result::fail("Invalid module Evolution depth");
-            n.field={static_cast<FieldShape>(shape),float(f["speed"]),float(f["phase"]),float(f["gain"]),float(f["pan"]),float(f["tone"]),float(f["texture"]),float(f["tension"]),float(f["intensity"])};
-        }
-        StringArray kinds{"source","filter","mixer","output"};int kind=kinds.indexOf(v["type"].toString());
-        if(kind<0)return Result::fail("Unknown module type");n.kind=static_cast<Kind>(kind);
-        const auto readStage=[&](const var& stage,FilterStage& f){
-            if(!stage.isObject()||!integer(stage["model"],1,13)||!number(stage["cutoff"],20,20000)
-                ||!number(stage["resonance"],0,1)||!number(stage["drive"],0,1)||!number(stage["wet"],0,1))return false;
-            f={static_cast<FilterModel>(int(stage["model"])),float(stage["cutoff"]),float(stage["resonance"]),float(stage["drive"]),float(stage["wet"])};
-            if(!stage["stages"].isVoid()){if(!integer(stage["stages"],1,5))return false;f.stages=int(stage["stages"]);}
-            if(!stage["character"].isVoid()){if(!integer(stage["character"],0,5))return false;f.character=int(stage["character"]);}
-            if(!stage["onePole"].isVoid()){if(!stage["onePole"].isBool())return false;f.onePole=bool(stage["onePole"]);}
-            return true;
-        };
-        if(!v["filterStage"].isVoid()){
-            if(n.kind!=Kind::filter||!readStage(v["filterStage"],n.filter))return Result::fail("Invalid native filter");
-        }
-        if(!v["secondFilter"].isVoid()){
-            if(n.filter.model==FilterModel::legacy||!readStage(v["secondFilter"],n.secondFilter)||!number(v["serialMix"],0,1))return Result::fail("Invalid second filter");
-            n.dualFilter=true;n.serialMix=float(v["serialMix"]);
-        }else if(!v["serialMix"].isVoid())return Result::fail("Routing requires second filter");
-        for(const auto& id:*v["inputs"].getArray()){if(!integer(id,1,1000000))return Result::fail("Invalid edge");n.inputs.push_back(int(id));}
-        if(n.kind==Kind::source){
-            // Standalone Obsidian documents never resolve arbitrary external paths.
-            if(v["source"]["layers"].size()!=1 || v["source"]["layers"][0]["granularPatch"]["importedAudioPath"].toString().isNotEmpty())return Result::fail("Obsidian requires one native layer and self-contained audio");
-            if(auto r=synth::makePlan(v["source"],{},n.source,warning);r.failed())return r;
-            if(warning.isNotEmpty())return Result::fail(warning);
-            const auto asset=v["embeddedAudio"];
-            if(!asset.isVoid()){
-                if(d.version!=3||n.source.layers[0].family!=synth::Family::granular)return Result::fail("Embedded audio requires a Z2.2 granular source");
-                if(auto r=decodeEmbeddedAudio(asset,remainingAudio,n.source.layers[0].pcm);r.failed())return r;
-            }
-        }else if(!v["embeddedAudio"].isVoid())return Result::fail("Embedded audio requires a source module");
-        d.nodes.push_back(std::move(n));
-    }
-    std::string error;if(!compile(d,plan,error))return Result::fail(error);return Result::ok();
-}
 Plugin::Plugin (const te::PluginCreationInfo& info) : te::Plugin (info)
 {
     outputTrim = addParam ("obsidianTrim", "Obsidian Trim", { -24.0f, 12.0f, .1f });
@@ -439,7 +377,8 @@ void Plugin::applyToBuffer (const te::PluginRenderContext& context)
     evolution.blendX=blendParameters[0]->getCurrentValue();evolution.blendY=blendParameters[1]->getCurrentValue();evolution.blendAmount=blendParameters[2]->getCurrentValue();
     // The internal tempo map is safe to query in a Tracktion audio callback.
     // Interpolate across this short host block, including tempo ramps.
-    if(timed&&(bank->plan.definition.evolution.sync||(bank->fade&&bank->fade->plan.definition.evolution.sync))){
+    if(timed&&(bank->plan.definition.evolution.sync||bank->plan.followsTempo||
+        (bank->fade&&(bank->fade->plan.definition.evolution.sync||bank->fade->plan.followsTempo)))){
         const auto& map=edit.tempoSequence.getInternalSequence();
         auto startBeat=te::toBeats(context.editTime.getStart(),map).inBeats();
         auto endBeat=te::toBeats(te::TimePosition::fromSeconds(position+context.bufferNumSamples/bank->rate),map).inBeats();

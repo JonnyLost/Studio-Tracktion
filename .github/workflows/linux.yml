@@ -32,6 +32,7 @@ on:
       - feature/studio-obsidian-o2
       - feature/studio-alchemy-a1
       - feature/studio-alchemy-a6
+      - feature/studio-alchemy-a7
       - feature/studio-exs1
       - feature/studio-exs2
       - feature/studio-exs3

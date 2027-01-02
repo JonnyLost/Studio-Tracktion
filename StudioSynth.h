@@ -1,35 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <JuceHeader.h>
-#include "SynthEngine.h"
+#include "NativePatch.h"
 #include <mutex>
 
 namespace studio::synth
 {
-struct Parameter
-{
-    juce::String name;
-    float minimum, maximum, initial;
-    bool logarithmic;
-};
-struct FactorySound
-{
-    juce::String id, name, category, summary;
-    Family family;
-    juce::var patch;
-};
-struct Catalog
-{
-    std::array<std::vector<Parameter>, 6> parameters;
-    std::vector<FactorySound> sounds;
-};
-const Catalog& catalog();
-juce::String familyKey (Family);
-juce::String familyName (Family);
-juce::Identifier patchKey (Family);
-Family parseFamily (const juce::String&);
-juce::Result makePlan (const juce::var& patch, const juce::File& base, Patch&, juce::String& warning);
-
 class Plugin final : public tracktion::Plugin, private juce::Timer
 {
 public:

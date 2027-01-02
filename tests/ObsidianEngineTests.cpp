@@ -31,7 +31,7 @@ int main(){
     auto source=[](float pitch,float hp,float lp,bool noise,int note,int color=0){
         auto* h=sa_create(48000,1);assert(h);
         assert(sa_configure_source_stopped(h,pitch,hp,lp));
-        assert(sa_configure_noise_color_stopped(h,color));assert(!sa_configure_noise_color_stopped(h,3));
+        assert(sa_configure_noise_color_stopped(h,color));assert(!sa_configure_noise_color_stopped(h,13));
         assert(!sa_configure_source_stopped(h,99,0,1));
         assert(!sa_configure_source_stopped(h,0,std::nanf(""),1));
         assert(sa_set_parameter(h,SA_PARAM_OSC1_WAVE,0));
