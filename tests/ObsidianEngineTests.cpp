@@ -84,6 +84,28 @@ int main(){
     Plan pa,pb;assert(compile(onlyA,pa,error)&&compile(onlyB,pb,error));
     auto a=bounce(pa,48000,256),b=bounce(pb,48000,256);
     for(size_t i=0;i<a.size();++i)assert(std::abs(together[i]-a[i]-b[i])<1e-6f);
+    // Opt-in soft ceiling after trim. A destination can already contain audio.
+    {
+        auto hot=fixture(0);
+        for(auto& node:hot.nodes){
+            node.gain=1;
+            if(node.kind==Kind::source){node.source.gain=1;node.source.layers[0].gain=1;}
+        }
+        auto peak=[&](bool protect){
+            hot.protectOutput=protect;
+            Plan plan;assert(compile(hot,plan,error));Runtime rt(plan,48000);
+            for(int key=48;key<56;++key)rt.midi(0x90,key,127);
+            float maximum=0;
+            for(int j=0;j<100;++j){
+                float l[256],r[256];std::fill_n(l,256,2.f);std::fill_n(r,256,2.f);
+                rt.render(l,r,256,4);
+                for(int k=0;k<256;++k)maximum=std::max({maximum,std::abs(l[k]-2),std::abs(r[k]-2)});
+            }
+            return maximum;
+        };
+        assert(peak(false)>1);
+        const auto limited=peak(true);assert(limited>.9f&&limited<1);
+    }
     // A prepared continuous snapshot must preserve voices and smooth to silence.
     Runtime live(p,48000);live.midi(0x90,48,100);
     std::vector<float> held(48000),heldR(48000);live.render(held.data(),heldR.data(),48000);

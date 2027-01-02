@@ -586,6 +586,19 @@ jobs:
             ${{ runner.temp }}/${{ steps.complete-studio-package.outputs.archive }}.zip
             ${{ runner.temp }}/${{ steps.complete-studio-package.outputs.archive }}.sha256
           if-no-files-found: error
+      - name: Package standalone read-only audit tool
+        if: github.ref_name == 'feature/studio-alchemy-a7'
+        run: |
+          tool=build/Release/StudioAlchemyAudit
+          test "$(lipo -archs "$tool")" = x86_64
+          codesign --force --sign - "$tool"
+          ditto -c -k --keepParent "$tool" "$RUNNER_TEMP/StudioAlchemyAudit-Intel.zip"
+      - uses: actions/upload-artifact@v4
+        if: github.ref_name == 'feature/studio-alchemy-a7'
+        with:
+          name: StudioAlchemyAudit-Intel
+          path: ${{ runner.temp }}/StudioAlchemyAudit-Intel.zip
+          if-no-files-found: error
       - name: Package C3.2 Intel preview
         if: startsWith(github.ref, 'refs/heads/feature/studio-convolution-acoustics-')
         run: |

@@ -372,6 +372,10 @@ Result parsePatchWithSamples(const var& raw,Plan& plan,String& warning,const Fil
     warning.clear();
     if(!integer(raw["version"],1,3)||!raw["nodes"].isArray()||raw["nodes"].size()>maxNodes) return Result::fail("Invalid Obsidian graph schema");
     Definition d;d.version=int(raw["version"]);
+    if(!raw["protectOutput"].isVoid()){
+        if(!raw["protectOutput"].isBool())return Result::fail("Invalid output protection flag");
+        d.protectOutput=bool(raw["protectOutput"]);
+    }
     if(d.version>=2){
         const auto e=raw["evolution"];
         if(!e.isObject()||!e["enabled"].isBool()||!e["sync"].isBool()||!number(e["seconds"],8,120)||

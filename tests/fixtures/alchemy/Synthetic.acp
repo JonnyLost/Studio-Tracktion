@@ -1,0 +1,52 @@
+<alchemypreset>
+Version = 166
+<master>
+NmVoices = 3
+Amp = .7
+Volume = .8
+Pan = .5
+TuneCrs = .5
+TuneFine = .5
+<filters>
+F1On = 1
+F1Type = 27
+F1Cut = .65
+F1Res = .32
+F1Drive = .05
+F2On = 0
+<source>
+SOn = 1
+SKeyTrk = 1
+SMorph = 0
+SVAOn = 1
+SVAShpe = Alchemy/Libraries/WaveOsc/Sine/Sine - Add1248.raw
+SVAVol = .65
+SVASym = .45
+SVANOsc = 0
+SVASync = .27
+SNsOn = 0
+SAdOn = 0
+SSpOn = 0
+SGrOn = 0
+SFmtAOn = 0
+SFmtSOn = 0
+SF1On = 0
+SF2On = 0
+SF3On = 0
+STunCrs = .5
+STunFin = .5
+SAmp = .65
+SPan = .5
+<source>
+SOn = 0
+<source>
+SOn = 0
+<source>
+SOn = 0
+<ahdsr>
+AhdSync = 1
+AhdAttck = .11
+AhdHold = .25
+AhdDecay = .4
+AhdSustn = .5
+AhdRelse = .32

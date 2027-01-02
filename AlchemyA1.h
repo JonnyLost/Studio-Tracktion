@@ -343,14 +343,14 @@ inline Result translate(const String& text,String name,var& prepared,String& rep
             if(masterFilter&&masterSecond)report<<"Second "<<second["label"].toString()<<": "<<String(double(second["cutoff"]),0)<<" Hz; estimated serial/parallel blend "<<String(routing,2)<<"\n";
         }
         nodes.add(node(7,"output",num(master,"Volume",0,1)*num(master,"Amp",0,1),2*num(master,"Pan",0,1)-1,Array<var>{var(previous)}));
-        auto graph=object();put(graph,"version",2);put(graph,"nodes",var(nodes));
+        auto graph=object();put(graph,"version",2);put(graph,"protectOutput",true);put(graph,"nodes",var(nodes));
         auto evo=object();put(evo,"enabled",false);put(evo,"sync",false);put(evo,"seconds",60.);
         put(evo,"beats",64.);put(evo,"depth",.75);put(evo,"phase",0.);put(graph,"evolution",evo);
         auto preset=object();put(preset,"id",Uuid().toDashedString());put(preset,"name",name.substring(0,80));put(preset,"patch",graph);
         auto root=object();put(root,"format","studio.obsidian.preset");put(root,"version",1);put(root,"preset",preset);put(root,"factoryID","");put(root,"dirty",true);put(root,"userPreset",true);
         if(resolved)report<<"Estimated "<<String(resolved)<<" direct envelope assignments from performance slot "<<String(selected+1)<<".\n";
         report<<(synced?"AHDSR (tempo-relative, estimated seconds at 120 BPM): ":"AHDSR (estimated seconds): ")<<String(attack,3)<<" / "<<String(hold,3)<<" / "<<String(decay,3)<<" / "<<String(sustain,2)<<" / "<<String(release,3)<<"\n";
-        report<<"Omitted: original modulation matrix, performance pads, effects, arp, partial effects, envelope curves and source-to-master bus sends. Timing, tuning, phase, unison, sync ratio and levels are estimated. Filter IDs follow controlled exports. ID 25 slope is unverified. Routing, filter responses, wave spectra and procedural noise are original approximations. Native Motion opens filters. No library audio is copied. Audition before saving.";
+        report<<"Omitted: original modulation matrix, performance pads, effects, arp, partial effects, envelope curves and source-to-master bus sends. Timing, tuning, phase, unison, sync ratio and levels are estimated. Filter IDs follow controlled exports. ID 25 slope is unverified. Routing, filter responses, wave spectra and procedural noise are original approximations. Native Motion opens filters. Stereo soft limiting above 0.9. No library audio is copied. Audition before saving.";
         put(root,"alchemyReport",report);
         Plan plan;String warning;if(auto r=parsePatchWithSamples(graph,plan,warning,pool);r.failed())return r;
         prepared=root;return Result::ok();

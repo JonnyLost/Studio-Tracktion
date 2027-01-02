@@ -58,7 +58,7 @@ inline constexpr std::array<const char*,5> evolutionParameterNames {
     "Evolution", "Tension", "Texture", "Space", "Intensity"
 };
 inline constexpr std::array<float,5> evolutionDefaults { .65f, .25f, .5f, .4f, .5f };
-struct Definition { int version = 1; std::vector<Node> nodes; EvolutionSettings evolution; };
+struct Definition { int version = 1; std::vector<Node> nodes; EvolutionSettings evolution; bool protectOutput=false; };
 struct Plan {
     bool followsTempo=false;
     Definition definition; std::vector<int> order; int output = -1;

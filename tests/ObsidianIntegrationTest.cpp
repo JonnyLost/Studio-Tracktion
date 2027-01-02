@@ -186,6 +186,7 @@ int runObsidianIntegrationTest(){
             for(int i=0;i<24000;i+=block)rt.render(a.data()+i,nullptr,jmin(block,24000-i),1,0,nullptr,e);
             return a;
         };
+        if(!p.definition.protectOutput)return fail("Missing A7 stereo protection");
         const auto a=play(p,120,127);
         if(a!=play(p,120,256)||a==play(p,60,127))return fail("A7 tempo or block partitioning");
         auto serial=p;serial.definition.nodes[1].serialMix=1;

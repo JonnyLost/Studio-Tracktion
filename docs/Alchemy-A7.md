@@ -19,7 +19,8 @@ Open a version 166 ACP via Obsidian’s preset chooser. Inspect omissions in
 the review before importing. The Sources controls include sync, phase, pitch,
 hold, additive gain and spread. Two LFOs, mod wheel and envelope routes start
 at zero. Pulse width applies to pulse oscillators. Positive Motion raises
-the filter cutoffs. Save an Obsidian preset, switch away, reopen, and test
+the filter cutoffs. A stereo soft ceiling after trim bounds the translated
+graph above 0.90 full scale and leaves legacy graphs unchanged. Save an Obsidian preset, switch away, reopen, and test
 the same MIDI with and without the eight native scenes and source blend.
 
 If a source needs a recording, choose Samples or Grains for the import.

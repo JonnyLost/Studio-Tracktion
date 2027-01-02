@@ -255,14 +255,18 @@ unsigned Runtime::activeVoices() const noexcept {
 unsigned Runtime::activeSources() const noexcept {unsigned n=0;for(const auto& s:sources)if(s&&s->activeVoices()>0)++n;return n;}
 std::size_t Runtime::memoryLowerBound() const noexcept {
     std::size_t bytes=sizeof(*this)+plan.definition.nodes.capacity()*sizeof(Node)+plan.order.capacity()*sizeof(int);
-    std::array<const SSSharedPCM*,maxSources> counted{};int count=0;
+    std::array<const SSSharedPCM*,maxSources*33> counted{};int count=0;
     for(const auto& node:plan.definition.nodes){
         bytes+=node.inputs.capacity()*sizeof(int);
         if(node.kind==Kind::source){
-            const auto* pcm=node.source.layers[0].pcm.get();
-            if(pcm&&std::find(counted.begin(),counted.begin()+count,pcm)==counted.begin()+count&&count<maxSources){
-                counted[count++]=pcm;bytes+=sspcm_resident_bytes(pcm);
-            }
+            const auto& layer=node.source.layers[0];
+            const auto addRecording=[&](const SSSharedPCM* pcm){
+                if(pcm&&count<int(counted.size())&&std::find(counted.begin(),counted.begin()+count,pcm)==counted.begin()+count){
+                    counted[count++]=pcm;bytes+=sspcm_resident_bytes(pcm);
+                }
+            };
+            addRecording(layer.pcm.get());
+            if(layer.bank)for(const auto& pcm:layer.bank->recordings)addRecording(pcm.get());
         }
     }
     for(const auto& node:stageMemory)for(const auto& stage:node)for(const auto& channel:stage)bytes+=channel.delay.capacity()*sizeof(float);
@@ -385,7 +389,18 @@ void Runtime::render(float* l,float* r,int frames,float trim,float macro,const P
         const auto& output=scratch[plan.output];
         for(int k=0;k<n;++k){smoothedMacro+=(macro-smoothedMacro)*smoothing;smoothedTrim+=(trim-smoothedTrim)*smoothing;
             fade=std::min(1.0f,fade+float(1/(rate*.005)));
-            const float a=output[0][k]*smoothedTrim*fade,b=output[1][k]*smoothedTrim*fade;
+            float a=output[0][k]*smoothedTrim*fade,b=output[1][k]*smoothedTrim*fade;
+            if(settings.definition.protectOutput){
+                // Stereo-linked, continuous slope at the knee. Only bound the
+                // contribution of this graph, never the destination mix.
+                if(!std::isfinite(a)||!std::isfinite(b))a=b=0;
+                const float peak=std::max(std::abs(a),std::abs(b));
+                if(peak>.9f){
+                    const float excess=peak-.9f;
+                    const float scale=(.9f+.09f*(excess/(excess+.09f)))/peak;
+                    a*=scale;b*=scale;
+                }
+            }
             l[k]+=r?a:.5f*(a+b);if(r)r[k]+=b;
         }
         clock=(clock+n)%quantum;elapsedSamples+=std::uint64_t(n);spanOffset+=n;frames-=n;l+=n;if(r)r+=n;
