@@ -38,7 +38,10 @@ bool compile (const Definition& d, Plan& result, std::string& error) {
         const auto validStage=[](const FilterStage& f){return unsigned(f.model)<=unsigned(FilterModel::notch)
             &&std::isfinite(f.cutoff)&&f.cutoff>=20&&f.cutoff<=20000
             &&std::isfinite(f.resonance)&&f.resonance>=0&&f.resonance<=1
-            &&std::isfinite(f.drive)&&f.drive>=0&&f.drive<=1&&std::isfinite(f.wet)&&f.wet>=0&&f.wet<=1;};
+            &&std::isfinite(f.drive)&&f.drive>=0&&f.drive<=1&&std::isfinite(f.wet)&&f.wet>=0&&f.wet<=1
+            &&f.stages>=1&&f.stages<=5&&f.character>=0&&f.character<=5
+            &&(!f.onePole||(f.stages==1&&(f.model==FilterModel::highpass||f.model==FilterModel::lowpass)))
+            &&(f.model!=FilterModel::legacy||(f.stages==1&&f.character==0&&!f.onePole));};
         if(!validStage(n.filter)||!validStage(n.secondFilter)||!std::isfinite(n.serialMix)||n.serialMix<0||n.serialMix>1
             ||(n.kind!=Kind::filter&&(n.filter.model!=FilterModel::legacy||n.dualFilter))
             ||(n.dualFilter&&(n.filter.model==FilterModel::legacy||n.secondFilter.model==FilterModel::legacy)))return fail("Invalid filter stage");
@@ -105,21 +108,32 @@ Runtime::Runtime (const Plan& p, double sr) : plan(p), rate(sr) {
         good = good && sources[i]->valid();
     }
 }
-float Runtime::processStage(float x,float g,const FilterStage& f,FilterMemory& m) noexcept {
-    const float driven=x*(1+5*f.drive);
-    const float in=f.drive>0?driven/(1+f.drive*std::abs(driven)):x;
-    // Topology-preserving state variable filter (stable over the bounded cutoff/Q range).
-    const float k=2.f-1.85f*f.resonance;
-    const float a=1.f/(1+g*(g+k));
-    const float v1=a*(m.z1+g*(in-m.z2));
-    const float v2=m.z2+g*v1;
-    m.z1=2*v1-m.z1; m.z2=2*v2-m.z2;
-    if(std::abs(m.z1)<1e-20f)m.z1=0;
-    if(std::abs(m.z2)<1e-20f)m.z2=0;
-    const float hp=in-k*v1-v2;
-    float y=v2;
-    switch(f.model){case FilterModel::highpass:y=hp;break;case FilterModel::bandpass:y=v1;break;
-        case FilterModel::notch:y=hp+v2;break;default:break;}
+float Runtime::processStage(float x,float g,const FilterStage& f,CascadeMemory& memories) noexcept {
+    // Independent, bounded native voicings. These are not measured replicas of the source models.
+    constexpr float damping[]{2.f,1.55f,1.35f,1.1f,1.41421356f,1.7f};
+    constexpr float driveScale[]{1.f,1.2f,1.1f,1.f,.65f,1.5f};
+    const float drive=std::min(1.f,f.drive*driveScale[f.character]);
+    const float driven=x*(1+5*drive);
+    float y=drive>0?driven/(1+drive*std::abs(driven)):x;
+    if(f.onePole){
+        auto& m=memories[0];
+        const float v=(y-m.z2)*g/(1+g);
+        const float lp=v+m.z2;m.z2=lp+v;
+        if(std::abs(m.z2)<1e-20f)m.z2=0;
+        y=f.model==FilterModel::highpass?y-lp:lp;
+    }else for(int i=0;i<f.stages;++i){
+        auto& m=memories[i];
+        const float k=i==0?std::max(.15f,damping[f.character]*(1-.925f*f.resonance)):1.41421356f;
+        const float a=1.f/(1+g*(g+k));
+        const float v1=a*(m.z1+g*(y-m.z2));
+        const float v2=m.z2+g*v1;
+        m.z1=2*v1-m.z1; m.z2=2*v2-m.z2;
+        if(std::abs(m.z1)<1e-20f)m.z1=0;
+        if(std::abs(m.z2)<1e-20f)m.z2=0;
+        const float hp=y-k*v1-v2;
+        switch(f.model){case FilterModel::highpass:y=hp;break;case FilterModel::bandpass:y=v1;break;
+            case FilterModel::notch:y=hp+v2;break;default:y=v2;break;}
+    }
     return x+(y-x)*f.wet;
 }
 void Runtime::clear() noexcept {
