@@ -63,7 +63,7 @@ int runObsidianIntegrationTest(){
     // A3: dual master stages, serial/parallel routing, strict unknown-model rejection.
     {
         const auto base=acp("Saw",.65,.008,false,false);
-        const auto dual=base.replace("F2On = 0","F2On = 1\nF2Type = 0\nF2Cut = .58\nF2Res = .5\nF2Drive = .2\nF2FxMix = .8\nFSerMix = .25");
+        const auto dual=base.replace("\nF2On = 0\n","\nF2On = 1\nF2Type = 0\nF2Cut = .58\nF2Res = .5\nF2Drive = .2\nF2FxMix = .8\nFSerMix = .25\n");
         var root;String report;
         if(auto r=alchemyA1::translate(dual,"A3 dual",root,report);r.failed())return fail(r.getErrorMessage());
         Plan p;String warning;
