@@ -20,6 +20,8 @@ enum class FilterModel { legacy, lowpass, highpass, bandpass, notch };
 struct FilterStage {
     FilterModel model=FilterModel::legacy;
     float cutoff=1800, resonance=0, drive=0, wet=1;
+    int stages=1, character=0; // 1..5 bounded biquad sections; native voicing, not proprietary models.
+    bool onePole=false;
 };
 struct Node {
     int id = 0;
@@ -81,9 +83,10 @@ private:
     std::array<std::array<std::array<float, quantum>, 2>, maxNodes> scratch {};
     std::array<std::array<float, 2>, maxNodes> filterState {};
     struct FilterMemory { float z1=0,z2=0; };
-    std::array<std::array<std::array<FilterMemory,2>,2>,maxNodes> stageMemory{};
+    using CascadeMemory=std::array<FilterMemory,5>;
+    std::array<std::array<std::array<CascadeMemory,2>,2>,maxNodes> stageMemory{};
     std::array<float,maxNodes> firstG{},secondG{},targetG{},targetSecondG{};
-    static float processStage(float, float, const FilterStage&, FilterMemory&) noexcept;
+    static float processStage(float, float, const FilterStage&, CascadeMemory&) noexcept;
     float fade = 0, smoothedTrim = 0;
     std::array<float,maxNodes> gains{}, pans{}, cutoffs{};
     float smoothing=0, smoothedMacro=0;
