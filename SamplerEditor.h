@@ -149,7 +149,7 @@ private:
         std::atomic<int> progress { 0 };
         Instrument proposal; juce::String summary, error; unsigned revision = 0; int first = 0;
         int articulationPhase = 0; // 1: read source metadata, 2: prepare the combined preset.
-        int replace = -1, bankProgram = -1; bool preset = false, sfz = false, soundBank = false, exs = false, xmlInstrument = false;
+        int replace = -1, bankProgram = -1; bool preset = false, acp = false, sfz = false, soundBank = false, exs = false, xmlInstrument = false;
         juce::File bankFile;
         juce::int64 bankSize = -1, bankTime = 0;
         std::vector<BankProgram> catalog;

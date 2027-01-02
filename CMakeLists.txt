@@ -764,7 +764,7 @@ juce_add_binary_data(StudioSynthData
     HEADER_NAME StudioSynthData.h NAMESPACE StudioSynthData
     SOURCES SynthDSP/data/StudioSynthFactory.json)
 
-add_executable(StudioAlchemyAudit tools/AlchemyAudit.cpp NativePatch.cpp ObsidianAudio.cpp)
+add_executable(StudioAlchemyAudit tools/AlchemyAudit.cpp NativePatch.cpp AlchemyLibrary.cpp ObsidianAudio.cpp)
 target_compile_definitions(StudioAlchemyAudit PRIVATE JUCE_USE_CURL=0)
 target_link_libraries(StudioAlchemyAudit PRIVATE StudioNativeSynth StudioSynthData juce::juce_audio_formats)
 
@@ -840,7 +840,7 @@ target_sources(Studio PRIVATE Studio.cpp AudioEditor.cpp AudioEditor.h AudioEdit
     InstrumentReaders.cpp InstrumentReaders.h SampleSources.h
     InstrumentLibrary.cpp InstrumentLibrary.h InstrumentImportWindow.cpp InstrumentImportWindow.h
     GarritanAudio.h GarritanRecovery.h GarritanProfiles.h GarritanBank.h
-    StudioSoundFont.cpp SoundFontEditor.cpp StudioObsidian.cpp NativePatch.cpp ObsidianAudio.cpp ObsidianEditor.cpp StudioSynth.cpp SynthEditor.cpp InstrumentWorkspace.cpp InstrumentPerformance.cpp AtelierInstrumentEditor.cpp AtelierInstrumentEditor.h
+    StudioSoundFont.cpp SoundFontEditor.cpp StudioObsidian.cpp NativePatch.cpp AlchemyLibrary.cpp ObsidianAudio.cpp AlchemyLibraryWindow.cpp ObsidianEditor.cpp StudioSynth.cpp SynthEditor.cpp InstrumentWorkspace.cpp InstrumentPerformance.cpp AtelierInstrumentEditor.cpp AtelierInstrumentEditor.h
     SpatialStage.cpp SpatialStage.h SpatialPublication.h SpatialModel.h SpatialState.h SpatialReverb.cpp SpatialReverb.h SpatialRouting.cpp SpatialRouting.h
     StudioImpulseWorkshop.cpp StudioImpulseWorkshop.h StudioConvolutionEffect.cpp StudioConvolutionEffect.h StudioReverbEffect.cpp StudioReverbEffect.h StudioSpatialEffect.cpp StudioSpatialEffect.h SpatialSource.h SpatialBinaural.h SpatialEarlyReflections.h
     SpatialCanvas.cpp SpatialWorkspace.cpp SpatialWorkspace.h StagePresentation.h

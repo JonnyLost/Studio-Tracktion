@@ -31,6 +31,7 @@ struct SampleZone
     juce::String problem;
     int folder = 0; // Organizational group, independent of legacy round-robin IDs.
     std::optional<SoundFontSample> soundFont;
+    juce::String alchemyPath;
 };
 
 struct InstrumentGroup
@@ -199,6 +200,7 @@ public:
     std::vector<studio::ArticulationMapping> articulations() const;
     static juce::Result prepareGuided(const GuidedBuild&, const juce::Array<juce::File>&, Instrument&, juce::String&,
                                       std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr);
+    static juce::Result prepareAlchemy(const juce::File&, Instrument&, juce::String&, std::atomic<bool>* cancelled = nullptr);
     static juce::Result prepareImport (Instrument initial, const juce::Array<juce::File>& paths, bool automatic, Instrument&, juce::String& summary, std::atomic<bool>* cancelled = nullptr, std::atomic<int>* progress = nullptr);
     struct SfzRecovery
     {

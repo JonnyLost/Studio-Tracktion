@@ -135,7 +135,7 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
     ComponentBoundsConstrainer limits;
     Label title,status,factoryLabel;
     ComboBox factory;
-    TextButton auditACP{"Audit ACP Folder..."},load{"Open Preset / ACP..."},save{"Save User Preset..."},audition{"Audition C3"},panic{"Panic"};
+    TextButton auditACP{"Alchemy Library..."},load{"Open Preset / ACP..."},save{"Save User Preset..."},audition{"Audition C3"},panic{"Panic"};
     TextButton importRecording{"Import Recording..."},grainSettings{"Grain Settings..."};
     struct RecordingView:Component{
         var origin;
@@ -370,8 +370,22 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
             if(playback!=alchemyA1::Playback::inventory||!r.getErrorMessage().endsWith("external recording required")){
                 result(r);return;
             }
+            if(alchemy::registrationFile().existsAsFile()){
+                auto* choice=new AlertWindow("Registered Alchemy recordings",
+                    "Choose native playback. Estimate uses direct samples for mode 0 and grains for mode 1. You can override this for all recorded sources.",
+                    MessageBoxIconType::InfoIcon,this);
+                choice->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));
+                choice->addButton("Estimate",1); choice->addButton("Samples",2); choice->addButton("Grains",3);
+                pending=true;refresh();
+                choice->enterModalState(true,ModalCallbackFunction::create([safe=SafePointer<Editor>(this),file](int answer){
+                    if(!safe)return;
+                    safe->pending=false;safe->refresh();
+                    using Mode=alchemyA1::Playback;
+                    if(answer)safe->reviewAlchemy(file,answer==1?Mode::library:answer==2?Mode::directLibrary:Mode::grainLibrary);
+                }),true);choice->setVisible(true);return;
+            }
             auto* prompt=new AlertWindow("Choose local playback",
-                "Use only recordings you are authorized to use. Studio matches WAV or AIFF filenames in "+
+                "Use Alchemy Library to register a folder tree. Legacy playback matches WAV or AIFF filenames in "+
                 localSampleRoot().getFullPathName()+". The native preset stores references only. Choose an approximation for all sample zones.",
                 MessageBoxIconType::InfoIcon,this);
             prompt->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));
@@ -384,7 +398,7 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
             }),true);prompt->setVisible(true);return;
         }
         pending=true;refresh();
-        auto* prompt=new AlertWindow("Review Alchemy A7 import",report,MessageBoxIconType::InfoIcon,this);
+        auto* prompt=new AlertWindow("Review Alchemy A8 import",report,MessageBoxIconType::InfoIcon,this);
         prompt->addButton("Cancel",0,KeyPress(KeyPress::escapeKey));prompt->addButton("Import Native Sound",1);
         prompt->enterModalState(true,ModalCallbackFunction::create([safe=SafePointer<Editor>(this),prepared,revision=plugin.changeCount()](int answer){
             if(!safe)return;safe->pending=false;
@@ -401,7 +415,8 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
                 if(!safe||!c.getResult().isDirectory())return;
                 const auto folder=c.getResult();safe->pending=true;safe->error="Scanning ACP presets (read-only)…";safe->refresh();
                 Thread::launch([safe,folder]{
-                    auto audit=alchemyA1::auditFolder(folder);
+                    auto audit=alchemyA1::auditFolder(folder,2048,false,alchemy::registrationFile().existsAsFile()
+                        ? alchemyA1::Playback::library : alchemyA1::Playback::inventory);
                     MessageManager::callAsync([safe,audit=std::move(audit)]{
                         if(!safe)return;safe->pending=false;
                         safe->error="ACP audit: "+String(audit.inspected)+" examined, "+String(audit.candidates)+" reviewable, "+String(audit.blocked)+" blocked.";
@@ -412,13 +427,13 @@ class Editor final : public NativeInstrumentEditor, private Timer, private MidiK
             });
     }
     void auditReport(const alchemyA1::AuditResult& audit){
-        auto* prompt=new AlertWindow("Alchemy A7 compatibility audit",
+        auto* prompt=new AlertWindow("Alchemy A8 compatibility audit",
             String(audit.inspected)+" examined · "+String(audit.candidates)+" reviewable · "+String(audit.blocked)+" blocked.\nNo changes made to the current instrument. Reviewable presets are approximations."+(audit.limited?"\nSafety limit reached.":""),
             MessageBoxIconType::InfoIcon,this);
         prompt->addButton("Close",0,KeyPress(KeyPress::escapeKey));prompt->addButton("Save Report…",1);
         prompt->enterModalState(true,ModalCallbackFunction::create([safe=SafePointer<Editor>(this),report=audit.report](int answer){
             if(!safe||answer!=1)return;
-            safe->chooser=std::make_unique<FileChooser>("Save Alchemy compatibility report",File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("Studio-Alchemy-A7-Audit.txt"),"*.txt");
+            safe->chooser=std::make_unique<FileChooser>("Save Alchemy compatibility report",File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("Studio-Alchemy-A8-Audit.txt"),"*.txt");
             safe->chooser->launchAsync(FileBrowserComponent::saveMode|FileBrowserComponent::canSelectFiles|FileBrowserComponent::warnAboutOverwriting,
                 [safe,report](const FileChooser& c){if(!safe||c.getResult()==File())return;
                     const auto f=c.getResult().withFileExtension("txt");
@@ -562,7 +577,16 @@ public:
                 else{auto patch=plugin.getPatch().clone();if(auto* nodes=patch["nodes"].getArray()){for(auto& node:*nodes)if(node["type"].toString()=="filter"){node.getDynamicObject()->setProperty("cutoff",controls[0].getValue());break;}result(plugin.editPatch(patch,false));}}
             };
         }
-        auditACP.onClick=[this]{chooseAudit();};load.onClick=[this]{chooseFile(false);};save.onClick=[this]{chooseFile(true);};
+        auditACP.onClick=[this]{
+            PopupMenu menu;
+            menu.addItem(1,"Import Alchemy Library...");
+            menu.addItem(2,"Audit ACP Folder...");
+            menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&auditACP),[safe=SafePointer<Editor>(this)](int id){
+                if(!safe)return;
+                if(id==1)alchemy::showImporter();
+                if(id==2)safe->chooseAudit();
+            });
+        };load.onClick=[this]{chooseFile(false);};save.onClick=[this]{chooseFile(true);};
         audition.onClick=[this]{held=!held;plugin.preview(48,held?90:0);audition.setButtonText(held?"Release C3":"Audition C3");};
         panic.onClick=[this]{plugin.reset();keys.reset();held=false;audition.setButtonText("Audition C3");};
         keys.addListener(this);keyboard.setAvailableRange(24,108);keyboard.setLowestVisibleKey(36);

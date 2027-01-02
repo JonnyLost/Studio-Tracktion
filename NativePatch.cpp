@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Shared by Studio and the headless compatibility checker.
 #include "NativePatch.h"
+#include "AlchemyLibrary.h"
+#include <optional>
 #include "ObsidianAudio.h"
 #include <StudioSynthData.h>
 #include <algorithm>
@@ -314,25 +316,34 @@ namespace {
 struct ZoneLoader {
     struct Asset {std::shared_ptr<SSSharedPCM> pcm;int start=0,end=0;};
     std::map<String,Asset> cache;
+    std::optional<alchemy::Library> registration;
     int remaining=4*1024*1024;
     Result load(const var& list,const File& root,synth::Layer& layer){
         if(layer.family!=synth::Family::analog||!list.isArray()||list.size()<1||list.size()>32)
             return Result::fail("Invalid native zone list");
-        if(root==File()||!root.isDirectory()||root.isSymbolicLink())return Result::fail("Local sample folder unavailable");
+
         auto bank=std::make_shared<synth::ZoneBank>();
         for(const auto& v:*list.getArray()){
             const auto name=v["file"].toString();
-            if(!v["file"].isString()||name.isEmpty()||name.startsWithChar('.')||name.startsWithChar('~')||
-               name.containsAnyOf("/\\:\r\n")||name.length()>255)return Result::fail("Invalid local sample name");
-            const auto file=root.getChildFile(name);
-            if(file.getParentDirectory()!=root||!file.hasFileExtension("wav;aiff;aif")||file.isSymbolicLink()||!file.existsAsFile())
-                return Result::fail("Missing or unsupported authorized recording: "+name);
+            File file;
+            if(!v["library"].isVoid()){
+                if(v["library"].toString()!="alchemy"||!v["file"].isString())return Result::fail("Unknown recording library");
+                if(!registration)registration=alchemy::Library::read();
+                if(auto r=registration->resolve(name,file);r.failed())return r;
+            }else{
+                if(root==File()||!root.isDirectory()||root.isSymbolicLink())return Result::fail("Local sample folder unavailable");
+                if(!v["file"].isString()||name.isEmpty()||name.startsWithChar('.')||name.startsWithChar('~')||
+                   name.containsAnyOf("/\\:\r\n")||name.length()>255)return Result::fail("Invalid local sample name");
+                file=root.getChildFile(name);
+                if(file.getParentDirectory()!=root||!file.hasFileExtension("wav;aiff;aif")||file.isSymbolicLink()||!file.existsAsFile())
+                    return Result::fail("Missing or unsupported authorized recording: "+name);
+            }
             for(const auto* k:{"root","loKey","hiKey","loVel","hiVel"})
                 if(!integer(v[k],0,127))return Result::fail("Invalid sample key or velocity");
             if(int(v["loKey"])>int(v["hiKey"])||int(v["loVel"])>int(v["hiVel"])||
                !number(v["gain"],0,1)||!number(v["tune"],-49,49)||!number(v["grain"],0,.5f)||
                (float(v["grain"])!=0&&float(v["grain"])<.005f))return Result::fail("Invalid sample zone");
-            auto& a=cache[name];
+            auto& a=cache[file.getFullPathName()];
             if(!a.pcm){
                 AudioFormatManager formats;
                 formats.registerFormat(new WavAudioFormat(),true);
@@ -348,11 +359,9 @@ struct ZoneLoader {
                                          uint32_t(frames),reader->sampleRate),sspcm_release};
                 if(!a.pcm)return Result::fail("Invalid sample data");
                 remaining-=frames;
-                const auto& meta=reader->metadataValues;
-                if(meta["NumSampleLoops"].getIntValue()>0&&meta["Loop0Type"]=="0"){
-                    const auto first=meta["Loop0Start"].getLargeIntValue(),last=meta["Loop0End"].getLargeIntValue();
-                    if(first>=0&&last>first&&last<frames){a.start=int(first);a.end=int(last)+1;}
-                }
+                const auto loop=alchemy::forwardLoop(reader->metadataValues,frames);
+                a.start=loop.start;
+                a.end=loop.end;
             }
             bank->recordings.push_back(a.pcm);
             bank->zones.push_back({sspcm_mono(a.pcm.get()),int(sspcm_frames(a.pcm.get())),a.start,a.end,

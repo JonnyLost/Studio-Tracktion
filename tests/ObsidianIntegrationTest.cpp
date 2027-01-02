@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../StudioObsidian.h"
+#include "../StudioSampler.h"
+#include <cstdlib>
 #include "../AlchemyA1.h"
 #include "../InstrumentWorkspace.h"
 #include <cstdio>
@@ -243,7 +245,7 @@ int runObsidianIntegrationTest(){
      if(!alchemyA1::auditFolder(auditDir,1).limited)return fail("A2 audit limit");}
 
     te::Engine engine(std::make_unique<ObsidianProps>(dir),{},std::make_unique<ObsidianBehaviour>());
-    registerPlugin(engine);synth::registerPlugin(engine);
+    registerPlugin(engine);synth::registerPlugin(engine);sampler::registerPlugin(engine);
     auto& devices=engine.getDeviceManager();auto& hosted=devices.getHostedAudioDeviceInterface();
     hosted.initialise({.sampleRate=48000,.blockSize=256,.inputChannels=0,.outputChannels=2});hosted.prepareToPlay(48000,256);devices.dispatchPendingUpdates();
     const ScopeGuard cleanup{[&]{devices.deviceManager.closeAudioDevice();devices.removeHostedAudioDeviceInterface();}};
@@ -367,6 +369,125 @@ int runObsidianIntegrationTest(){
             graph["nodes"][0]["localZones"][0].getDynamicObject()->setProperty("file","../Recorded source.wav");
             if(parsePatchWithSamples(graph,p,warning,dir).wasOk())return fail("Zone traversal");
         }
+        // A8. The registry lives in the test directory and never touches user preferences.
+        const auto oldRegistry=SystemStats::getEnvironmentVariable("STUDIO_ALCHEMY_REGISTRY",{});
+        const auto registry=dir.getChildFile("test-registration.json");
+        if(setenv("STUDIO_ALCHEMY_REGISTRY",registry.getFullPathName().toRawUTF8(),1)!=0)return fail("Temporary registration");
+        const ScopeGuard resetRegistry{[&]{
+            if(oldRegistry.isEmpty())unsetenv("STUDIO_ALCHEMY_REGISTRY");
+            else setenv("STUDIO_ALCHEMY_REGISTRY",oldRegistry.toRawUTF8(),1);
+        }};
+        const auto src=dir.getChildFile("Originals"),dest=dir.getChildFile("Studio/Alchemy");
+        const String ref="Keys/Layer A/Recorded source.wav";
+        const auto original=src.getChildFile(ref),target=dest.getChildFile(ref);
+        const auto other=src.getChildFile("Bass/Recorded source.wav");
+        if(original.getParentDirectory().createDirectory().failed()||other.getParentDirectory().createDirectory().failed()
+           ||!input.copyFileTo(original)||!input.copyFileTo(other)||!src.getChildFile("Ignore.raw").replaceWithText("Skip"))
+            return fail("Create synthetic recording tree");
+        alchemy::Import job;alchemy::Progress progress;
+        if(job.scan(src,src.getChildFile("nested"),progress).wasOk()||job.scan(src,dest,progress).failed()
+           ||job.required!=2*input.getSize()||job.run(progress).failed()||job.copied!=2||job.skipped!=1
+           ||!original.hasIdenticalContentTo(input)||!target.hasIdenticalContentTo(input))
+            return fail("Import tree or changed originals");
+        if(job.scan(src,dest,progress).failed()||job.required||job.run(progress).failed()||job.reused!=2||job.copied)
+            return fail("Identical reimport");
+        const auto conflict=dest.getChildFile("Bass/Recorded source.wav");
+        MemoryBlock changed;
+        if(!input.loadFileAsData(changed))return fail("Read fixture");
+        changed[100]^=1;
+        if(!conflict.replaceWithData(changed.getData(),changed.getSize())||job.scan(src,dest,progress).failed()
+           ||job.run(progress).failed()||job.conflicts!=1||job.reused!=1||conflict.hasIdenticalContentTo(input))
+            return fail("Conflict overwritten");
+        File resolved;
+        auto library=alchemy::Library::read();
+        if(library.resolve(ref,resolved).failed()||library.resolve("Bass/Recorded source.wav",resolved).wasOk()
+           ||library.resolve("Recorded source.wav",resolved).wasOk()||library.resolve("../Keys/x.wav",resolved).wasOk()
+           ||alchemy::relativeRecording("/tmp/test.wav").isNotEmpty())return fail("Unsafe or ambiguous resolution");
+        const auto document=dir.getChildFile("Tree.acp");
+        const auto text=zones.replace("ZnFile = Recorded source.wav","ZnFile = "+String(alchemy::appleRoot)+"/"+ref)
+            .replace("SGrSize = .4","SGrMode = 1\nSGrSize = .4");
+        if(!document.replaceWithText(text))return fail("Synthetic ACP");
+        if(auto r=plugin->prepareAlchemy(document,root,report);r.failed())return fail(r.getErrorMessage());
+        const auto graph=root["preset"]["patch"];
+        if(parsePatch(graph,p,warning).failed()||p.definition.nodes.front().source.layers[0].bank->zones.front().grainSeconds<=0
+           ||JSON::toString(graph).contains(alchemy::appleRoot))return fail("Registered grain or nonportable reference");
+        const auto native=dir.getChildFile("Tree.obsidian"),project8=dir.getChildFile("A8.tracktionedit");
+        if(plugin->importAlchemy(root).failed()||plugin->savePreset(native).failed()||plugin->selectFactory(0).failed()
+           ||plugin->loadPreset(native).failed()||JSON::toString(plugin->getPatch())!=JSON::toString(graph)
+           ||!te::EditFileOperations(*edit).writeToFile(project8,false))return fail("A8 Obsidian preset/project");
+        auto loaded=te::loadEditFromFile(engine,project8);
+        bool matched=false;
+        if(loaded)for(auto* inst:te::getAllPlugins(*loaded,true))if(auto* o=dynamic_cast<Plugin*>(inst))
+            matched=o->warning().isEmpty()&&JSON::toString(o->getPatch())==JSON::toString(graph);
+        if(!matched||bounce(*loaded,dir.getChildFile("grains.wav")).empty())return fail("A8 project grain playback");
+        sampler::Instrument samples;
+        if(auto r=sampler::Plugin::prepareAlchemy(document,samples,report);r.failed())return fail(r.getErrorMessage());
+        if(samples.zones.size()!=1||!samples.zones[0].mapping.sample||samples.zones[0].mapping.root!=60
+           ||samples.zones[0].mapping.soft!=50||samples.zones[0].mapping.low!=40||samples.zones[0].mapping.high!=70)
+            return fail("Sampler zone conversion");
+        const auto samplerFile=dir.getChildFile("Tree.studiosampler"),samplerProject=dir.getChildFile("Sampler8.tracktionedit");
+        auto se=te::createEmptyEdit(engine,samplerProject);
+        if(!se)return fail("Sampler edit");
+        se->insertNewAudioTrack(te::TrackInsertPoint::getEndOfTracks(*se),nullptr);
+        auto si=se->getPluginCache().createNewPlugin(sampler::Plugin::xmlTypeName,{});
+        auto* sp=dynamic_cast<sampler::Plugin*>(si.get());
+        if(!sp)return fail("Sampler registration");
+        auto* t=te::getAudioTracks(*se)[0];
+        t->pluginList.insertPlugin(si,0,nullptr);
+        sp->commitImport(std::move(samples));
+        auto notes=t->insertMIDIClip("Sample notes",{0_tp,2_tp},nullptr);
+        if(!notes)return fail("Sampler MIDI clip");
+        notes->getSequence().addNote(60,0_bp,1_bd,96,0,nullptr);
+        if(sp->savePreset(samplerFile).failed()||sp->loadPreset(samplerFile).failed()
+           ||sp->instrument().zones.size()!=1||sp->instrument().zones[0].alchemyPath!=ref
+           ||!te::EditFileOperations(*se).writeToFile(samplerProject,false))return fail("Sampler preset/project");
+        auto restoredSampler=te::loadEditFromFile(engine,samplerProject);
+        if(!restoredSampler||bounce(*restoredSampler,dir.getChildFile("sample.wav")).empty())return fail("Sampler project playback");
+        if(!target.deleteFile()||plugin->loadPreset(native).wasOk()||parsePatch(graph,p,warning).wasOk()
+           ||sampler::Plugin::prepareAlchemy(document,samples,report).wasOk())return fail("Missing library audio accepted");
+        if(sp->loadPreset(samplerFile).wasOk()&&(sp->instrument().zones.empty()||sp->instrument().zones[0].mapping.sample
+           ||sp->instrument().zones[0].problem.isEmpty()))return fail("Missing sample reused or undisclosed");
+        if(!original.createSymbolicLink(target,false)||library.resolve(ref,resolved).wasOk())return fail("Symlink escape");
+        if(!target.deleteFile()||job.scan(src,dir.getChildFile("Moved"),progress).failed()||job.run(progress).failed()
+           ||plugin->loadPreset(native).failed()||sp->loadPreset(samplerFile).failed()
+           ||!sp->instrument().zones[0].mapping.sample)return fail("Relocation");
+        // Bounded PCM. Three separately registered assets exceed the combined
+        // budget. Three zones referencing one asset must share its PCM.
+        {
+            auto large=dir.getChildFile("Synthetic bank");
+            if(large.createDirectory().failed())return fail("Large fixture folder");
+            const auto writeWave=[&](String path,int frames){
+                MemoryOutputStream out;
+                out.write("RIFF",4);out.writeInt(36+68+frames*2);out.write("WAVEfmt ",8);
+                out.writeInt(16);out.writeShort(1);out.writeShort(1);out.writeInt(48000);
+                out.writeInt(96000);out.writeShort(2);out.writeShort(16);
+                out.write("smpl",4);out.writeInt(60);
+                for(int value:{0,0,20833,60,0,0,0,1,0,0,0,128,1023,0,0})out.writeInt(value);
+                out.write("data",4);out.writeInt(frames*2);out.writeRepeatedByte(0,size_t(frames*2));
+                return large.getChildFile(path).replaceWithData(out.getData(),out.getDataSize());
+            };
+            for(auto path:{"one.wav","two.wav","three.wav"})if(!writeWave(path,1400000))return fail("Bank fixture");
+            if(!writeWave("oversize.wav",2000001))return fail("Oversize fixture");
+            const auto bankDir=dir.getChildFile("Bank copy");
+            alchemy::Progress bankProgress;
+            if(job.scan(large,bankDir,bankProgress).failed()||job.run(bankProgress).failed())return fail("Bank import");
+            auto testGraph=graph.clone();
+            auto* list=testGraph["nodes"][0]["localZones"].getArray();
+            auto first=(*list)[0].clone();
+            first.getDynamicObject()->setProperty("file","one.wav");
+            list->clear();
+            for(int i=0;i<3;++i)list->add(first.clone());
+            if(parsePatch(testGraph,p,warning).failed())return fail("Duplicate recording charged more than once");
+            const auto& bank=*p.definition.nodes.front().source.layers[0].bank;
+            if(bank.zones[0].loopStart!=128||bank.zones[0].loopEnd!=1024||bank.zones[0].samples!=bank.zones[2].samples)
+                return fail("Forward loop or PCM sharing");
+            (*list)[1].getDynamicObject()->setProperty("file","two.wav");
+            (*list)[2].getDynamicObject()->setProperty("file","three.wav");
+            if(parsePatch(testGraph,p,warning).wasOk())return fail("Combined memory bound");
+            (*list)[0].getDynamicObject()->setProperty("file","oversize.wav");
+            if(parsePatch(testGraph,p,warning).wasOk())return fail("Single recording bound");
+        }
+        if(plugin->selectFactory(0).failed())return fail("Return from Alchemy");
     }
     AudioInfo info;if(inspectAudio(input,info).failed()||info.rate!=48000||std::abs(info.seconds-1)>.001)return fail("Inspect recording");
     AudioImportOptions importOptions;importOptions.durationSeconds=.8;importOptions.referenceHz=110;importOptions.reverse=true;importOptions.seam=true;importOptions.credit="Synthetic integration fixture";

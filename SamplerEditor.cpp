@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SamplerEditor.h"
+#include "AlchemyLibrary.h"
 #include "SamplerColourPalette.h"
 #include "SamplerFxRackPanel.h"
 #include "SamplerInstrumentDesigner.h"
@@ -588,8 +589,17 @@ Editor::Editor (Plugin& p, File library) : plugin (p), authoringLibrary (std::mo
     analyzePitch.onClick = [this] { analyzeSelectedPitch(); };
     load.setColour (TextButton::buttonColourId, samplerColours::action);
     load.setColour (TextButton::textColourOffId, samplerColours::text);
-    loadPreset.onClick = [this] { choose (true, false, false); };
-    loadPreset.setTooltip ("Load a Studio preset or import SFZ, EXS, Decent Sampler, legacy Kontakt, SoundFont, DLS, GIG or extracted Akai.");
+    loadPreset.onClick = [this] {
+        PopupMenu menu;
+        menu.addItem(1,"Open instrument or ACP sample layers...");
+        menu.addItem(2,"Import Alchemy Library...");
+        menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&loadPreset),[safe=SafePointer<Editor>(this)](int id){
+            if(!safe)return;
+            if(id==1)safe->choose(true,false,false);
+            if(id==2)alchemy::showImporter();
+        });
+    };
+    loadPreset.setTooltip ("Load a Studio preset or import Alchemy, SFZ, EXS, Decent Sampler, legacy Kontakt, SoundFont, DLS, GIG or extracted Akai.");
     savePreset.onClick = [this] { choose (true, true, false); };
     helpButton.onClick=[this]{showContextHelp();};
     helpButton.setTitle("Help for the current sampler page");
@@ -2755,10 +2765,10 @@ void Editor::choose (bool presetFile, bool save, bool replace)
     const auto fileStem = legalName.isEmpty() ? String ("Studio Instrument") : legalName;
     const auto suggested = authoringLibrary == File() ? destinationFolder.getChildFile (fileStem + ".studiosampler")
                                                       : destinationFolder.getNonexistentChildFile (fileStem, ".studiosampler");
-    chooser = std::make_unique<FileChooser> (presetFile ? (save ? "Save Studio Sampler preset" : "Load Studio preset, SFZ, EXS or sound bank")
+    chooser = std::make_unique<FileChooser> (presetFile ? (save ? "Save Studio Sampler preset" : "Load Studio preset, ACP, SFZ, EXS or sound bank")
                                                        : (replace ? "Locate sample" : "Load sample"),
         save ? suggested : File(),
-        presetFile ? (save ? "*.studiosampler" : "*.studiosampler;*.sfz;*.sf2;*.sf3;*.dls;*.exs;*.gig;*.p1;*.p3;*.s1;*.s3;*.dspreset;*.dslibrary;*.nki") : (replace ? "*.wav;*.wave;*.aif;*.aiff;*.aifc;*.caf;*.flac" : "*.wav;*.wave;*.aif;*.aiff;*.aifc;*.caf;*.flac;*.sfz;*.sf2;*.sf3;*.dls;*.exs;*.gig;*.p1;*.p3;*.s1;*.s3;*.dspreset;*.dslibrary;*.nki"), true, false, this);
+        presetFile ? (save ? "*.studiosampler" : "*.studiosampler;*.acp;*.sfz;*.sf2;*.sf3;*.dls;*.exs;*.gig;*.p1;*.p3;*.s1;*.s3;*.dspreset;*.dslibrary;*.nki") : (replace ? "*.wav;*.wave;*.aif;*.aiff;*.aifc;*.caf;*.flac" : "*.wav;*.wave;*.aif;*.aiff;*.aifc;*.caf;*.flac;*.sfz;*.sf2;*.sf3;*.dls;*.exs;*.gig;*.p1;*.p3;*.s1;*.s3;*.dspreset;*.dslibrary;*.nki"), true, false, this);
     const auto modeFlags = save ? FileBrowserComponent::saveMode | FileBrowserComponent::warnAboutOverwriting
                                 : FileBrowserComponent::openMode;
     chooser->launchAsync (modeFlags | FileBrowserComponent::canSelectFiles | (! presetFile && ! replace ? FileBrowserComponent::canSelectMultipleItems | FileBrowserComponent::canSelectDirectories : 0),
@@ -2842,13 +2852,14 @@ void Editor::startImport (Array<File> files, bool automatic, int replace, bool p
     auto initial = plugin.instrument();
     importTask = std::make_unique<ImportTask>();
     auto* task = importTask.get(); task->replace = replace; task->preset = presetFile; task->revision = plugin.changeCount();
+    task->acp = replace < 0 && files.size() == 1 && files.getFirst().hasFileExtension ("acp");
     task->sfz = replace < 0 && files.size() == 1 && files.getFirst().hasFileExtension ("sfz");
     task->soundBank = replace < 0 && files.size() == 1 && soundBankFile (files.getFirst());
     task->bankProgram = bankProgram;
     task->exs = isExs;
     task->xmlInstrument = replace < 0 && files.size() == 1 && files.getFirst().hasFileExtension ("dspreset;dslibrary;nki");
     if (task->xmlInstrument) task->bankMedia = std::make_shared<BankImportMedia>();
-    task->first = task->sfz || task->soundBank || task->exs || task->xmlInstrument ? 0 : static_cast<int> (initial.zones.size());
+    task->first = task->acp || task->sfz || task->soundBank || task->exs || task->xmlInstrument ? 0 : static_cast<int> (initial.zones.size());
     if (task->soundBank)
     {
         task->bankFile = files.getFirst();
@@ -2869,6 +2880,7 @@ void Editor::startImport (Array<File> files, bool automatic, int replace, bool p
                 ? Plugin::catalogSoundBank (task->bankFile, task->catalog, &task->cancelled)
                 : Plugin::prepareSoundBank (task->bankFile, task->bankProgram, task->proposal, task->summary,
                                             *task->bankMedia, &task->cancelled, &task->progress))
+            : task->acp ? Plugin::prepareAlchemy(files.getFirst(), task->proposal, task->summary, &task->cancelled)
             : task->sfz ? Plugin::prepareSfz (files.getFirst(), initial, task->proposal, task->summary, &task->cancelled, &task->progress)
             : task->preset ? Plugin::preparePreset (files.getFirst(), initial, task->proposal, &task->cancelled)
             : task->replace >= 0 ? Plugin::prepareSample (std::move (initial), files.getFirst(), task->replace, task->proposal, &task->cancelled)
@@ -2888,7 +2900,7 @@ void Editor::finishImport()
     if (task->cancelled.load() || task->error.isNotEmpty())
     {
         refresh(); setStatus (task->cancelled.load() ? "Import cancelled; instrument unchanged." : task->error);
-        if ((task->sfz || task->soundBank || task->exs || task->xmlInstrument || task->articulationPhase) && ! task->cancelled.load() && task->error.isNotEmpty())
+        if ((task->acp || task->sfz || task->soundBank || task->exs || task->xmlInstrument || task->articulationPhase) && ! task->cancelled.load() && task->error.isNotEmpty())
             AlertWindow::showAsync (MessageBoxOptions().withTitle ("Instrument import could not complete")
                 .withMessage (task->error.substring (0, 5000)).withButton ("OK", 1), nullptr);
         return;
@@ -2903,7 +2915,7 @@ void Editor::finishImport()
     { refresh(); setStatus ("Bank changed during import. Reopen the catalog."); return; }
     if (task->soundBank && task->bankProgram < 0)
     { refresh(); showBankCatalog (*task); return; }
-    if (! task->soundBank && ! task->sfz && ! task->exs && ! task->xmlInstrument && (task->preset || task->replace >= 0))
+    if (! task->soundBank && ! task->acp && ! task->sfz && ! task->exs && ! task->xmlInstrument && (task->preset || task->replace >= 0))
     {
         const int replaced = task->replace;
         plugin.commitImport (std::move (task->proposal), ! task->preset);
@@ -2916,11 +2928,11 @@ void Editor::finishImport()
     const auto summary = task->summary; const auto revision = task->revision;
     const auto safe = Component::SafePointer<Editor> (this);
     DialogWindow::LaunchOptions dialog;
-    dialog.dialogTitle = task->articulationPhase ? "Review articulation import" : task->xmlInstrument ? "Review sample instrument conversion - confirm replacement" : task->exs ? "Review EXS24 conversion - confirm replacement" : task->soundBank ? "Review sound bank conversion - confirm replacement" : task->sfz ? "Review SFZ conversion - confirm replacement" : "Review and revise mapping - C4 = MIDI 60";
+    dialog.dialogTitle = task->articulationPhase ? "Review articulation import" : task->xmlInstrument ? "Review sample instrument conversion - confirm replacement" : task->exs ? "Review EXS24 conversion - confirm replacement" : task->soundBank ? "Review sound bank conversion - confirm replacement" : task->acp ? "Review Alchemy sample layers - confirm replacement" : task->sfz ? "Review SFZ conversion - confirm replacement" : "Review and revise mapping - C4 = MIDI 60";
     dialog.dialogBackgroundColour = samplerColours::panel;
     dialog.useNativeTitleBar = true; dialog.resizable = true; dialog.componentToCentreAround = this;
     const auto media = task->bankMedia;
-    const bool convertedInstrument = task->sfz || task->soundBank || task->exs || task->xmlInstrument;
+    const bool convertedInstrument = task->acp || task->sfz || task->soundBank || task->exs || task->xmlInstrument;
     const bool appendArticulation = task->articulationPhase == 2;
     dialog.content.setOwned (new ImportProposal (proposal, summary, task->first, [safe, proposal, revision, summary, media, convertedInstrument, appendArticulation]
     {

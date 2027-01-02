@@ -230,7 +230,8 @@ Result Plugin::editPatch (var changed, bool rebuild)
 }
 Result Plugin::prepareAlchemy(const File& file,var& prepared,String& report) const {
     if(!file.existsAsFile()||file.getSize()>2*1024*1024)return Result::fail("Cannot read Alchemy preset.");
-    return alchemyA1::translate(file.loadFileAsString(),file.getFileNameWithoutExtension(),prepared,report);
+    return alchemyA1::translate(file.loadFileAsString(),file.getFileNameWithoutExtension(),prepared,report,
+        alchemy::registrationFile().existsAsFile()?alchemyA1::Playback::library:alchemyA1::Playback::inventory);
 }
 Result Plugin::importAlchemy(var prepared){
     if(!prepared["alchemyReport"].isString()||!validEnvelope(prepared))return Result::fail("No reviewed Alchemy preset.");

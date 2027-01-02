@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "NativePatch.h"
+#include "AlchemyLibrary.h"
 #include "AlchemyWaves.h"
 #include <map>
 #include <cmath>
@@ -24,10 +25,10 @@ inline var node(int id,String type,double gain,double pan,Array<var> inputs,doub
 }
 // By default references are inventory only. The interactive importer may
 // explicitly select direct or granular playback from the local sample pool.
-enum class Playback { inventory, sample, grains };
-inline Result translate(const String& text,String name,var& prepared,String& report,Playback playback=Playback::inventory,const File& pool={}){
+enum class Playback { inventory, sample, grains, library, directLibrary, grainLibrary };
+inline Result translate(const String& text,String name,var& prepared,String& report,Playback playback=Playback::inventory,const File& pool={},Plan* validated=nullptr){
     prepared=var();report.clear();
-    if(text.getNumBytesAsUTF8()>2*1024*1024)return Result::fail("Alchemy document exceeds A7 size limit.");
+    if(text.getNumBytesAsUTF8()>2*1024*1024)return Result::fail("Alchemy document exceeds A8 size limit.");
     struct Source{Section values;std::vector<Section> zones;};
     Section header,master,filters;std::vector<Source> sources;std::vector<Section> envelopes;
     std::array<StringArray,4> performance;
@@ -73,7 +74,7 @@ inline Result translate(const String& text,String name,var& prepared,String& rep
             }
             current->emplace(key,t.fromFirstOccurrenceOf("=",false,false).trim());
         }
-        if(num(header,"Version",166,166)!=166||sources.size()!=4||envelopes.empty())throw std::runtime_error("A7 requires a version 166 preset with four source records and an amplitude envelope");
+        if(num(header,"Version",166,166)!=166||sources.size()!=4||envelopes.empty())throw std::runtime_error("A8 requires a version 166 preset with four source records and an amplitude envelope");
         auto env=envelopes.front();
         // Repeated, one-to-one performance ADSR links in version 166. Only
         // resolve a single identity map with a zero base and full depth.
@@ -138,7 +139,7 @@ inline Result translate(const String& text,String name,var& prepared,String& rep
         const double routing=masterFilter&&masterSecond?num(filters,"FSerMix",0,1):1.;
         const int voices=jmin(requested,8,16/active);
         Array<var> nodes,inputs;
-        report="A7 native synthesis (approximation)\n";
+        report="A8 native synthesis (approximation)\n";
         for(int i=0;i<int(sources.size());++i){
             const auto& s=sources[size_t(i)].values;if(!flag(s,"SOn"))continue;
             const String label="Source "+String::charToString(juce_wchar('A'+i));
@@ -155,21 +156,34 @@ inline Result translate(const String& text,String name,var& prepared,String& rep
             if(reference.endsWithIgnoreCase(".aaz"))reject("external AAZ analysis required");
             const bool recording=reference.isNotEmpty();
             if(recording&&playback==Playback::inventory)reject("external recording required");
+            const bool registered=playback==Playback::library||playback==Playback::directLibrary||playback==Playback::grainLibrary;
+            bool grains=playback==Playback::grains||playback==Playback::grainLibrary;
             Array<var> zones;
             if(recording){
-                if(!flag(s,"SGrOn")||flag(s,"SGrSRev"))reject("unsupported recording mode");
+                if(!flag(s,"SGrOn"))reject("recording present but sample playback disabled");
+                if(flag(s,"SGrSRev"))reject("reverse sample playback unsupported");
+                if(registered){
+                    const double mode=num(s,"SGrMode",0,1,0);
+                    if(mode!=0&&mode!=1)reject("unsupported sample mode");
+                    if(playback==Playback::library)grains=mode==1;
+                }
                 for(const auto& z:sources[size_t(i)].zones){
                     const auto file=field(z,"ZnFile");
                     if(file.isEmpty())reject("missing zone recording");
                     if(zones.size()>=32)reject("more than 32 zones");
                     auto zone=object();
-                    put(zone,"file",file.fromLastOccurrenceOf("/",false,false));
+                    if(registered){
+                        const auto relative=alchemy::relativeRecording(file);
+                        if(relative.isEmpty())reject("unsupported recording reference");
+                        put(zone,"library","alchemy");
+                        put(zone,"file",relative);
+                    }else put(zone,"file",file.fromLastOccurrenceOf("/",false,false));
                     for(auto [key,dest]:{std::pair{"ZnKey","root"},{"ZnLoKey","loKey"},{"ZnHiKey","hiKey"},
                                          {"ZnLoVel","loVel"},{"ZnHiVel","hiVel"}})
                         put(zone,dest,num(z,key,0,127));
                     put(zone,"gain",num(z,"ZnVolume",0,1));
                     put(zone,"tune",(num(z,"ZnTunCrs",0,1)-.5)*96+(num(z,"ZnTunFin",0,1)-.5)*2);
-                    put(zone,"grain",playback==Playback::grains?.01*std::pow(40.,num(s,"SGrSize",0,1)):0.);
+                    put(zone,"grain",grains?.01*std::pow(40.,num(s,"SGrSize",0,1)):0.);
                     zones.add(zone);
                 }
                 if(zones.isEmpty())reject("missing sample zone map");
@@ -234,7 +248,7 @@ inline Result translate(const String& text,String name,var& prepared,String& rep
             const double vaLevel=va?num(s,"SVAVol",0,1):0;
             const double noiseLevel=noise?num(s,"SNsVol",0,1):0;
             const double adLevel=additive?num(s,"SAdVol",0,1):0;
-            const double sampleLevel=recording?num(s,playback==Playback::grains?"SGrVol":"SSampVl",0,1):0;
+            const double sampleLevel=recording?num(s,grains?"SGrVol":"SSampVl",0,1):0;
             const double maxLevel=jmax(vaLevel,noiseLevel,adLevel,sampleLevel);
             for(auto& z:zones)put(z,"gain",maxLevel>0?double(z["gain"])*sampleLevel/maxLevel:0.);
             const double level=maxLevel>0?vaLevel/maxLevel:0;
@@ -246,7 +260,7 @@ inline Result translate(const String& text,String name,var& prepared,String& rep
             StringArray components;
             if(va)components.add(table?String("Table ")+wave.fromLastOccurrenceOf("/",false,false).dropLastCharacters(4):names[shape]);
             if(additive)components.add("Additive");
-            if(recording)components.add(playback==Playback::grains?"Local grains":"Local sample");
+            if(recording)components.add(grains?"Local grains":"Local sample");
             if(noise)components.add(noiseName);
             const auto soundName=components.joinIntoString(" + ");
             auto analog=object();put(analog,"version",2);put(analog,"values",values);
@@ -309,7 +323,8 @@ inline Result translate(const String& text,String name,var& prepared,String& rep
             auto n=node(i+1,"source",num(s,"SAmp",0,1)*maxLevel,2*num(s,"SPan",0,1)-1,{});
             if(recording){
                 put(n,"localZones",var(zones));
-                report<<String(zones.size())<<" local zones, mono, first matching zone. Uses WAV forward loops only. Omits ACP loop markers, offsets, fades, formant analysis and warp. Recordings stay external.\n";
+                report<<String(zones.size())<<(registered?" registered":" local")<<" zones, mono, first matching zone. WAV/AIFF first forward sustain loop only. ACP markers, offsets, fades, zone pan, formants, warp and grain motion omitted. "
+                      <<(playback==Playback::library?"Mode inferred (0 sample, 1 grains). ":"")<<"Recordings stay external.\n";
             }
             put(n,"name",label+" "+soundName);put(n,"source",patch);nodes.add(n);
             if(!stages.isEmpty()){
@@ -353,8 +368,9 @@ inline Result translate(const String& text,String name,var& prepared,String& rep
         report<<"Omitted: original modulation matrix, performance pads, effects, arp, partial effects, envelope curves and source-to-master bus sends. Timing, tuning, phase, unison, sync ratio and levels are estimated. Filter IDs follow controlled exports. ID 25 slope is unverified. Routing, filter responses, wave spectra and procedural noise are original approximations. Native Motion opens filters. Stereo soft limiting above 0.9. No library audio is copied. Audition before saving.";
         put(root,"alchemyReport",report);
         Plan plan;String warning;if(auto r=parsePatchWithSamples(graph,plan,warning,pool);r.failed())return r;
+        if(validated)*validated=std::move(plan);
         prepared=root;return Result::ok();
-    }catch(const std::exception& e){return Result::fail("Alchemy A7: "+String(e.what()));}
+    }catch(const std::exception& e){return Result::fail("Alchemy A8: "+String(e.what()));}
 }
 struct AuditResult { int inspected=0, candidates=0, blocked=0, failures=0; bool limited=false; String report; };
 inline Result checkRender(const var& root,float& peak){
@@ -376,7 +392,7 @@ inline Result checkRender(const var& root,float& peak){
     }
     return Result::ok();
 }
-inline AuditResult auditFolder(const File& folder,int limit=2048,bool render=false){
+inline AuditResult auditFolder(const File& folder,int limit=2048,bool render=false,Playback playback=Playback::inventory){
     String checks;int quiet=0,over=0;float highest=0;
     AuditResult out;String rows;std::map<String,int> reasons,models,waves,noiseWaves,sourceModels,generators;
     if(!folder.isDirectory()){out.report="Not a directory.";return out;}
@@ -416,7 +432,7 @@ inline AuditResult auditFolder(const File& folder,int limit=2048,bool render=fal
         if(inSource)inventorySource();
         for(const auto& prefix:{String("F1"),String("F2")})
             if(field(f,prefix+"On")=="1")++models[prefix+" ID "+field(f,prefix+"Type").upToFirstOccurrenceOf(" ",false,false)];
-        auto r=small?translate(raw,file.getFileNameWithoutExtension(),prepared,report):Result::fail("Preset exceeds size limit");
+        auto r=small?translate(raw,file.getFileNameWithoutExtension(),prepared,report,playback):Result::fail("Preset exceeds size limit");
         rows<<file.getRelativePathFrom(folder).replaceCharacters("\r\n\t","   ")<<"\t";
         if(r.wasOk()){
             ++out.candidates;rows<<"REVIEWABLE (approximate)\n";
@@ -435,7 +451,8 @@ inline AuditResult auditFolder(const File& folder,int limit=2048,bool render=fal
         }
         else{++out.blocked;const auto reason=r.getErrorMessage().replaceCharacters("\r\n\t","   ");++reasons[reason];rows<<"BLOCKED\t"<<reason<<"\n";}
     }
-    out.report="Studio Alchemy A7 compatibility audit\nRead-only: no samples, presets or project files modified.\n";
+    out.report="Studio Alchemy A8 compatibility audit\nRead-only: no samples, presets or project files modified.\n";
+    out.report<<(playback==Playback::inventory?"Recording lookup disabled.\n":"Registered WAV/AIFF only. Estimated modes, envelopes and tuning. No ACP warp, analysis data or effects.\n");
     out.report<<"Inspected: "<<String(out.inspected)<<"\nReviewable native graphs: "<<String(out.candidates)<<"\nBlocked: "<<String(out.blocked)<<"\n";
     if(out.limited)out.report<<"Scan stopped at safety limit.\n";
     out.report<<"Reviewable means graph validation only; not sound equivalence. First blocker per preset:\n";

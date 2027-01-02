@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "StudioSampler.h"
+#include "AlchemyA1.h"
 #include "StudioObsidian.h"
 #include <set>
 #include "StudioLibraryLocation.h"
@@ -254,7 +255,9 @@ XmlElement encode (const Instrument& model, const File& base, bool project)
     for (const auto& entry : model.zones)
     {
         auto& node = *xml.createNewChildElement ("ZONE");
-        if (base != File() && entry.file.isAChildOf (base))
+        if (entry.alchemyPath.isNotEmpty())
+            node.setAttribute ("alchemyRecording", entry.alchemyPath);
+        else if (base != File() && entry.file.isAChildOf (base))
         {
             node.setAttribute ("relative", entry.file.getRelativePathFrom (base));
             if (project) node.setAttribute ("file", entry.file.getFullPathName());
@@ -385,6 +388,7 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
     model.sourceLibrary = xml->getStringAttribute ("sourceLibrary");
     model.sourceInstrument = xml->getStringAttribute ("sourceInstrument");
     std::optional<File> registration;
+    std::optional<alchemy::Library> alchemyLibrary;
     if(xml->hasAttribute("sourceStageX")||xml->hasAttribute("sourceStageDepth")){
         const auto x=sfz::number(xml->getStringAttribute("sourceStageX").toStdString());
         const auto depth=sfz::number(xml->getStringAttribute("sourceStageDepth").toStdString());
@@ -738,22 +742,34 @@ Result decode (const XmlElement* xml, const File& base, Instrument& model, const
             return Result::fail ("Too many sample zones for this preset schema.");
         if (! child->hasTagName ("ZONE")) return Result::fail ("Invalid sample zone.");
         SampleZone entry;
-        const auto absolute = child->getStringAttribute ("file");
-        const auto relative = child->getStringAttribute ("relative");
-        if (File::isAbsolutePath (absolute)) entry.file = File (absolute);
-        if (base != File() && relative.isNotEmpty() && ! File::isAbsolutePath (relative))
+        if (child->hasAttribute("alchemyRecording"))
         {
-            const auto candidate = base.getChildFile (relative);
-            if (candidate.isAChildOf (base) && (entry.file == File() || (! entry.file.existsAsFile() && candidate.existsAsFile())))
-                entry.file = candidate;
+            entry.alchemyPath=child->getStringAttribute("alchemyRecording");
+            if (entry.alchemyPath.isEmpty() || alchemy::relativeRecording(entry.alchemyPath)!=entry.alchemyPath
+                || child->hasAttribute("sfOffset") || child->hasAttribute("file") || child->hasAttribute("relative"))
+                return Result::fail("Invalid Alchemy library reference.");
+            if (!alchemyLibrary) alchemyLibrary=alchemy::Library::read();
+            entry.problem=alchemyLibrary->resolve(entry.alchemyPath,entry.file).getErrorMessage();
         }
-        if (registrationCatalog && !entry.file.existsAsFile() && library::isPoolRecording(entry.file))
+        else
         {
-            if (!registration) registration = library::registeredInstrumentRoot(model.sourceLibrary, model.sourceInstrument, *registrationCatalog);
-            if (const auto relocated = library::relocatedRecording(*registration, entry.file); relocated != File())
-                entry.file = relocated;
+            const auto absolute = child->getStringAttribute ("file");
+            const auto relative = child->getStringAttribute ("relative");
+            if (File::isAbsolutePath (absolute)) entry.file = File (absolute);
+            if (base != File() && relative.isNotEmpty() && ! File::isAbsolutePath (relative))
+            {
+                const auto candidate = base.getChildFile (relative);
+                if (candidate.isAChildOf (base) && (entry.file == File() || (! entry.file.existsAsFile() && candidate.existsAsFile())))
+                    entry.file = candidate;
+            }
+            if (registrationCatalog && !entry.file.existsAsFile() && library::isPoolRecording(entry.file))
+            {
+                if (!registration) registration = library::registeredInstrumentRoot(model.sourceLibrary, model.sourceInstrument, *registrationCatalog);
+                if (const auto relocated = library::relocatedRecording(*registration, entry.file); relocated != File())
+                    entry.file = relocated;
+            }
+            if (entry.file == File()) return Result::fail ("Invalid sample reference.");
         }
-        if (entry.file == File()) return Result::fail ("Invalid sample reference.");
         if (child->hasAttribute ("sfOffset"))
         {
             const auto offset = child->getStringAttribute ("sfOffset");
@@ -1253,6 +1269,7 @@ void prepareSamples (Instrument& next, const Instrument& current, std::atomic<bo
         if (cancelled && cancelled->load()) return;
         const ScopeGuard count{[&]{if(regionsCompleted)regionsCompleted->store(++processed);}};
         auto& sample = entry.mapping.sample;
+        if (entry.file == File() && entry.alchemyPath.isNotEmpty()) { sample.reset(); continue; }
         const auto key=entry.file.getFullPathName();
         const auto required=requiredByFile[key];
         const auto find=[&](const auto& index)->const SampleZone*{
@@ -1814,6 +1831,86 @@ Result Plugin::proposeImport (const juce::Array<File>& files, bool automatic, In
 {
     return prepareImport (model, files, automatic, next, summary);
 }
+// Explicit sample-layer extraction. Obsidian retains the surrounding graph.
+// Use the same validated zones and loop endpoints as the native graph loader.
+Result Plugin::prepareAlchemy(const File& file, Instrument& next, String& summary, std::atomic<bool>* cancelled)
+{
+    namespace acp = obsidian::alchemyA1;
+    if (!file.existsAsFile() || file.getSize()>2*1024*1024) return Result::fail("Cannot read Alchemy preset.");
+    var root;
+    String report;
+    obsidian::Plan plan;
+    Instrument proposed;
+    proposed.name=file.getFileNameWithoutExtension().substring(0,80);
+    if (auto r=acp::translate(file.loadFileAsString(),proposed.name,root,report,acp::Playback::directLibrary,{},&plan); r.failed())
+        return r;
+    const auto library=alchemy::Library::read();
+    const auto nodes=root["preset"]["patch"]["nodes"];
+    int layers=0;
+    float master=1;
+    for (const auto& n : plan.definition.nodes)
+        if (n.kind==obsidian::Kind::mixer || n.kind==obsidian::Kind::output) master*=n.gain;
+    for (const auto& n : plan.definition.nodes)
+    {
+        const auto& layer=n.source.layers[0];
+        if (!layer.bank) continue;
+        ++layers;
+        // A single fully wet low-pass can use the sampler's region cutoff.
+        // Complex topology and resonance stay in the Obsidian graph.
+        float cutoff=0;
+        int filterCount=0;
+        for (const auto& f : plan.definition.nodes)
+            if (f.kind==obsidian::Kind::filter && (f.id==6 || (f.inputs.size()==1 && f.inputs.front()==n.id)))
+            {
+                ++filterCount;
+                if (!f.dualFilter && f.filter.model==obsidian::FilterModel::lowpass && f.filter.wet==1)
+                    cutoff=f.filter.cutoff;
+            }
+        var paths;
+        for (const auto& node : *nodes.getArray())
+            if (int(node["id"])==n.id) paths=node["localZones"];
+        int index=0;
+        for (const auto& zone : layer.bank->zones)
+        {
+            if (cancelled && cancelled->load()) return Result::fail("Import cancelled.");
+            SampleZone entry;
+            entry.alchemyPath=paths[index++]["file"].toString();
+            if (auto r=library.resolve(entry.alchemyPath,entry.file); r.failed()) return r;
+            auto& z=entry.mapping;
+            z.root=zone.root; z.low=zone.loKey; z.high=zone.hiKey;
+            z.soft=std::max(1,zone.loVel); z.hard=zone.hiVel;
+            z.loop=zone.loopEnd>0; z.loopStart=zone.loopStart; z.loopEnd=zone.loopEnd; z.loopCrossfade=0;
+            auto& env=z.sfz;
+            env.enabled=true; env.sustainLoop=z.loop;
+            if (filterCount==1) env.lowpassHz=cutoff;
+            env.attack=layer.values[13]; env.hold=layer.character.hold; env.decay=layer.values[14];
+            env.sustain=layer.values[15]; env.release=layer.values[16]; env.pan=100*n.pan;
+            env.keyTrack=layer.character.fixedKey ? 0 : 100;
+            const double tune=zone.tune+layer.analogTune;
+            env.transpose=static_cast<int>(std::round(tune));
+            z.cents=float(100*(tune-env.transpose));
+            const float level=zone.gain*n.gain*master;
+            if (level==0) continue;
+            z.gainDb=Decibels::gainToDecibels(level);
+            if (z.gainDb < -60 || !validMapping(z))
+                return Result::fail("Alchemy tuning, level or mapping exceeds Studio Sampler limits.");
+            proposed.zones.push_back(std::move(entry));
+        }
+    }
+    if (proposed.zones.empty()) return Result::fail("This sound has no audible sample layers. Open the ACP in Obsidian.");
+    plan={};
+    prepareSamples(proposed,{},cancelled);
+    if (cancelled && cancelled->load()) return Result::fail("Import cancelled.");
+    for (const auto& z : proposed.zones)
+        if (!z.mapping.sample || z.problem.isNotEmpty()) return Result::fail(z.alchemyPath+"  "+z.problem);
+    summary="Alchemy sample layers only. "+String(layers)+" sources, "+String(int(proposed.zones.size()))+" zones. "
+        "Direct playback, all matching layers, WAV/AIFF forward loops, estimated tuning and AHDSR at 120 BPM. "
+        "Velocity zero is note-off. Source pan and single wet low-pass cutoff only. No resonance, complex filters, oscillators, grains, original matrix, ACP markers, warp, fades, effects or snapshots. "
+        "Open the ACP in Obsidian for the hybrid graph.";
+    next=std::move(proposed);
+    return Result::ok();
+}
+
 Result Plugin::prepareImport (Instrument initial, const juce::Array<File>& paths, bool automatic, Instrument& next, String& summary, std::atomic<bool>* cancelled, std::atomic<int>* progress)
 {
     next = std::move (initial);
