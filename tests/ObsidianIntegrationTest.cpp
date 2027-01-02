@@ -84,6 +84,40 @@ int runObsidianIntegrationTest(){
         if(alchemyA1::translate(dual.replace("F2Type = 0","F2Type = 31"),"Unknown model",root,report).wasOk()||!root.isVoid())return fail("A3 unknown filter was accepted");
         if(alchemyA1::translate(dual.replace("AhdDecay = .5","AhdDecay = -0.0001"),"Rounding",root,report).failed())return fail("A3 rounded envelope");
     }
+    // A4: verified source IDs; bounded filter cascades and native character variants.
+    {
+        const auto base=acp("Saw",.5,.008,false,false);
+        struct Expected {int id,stages,character;FilterModel model;bool onePole;};
+        const Expected expected[]{
+            {0,1,0,FilterModel::lowpass,false},{1,1,1,FilterModel::lowpass,false},
+            {2,1,2,FilterModel::lowpass,false},{3,1,3,FilterModel::lowpass,false},
+            {4,1,4,FilterModel::lowpass,false},{5,1,5,FilterModel::lowpass,false},
+            {6,2,1,FilterModel::lowpass,false},{7,2,2,FilterModel::lowpass,false},
+            {8,5,0,FilterModel::lowpass,false},{12,1,3,FilterModel::bandpass,false},
+            {20,1,3,FilterModel::highpass,true},{34,1,0,FilterModel::notch,false}};
+        double shallow=0,steep=0;
+        for(const auto& e:expected){
+            auto raw=base.replace("\nF1Type = 0\n","\nF1Type = "+String(e.id)+"\n");
+            var root;String report,warning;Plan p;
+            if(auto r=alchemyA1::translate(raw,"A4 filter",root,report);r.failed())return fail(r.getErrorMessage());
+            if(parsePatch(root["preset"]["patch"],p,warning).failed())return fail("A4 filter graph");
+            const auto& f=p.definition.nodes[2].filter;
+            if(f.model!=e.model||f.stages!=e.stages||f.character!=e.character||f.onePole!=e.onePole)return fail("A4 filter mapping "+String(e.id));
+            Runtime rt(p,48000);if(!rt.valid())return fail("A4 filter runtime");
+            rt.midi(0x90,84,100);double energy=0;
+            for(int block=0;block<120;++block){float l[256]{},r[256]{};rt.render(l,r,256);
+                for(float v:l){if(!std::isfinite(v))return fail("A4 nonfinite");energy+=double(v)*v;}}
+            if(energy<=0)return fail("A4 silent filter "+String(e.id));
+            if(e.id==0)shallow=energy;if(e.id==8)steep=energy;
+        }
+        if(!(steep<shallow*.8))return fail("A4 slope response");
+        // A single active source filter becomes a separate bounded graph stage.
+        const auto single=base.replace("\nSF1On = 0\n","\nSF1On = 1\nSF1Type = 7\nSF1Cut = .5\nSF1Res = .1\nSF1Drv = 0\n");
+        var root;String report,warning;Plan p;
+        if(auto r=alchemyA1::translate(single,"A4 source filter",root,report);r.failed())return fail(r.getErrorMessage());
+        if(parsePatch(root["preset"]["patch"],p,warning).failed()||p.definition.nodes[1].filter.stages!=2||p.definition.nodes[1].inputs!=std::vector<int>{1})return fail("A4 source routing");
+        if(alchemyA1::translate(single.replace("\nSF2On = 0\n","\nSF2On = 1\n"),"A4 unsupported source routing",root,report).wasOk())return fail("A4 uncalibrated source routing accepted");
+    }
     if(factoryPresetCount()!=22)return fail("Expected two legacy and twenty Z2 factory recipes");
     std::array<int,5> sourceHistogram{};std::array<bool,7> usedShapes{};
     std::vector<std::vector<float>> signatures;
