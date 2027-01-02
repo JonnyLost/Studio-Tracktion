@@ -80,6 +80,18 @@ Result parsePatch(const var& raw,Plan& plan,String& warning){
         }
         StringArray kinds{"source","filter","mixer","output"};int kind=kinds.indexOf(v["type"].toString());
         if(kind<0)return Result::fail("Unknown module type");n.kind=static_cast<Kind>(kind);
+        const auto readStage=[&](const var& stage,FilterStage& f){
+            if(!stage.isObject()||!integer(stage["model"],1,4)||!number(stage["cutoff"],20,20000)
+                ||!number(stage["resonance"],0,1)||!number(stage["drive"],0,1)||!number(stage["wet"],0,1))return false;
+            f={static_cast<FilterModel>(int(stage["model"])),float(stage["cutoff"]),float(stage["resonance"]),float(stage["drive"]),float(stage["wet"])};return true;
+        };
+        if(!v["filterStage"].isVoid()){
+            if(n.kind!=Kind::filter||!readStage(v["filterStage"],n.filter))return Result::fail("Invalid native filter");
+        }
+        if(!v["secondFilter"].isVoid()){
+            if(n.filter.model==FilterModel::legacy||!readStage(v["secondFilter"],n.secondFilter)||!number(v["serialMix"],0,1))return Result::fail("Invalid second filter");
+            n.dualFilter=true;n.serialMix=float(v["serialMix"]);
+        }else if(!v["serialMix"].isVoid())return Result::fail("Routing requires second filter");
         for(const auto& id:*v["inputs"].getArray()){if(!integer(id,1,1000000))return Result::fail("Invalid edge");n.inputs.push_back(int(id));}
         if(n.kind==Kind::source){
             // Standalone Obsidian documents never resolve arbitrary external paths.
